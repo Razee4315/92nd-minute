@@ -23,7 +23,7 @@ function cadence(p:Player){
  }
 }
 export const team=players.map(p=>{
- const {root,bones}=model(p);scene.add(root)
+ const {root,bones}=model(p);scene.add(root);root.castShadow=true;root.receiveShadow=true
  const size=root.scale.x,phaseAt=cadence(p)
  const shade=shadow(1.25),keeper=p.id===-1
  const contacts=hits.filter(h=>h.id===p.id)

@@ -1,6 +1,8 @@
 import * as T from 'three'
 import {start,ball,clamp,smooth} from './play'
 import {renderer,camera,scene,football,shadow} from './stage'
+import {moveLights} from './stage'
+import {render} from './lens'
 import {team} from './team'
 const shade=shadow(.5)
 function resize(){
@@ -15,14 +17,14 @@ function broadcast(t:number,p:T.Vector3){
    camera.lookAt(focus.x+2,0,focus.z-1)
    camera.fov=35
  }else if(t< -1.43){
-   camera.position.set(focus.x-7,2.15,focus.z+10)
+   camera.position.set(focus.x-6,1.6,focus.z+9)
    camera.lookAt(focus.x+1.7,.9,focus.z)
    camera.fov=29
  }else{
    const u=smooth((t+1.45)/1.5),s=smooth((t+.1)/1.05)
-   camera.position.set(84+u*2+s*4,6.1,8.5-s*4)
-   camera.lookAt(94+s*10,.84,-9+u*6.6)
-   camera.fov=38-u*8-s*10
+   camera.position.set(82+u*1+s*5,5.2,9.5-s*4)
+   camera.lookAt(94+u*2+s*8,1.05,-9+u*6.6)
+   camera.fov=39-u*5-s*15
  }
  camera.updateProjectionMatrix()
 }
@@ -31,7 +33,7 @@ function draw(t:number){
  shade.position.copy(p).y=.011
  team.forEach(update=>update(t))
  broadcast(t,p)
- renderer.render(scene,camera)
+ moveLights(p);render(t,p,ball(t).v)
 }
 const query=new URLSearchParams(location.search)
 let time=Number(query.get('t')??start)
