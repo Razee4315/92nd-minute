@@ -4,11 +4,11 @@ A local Three.js interpretation of the 23 April 2017 counterattack in Madrid. Th
 
 ## Run
 
-Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the viewer at [localhost:4338](http://localhost:4338). With the server running, use `node verify.mjs` for a Chrome playback and controls check. Use `npm test` for the physics checks and `npm run build` for type checking and production bundling.
+Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the viewer at [localhost:4339](http://localhost:4339). With the server running, use `node verify.mjs` for a Chrome playback and controls check. Use `npm test` for the physics checks and `npm run build` for type checking and production bundling.
 
-The default Cinematic cut plays once in 26.25 seconds. Select **Slow motion kick** to freeze contact. Drag to orbit around the boot, pinch or scroll to zoom and press Play to replay the strike. Switch to **Real time** for the 15-second version with a half-speed replay. Switching modes preserves match time. The [Real time link](http://localhost:4338/?real) skips the film, as does a system preference for reduced motion. Use Space for play or pause, the arrow keys for quarter-second jumps, Shift and an arrow for one frame, and 1 through 5 for cameras. Drag the timeline to seek. Free view orbits the action with a pointer or touch. Use a wheel or pinch to zoom. Sound starts muted.
+The default Cinematic cut plays once in 26.25 seconds. Select **Slow motion kick** to freeze contact. Drag to orbit around the boot, pinch or scroll to zoom and press Play to replay the strike. Switch to **Real time** for the 15-second version with a half-speed replay. Switching modes preserves match time. The [Real time link](http://localhost:4339/?real) skips the film, as does a system preference for reduced motion. Use Space for play or pause, the arrow keys for quarter-second jumps, Shift and an arrow for one frame, and 1 through 5 for cameras. Drag the timeline to seek. Free view orbits the action with a pointer or touch. Use a wheel or pinch to zoom. Sound starts muted.
 
-For a fixed shot-relative time use [the strike](http://localhost:4338/?t=0) or [the line crossing](http://localhost:4338/?t=0.6669&view=1). View indices start at zero. Fixed-time mode holds the high quality setting. Live playback can reduce resolution, multisampling, shadow count and lens effects on slow devices.
+For a fixed shot-relative time use [the strike](http://localhost:4339/?t=0) or [the line crossing](http://localhost:4339/?t=0.6669&view=1). View indices start at zero. Fixed-time mode holds the high quality setting. Live playback can reduce resolution, multisampling, shadow count and lens effects on slow devices.
 
 ## Timing and reconstruction
 
@@ -28,7 +28,7 @@ The film integrates smooth playback-rate curves over screen time and evaluates t
 
 ## Export
 
-Run `npm run build -- --base=./`, keep the local server on port 4338 and use `npx tsx film-export.mjs "C:\path\to\review"`. This creates eight clean PNGs and two 1,575-frame H.264 films with stereo AAC. Use `--stills`, `--landscape` or `--vertical` for partial output. The two films share the soundtrack in `public/cinematic.m4a`. It can be regenerated with `node mix.mjs`.
+Run `npm run build -- --base=./`, keep the local server on port 4339 and use `npx tsx film-export.mjs "C:\path\to\review"`. This creates eight clean PNGs and two 1,575-frame H.264 films with stereo AAC. Use `--stills`, `--landscape` or `--vertical` for partial output. The two films share the soundtrack in `public/cinematic.m4a`. It can be regenerated with `node mix.mjs`.
 
 Keep the dev server running. With Chrome and FFmpeg on the machine, run `node capture.mjs "C:\path\to\review"` to save phone and desktop stills and a silent H.264 video. This replaces the named outputs in the chosen directory. Append `--stills` to skip video. The browser renders the clean broadcast canvas at each of 900 timestamps and pipes JPEG frames to FFmpeg. The controls, replay and optional synthesized sound stay in the interactive viewer.
 

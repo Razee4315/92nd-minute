@@ -4,7 +4,7 @@
   "description": "",
   "scripts": {
     "test": "tsx test.ts",
-    "dev": "vite --port 4338 --strictPort",
+    "dev": "vite --port 4339 --strictPort",
     "build": "tsc --noEmit && vite build"
   },
   "keywords": [],

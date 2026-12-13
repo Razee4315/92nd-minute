@@ -26,7 +26,7 @@ async function render(vertical) {
   const width = vertical ? 1080 : 1920,
     height = vertical ? 1920 : 1080
   await page.setViewportSize({ width, height })
-  await page.goto('http://localhost:4338/dist/index.html?t=0', { waitUntil: 'networkidle' })
+  await page.goto('http://localhost:4339/dist/index.html?t=0', { waitUntil: 'networkidle' })
   await page.waitForFunction(() => typeof window.film === 'function')
   const size = await page.evaluate(() => {
     const c = document.querySelector('canvas')

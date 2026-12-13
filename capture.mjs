@@ -16,7 +16,7 @@ try {
   page.on('console', (msg) => {
     if (msg.type() === 'error') console.error(msg.text())
   })
-  await page.goto('http://localhost:4338/?t=0', { waitUntil: 'networkidle' })
+  await page.goto('http://localhost:4339/?t=0', { waitUntil: 'networkidle' })
   await page.waitForFunction(() => typeof window.draw === 'function')
   console.log(
     await page.evaluate(() => {
