@@ -1,10 +1,33 @@
 # 92nd Minute
 
-A local Three.js interpretation of the 23 April 2017 counterattack in Madrid. The supplied event file anchors the animation. Generic athletes represent the players. No match video is used.
+A local Three.js football game with three-on-two attacks and three free-kick modes. The original film reconstructs the 23 April 2017 counterattack in Madrid from the supplied event file. The game shuffles the generic heads on load and keeps them consistent through replays. The film retains its fixed cast. No match video is used.
 
 ## Run
 
-Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the viewer at [localhost:4339](http://localhost:4339). With the server running, use `node verify.mjs` for a Chrome playback and controls check. Use `npm test` for the physics checks and `npm run build` for type checking and production bundling.
+Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the game at [localhost:4339](http://localhost:4339). Run `npm test` for the physics, animation and gameplay checks and `npm run build` for type checking and production bundling. With the server running and Chrome installed, run `node tools/attack-test.mjs`, `node tools/play-test.mjs` and `node verify.mjs` one at a time to exercise both games and the film.
+
+## Play
+
+[Counterattack](http://localhost:4339/?break) gives you five chances to beat two defenders and a keeper. The 14-second clock starts with your first move, pass or shot. Your player has a yellow triangle. Face a teammate to move the white pass marker. On the pitch map, blue dots are teammates. Use the ring to find the intended receiver when they are outside the camera view.
+
+| Action | Keyboard | Standard gamepad |
+| --- | --- | --- |
+| Move or aim | Arrows | Left stick or D-pad |
+| Sprint | W or left Shift | Right trigger |
+| Pass or lob | S or A | Left or top face button |
+| Charge and release a shot | D or Space | Bottom face button |
+| Bend left or right | Z or C | Shoulder buttons |
+| Replay from the result | R | Left face button |
+| Continue | Enter or Space | Bottom face button |
+| Pause and settings | P or Escape | Start |
+
+Hold shoot and steer the crosshair. Release when the white needle enters the green band for a star strike. Try aiming inside the far post. Touchscreens have a movement pad and action buttons. Replays keep up to five seconds of the actual attack in memory, then play it from the side at 0.55×. They never add another goal.
+
+[Free kicks](http://localhost:4339/) starts with five set pieces. Drag to aim or use the arrows. The arrow shows the launch direction, and the dots show the predicted flight at ideal power. The star is worth 150 extra points. Open **Free kick** at bottom left to choose **Sudden death** or **Duel**. In a duel, alternate kicks on the same device. Both players get the same five positions. Free-kick replays run at 0.4×.
+
+The game uses a 240 Hz shot simulation with drag, curve, rebounds and a deforming net. Passes follow an assisted path and goalkeeper saves use a timed reach envelope. The visual ball is enlarged by up to 23% at long camera distances for readability. The collision radius stays fixed. Graphics start on Auto. Pause to change this or see the controls. Sound, quality and free-kick personal bests are local to the browser.
+
+## Watch the [original film](http://localhost:4339/?film)
 
 The default Cinematic cut plays once in 26.25 seconds. Select **Slow motion kick** to freeze contact. Drag to orbit around the boot, pinch or scroll to zoom and press Play to replay the strike. Switch to **Real time** for the 15-second version with a half-speed replay. Switching modes preserves match time. The [Real time link](http://localhost:4339/?real) skips the film, as does a system preference for reduced motion. Use Space for play or pause, the arrow keys for quarter-second jumps, Shift and an arrow for one frame, and 1 through 5 for cameras. Drag the timeline to seek. Free view orbits the action with a pointer or touch. Use a wheel or pinch to zoom. Sound starts muted.
 

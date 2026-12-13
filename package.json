@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "test": "tsx test.ts",
+    "test": "tsx test.ts && tsx game-test.ts",
     "dev": "vite --port 4339 --strictPort",
     "build": "tsc --noEmit && vite build"
   },
