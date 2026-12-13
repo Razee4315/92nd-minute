@@ -101,6 +101,75 @@ for (const speed of [12, 29]) {
     assert.ok(m.ball.v.x < 0)
   } else assert.equal(m.owner, 11)
 }
+function finishFrom(x: number, z: number, aim: number, power: number, minutes = 4, free = false) {
+  const m = new Match(minutes)
+  m.phase = 'play'
+  for (const p of m.players) p.pos.set(40, 0, p.i - 10)
+  m.holder.pos.set(x, 0, z)
+  m.ball.p.set(x + (free ? 0 : 0.5), R, z + (free ? 0.7 : 0))
+  if (free) m.holder.face.set(0, 0, 1)
+  else m.players[11].pos.set(z ? 103.6 : 103.236, 0, z ? 2.47 : 0)
+  m.time = 2
+  m.press('shot')
+  m.aim = aim
+  m.charge = m.time - 0.92 * power
+  m.release()
+  for (let i = 0; i < 135 && m.phase === 'play'; i++) m.tick(1 / 90)
+  return m
+}
+const across = finishFrom(93, 8, 0.5, 0.8)
+assert.equal(across.stats[1].saves, 1)
+assert.equal(across.scoreLog.length, 0)
+const lateral = finishFrom(93, 8, -3, 0.65, 4, true)
+assert.equal(lateral.stats[0].goals, 1)
+assert.ok(Math.abs(lateral.hit.z + 3) < 0.25)
+assert.ok(!lateral.tickSounds.includes('post'))
+for (const minutes of [4, 90]) {
+  for (const side of [-1, 1]) {
+    const weak = finishFrom(91, 0, side * 3.24, 0.2, minutes)
+    const hard = finishFrom(91, 0, side * 2.5, 0.75, minutes)
+    assert.equal(weak.stats[1].saves, 1)
+    assert.equal(weak.stats[0].goals, 0)
+    assert.equal(hard.stats[0].goals, 1)
+    assert.equal(hard.stats[1].saves, 0)
+  }
+}
+// A stretched save too close to the line to tip around the post must come out.
+for (const team of [0, 1]) {
+  const m = new Match()
+  const d = m.dir(team)
+  const line = d > 0 ? 0 : 105
+  m.phase = 'play'
+  m.owner = -1
+  m.shot = true
+  const gk = m.players[team * 11]
+  gk.pos.set(line + d * 0.4, 0, 0)
+  gk.dive = -d
+  m.ball.p.set(line + d * 0.72, 1, 0.85)
+  m.ball.v.set(-d * 27, 0, 0)
+  tick(m, 1 / 90)
+  assert.equal(m.lastTouch, gk.i)
+  assert.ok(m.ball.v.x * d > 0)
+}
+const dead = new Match()
+dead.phase = 'play'
+dead.owner = -1
+dead.ball.p.set(101.5, R, 1.5)
+dead.players[11].pos.set(103.5, 0, 0)
+tick(dead, 0.6)
+assert.equal(dead.owner, 11)
+const rolling = new Match()
+rolling.phase = 'play'
+rolling.owner = -1
+rolling.ball.p.set(62, R, 0)
+rolling.ball.v.set(7.5, 0, 4.5)
+rolling.players[8].pos.set(60, 0, 0)
+rolling.players[19].pos.set(61, 0, 1)
+tick(rolling, 1 / 90)
+assert.equal(rolling.control, 8)
+for (let i = 0; i < 150 && rolling.owner < 0; i++) rolling.tick(1 / 90)
+assert.ok(rolling.owner >= 0)
+
 const rebound = new Match(2)
 rebound.phase = 'play'
 rebound.owner = -1

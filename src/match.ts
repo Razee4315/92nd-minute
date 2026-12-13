@@ -268,11 +268,11 @@ export class Match {
     for (const p of this.players) p.energy = Math.min(1, p.energy + 0.18)
     this.resetKick(1)
   }
-  private nearest(team: number, spot: V, except = -1, allowKeeper = false) {
+  private nearest(team: number, spot: V, except = -1) {
     let result = -1,
       best = Infinity
     for (const p of this.players) {
-      if (p.team !== team || p.i === except || (!allowKeeper && !p.role)) continue
+      if (p.team !== team || p.i === except || !p.role) continue
       const d = gap(p.pos, spot) + p.stun * 8
       if (d < best) {
         best = d
@@ -487,13 +487,26 @@ export class Match {
     this.target = -1
     this.offside.clear()
     this.passSpot = null
+    // Aim from the boot at impact, independent of the previous dribble direction.
+    const alignBoot = (destination: V) => {
+      if (!set) {
+        const forward = destination.clone().sub(p.pos).setY(0).normalize()
+        spot.copy(p.pos).addScaledVector(forward, 0.56).setY(R)
+      }
+    }
     if (this.shot) {
       const aim = v(d > 0 ? 105 : 0, this.aim)
-      const distance = Math.max(2.2, gap(aim, spot))
+      alignBoot(aim)
       const speed = 17 + power * 14
-      const duration = Math.expm1(0.013 * distance) / (0.013 * speed)
       const height = 0.26 + power * 1.47 + Math.max(0, power - 0.83) * 7.5
       curve = this.spin * 9.5
+      // For curl, the boot faces the initial tangent of the shot.
+      const travelTime = () => Math.expm1(0.013 * Math.max(2.2, gap(aim, spot))) / (0.013 * speed)
+      if (curve && !set) {
+        const offset = (curve * travelTime() * 0.46 * gap(aim, p.pos)) / speed
+        alignBoot(v(aim.x, aim.z - offset))
+      }
+      const duration = travelTime()
       velocity = aim.sub(spot).setY(0).normalize().multiplyScalar(speed)
       velocity.z -= curve * duration * 0.46
       velocity.y = (height - R) / duration + Math.min(10, 4.75 * duration)
@@ -512,6 +525,7 @@ export class Match {
       to.z = cap(to.z, -32, 32)
       to.x = cap(to.x, 2, 103)
       if (gap(spot, to) < 0.1) to.copy(r.pos)
+      alignBoot(to)
       this.passSpot = to.clone()
       const length = Math.max(1, gap(spot, to))
       const loft = action === 'lob' || throwIn || length > 30
@@ -531,8 +545,7 @@ export class Match {
         .addScaledVector(facing, 0.24)
         .setY(1.98)
         .setZ(Math.sign(p.pos.z) * 33.98)
-    else if (!set) spot.copy(p.pos).addScaledVector(facing, 0.56).setY(R)
-    else p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
+    else if (set) p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
     p.face.copy(facing)
     const at = this.time + (throwIn ? 0.28 : this.shot ? 0.145 : 0.112)
     if (throwIn) p.throwing = at
@@ -738,12 +751,14 @@ export class Match {
   }
   private updatePlayers(h: number, input: Input) {
     const b = this.ball.p
-    const pressers = [this.nearest(0, b), this.nearest(1, b)]
+    const loose = !this.holder && !this.shot && this.target < 0
+    const chase = loose ? b.clone().addScaledVector(this.ball.v, 0.36).setY(0) : b
+    const pressers = [this.nearest(0, chase), this.nearest(1, chase)]
     if (
       !this.auto &&
-      this.possession === 1 &&
+      (this.possession === 1 || loose) &&
       this.switchTime <= 0 &&
-      this.players[pressers[0]].pos.distanceTo(b) + 3 < this.active.pos.distanceTo(b)
+      gap(this.players[pressers[0]].pos, chase) + (loose ? 1 : 3) < gap(this.active.pos, chase)
     ) {
       this.control = pressers[0]
       this.switchTime = 0.68
@@ -768,7 +783,22 @@ export class Match {
         p.vel.setScalar(0)
         continue
       }
-      if (!this.holder && p.i === this.target) {
+      const claim =
+        loose &&
+        !p.role &&
+        this.distance(1 - p.team, b.x) < 12 &&
+        Math.abs(b.z) < 12 &&
+        this.ball.v.length() < 8 &&
+        gap(p.pos, b) < gap(this.players[pressers[p.team]].pos, b)
+      if (claim) {
+        wish.copy(chase).sub(p.pos).multiplyScalar(5).clampLength(0, 5.8)
+      } else if (
+        loose &&
+        p.i === pressers[p.team] &&
+        (!manual || Math.hypot(input.x, input.z) <= 0.16)
+      ) {
+        wish.copy(chase).sub(p.pos).multiplyScalar(5).clampLength(0, 8.3)
+      } else if (!this.holder && p.i === this.target) {
         const intercept = b
           .clone()
           .addScaledVector(this.ball.v, Math.min(0.16, gap(b, p.pos) / 20))
@@ -794,7 +824,14 @@ export class Match {
         const target = manual && input.press ? b.clone().setY(0) : this.formation(p, pressers)
         if (!p.role && !this.holder && d * this.ball.v.x < -5) {
           const dt = (p.pos.x - b.x) / this.ball.v.x
-          if (dt < (this.fullLength ? 0.36 : 0.29) + 0.018 * this.difficulty && dt > -0.08) {
+          // Slower shots give time to set and move across the line before diving.
+          const speed = Math.hypot(this.ball.v.x, this.ball.v.z)
+          const diveWindow = cap(
+            0.305 + 0.028 * (this.difficulty - 1) + (23 - speed) * 0.031,
+            0.2,
+            0.53,
+          )
+          if (dt < diveWindow && dt > -0.08) {
             const end = b.z + dt * this.ball.v.z + 0.5 * this.bend * dt * dt
             const side = (end - p.pos.z) * -d
             if (
@@ -929,8 +966,13 @@ export class Match {
         }
         if (speed > 9) this.tickSounds.push('save')
         if (speed > 16 && (dist > 0.73 || speed > 23 || reaching > 0.44)) {
-          const side = Math.sign(p.z - actor.pos.z) || 1
-          vel.set(d * (reaching > 0.45 ? -3.7 : 6.1), 2.5, side * (6.8 + speed * 0.12))
+          const side = Math.sign(p.z) || Math.sign(p.z - actor.pos.z) || 1
+          const lateral = 6.8 + speed * 0.12
+          // Tip around the post only when the rebound clears the frame. Otherwise
+          // push forward and wide, including dives back across the goalmouth.
+          const lineGap = this.distance(1 - actor.team, p.x)
+          const wide = reaching > 0.45 && Math.abs(p.z) + lateral * lineGap / 3.7 > 4.25
+          vel.set(d * (wide ? -3.7 : 6.1), 2.5, side * lateral)
           this.shot = false
           this.bend = 0
           this.lastTouch = actor.i
@@ -969,7 +1011,6 @@ export class Match {
       this.passSpot = null
       this.shot = false
     }
-    if (this.flight > 3 && vel.length() < 0.55) this.target = this.nearest(this.possession, p)
   }
   private boundary() {
     const b = this.ball.p,
