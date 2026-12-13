@@ -37,7 +37,7 @@ export const team=players.map(p=>{
    const v=velocity(p,t),speed=v.length(),run=clamp(speed/6),loc=position(p,t)
    const dive=keeper?smooth((t-.255)/.565):0
    const lift=keeper?Math.sin(clamp((t-.25)/.64)*Math.PI):0
-   const celebrate=p.id>1?smooth((t-.67)/.63):0
+   const celebrate=p.id>1?smooth((t-.67-(p.id%5)*.13)/.6)*(p.id===10?1:.56+.35*Math.sin(p.id*4)):0
    const target=ball(t).p.sub(loc)
    const heading=keeper?(-Math.PI/2+Math.atan2(-target.z,Math.max(5,-target.x))*.65):Math.atan2(v.x,v.z)
    const local=(vec:V)=>vec.applyAxisAngle(up,-heading)
@@ -100,7 +100,7 @@ export const team=players.map(p=>{
      const reach=keeper?1:Math.max(blend*.75,celebrate)
      const upper=new V(dir*(Math.abs(m[4])+.12),m[5],m[6]*run)
      const lower=new V(dir*m[7]*run,m[8]*run-.57*(1-run),m[9])
-     upper.lerp(keeper?new V(dir*(.76-.68*dive),-.7+dive*1.7,.25):new V(dir,-.24+celebrate*.57,.08),reach)
+     upper.lerp(keeper?new V(dir*(.76-.68*dive),-.7+dive*1.7,.25):new V(dir,-.24+celebrate*(.61+dir*.25),.08),reach)
      lower.lerp(keeper?new V(dir*(.24-.28*dive),-.31+dive*1.3,.68):new V(dir,.02+celebrate*.27,.29),reach)
      const elbow=shoulder.clone().addScaledVector(upper.normalize(),.302)
      const hand=elbow.clone().addScaledVector(lower.normalize(),.264)

@@ -1,47 +1,52 @@
-import * as T from 'three'
-import {start,ball,clamp,smooth} from './play'
-import {renderer,camera,scene,football,shadow} from './stage'
-import {moveLights} from './stage'
-import {render} from './lens'
+import {ball,position,players} from './play'
+import {renderer,camera,football,shadow,moveLights} from './stage'
+import {render,quality,level} from './lens'
 import {team} from './team'
+import {direct} from './cameras'
+import {state,select,update} from './ui'
 const shade=shadow(.5)
+const query=new URLSearchParams(location.search)
+const fixed=query.has('t')
 function resize(){
- renderer.setSize(innerWidth,innerHeight)
+ const ratio=fixed?1:Math.min([.74,1,1.5][quality],devicePixelRatio,Math.sqrt([750000,1320000,2200000][quality]/(innerWidth*innerHeight)))
+ renderer.setPixelRatio(ratio);renderer.setSize(innerWidth,innerHeight)
  camera.aspect=innerWidth/innerHeight
 }
 resize();window.onresize=resize
-function broadcast(t:number,p:T.Vector3){
- const focus=ball(Math.min(1.8,t+.24)).p.clone().lerp(ball(t-.24<start?start:t-.24).p,.5)
- if(t< -5.1){
-   camera.position.set(focus.x*.74+9,14,focus.z*.58+29)
-   camera.lookAt(focus.x+2,0,focus.z-1)
-   camera.fov=35
- }else if(t< -1.43){
-   camera.position.set(focus.x-6,1.6,focus.z+9)
-   camera.lookAt(focus.x+1.7,.9,focus.z)
-   camera.fov=29
- }else{
-   const u=smooth((t+1.45)/1.5),s=smooth((t+.1)/1.05)
-   camera.position.set(82+u*1+s*5,5.2,9.5-s*4)
-   camera.lookAt(94+u*2+s*8,1.05,-9+u*6.6)
-   camera.fov=39-u*5-s*15
- }
- camera.updateProjectionMatrix()
-}
-function draw(t:number){
- const {p,q}=ball(t);football.position.copy(p);football.quaternion.copy(q)
+function draw(t:number,view=state.view){
+ const {p,q,v}=ball(t)
+ football.position.copy(p);football.quaternion.copy(q)
  shade.position.copy(p).y=.011
- team.forEach(update=>update(t))
- broadcast(t,p)
- moveLights(p);render(t,p,ball(t).v)
+ team.forEach(fn=>fn(t))
+ direct(t,p,view);moveLights(p);render(t,view===0&&t>1.09||view===2?position(players[3],t).setY(1):p,v)
 }
-const query=new URLSearchParams(location.search)
-let time=Number(query.get('t')??start)
-const zero=performance.now()
+function seek(t:number,view=0){
+ state.playing=false;state.t=t;select(view);update(0);draw(t,view)
+}
+if(fixed){
+ Object.assign(window,{draw:seek})
+ state.playing=false;state.t=Number(query.get('t'))
+ select(Number(query.get('view')??0))
+}
+let last=0,slow=0,previous=''
+async function startMatch(){
+ await Promise.all(['/crowd.webp','/grass.webp'].map(url=>{
+   const image=new Image();image.src=url;return image.decode()
+ }))
+ await document.fonts.ready
+ update(0);draw(state.t)
+ requestAnimationFrame(frame)
+}
 function frame(now:number){
- if(!query.has('t'))time=start+((now-zero)/1000)%15
- draw(time)
- if(!query.has('t'))requestAnimationFrame(frame)
+ const dt=last?(now-last)*.001:0
+ last=now
+ if(!fixed&&quality>0&&state.playing&&dt<.4){
+   slow=Math.max(0,slow+(dt>.023?1:-.6))
+   if(slow>28){level(quality-1);resize();slow=0}
+ }
+ update(document.hidden&&!fixed?0:Math.min(dt,.25))
+ const key=[state.view,state.t,innerWidth,innerHeight,quality].join()
+ if(key!==previous||state.view===4&&!fixed){draw(state.t);previous=key}
+ requestAnimationFrame(frame)
 }
-Object.assign(window,{draw})
-frame(zero)
+void startMatch()

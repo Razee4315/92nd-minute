@@ -1,0 +1,133 @@
+import '@fontsource/barlow-condensed/latin-800-italic.css'
+import '@fontsource/barlow-condensed/latin-600.css'
+import '@fontsource/barlow/latin-500.css'
+import '@fontsource/barlow/latin-600.css'
+import './ui.css'
+import {start,ball,flights,shot} from './play'
+
+const paths={
+ play:'M6 4L19 12 6 20Z',pause:'M6 4h4v16H6zM14 4h4v16h-4z',
+ restart:'M3 11a9 9 0 1 1 2 7M3 4v7h7',
+ sound:'M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14',
+ mute:'M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6',
+ full:'M3 9V4h6M15 4h6v5M21 15v5h-6M9 20H3v-5',
+ data:'M4 19v-5M10 19V5m6 14V9m5 10V3',
+ close:'M5 5l14 14M5 19 19 5',
+ camera:'M3 6h12v12H3zM15 10l6-4v12l-6-4z',
+ down:'M6 9l6 6 6-6'
+}
+function icon(id:keyof typeof paths){return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[id]+'" fill="'+(id==='play'||id==='pause'?'currentColor':'none')+'"/></svg>'}
+const views=['Broadcast','Behind the goal','Messi','Goalkeeper','Free']
+export const state={t:start,playing:true,view:0,speed:1,replay:false,mute:true}
+const $=(id:string)=>document.getElementById(id)!
+const hud=document.createElement('main')
+document.body.append(hud)
+hud.innerHTML=`
+<header>
+ <div class="identity"><h1>92<sup>ND</sup> MINUTE</h1><div class="meta">Madrid &nbsp; / &nbsp; 23 April 2017</div></div>
+ <div class="score"><span id="clock"></span><b>RMA</b><strong id="result"></strong><b>BAR</b></div>
+ <div class="tools"><button id="audio" aria-label="Enable stadium sound">${icon('mute')}</button><button id="info" aria-label="What is real?" aria-expanded="false" aria-controls="facts">${icon('data')}<span>What is real?</span></button></div>
+</header>
+<aside id="facts" hidden>
+ <button id="close" aria-label="Close details">${icon('close')}</button>
+ <h2>What is real?</h2>
+ <p>StatsBomb recorded the carries, passes, left-foot shot and 12 other player positions at the strike.</p>
+ <div class="metrics"><div><strong>${(flights.at(-1)!.initial.length()*3.6).toFixed(1)} <small>km/h</small></strong>Launch estimate</div><div><strong>0.667 <small>s</small></strong>Time to goal</div><div><strong>0.91 <small>m</small></strong>Line height</div></div>
+ <p>The simulation estimates movement between events, extra touches and ball speed. It smooths one impossible carry and pairs first-time touches within 0.5 m and 0.05 s of the event tags.</p>
+ <p>All faces are generic. The stadium and the keeper’s dive are interpretations.</p>
+ <div class="live">Ball speed estimate <strong id="velocity"></strong></div>
+</aside>
+<footer>
+ <div class="status"><span id="replay" hidden>Slow-motion replay</span><span id="hint" hidden>Drag to orbit · Scroll or pinch to zoom</span></div>
+ <div class="track"><div id="bar"></div>${[-6.623,-2.727,-1.498,0].map(t=>'<i style="left:'+((t-start)/.15)+'%"></i>').join('')}<input type="range" min="0" max="15" step=".001" aria-label="Timeline" id="seek"></div>
+ <div class="controls">
+ <div class="transport"><button id="toggle" aria-label="Pause"></button><button id="restart" aria-label="Restart">${icon('restart')}</button><time id="time"></time><time class="total">/ &nbsp;0:15</time></div>
+ <nav aria-label="Camera">${views.map((s,i)=>'<button id="v'+i+'" title="'+s+' ('+(i+1)+')">'+s+'</button>').join('')}</nav>
+ <div class="choose">${icon('camera')}<select id="mobile" aria-label="Camera">${views.map((s,i)=>'<option value="'+i+'">'+s+'</option>').join('')}</select>${icon('down')}</div>
+ <div class="formats"><button id="speed" aria-label="Playback speed"></button><button id="full" aria-label="Fullscreen">${icon('full')}</button></div>
+ </div>
+ <div class="credit">Unofficial recreation &nbsp; · &nbsp; <a href="https://github.com/statsbomb/open-data" target="_blank" rel="noopener">Data: StatsBomb</a></div>
+</footer>`
+const seek=$('seek') as HTMLInputElement
+const mobile=$('mobile') as HTMLSelectElement
+let sound:AudioContext|undefined,volume:GainNode
+function ambience(){
+ sound=new AudioContext()
+ const a=sound,buf=a.createBuffer(1,a.sampleRate*5,a.sampleRate)
+ const samples=buf.getChannelData(0)
+ for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
+ volume=a.createGain();volume.gain.value=0;volume.connect(a.destination)
+ for(const f of [225,440,718,1580]){
+   const src=a.createBufferSource(),filter=a.createBiquadFilter()
+   src.buffer=buf;src.loop=true;src.playbackRate.value=.8+f*.00025
+   filter.type='bandpass';filter.frequency.value=f;filter.Q.value=2.8
+   src.connect(filter).connect(volume);src.start()
+ }
+}
+$('audio').onclick=()=>{
+ if(!sound)ambience()
+ state.mute=!state.mute
+ if(!state.mute)void sound!.resume()
+ $('audio').innerHTML=icon(state.mute?'mute':'sound')
+ $('audio').setAttribute('aria-label',state.mute?'Enable stadium sound':'Mute stadium sound')
+}
+function details(){
+ $('facts').hidden=!$('facts').hidden
+ $('info').setAttribute('aria-expanded',String(!$('facts').hidden))
+}
+$('info').onclick=$('close').onclick=details
+function view(i:number){
+ state.view=i
+ mobile.value=String(i)
+ views.forEach((_,j)=>$('v'+j).setAttribute('aria-pressed',String(i===j)))
+ $('hint').hidden=i!==4
+}
+views.forEach((_,i)=>$('v'+i).onclick=()=>view(i))
+mobile.onchange=()=>view(+mobile.value)
+export function toggle(){
+ if(state.t>=1.8)restart()
+ else state.playing=!state.playing
+}
+function restart(){Object.assign(state,{playing:true,t:start,replay:false,speed:1})}
+$('toggle').onclick=toggle;$('restart').onclick=restart
+$('speed').onclick=()=>{state.speed=state.speed===1?.5:state.speed===.5?.25:1;state.replay=false}
+$('full').onclick=()=>{if(document.fullscreenElement)void document.exitFullscreen();else void document.documentElement.requestFullscreen?.()}
+seek.oninput=()=>{state.playing=false;state.t=Math.min(1.8,start+Number(seek.value))}
+window.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!$('facts').hidden)details()
+ if(e.target===mobile&&e.key.startsWith('Arrow'))return
+ if(e.code==='Space'){e.preventDefault();toggle()}
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+   e.preventDefault();state.playing=false
+   state.t=Math.max(start,Math.min(1.8,state.t+(e.key==='ArrowRight'?1:-1)*(e.shiftKey?1/60:.25)))
+ }
+ if(/^[1-5]$/.test(e.key))view(Number(e.key)-1)
+})
+export function update(dt:number){
+ if(state.playing){
+   state.t+=dt*state.speed
+   if(state.t>=1.8){
+     if(!state.replay){state.t=-3.25;state.speed=.5;state.replay=true}
+     else{state.playing=false;state.t=1.8}
+   }
+ }
+ const t=state.t
+ if(sound)volume.gain.setTargetAtTime(state.mute||!state.playing?0:.23+.06*Math.sin(3*t)+(t>.62?.4:.02),sound.currentTime,.16)
+ if(!state.playing&&t===previous.t&&state.speed===previous.speed&&!previous.playing&&$('facts').hidden)return
+ if(previous.playing!==state.playing){
+   $('toggle').innerHTML=icon(state.playing?'pause':'play')
+   $('toggle').setAttribute('aria-label',state.playing?'Pause':'Play')
+ }
+ previous={...state}
+ $('replay').hidden=!state.replay
+ $('speed').textContent=state.speed+'×'
+ const seconds=(n:number)=>String(Math.floor(n)).padStart(2,'0')
+ $('clock').textContent='91:'+seconds(47+t)
+ $('result').textContent=t>=shot.duration?'2 – 3':'2 – 2'
+ $('time').textContent='0:'+seconds(t-start+.0001)
+ seek.value=String(t-start);$('bar').style.width=(t-start)/.15+'%'
+ if(!$('facts').hidden)$('velocity').textContent=(ball(t).v.length()*3.6).toFixed(1)+' km/h'
+}
+let previous:Partial<typeof state>={}
+export function select(i:number){view(i)}
+view(0)
