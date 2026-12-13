@@ -89,15 +89,16 @@ try {
     const gaps = []
     for (let i = -8; i <= 8; i++) {
       window.film(18.8 + i / 60)
-      let front = -Infinity
+      let clearance = Infinity
       for (let k = 0; k < xyz.count; k++) {
         if(xyz.getX(k)<=0||xyz.getY(k)>.157)continue
         shoe.getVertexPosition(k,v).applyMatrix4(shoe.matrixWorld)
-        front = Math.max(front, v.x)
+        // A turned instep touches off-axis. Measure against the ellipsoid,
+        // including lateral expansion, rather than the boot's X bounds.
+        v.sub(football.position).divide(football.scale)
+        clearance = Math.min(clearance, v.length() - 0.11)
       }
-      const u = Math.abs(i / 1200) / 0.009
-      const radius = 0.11 * (1 - 0.067 * (1 - u * u * (3 - 2 * u)))
-      gaps.push(football.position.x - front - radius)
+      gaps.push(clearance)
     }
     return gaps
   })
