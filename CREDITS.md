@@ -6,3 +6,4 @@
 - Player mesh, rig, facial features, clothing, numbers, boot details, contact motion and field markings made for this project. No third-party character models, faces or television material.
 - The crowd and turf textures in public were generated for this project with OpenAI image generation and converted to WebP locally. No third-party images were imported. The stadium, net grid, ball, fabric folds and lighting are original procedural work.
 - [Barlow and Barlow Condensed](https://github.com/jpt/barlow) by Jeremy Tribby, SIL Open Font License 1.1. Latin subsets bundled locally by Fontsource.
+- [Playwright Core](https://github.com/microsoft/playwright) under Apache 2.0 drives local export. [FFmpeg](https://ffmpeg.org) with libx264 is used as an installed external encoder, not distributed here.

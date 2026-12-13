@@ -1,27 +1,56 @@
 import assert from 'node:assert/strict'
-import {ball,passes,hits,pitch,players,position,velocity,shot,flights} from './src/play'
-for(const [i,e] of passes.entries()){
- const pair=[6,9,10][i]
- for(const j of [0,1]){
-   const t=e.t+j*e.duration!, h=hits[pair+j],target=pitch(j?e.end!:e.start)
-   const error=ball(h.t).p.distanceTo(target)
-   console.log('pass',i+1,t,'delta',Math.abs(h.t-t),'s',error,'m')
-   assert.ok(Math.abs(h.t-t)<.05&&error<=.5)
- }
+import { ball, passes, hits, pitch, players, position, velocity, shot, flights } from './src/play'
+for (const [i, e] of passes.entries()) {
+  const pair = [6, 9, 10][i]
+  for (const j of [0, 1]) {
+    const t = e.t + j * e.duration!,
+      h = hits[pair + j],
+      target = pitch(j ? e.end! : e.start)
+    const error = ball(h.t).p.distanceTo(target)
+    console.log('pass', i + 1, t, 'delta', Math.abs(h.t - t), 's', error, 'm')
+    assert.ok(Math.abs(h.t - t) < 0.05 && error <= 0.5)
+  }
 }
-for(const [i,f] of flights.entries()){
- const delta=f.frames[Math.ceil(f.duration*240)].p.distanceTo(hits[i+1].p)
- assert.ok(delta<.005,'kick '+i+' '+delta)
+for (const [i, f] of flights.entries()) {
+  const delta = f.frames[Math.ceil(f.duration * 240)].p.distanceTo(hits[i + 1].p)
+  assert.ok(delta < 0.005, 'kick ' + i + ' ' + delta)
 }
-assert.ok(ball(shot.duration).p.distanceTo(pitch(shot.end))<.001)
-for(const f of shot.freeze_frame)assert.ok(players.some(p=>position(p,0).distanceTo(pitch(f.location).setY(0))<.001&&f.teammate===(p.id>0)))
-for(const p of players){
- let max=0,acc=0
- for(let t=-13.2;t<1.8;t+=.01){
-   max=Math.max(max,velocity(p,t).length())
-   acc=Math.max(acc,velocity(p,t+.01).distanceTo(velocity(p,t))*100)
- }
- assert.ok(max<=9.5); console.log(p.id,max.toFixed(2),acc.toFixed(2))
+assert.ok(ball(shot.duration).p.distanceTo(pitch(shot.end)) < 0.001)
+for (const f of shot.freeze_frame)
+  assert.ok(
+    players.some(
+      (p) => position(p, 0).distanceTo(pitch(f.location).setY(0)) < 0.001 && f.teammate === p.id > 0,
+    ),
+  )
+for (const p of players) {
+  let max = 0,
+    acc = 0
+  for (let t = -13.2; t < 1.8; t += 0.01) {
+    max = Math.max(max, velocity(p, t).length())
+    acc = Math.max(acc, velocity(p, t + 0.01).distanceTo(velocity(p, t)) * 100)
+  }
+  assert.ok(max <= 9.5)
+  console.log(p.id, max.toFixed(2), acc.toFixed(2))
 }
-console.log('shot km/h',flights.at(-1)!.initial.length()*3.6,ball(shot.duration).v.length()*3.6)
+console.log('shot km/h', flights.at(-1)!.initial.length() * 3.6, ball(shot.duration).v.length() * 3.6)
 
+const ids = [-1, -12, -16, -2, -6, -8, -19, 3, 4, 9, 20, 18]
+shot.freeze_frame.forEach((f, i) => {
+  const player = players.find((p) => p.id === ids[i])!
+  assert.ok(position(player, 0).distanceTo(pitch(f.location).setY(0)) < 0.001)
+})
+assert.equal(players.length, 21)
+assert.ok(ball(0).p.distanceTo(pitch(shot.start)) < 0.001)
+for (const hit of hits.slice(0, -1)) {
+  const actor = players.find((player) => player.id === hit.id)!
+  assert.ok(position(actor, hit.t).distanceTo(hit.p) < 0.65)
+}
+for (let frame = 899; frame >= 0; frame--) {
+  const time = (frame - 792) / 60
+  const sample = ball(time)
+  assert.ok(sample.p.y >= 0.10999)
+  assert.ok(Math.abs(sample.q.length() - 1) < 0.00001)
+  assert.ok(sample.v.length() < 23)
+  const again = ball(time)
+  assert.deepEqual(sample, again)
+}
