@@ -3,6 +3,7 @@ import {Vector3 as V,Quaternion as Q} from 'three'
 import {canvas,scene,shadow} from './stage'
 import {ball,clamp,flights,hits,position,smooth,velocity,type Player} from './play'
 import {contact,finishCrush,finishPose} from './finish'
+import {keeperPose} from './keeper'
 import {crush} from './strike'
 
 const url='/players/'
@@ -172,12 +173,13 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
  }
  return (t:number)=>{
    const v=velocity(p,t),speed=v.length(),loc=position(p,t),target=ball(t).p.sub(loc)
-   const keeper=p.id===-1
+   const keeper=p.id===-1?keeperPose(p,t):undefined
    const finish=p.id===10&&t>-.65&&t<.53?finishPose(t,impactX,-feet[1].level*scale):undefined
    const w=finish?.weight??0
-   const heading=finish?T.MathUtils.lerp(Math.atan2(v.x,v.z),Math.PI/2,w):keeper?-Math.PI/2+Math.atan2(-target.z,Math.max(5,-target.x))*.65:Math.atan2(v.x,v.z)
+   const heading=finish?T.MathUtils.lerp(Math.atan2(v.x,v.z),Math.PI/2,w):keeper?-Math.PI/2+Math.atan2(target.z,Math.max(5,-target.x))*.65*(1-smooth((t+.38)/.55)):Math.atan2(v.x,v.z)
    const dir=new V(Math.sin(heading),0,Math.cos(heading)),left=new V(dir.z,0,-dir.x)
    root.rotation.set(0,heading,0,'YXZ');root.position.copy(loc)
+   if(keeper)root.position.copy(keeper.center)
    if(finish)root.position.lerp(finish.root,w)
    shade.position.copy(root.position).y=.005
    bones.forEach((b,i)=>b.quaternion.copy(rest[i]))
@@ -197,7 +199,6 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
      clip(change>0?'walk_to_run':'run_to_walk',change>0?.52:.48,w)
      if(change<0)clip('run_stop',.76,w)
    }
-   const dive=keeper?smooth((t-.255)/.565):0
    const hero=p.id===10
    const cheer=p.id>1?smooth((t-(hero?.62:.76+.07*(p.id%5)))/.42):0
    if(cheer)clip('cheer_02',.13+.035*(t-.65),cheer*(hero?.47:.24))
@@ -208,12 +209,22 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
      bones.forEach((b,i)=>b.quaternion.slerp(rest[i],w))
      pelvis.position.y=T.MathUtils.lerp(pelvis.position.y,finish.h/scale,w)
    }
+   if(keeper){
+     bones.forEach((b,i)=>b.quaternion.copy(rest[i]))
+     pelvis.position.y=keeper.height/scale
+   }
    root.updateMatrixWorld(true)
    turn(pelvis,up,weight*(kick?.side||0)*(.27-.67*smooth((dt+.145)/.28)))
-   turn(lookup._Spine1,dir,.22*weight-T.MathUtils.clamp(dv.dot(left)*.028,-.18,.18)*(1-weight))
-   turn(lookup._Spine1,left,.39*weight+.09*change*(1-weight)+.012*Math.cos(t*3))
+   if(!keeper)turn(lookup._Spine1,dir,.22*weight-T.MathUtils.clamp(dv.dot(left)*.028,-.18,.18)*(1-weight))
+   if(!keeper)turn(lookup._Spine1,left,.39*weight+.09*change*(1-weight)+.012*Math.cos(t*3))
+   if(keeper){
+     turn(pelvis,dir,keeper.roll)
+     turn(lookup._Spine,left,keeper.lean)
+     turn(lookup._Head,left,-keeper.lean*.92)
+     turn(lookup._Neck,dir,-keeper.roll*.21)
+   }
    const bodyAngle=Math.atan2(target.dot(left),target.dot(dir))
-   turn(lookup._Head,up,T.MathUtils.clamp(bodyAngle,-.86,.86)*.8*(1-weight)*(1-w)*(1-cheer)+(hero?-.31:.49*Math.sin(p.id*2))*cheer)
+   turn(lookup._Head,up,T.MathUtils.clamp(bodyAngle,-.86,.86)*(keeper?.32:.8)*(1-weight)*(1-w)*(1-cheer)+(hero?-.31:.49*Math.sin(p.id*2))*cheer)
    turn(lookup._Head,left,.18*weight+.065)
    if(finish){
      turn(pelvis,up,w*finish.hips)
@@ -260,6 +271,11 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
        }
        dest.lerp(goal,weight)
      }
+     if(keeper){
+       const {goal,angle}=keeper.ankle(side,-scale*level)
+       dest.copy(goal)
+       footQ.copy(flat).premultiply(new Q().setFromAxisAngle(dir,angle))
+     }
      if(finish){
        const f=finish.feet[j]
        dest.lerp(f.goal,w)
@@ -267,7 +283,7 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
      }
      dest.y=Math.max(dest.y,.091*scale)
      solve(thigh,calf,foot,dest,dir.clone().addScaledVector(left,.1*side))
-     setWorld(foot,footQ);toe.quaternion.slerp(rest[bones.indexOf(toe)],Math.max(weight,planted,w))
+     setWorld(foot,footQ);toe.quaternion.slerp(rest[bones.indexOf(toe)],keeper?1:Math.max(weight,planted,w))
      const upper=lookup[s+'UpperArm'],fore=lookup[s+'Forearm'],hand=lookup[s+'Hand']
      const raise=hero?cheer:cheer*(side===(p.id%2?-1:1)?.93:.15)
      const reach=Math.max(weight,raise)
@@ -283,17 +299,13 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
          .addScaledVector(up,curl*.82+.29*swing-.24-lift*.57).addScaledVector(dir,.87+swing*.94),w)
      }
      if(keeper){
-       const lift=smooth((t-.25)/.34)
-       aim(upper,fore,left.clone().multiplyScalar(side*(.74-.6*lift)).addScaledVector(up,-.87+1.88*lift).addScaledVector(dir,.31))
-       aim(fore,hand,left.clone().multiplyScalar(side*.17).addScaledVector(up,-.17+1.18*lift).addScaledVector(dir,.83-.57*lift))
+       const {shoulder,elbow}=keeper.arms(side)
+       aim(upper,fore,shoulder)
+       aim(fore,hand,elbow)
+       aim(hand,lookup[s+'Finger2'],elbow)
      }
      for(let k=1;k<=4;k++)lookup[s+'Finger'+k+'1'].rotateZ(-.21)
    }
-   if(keeper){
-      const leap=Math.sin(Math.PI*clamp((t-.25)/.64))
-      root.rotation.z=1.47*dive
-      root.position.y=scale*dive*(.248-pelvis.position.y*Math.cos(root.rotation.z))+.22*leap
-      root.position.z+=.61*smooth((t-.23)/.36)*(1-smooth((t-.65)/.51))
-   }
+
  }
 }
