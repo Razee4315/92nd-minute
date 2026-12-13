@@ -16,6 +16,31 @@ try {
     (t) => Math.abs(+document.querySelector('#seek').value - t) < 0.003,
     before + 0.25,
   )
+  assert.equal(await p.getAttribute('#cinema', 'aria-pressed'), 'true')
+  assert.equal(await seek.getAttribute('max'), '26.25')
+  await p.click('#kick')
+  await p.waitForFunction(() => document.querySelector('#seek').value === '18.8')
+  assert.ok(await p.isVisible('#hint'))
+  if (process.env.REVIEW) await p.screenshot({ path: '.capture/desktop-mode.png' })
+  const pixels = () =>
+    p.evaluate(() => document.querySelector('canvas').toDataURL('image/jpeg', 0.5).slice(24000, 30000))
+  const fixed = await pixels()
+  await p.mouse.move(570, 310)
+  await p.mouse.down()
+  await p.mouse.move(690, 380, { steps: 5 })
+  await p.mouse.up()
+  await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.notEqual(await pixels(), fixed, 'Orbit moved the camera')
+  await p.click('#toggle')
+  await p.waitForFunction(() => Number(document.querySelector('#seek').value) < 18.8)
+  await p.click('#audio')
+  await p.waitForFunction(() =>
+    performance.getEntriesByType('resource').some((e) => e.name.endsWith('cinematic.m4a')),
+  )
+  await p.click('#audio')
+  await p.click('#real')
+  assert.equal(await seek.getAttribute('max'), '15')
+  await p.click('#toggle')
   for (let i = 1; i <= 5; i++) {
     await p.keyboard.press(String(i))
     assert.equal(await p.getAttribute('#v' + (i - 1), 'aria-pressed'), 'true')
@@ -43,9 +68,45 @@ try {
   await p.setViewportSize({ width: 390, height: 844 })
   await p.selectOption('#mobile', '4')
   assert.equal(await p.getAttribute('#v4', 'aria-pressed'), 'true')
+  await p.click('#cinema')
+  await p.click('#kick')
+  await p.waitForSelector('#hint')
+  if (process.env.REVIEW) await p.screenshot({ path: '.capture/phone-mode.png' })
+  await p.emulateMedia({ reducedMotion: 'reduce' })
+  await p.reload({ waitUntil: 'networkidle' })
+  assert.equal(await p.getAttribute('#real', 'aria-pressed'), 'true')
+  // Inspect the skinned left foot, including its final IK transform, in
+  // world coordinates on either side of the impact.
+  await p.goto('http://localhost:4338/?t=0', { waitUntil: 'networkidle' })
+  const clearances = await p.evaluate(async () => {
+    const url = performance
+      .getEntriesByType('resource')
+      .find((e) => e.name.includes('/src/stage.ts')).name
+    const { scene, football } = await import(url)
+    const left = scene.children.filter((o) => o.isSkinnedMesh)[3].skeleton.bones[4]
+    const shoe = left.children[0].children[0]
+    const xyz = shoe.geometry.getAttribute('position')
+    const v = football.position.clone()
+    const gaps = []
+    for (let i = -8; i <= 8; i++) {
+      window.film(18.8 + i / 60)
+      let front = -Infinity
+      for (let k = 0; k < xyz.count; k++) {
+        v.fromBufferAttribute(xyz, k).applyMatrix4(shoe.matrixWorld)
+        front = Math.max(front, v.x)
+      }
+      const u = Math.abs(i / 1200) / 0.009
+      const radius = 0.11 * (1 - 0.067 * (1 - u * u * (3 - 2 * u)))
+      gaps.push(football.position.x - front - radius)
+    }
+    return gaps
+  })
+  assert.ok(Math.abs(clearances[8]) < 0.00001)
+  assert.ok(clearances.every((gap, i) => i === 8 || gap > 0))
+  console.log('Skin and ball clearance at impact in mm', 1000 * clearances[8])
   assert.deepEqual(errors, [])
   console.log(
-    'Autoplay, pause, arrows, camera keys, speeds, mute, scrub, replay, data panel and mobile selector passed',
+    'Film, orbit, reduced motion, autoplay, pause, arrows, camera keys, speeds, mute, scrub, replay, data panel and mobile selector passed',
   )
 } finally {
   await b.close()

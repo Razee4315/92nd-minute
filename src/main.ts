@@ -1,7 +1,7 @@
-import {effects} from './effects'
-import {sample,type Cut} from './cut'
-import {shoot} from './film'
-import {matchBall} from './equipment'
+import { effects } from './effects'
+import { sample, type Cut } from './cut'
+import { shoot } from './film'
+import { matchBall } from './equipment'
 import { ball, position, players } from './play'
 import { renderer, camera, football, shadow, moveLights } from './stage'
 import { render, quality, level } from './lens'
@@ -25,20 +25,20 @@ function resize() {
 }
 resize()
 window.onresize = resize
-function draw(t: number, view = state.view,cut?:Cut,orbit=false) {
+function draw(t: number, view = state.view, cut?: Cut, orbit = false) {
   const { p, q, v } = ball(t)
   football.position.copy(p)
   football.quaternion.copy(q)
   shade.position.copy(p).y = 0.011
-  const close=!!cut&&cut.shot>=4&&cut.shot<=7
-  effects(cut?.shot||0,t)
-  football.visible=!close
-  matchBall(close,p,q,t)
-  team.forEach((fn) => fn(t,close))
-  if(cut){
-    const setup=shoot(cut,p,orbit)
+  const close = !!cut && cut.shot >= 4 && cut.shot <= 7
+  effects(cut?.shot || 0, t)
+  football.visible = !close
+  matchBall(close, p, q, t)
+  team.forEach((fn) => fn(t, close))
+  if (cut) {
+    const setup = shoot(cut, p, orbit)
     moveLights(p)
-    render(t,setup.focus,v.multiplyScalar(cut.rate),setup)
+    render(t, setup.focus, v.multiplyScalar(cut.rate), setup)
     return
   }
   direct(t, p, view)
@@ -53,7 +53,13 @@ function seek(t: number, view = 0) {
   draw(t, view)
 }
 if (fixed) {
-  Object.assign(window, { draw: seek,film:(s:number)=>{const c=sample(s);draw(c.t,0,c)} })
+  Object.assign(window, {
+    draw: seek,
+    film: (s: number) => {
+      const c = sample(s)
+      draw(c.t, 0, c)
+    },
+  })
   state.playing = false
   state.t = Math.max(-13.2, Math.min(1.8, Number(query.get('t')) || 0))
   select(Math.trunc(Math.max(0, Math.min(4, Number(query.get('view')) || 0))))
@@ -71,7 +77,7 @@ async function startMatch() {
   )
   await document.fonts.ready
   update(0)
-  draw(state.t)
+  draw(state.t, state.view, state.cinema ? sample(state.screen) : undefined, state.frozen)
   requestAnimationFrame(frame)
 }
 function frame(now: number) {
@@ -86,9 +92,9 @@ function frame(now: number) {
     }
   }
   update(document.hidden && !fixed ? 0 : Math.min(dt, 0.25))
-  const key = [state.view, state.t, innerWidth, innerHeight, quality].join()
-  if (key !== previous || (state.view === 4 && !fixed)) {
-    draw(state.t)
+  const key = [state.cinema, state.frozen, state.view, state.t, innerWidth, innerHeight, quality].join()
+  if (key !== previous || state.frozen || (state.view === 4 && !fixed)) {
+    draw(state.t, state.view, state.cinema ? sample(state.screen) : undefined, state.frozen)
     previous = key
   }
   requestAnimationFrame(frame)

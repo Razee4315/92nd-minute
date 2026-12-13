@@ -10,7 +10,7 @@ const uniforms = {
   focus: { value: 10 },
   pixel: { value: new T.Vector2() },
   motion: { value: new T.Vector2() },
-  film:{value:new T.Vector4(0,1,0,0)},
+  film: { value: new T.Vector4(0, 1, 0, 0) },
 }
 screen.add(
   new T.Mesh(
@@ -65,7 +65,12 @@ export function level(q: number) {
   output.samples = q === 2 ? 2 : 0
   output.dispose()
 }
-export function render(t: number, point:T.Vector3, velocity:T.Vector3,film?:{bars:number,fade:number,aperture:number}) {
+export function render(
+  t: number,
+  point: T.Vector3,
+  velocity: T.Vector3,
+  film?: { bars: number; fade: number; aperture: number },
+) {
   stadium(t)
   lawn.visible = lawn.visible && quality > 0
   if (quality === 0 && !film) {
@@ -76,7 +81,7 @@ export function render(t: number, point:T.Vector3, velocity:T.Vector3,film?:{bar
   renderer.toneMapping = T.NoToneMapping
   const { width: w, height: h } = renderer.domElement
   output.setSize(w, h)
-  uniforms.film.value.set(film?.bars||0,film?.fade??1,film?.aperture||0,0)
+  uniforms.film.value.set(film?.bars || 0, film?.fade ?? 1, film?.aperture || 0, 0)
   uniforms.pixel.value.set(1 / w, 1 / h)
   uniforms.focus.value = point.distanceTo(camera.position)
   camera.updateMatrixWorld()

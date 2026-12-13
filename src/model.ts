@@ -160,7 +160,7 @@ export function model({ id, height }: Player) {
       k = id === -12 ? 0.049 : 0.031
     oval(1, hair, r * Math.sin(a), 0.113 + Math.sin(i * 8) * 0.014, r * Math.cos(a), k, k, k * 1.45, 7)
   }
-  const remove=new Set<number>()
+  const remove = new Set<number>()
   for (const s of [0, 1]) {
     const leg = 2 + s * 6,
       arm = leg + 3
@@ -185,7 +185,7 @@ export function model({ id, height }: Player) {
       [-0.05, 0.062, 0.064],
       [0.012, 0.064, 0.062],
     ])
-    const first=indices.length
+    const first = indices.length
     rings(leg + 1, sock, [
       [-0.45, 0.042, 0.046],
       [-0.37, 0.037, 0.04],
@@ -208,7 +208,7 @@ export function model({ id, height }: Player) {
     oval(leg + 2, '#17171c', 0, -0.073, 0.063, 0.055, 0.138 * 0.087, 0.139)
     for (let j = 0; j < 4; j++)
       oval(leg + 2, '#dddddd', 0, 0.013 - j * 0.008, 0.056 + j * 0.018, 0.039, 0.003, 0.005, 6)
-    if(id===10)for(let i=first;i<indices.length;i++)remove.add(i)
+    if (id === 10) for (let i = first; i < indices.length; i++) remove.add(i)
     rings(arm, skinTone, [
       [-0.334, 0.038, 0.041],
       [-0.303, 0.044, 0.049],
@@ -270,11 +270,22 @@ export function model({ id, height }: Player) {
   root.bind(new T.Skeleton(bones)) // Include the keeper's full reach without recomputing skinned bounds every frame.
   root.boundingSphere = new T.Sphere(new T.Vector3(0, 0.78, 0), 1.72)
   root.scale.setScalar(height / 1.78)
-  const regular=g.index!,detail=id===10?new T.Uint16BufferAttribute(indices.filter((_,i)=>!remove.has(i)),1):regular
-  const tick={value:0}
-  root.material.onBeforeCompile=shader=>{
-    shader.uniforms.tick=tick
-    shader.vertexShader='uniform float tick;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+  const regular = g.index!,
+    detail =
+      id === 10
+        ? new T.Uint16BufferAttribute(
+            indices.filter((_, i) => !remove.has(i)),
+            1,
+          )
+        : regular
+  const tick = { value: 0 }
+  root.material.onBeforeCompile = (shader) => {
+    shader.uniforms.tick = tick
+    shader.vertexShader =
+      'uniform float tick;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
       #include <begin_vertex>
       float b=skinIndex.x;
       float wave=sin(tick*29.+position.x*27.+position.y*31.);
@@ -282,11 +293,12 @@ export function model({ id, height }: Player) {
       if((b==2.||b==8.)&&position.y>-.31)transformed.x+=.005*wave;
       if(b==1.&&position.y>.08)transformed.z+=.037*(position.y-.08)*wave;
       if((b==7.||b==13.)&&position.y<-.06)transformed.x+=.13*(position.y+.06)*sin(tick*17.+position.z*42.);
-    `)
+    `,
+      )
   }
-  const animate=(t:number,close:boolean)=>{
-    tick.value=t+id*1.1
-    if(id===10)g.setIndex(close?detail:regular)
+  const animate = (t: number, close: boolean) => {
+    tick.value = t + id * 1.1
+    if (id === 10) g.setIndex(close ? detail : regular)
   }
-  return { root, bones,animate }
+  return { root, bones, animate }
 }

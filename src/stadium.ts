@@ -24,7 +24,7 @@ for (let i = 0; i < 24; i++) {
 }
 led.tex.wrapS = T.RepeatWrapping
 // Rounded four-sided bowl, with UV distance measured along each tier.
-const terraces:T.Mesh[]=[]
+const terraces: T.Mesh[] = []
 const N = 240
 function rim(i: number, d: number, y: number) {
   const a = (TAU * i) / N,
@@ -81,18 +81,20 @@ for (const [i, h] of [2, 12.8, 24.5, 37].entries()) {
     const r = d + row * 1.08,
       y = h + row * 0.725
     const v = row % 6
-    terraces.push(band(
-      r,
-      y - 0.32,
-      r + 0.25,
-      y + 1.1,
-      i === 0 ? 0xcaccd7 : 0x9fa6b5,
-      crowd,
-      20 + i * 1.5,
-      0.37 * i + 0.14 * row,
-      v / 6,
-      (v + 1) / 6,
-    ))
+    terraces.push(
+      band(
+        r,
+        y - 0.32,
+        r + 0.25,
+        y + 1.1,
+        i === 0 ? 0xcaccd7 : 0x9fa6b5,
+        crowd,
+        20 + i * 1.5,
+        0.37 * i + 0.14 * row,
+        v / 6,
+        (v + 1) / 6,
+      ),
+    )
     band(r + 0.25, y + 1.1, r + 1.09, y + 0.39, 0x182134)
   }
   band(d + 13, h + 8.7, d + 13, h + 13.5, 0x0e1625)
@@ -152,21 +154,28 @@ for (let i = 0; i < 1450; i++) {
     ...rim(rnd() * N, j * 10 + f * 13 - 0.2, [2, 12.8, 24.5, 37][j] + 8.7 * f + 0.12).toArray(),
   )
 }
-const twinkle = new T.PointsMaterial({map:glow.tex,transparent:true,depthWrite:false,blending:T.AdditiveBlending})
+const twinkle = new T.PointsMaterial({
+  map: glow.tex,
+  transparent: true,
+  depthWrite: false,
+  blending: T.AdditiveBlending,
+})
 for (const a of [bulbs, flashes]) {
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(a, 3))
   scene.add(
     new T.Points(
       g,
-      a===flashes?twinkle:new T.PointsMaterial({
-        map: glow.tex,
-        size: a === bulbs ? 2.95 : 0.43,
-        depthWrite: false,
-        blending: T.AdditiveBlending,
-        transparent: true,
-        fog: false,
-      }),
+      a === flashes
+        ? twinkle
+        : new T.PointsMaterial({
+            map: glow.tex,
+            size: a === bulbs ? 2.95 : 0.43,
+            depthWrite: false,
+            blending: T.AdditiveBlending,
+            transparent: true,
+            fog: false,
+          }),
     ),
   )
 }
@@ -228,10 +237,10 @@ for (let i = 0; i < response.length; i++) {
     Math.min(1, 1.9 * y, 1.8 * (3.66 + z))
 }
 export function stadium(t: number) {
-  const roar=clamp((t-.76)*3)
-  twinkle.size=.43+roar*(.43+.29*Math.sin(t*35))
-  terraces.forEach((row,i)=>{
-    row.position.y=roar*(.20+.12*Math.sin(11*t+i*2.37))
+  const roar = clamp((t - 0.76) * 3)
+  twinkle.size = 0.43 + roar * (0.43 + 0.29 * Math.sin(t * 35))
+  terraces.forEach((row, i) => {
+    row.position.y = roar * (0.2 + 0.12 * Math.sin(11 * t + i * 2.37))
   })
   const h = Math.max(0, t - 0.758),
     deflect = 0.98 * Math.sin(h * 15) * Math.exp(-h * 5.7)

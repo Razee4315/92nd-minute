@@ -7,3 +7,4 @@
 - The crowd and turf textures in public were generated for this project with OpenAI image generation and converted to WebP locally. No third-party images were imported. The stadium, net grid, ball, fabric folds and lighting are original procedural work.
 - [Barlow and Barlow Condensed](https://github.com/jpt/barlow) by Jeremy Tribby, SIL Open Font License 1.1. Latin subsets bundled locally by Fontsource.
 - [Playwright Core](https://github.com/microsoft/playwright) under Apache 2.0 drives local export. [FFmpeg](https://ffmpeg.org) with libx264 is used as an installed external encoder, not distributed here.
+- Cinematic audio was synthesized locally from filtered noise and oscillators by mix.mjs. No recordings or music samples were used. The close-up materials, net strands, ball panels and particle effects were built for this project.

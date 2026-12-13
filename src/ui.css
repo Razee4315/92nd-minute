@@ -525,3 +525,118 @@ aside p {
     display: none;
   }
 }
+
+.editions {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  padding: 3px;
+  background: rgba(23, 31, 43, 0.86);
+  border: 1px solid #ffffff26;
+  border-radius: 8px;
+  backdrop-filter: blur(10px);
+}
+.editions button {
+  padding: 0 21px;
+  min-height: 34px;
+  color: #ced5e0;
+}
+.editions button[aria-pressed='true'] {
+  background: #f3f5f8;
+  color: #121a24;
+}
+.score {
+  top: 53px;
+}
+#kick {
+  display: none;
+}
+.cinema .score,
+.cinema nav,
+.cinema .choose {
+  display: none;
+}
+.cinema #kick {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  gap: 9px;
+  padding: 0 16px;
+  background: #ffffff19;
+  border: 1px solid #ffffff42;
+  border-radius: 7px;
+}
+.cinema #kick:hover {
+  background: #ffffff2b;
+}
+#kick svg {
+  color: var(--yellow);
+}
+#ramp {
+  font-variant-numeric: tabular-nums;
+  color: var(--yellow);
+}
+@media (max-width: 700px) {
+  .editions {
+    left: 0;
+    top: 48px;
+    transform: none;
+  }
+  .editions button {
+    min-height: 31px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .score {
+    left: auto;
+    right: 0;
+    top: 51px;
+  }
+  .score b,
+  #clock {
+    padding: 0 6px;
+  }
+  #clock {
+    min-width: 48px;
+  }
+  .cinema #kick {
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 14px;
+  }
+  .cinema time {
+    display: none;
+  }
+}
+@media (max-width: 395px) {
+  .score {
+    left: 0;
+    right: auto;
+    top: 94px;
+  }
+}
+@media (max-height: 520px) and (min-width: 560px) {
+  .editions {
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .score {
+    top: 46px;
+    left: 0;
+    right: auto;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  select {
+    transition: none;
+  }
+}
+
+.editions button {
+  transition: none;
+}

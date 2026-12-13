@@ -1,8 +1,8 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { players, position, velocity, smooth, clamp, hits, ball, flights, type Player } from './play'
-import {shoes} from './equipment'
-import {leftAnkle,tilt} from './strike'
+import { shoes } from './equipment'
+import { leftAnkle, tilt } from './strike'
 import { model } from './model'
 import { scene, shadow } from './stage'
 import gait from '../data/gait.json'
@@ -28,8 +28,8 @@ function cadence(p: Player) {
   }
 }
 export const team = players.map((p) => {
-  const { root, bones,animate } = model(p)
-  const footwear=p.id===10?shoes(bones):null
+  const { root, bones, animate } = model(p)
+  const footwear = p.id === 10 ? shoes(bones) : null
   scene.add(root)
   root.castShadow = true
   root.receiveShadow = true
@@ -44,8 +44,9 @@ export const team = players.map((p) => {
     bones[i].scale.y = v.length() / length
     bones[i].quaternion.setFromUnitVectors(floor, v.normalize())
   }
-  return (t: number,close=false) => {
-    animate(t,close);footwear?.(close)
+  return (t: number, close = false) => {
+    animate(t, close)
+    footwear?.(close)
     const v = velocity(p, t),
       speed = v.length(),
       run = clamp(speed / 6),
@@ -76,7 +77,7 @@ export const team = players.map((p) => {
     const hip = new V(0, height, 0)
     root.position.copy(loc)
     // Hold the keeper's weight over the planted leg before lateral takeoff.
-    if(keeper)root.position.z+=.61*smooth((t-.23)/.36)*(1-smooth((t-.65)/.51))
+    if (keeper) root.position.z += 0.61 * smooth((t - 0.23) / 0.36) * (1 - smooth((t - 0.65) / 0.51))
     root.rotation.set(0, heading, dive * 1.47, 'YXZ')
     root.position.y = dive * (0.267 - height * Math.cos(dive * 1.47)) * size + 0.14 * lift
     shade.position.copy(loc).y = 0.008
@@ -131,16 +132,16 @@ export const team = players.map((p) => {
         ankle.lerp(contact, blend)
         toe *= 1 - blend
       }
-      if (p.id===10 && Math.abs(t)<.18){
-        const w=1-smooth((Math.abs(t)-.062)/.118)
-        if(!j){
-          ankle.lerp(local(leftAnkle(t,size).sub(loc)).divideScalar(size),w)
-          toe=T.MathUtils.lerp(toe,tilt,w)
-          twist=T.MathUtils.lerp(twist,Math.PI/2-heading,w)
-        }else{
-          ankle.lerp(local(new V(91.175,.079,-1.99).sub(loc)).divideScalar(size),w)
-          toe*=1-w
-          twist=T.MathUtils.lerp(twist,Math.PI/2-heading,w)
+      if (p.id === 10 && Math.abs(t) < 0.18) {
+        const w = 1 - smooth((Math.abs(t) - 0.062) / 0.118)
+        if (!j) {
+          ankle.lerp(local(leftAnkle(t, size).sub(loc)).divideScalar(size), w)
+          toe = T.MathUtils.lerp(toe, tilt, w)
+          twist = T.MathUtils.lerp(twist, Math.PI / 2 - heading, w)
+        } else {
+          ankle.lerp(local(new V(91.175, 0.079, -1.99).sub(loc)).divideScalar(size), w)
+          toe *= 1 - w
+          twist = T.MathUtils.lerp(twist, Math.PI / 2 - heading, w)
         }
       }
       if (dive) ankle.lerp(new V(dir * 0.18, 0.03, dir * 0.31), dive)
@@ -175,11 +176,11 @@ export const team = players.map((p) => {
           : new V(dir, 0.02 + celebrate * 0.27, 0.29),
         reach,
       )
-      if(keeper && j===0){
-        const extend=smooth((t-.41)/.17)*(1-smooth((t-.65)/.24))
-        const inv=root.quaternion.clone().invert()
-        upper.lerp(new V(-.12,.16,-.24).applyQuaternion(inv),extend)
-        lower.lerp(new V(-.15,.066,-.22).applyQuaternion(inv),extend)
+      if (keeper && j === 0) {
+        const extend = smooth((t - 0.41) / 0.17) * (1 - smooth((t - 0.65) / 0.24))
+        const inv = root.quaternion.clone().invert()
+        upper.lerp(new V(-0.12, 0.16, -0.24).applyQuaternion(inv), extend)
+        lower.lerp(new V(-0.15, 0.066, -0.22).applyQuaternion(inv), extend)
       }
       const elbow = shoulder.clone().addScaledVector(upper.normalize(), 0.302)
       const hand = elbow.clone().addScaledVector(lower.normalize(), 0.264)

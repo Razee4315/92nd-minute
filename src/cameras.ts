@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { camera, renderer } from './stage'
 import { players, ball, position, clamp, smooth, start } from './play'
+import { orbit } from './film'
 import { state } from './ui'
 const canvas = renderer.domElement
 const touches = new Map<number, T.Vector2>()
@@ -12,10 +13,11 @@ const pinch = () => {
   return a.distanceTo(b)
 }
 function zoom(factor: number) {
-  radius = T.MathUtils.clamp(radius * factor, 3, 35)
+  if (state.frozen) orbit.radius = T.MathUtils.clamp(orbit.radius * factor, 0.53, 2.8)
+  else radius = T.MathUtils.clamp(radius * factor, 3, 35)
 }
 canvas.onpointerdown = (e) => {
-  if (state.view !== 4) return
+  if (state.view !== 4 && !state.frozen) return
   canvas.setPointerCapture(e.pointerId)
   touches.set(e.pointerId, new T.Vector2(e.clientX, e.clientY))
 }
@@ -27,8 +29,13 @@ canvas.onpointermove = (e) => {
     last.set(e.clientX, e.clientY)
     zoom(before / Math.max(1, pinch()))
   } else {
-    yaw -= (e.clientX - last.x) * 0.008
-    pitch = T.MathUtils.clamp(pitch + (e.clientY - last.y) * 0.007, 0.025, 1.51)
+    if (state.frozen) {
+      orbit.yaw -= (e.clientX - last.x) * 0.009
+      orbit.pitch = T.MathUtils.clamp(orbit.pitch + (e.clientY - last.y) * 0.006, 0.02, 1.51)
+    } else {
+      yaw -= (e.clientX - last.x) * 0.008
+      pitch = T.MathUtils.clamp(pitch + (e.clientY - last.y) * 0.007, 0.025, 1.51)
+    }
     last.set(e.clientX, e.clientY)
   }
 }
@@ -36,7 +43,7 @@ canvas.onlostpointercapture = (e) => {
   touches.delete(e.pointerId)
 }
 canvas.onwheel = (e) => {
-  if (state.view === 4) zoom(Math.exp(e.deltaY * 0.001))
+  if (state.view === 4 || state.frozen) zoom(Math.exp(e.deltaY * 0.001))
 }
 export function direct(t: number, p: T.Vector3, view: number) {
   const focus = ball(Math.min(1.8, t + 0.22)).p.lerp(ball(Math.max(start, t - 0.22)).p, 0.5)

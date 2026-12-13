@@ -3,6 +3,8 @@ import '@fontsource/barlow-condensed/latin-600.css'
 import '@fontsource/barlow/latin-500.css'
 import '@fontsource/barlow/latin-600.css'
 import './ui.css'
+import { cuts, duration, impact, sample, screenFor } from './cut'
+import { orbit } from './film'
 import { start, ball, flights, shot } from './play'
 
 const paths = {
@@ -27,13 +29,27 @@ function icon(id: keyof typeof paths) {
   )
 }
 const views = ['Broadcast', 'Behind the goal', 'Messi', 'Goalkeeper', 'Free']
-export const state = { t: start, playing: true, view: 0, speed: 1, replay: false, mute: true }
+const params = new URLSearchParams(location.search)
+const initialFilm =
+  !params.has('t') && !params.has('real') && !matchMedia('(prefers-reduced-motion: reduce)').matches
+export const state = {
+  cinema: initialFilm,
+  screen: 0,
+  frozen: false,
+  t: start,
+  playing: true,
+  view: 0,
+  speed: 1,
+  replay: false,
+  mute: true,
+}
 const $ = (id: string) => document.getElementById(id)!
 const hud = document.createElement('main')
 document.body.append(hud)
 hud.innerHTML = `
 <header>
  <div class="identity"><h1>92<sup>ND</sup> MINUTE</h1><div class="meta">Madrid &nbsp; / &nbsp; 23 April 2017</div></div>
+ <div class="editions" aria-label="Playback mode" role="group"><button id="cinema">Cinematic</button><button id="real">Real time</button></div>
  <div class="score"><span id="clock"></span><b>RMA</b><strong id="result"></strong><b>BAR</b></div>
  <div class="tools"><button id="audio" aria-label="Enable stadium sound">${icon('mute')}</button><button id="info" aria-label="What is real?" aria-expanded="false" aria-controls="facts">${icon('data')}<span>What is real?</span></button></div>
 </header>
@@ -47,10 +63,11 @@ hud.innerHTML = `
  <div class="live">Ball speed estimate <strong id="velocity"></strong></div>
 </aside>
 <footer>
- <div class="status"><span id="replay" hidden>Slow-motion replay</span><span id="hint" hidden>Drag to orbit · Scroll or pinch to zoom</span></div>
+ <div class="status"><span id="ramp"></span><span id="replay" hidden>Slow-motion replay</span><span id="hint" hidden>Drag to orbit · Scroll or pinch to zoom</span></div>
  <div class="track"><div id="bar"></div>${[-6.623, -2.727, -1.498, 0].map((t) => '<i style="left:' + (t - start) / 0.15 + '%"></i>').join('')}<input type="range" min="0" max="15" step=".001" aria-label="Timeline" id="seek"></div>
  <div class="controls">
  <div class="transport"><button id="toggle" aria-label="Pause"></button><button id="restart" aria-label="Restart">${icon('restart')}</button><time id="time"></time><time class="total">/ &nbsp;0:15</time></div>
+ <button id="kick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 8-8 M4 8l1-1M8 5l1-.5 M10 9l5 3-5 3z"/></svg>Slow motion kick</button>
  <nav aria-label="Camera">${views.map((s, i) => '<button id="v' + i + '" title="' + s + ' (' + (i + 1) + ')">' + s + '</button>').join('')}</nav>
  <div class="choose">${icon('camera')}<select id="mobile" aria-label="Camera">${views.map((s, i) => '<option value="' + i + '">' + s + '</option>').join('')}</select>${icon('down')}</div>
  <div class="formats"><button id="speed" aria-label="Playback speed"></button><button id="full" aria-label="Fullscreen">${icon('full')}</button></div>
@@ -86,6 +103,7 @@ $('audio').onclick = () => {
   if (!sound) ambience()
   state.mute = !state.mute
   if (!state.mute) void sound!.resume()
+  syncAudio(true)
   $('audio').innerHTML = icon(state.mute ? 'mute' : 'sound')
   $('audio').setAttribute('aria-label', state.mute ? 'Enable stadium sound' : 'Mute stadium sound')
 }
@@ -100,29 +118,102 @@ function view(i: number) {
   views.forEach((_, j) => $('v' + j).setAttribute('aria-pressed', String(i === j)))
   $('hint').hidden = i !== 4
 }
-views.forEach((_, i) => ($('v' + i).onclick = () => view(i)))
-mobile.onchange = () => view(+mobile.value)
+
+const soundtrack = new Audio('/cinematic.m4a')
+soundtrack.preload = 'none'
+function syncAudio(force = false) {
+  const enabled = !state.mute && state.cinema && state.playing && !document.hidden
+  if (!enabled) {
+    if (!soundtrack.paused) soundtrack.pause()
+    return
+  }
+  if (force || Math.abs(soundtrack.currentTime - state.screen) > 0.15)
+    soundtrack.currentTime = state.screen
+  soundtrack.playbackRate = state.speed
+  if (soundtrack.paused && !soundtrack.ended) void soundtrack.play().catch(() => {})
+}
+document.addEventListener('visibilitychange', () => syncAudio(true))
+const runningTime = () => (state.cinema ? duration : 15)
+const elapsed = () => (state.cinema ? state.screen : state.t - start)
+const markers = Array.from(hud.querySelectorAll<HTMLElement>('.track i'))
+function mode(cinema: boolean) {
+  if (cinema !== state.cinema) {
+    if (state.t >= 1.8) state.t = start
+    state.cinema = cinema
+    state.screen = screenFor(state.t)
+    state.frozen = false
+    state.replay = false
+    state.speed = 1
+  }
+  view(0)
+  hud.classList.toggle('cinema', cinema)
+  $('real').setAttribute('aria-pressed', String(!cinema))
+  $('cinema').setAttribute('aria-pressed', String(cinema))
+  seek.max = String(runningTime())
+  hud.querySelector('.total')!.textContent = cinema ? '/  0:26' : '/  0:15'
+  const points = cinema
+    ? [cuts[2], impact, cuts[5], cuts[6]]
+    : [-6.623, -2.727, -1.498, 0].map((t) => t - start)
+  markers.forEach((el, i) => {
+    el.style.left = (points[i] / runningTime()) * 100 + '%'
+  })
+  syncAudio(true)
+}
+function choose(i: number) {
+  if (state.cinema) mode(false)
+  view(i)
+}
+function scrub(s: number) {
+  state.frozen = false
+  state.playing = false
+  $('hint').hidden = state.cinema || state.view !== 4
+  const seconds = Math.min(runningTime(), Math.max(0, s))
+  if (state.cinema) {
+    state.screen = seconds
+    state.t = sample(seconds).t
+  } else state.t = Math.min(1.8, start + seconds)
+  syncAudio()
+}
+views.forEach((_, i) => ($('v' + i).onclick = () => choose(i)))
+mobile.onchange = () => choose(+mobile.value)
+$('cinema').onclick = () => mode(true)
+$('real').onclick = () => mode(false)
+$('kick').onclick = () => {
+  mode(true)
+  scrub(impact)
+  Object.assign(orbit, { yaw: 0.235, pitch: 0.205, radius: 0.87 })
+  state.frozen = true
+  state.speed = 1
+  $('hint').hidden = false
+  $('hint').textContent = 'Drag to orbit · Play to replay the kick'
+}
 export function toggle() {
-  if (state.t >= 1.8) restart()
-  else state.playing = !state.playing
+  if (elapsed() >= runningTime() - 0.00001) restart()
+  else {
+    if (state.frozen) scrub(cuts[3])
+    state.playing = !state.playing
+  }
+  syncAudio(true)
 }
 function restart() {
-  Object.assign(state, { playing: true, t: start, replay: false, speed: 1 })
+  scrub(0)
+  state.replay = false
+  state.speed = 1
+  state.playing = true
+  syncAudio(true)
 }
 $('toggle').onclick = toggle
 $('restart').onclick = restart
 $('speed').onclick = () => {
   state.speed = state.speed === 1 ? 0.5 : state.speed === 0.5 ? 0.25 : 1
   state.replay = false
+  syncAudio()
 }
 $('full').onclick = () => {
   if (document.fullscreenElement) void document.exitFullscreen()
   else void document.documentElement.requestFullscreen?.()
 }
-seek.oninput = () => {
-  state.playing = false
-  state.t = Math.min(1.8, start + Number(seek.value))
-}
+seek.oninput = () => scrub(Number(seek.value))
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('facts').hidden) details()
   if (e.target === mobile && e.key.startsWith('Arrow')) return
@@ -132,39 +223,46 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault()
-    state.playing = false
-    state.t = Math.max(
-      start,
-      Math.min(1.8, state.t + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 / 60 : 0.25)),
-    )
+    scrub(elapsed() + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 / 60 : 0.25))
   }
-  if (/^[1-5]$/.test(e.key)) view(Number(e.key) - 1)
+  if (/^[1-5]$/.test(e.key)) choose(Number(e.key) - 1)
 })
 export function update(dt: number) {
   if (state.playing) {
-    state.t += dt * state.speed
-    if (state.t >= 1.8) {
-      if (!state.replay) {
-        state.t = -3.25
-        state.speed = 0.5
-        state.replay = true
-      } else {
-        state.playing = false
-        state.t = 1.8
+    if (state.cinema) {
+      state.screen = Math.min(duration, state.screen + dt * state.speed)
+      state.t = sample(state.screen).t
+      if (state.screen >= duration) state.playing = false
+    } else {
+      state.t += dt * state.speed
+      if (state.t >= 1.8) {
+        if (!state.replay) {
+          state.t = -3.25
+          state.speed = 0.5
+          state.replay = true
+        } else {
+          state.playing = false
+          state.t = 1.8
+        }
       }
     }
   }
+  syncAudio()
   const t = state.t
   if (sound)
     volume.gain.setTargetAtTime(
-      state.mute || !state.playing ? 0 : 0.23 + 0.06 * Math.sin(3 * t) + (t > 0.62 ? 0.4 : 0.02),
+      state.mute || !state.playing || state.cinema
+        ? 0
+        : 0.23 + 0.06 * Math.sin(3 * t) + (t > 0.62 ? 0.4 : 0.02),
       sound.currentTime,
-      0.16,
+      0.12,
     )
   if (
     !state.playing &&
     t === previous.t &&
     state.speed === previous.speed &&
+    state.frozen === previous.frozen &&
+    state.cinema === previous.cinema &&
     !previous.playing &&
     $('facts').hidden
   )
@@ -176,16 +274,20 @@ export function update(dt: number) {
   previous = { ...state }
   $('replay').hidden = !state.replay
   $('speed').textContent = state.speed + '×'
+  if (!state.frozen) $('hint').textContent = 'Drag to orbit · Scroll or pinch to zoom'
+  const rate = sample(state.screen).rate
+  $('ramp').hidden = !state.cinema || rate > 0.995 || state.frozen
+  $('ramp').textContent = rate.toFixed(2) + '×  slow motion'
   const seconds = (n: number) => String(Math.floor(n)).padStart(2, '0')
   $('clock').textContent = '91:' + seconds(47 + t)
   $('result').textContent = t >= shot.duration ? '2 – 3' : '2 – 2'
-  $('time').textContent = '0:' + seconds(t - start + 0.0001)
-  seek.value = String(t - start)
-  $('bar').style.width = (t - start) / 0.15 + '%'
+  $('time').textContent = '0:' + seconds(elapsed() + 0.0001)
+  seek.value = String(elapsed())
+  $('bar').style.width = (elapsed() / runningTime()) * 100 + '%'
   if (!$('facts').hidden) $('velocity').textContent = (ball(t).v.length() * 3.6).toFixed(1) + ' km/h'
 }
 let previous: Partial<typeof state> = {}
 export function select(i: number) {
-  view(i)
+  choose(i)
 }
-view(0)
+mode(initialFilm)
