@@ -29,7 +29,9 @@ try {
   await p.mouse.down()
   await p.mouse.move(690, 380, { steps: 5 })
   await p.mouse.up()
-  await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await p.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
   assert.notEqual(await pixels(), fixed, 'Orbit moved the camera')
   await p.click('#toggle')
   await p.waitForFunction(() => Number(document.querySelector('#seek').value) < 18.8)
@@ -91,8 +93,8 @@ try {
       window.film(18.8 + i / 60)
       let clearance = Infinity
       for (let k = 0; k < xyz.count; k++) {
-        if(xyz.getX(k)<=0||xyz.getY(k)>.157)continue
-        shoe.getVertexPosition(k,v).applyMatrix4(shoe.matrixWorld)
+        if (xyz.getX(k) <= 0 || xyz.getY(k) > 0.157) continue
+        shoe.getVertexPosition(k, v).applyMatrix4(shoe.matrixWorld)
         // A turned instep touches off-axis. Measure against the ellipsoid,
         // including lateral expansion, rather than the boot's X bounds.
         v.sub(football.position).divide(football.scale)
@@ -106,6 +108,48 @@ try {
   assert.ok(Math.abs(clearances[8]) < 0.00001)
   assert.ok(clearances.every((gap, i) => i === 8 || gap > 0))
   console.log('Skin and ball clearance at impact in mm', 1000 * clearances[8])
+  const { touches, miss, repeatable } = await p.evaluate(async () => {
+    const moduleUrl = (name) =>
+      performance.getEntriesByType('resource').find((e) => e.name.includes('/src/' + name + '.ts')).name
+    const { football } = await import(moduleUrl('equipment'))
+    const { hits } = await import(moduleUrl('play'))
+    const point = football.position.clone()
+    function gap(id, t, foot) {
+      window.draw(t, 0)
+      const mesh = football.parent.getObjectByName('kit-' + id)
+      const xyz = mesh.geometry.getAttribute('position')
+      let nearest = Infinity
+      for (let j = 0; j < xyz.count; j++) {
+        if (foot && (xyz.getY(j) > 0.157 || Math.sign(xyz.getX(j)) !== foot)) continue
+        mesh.getVertexPosition(j, point).applyMatrix4(mesh.matrixWorld)
+        point.sub(football.position).divide(football.scale)
+        nearest = Math.min(nearest, point.length() - 0.11)
+      }
+      return nearest
+    }
+    const touches = hits.filter((h) => h.id).map((h) => gap(h.id, h.t, -h.side))
+    const miss = Math.min(...Array.from({ length: 41 }, (_, i) => gap(-1, 0.615 + i / 1000)))
+    const frame = () => {
+      window.film(18.8)
+      return document.querySelector('canvas').toDataURL()
+    }
+    const first = frame()
+    window.draw(1.47, 1)
+    window.film(2.6)
+    return { touches, miss, repeatable: first === frame() }
+  })
+  assert.ok(
+    touches.every((x) => Math.abs(x) < 0.00001),
+    JSON.stringify(touches),
+  )
+  assert.ok(miss > 0.01 && miss < 0.1, 'Keeper clearance ' + miss)
+  assert.ok(repeatable, 'Frame differs after rewind')
+  console.log(
+    touches.length,
+    'boot contacts verified. Closest glove clearance',
+    miss,
+    'm. Repeatable strike frame.',
+  )
   assert.deepEqual(errors, [])
   console.log(
     'Film, orbit, reduced motion, autoplay, pause, arrows, camera keys, speeds, mute, scrub, replay, data panel and mobile selector passed',

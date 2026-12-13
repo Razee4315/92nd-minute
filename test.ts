@@ -67,6 +67,36 @@ for (let frame = 0; frame < duration * 60; frame++) {
   assert.ok(Math.abs(screenFor(c.t) - c.s) < 1e-8)
   assert.ok(Math.abs(next.rate - c.rate) < 0.061)
 }
-assert.equal(crush(0),.067)
-assert.equal(crush(.009),0)
+assert.equal(crush(0), 0.067)
+assert.equal(crush(0.009), 0)
 console.log('Verified film clock, 1575 distinct samples and compression timing')
+
+import { finishPose } from './src/finish'
+import { keeperPose } from './src/keeper'
+import { reaction } from './src/play'
+
+const contactX = -0.264
+const plant = finishPose(0, contactX, 0.11).feet[1].goal
+assert.ok(Math.abs(plant.z - ball(0).p.z - 0.25) < 1e-8)
+for (let i = -60; i <= 60; i++) {
+  const pose = finishPose(i / 1000, contactX, 0.11)
+  assert.equal(pose.weight, 1)
+  assert.ok(pose.feet[1].goal.distanceTo(plant) < 1e-8)
+}
+assert.ok(finishPose(-0.12, contactX, 0.11).feet[0].goal.y > 0.55)
+assert.ok(finishPose(0.12, contactX, 0.11).feet[0].goal.z > plant.z)
+const keeper = players.find((p) => p.id === -1)!
+assert.ok(keeperPose(keeper, 0.3).height < keeperPose(keeper, 0).height)
+assert.ok(keeperPose(keeper, 0.63).roll > 1.25)
+assert.ok(keeperPose(keeper, 1.1).height < 0.26)
+for (const actor of players.filter((p) => p.id < -1)) {
+  assert.ok(velocity(actor, 1.79).length() < 0.001)
+  assert.ok(reaction(actor.id) > shot.duration)
+}
+assert.ok(
+  velocity(
+    players.find((p) => p.id === 10)!,
+    1.78,
+  ).z > 6,
+)
+console.log('Plant, follow-through, keeper load, landing and post-goal routes verified')
