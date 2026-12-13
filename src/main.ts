@@ -29,7 +29,7 @@ function draw(t: number, view = state.view, cut?: Cut, orbit = false) {
   const { p, q, v } = ball(t)
   shade.position.copy(p).y = 0.011
   effects(cut?.shot || 0, t)
-  matchBall( p, q, t)
+  matchBall(p, q, t)
   team.forEach((fn) => fn(t))
   if (cut) {
     const setup = shoot(cut, p, orbit)
@@ -47,7 +47,10 @@ function seek(t: number, view = 0) {
   select(view)
   update(0)
   draw(t, view)
+  previous = frameKey()
 }
+const frameKey = () =>
+  [state.cinema, state.frozen, state.view, state.t, innerWidth, innerHeight, quality].join()
 if (fixed) {
   Object.assign(window, {
     draw: seek,
@@ -88,7 +91,7 @@ function frame(now: number) {
     }
   }
   update(document.hidden && !fixed ? 0 : Math.min(dt, 0.25))
-  const key = [state.cinema, state.frozen, state.view, state.t, innerWidth, innerHeight, quality].join()
+  const key = frameKey()
   if (key !== previous || state.frozen || (state.view === 4 && !fixed)) {
     draw(state.t, state.view, state.cinema ? sample(state.screen) : undefined, state.frozen)
     previous = key

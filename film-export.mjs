@@ -22,7 +22,7 @@ page.on('console', (m) => {
 await page.route('**/dist/index.html*', (route) =>
   route.fulfill({ body: index, contentType: 'text/html' }),
 )
-async function render(vertical) {
+async function render(vertical, broadcast = false) {
   const width = vertical ? 1080 : 1920,
     height = vertical ? 1920 : 1080
   await page.setViewportSize({ width, height })
@@ -36,21 +36,22 @@ async function render(vertical) {
   console.log('Rendering', width, height)
   const frame = async (s, still = false) => {
     const pixels = await page.evaluate(
-      ({ s, still }) => {
-        window.film(s)
+      ({ s, still, broadcast }) => {
+        if (broadcast) window.draw(s, 0)
+        else window.film(s)
         const c = document.querySelector('canvas')
         return c.toDataURL(still ? 'image/png' : 'image/jpeg', 0.965).split(',')[1]
       },
-      { s, still },
+      { s, still, broadcast },
     )
     if (!pixels) throw Error('Canvas failed at ' + s)
     return Buffer.from(pixels, 'base64')
   }
-  if (!vertical)
+  if (!vertical && !broadcast)
     for (const [i, s] of stills.entries())
       await writeFile(join(out, 'shot-' + (i + 1) + '.png'), await frame(s, true))
   if (process.argv.includes('--stills')) return
-  const path = join(out, vertical ? 'cinematic-vertical.mp4' : 'cinematic.mp4')
+  const path = join(out, broadcast ? 'goal.mp4' : vertical ? 'cinematic-vertical.mp4' : 'cinematic.mp4')
   const encoder = spawn(
     'ffmpeg',
     [
@@ -66,10 +67,7 @@ async function render(vertical) {
       'mjpeg',
       '-i',
       'pipe:0',
-      '-i',
-      'public/cinematic.m4a',
-      '-c:a',
-      'copy',
+      ...(broadcast ? ['-an'] : ['-i', 'public/cinematic.m4a', '-c:a', 'copy']),
       '-vf',
       'scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p',
       '-c:v',
@@ -95,8 +93,8 @@ async function render(vertical) {
   const exit = once(encoder, 'close'),
     start = Date.now()
   try {
-    for (let i = 0; i < duration * 60; i++) {
-      const data = await frame(i / 60)
+    for (let i = 0; i < (broadcast ? 900 : duration * 60); i++) {
+      const data = await frame(broadcast ? (i - 792) / 60 : i / 60)
       if (!encoder.stdin.write(data)) await once(encoder.stdin, 'drain')
       if (i % 120 === 0) console.log(i, Math.round((Date.now() - start) / 1000) + 's')
     }
@@ -107,8 +105,14 @@ async function render(vertical) {
   console.log('Saved', path)
 }
 try {
-  if (!process.argv.includes('--vertical')) await render(false)
-  if (!process.argv.includes('--landscape') && !process.argv.includes('--stills')) await render(true)
+  if (process.argv.includes('--all') || process.argv.includes('--broadcast')) await render(false, true)
+  if (!process.argv.includes('--broadcast') && !process.argv.includes('--vertical')) await render(false)
+  if (
+    !process.argv.includes('--broadcast') &&
+    !process.argv.includes('--landscape') &&
+    !process.argv.includes('--stills')
+  )
+    await render(true)
 } finally {
   await browser.close()
 }

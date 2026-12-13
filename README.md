@@ -18,17 +18,27 @@ For a fixed shot-relative time use [the strike](http://localhost:4339/?t=0) or [
 - The first pass fits exactly. Alba's receipt and delivery tags are 40 ms and 0.976 m apart. One contact at their midpoint fits both within 0.488 m and 21 ms. The cutback receipt and shot share the shot point at 0 s, within 0.4996 m and 41 ms of the receipt. The shot itself matches the recorded start, end and duration.
 - Roberto's recorded carry from −12.274 to −12.020 would require about 48 m/s. The route skips that conflicting intermediate foul location. His other main dribble anchors are retained. Four added touches are inferred. Pressure locations describe contests, so the markers are offset to avoid occupying the same space.
 - The 12 freeze-frame positions are recorded. Other positions, routes, orientation, heights, faces, dribbling, player movement between tags, the keeper’s dive and the reactions are estimated. There are 11 blue and red players and 10 white-team players, including the keepers.
-- A retargeted CMU run cycle drives arm swing, posture and leg recovery at variable cadence. Planted feet and two-segment leg IK handle contact. Turns, kicks, dive and celebration are procedural. The most visible compromises are the joint and hand shapes, occasional foot drift during transitions, repeating spectators and simplified gaze. The stadium is an interpretation. Lens blur, depth shading and motion blur are screen-space approximations.
+- Native Microsoft Rocketbox run, transition and breathing clips drive the skinned players. Height and speed affect cadence. Foot locks and two-link inverse kinematics blend into individual touch poses. The left-foot finish uses timed pelvis, chest, arm and ankle curves. The boot vertices determine the contact distance on the compressed ball. The keeper loads the right leg before diving. Post-goal routes integrate a smooth change in velocity from each player's reaction time. The most visible compromises are the joint and hand shapes, occasional foot drift during transitions, repeating spectators and simplified gaze. The stadium is an interpretation. Lens blur, depth shading and motion blur are screen-space approximations.
 
 ## Cinematic cut
 
-Eight cameras follow the sprint, crane up over the break, meet the cutback at turf level, inspect the strike, chase the ball past defenders, follow the keeper’s reach, turn into the stretching mesh and pull back for the celebration. The portrait film has a separate field of view and reframing. The landscape master has 2.39:1 framing inside a 16:9 video.
+The eight sequences follow the sprint, crane up for three seconds, track the receivers at shoulder height, meet the cutback at turf level, inspect the strike, chase the ball past defenders, follow the keeper’s reach, turn into the stretching mesh and face the scorer during the celebration. The portrait film has a separate field of view and reframing. The landscape master has 2.39:1 framing inside a 16:9 video.
 
-The film integrates smooth playback-rate curves over screen time and evaluates the same match simulation at the resulting timestamp. The shot is still at match time zero, now 18.8 seconds into the film (frame 1,128, counting from zero). At 0.05× each frame advances the simulation by 1/1,200 second. The interpolated ball travels at the same physical speed as in Real time. Close shots use a detailed upper, laces, studs, ribbed calf mesh, panelled ball, grass and strands of net. The ball squash, lifted turf, spray, fabric flex, crowd movement and sound are artistic effects. Cloth and crowd animation are simplified.
+The film integrates smooth playback-rate curves over screen time and evaluates the same match simulation at the resulting timestamp. The shot is still at match time zero, now 18.8 seconds into the film (frame 1,128, counting from zero). At 0.05× each frame advances the simulation by 1/1,200 second. The interpolated ball travels at the same physical speed as in Real time. All shots use the same panelled ball. The close-up adds turf spray and shows the studs, laces and knit of the boot upper. The ball squash, lifted turf, spray, fabric flex, crowd movement and sound are artistic effects. Cloth and crowd animation are simplified.
 
 ## Export
 
-Run `npm run build -- --base=./`, keep the local server on port 4339 and use `npx tsx film-export.mjs "C:\path\to\review"`. This creates eight clean PNGs and two 1,575-frame H.264 films with stereo AAC. Use `--stills`, `--landscape` or `--vertical` for partial output. The two films share the soundtrack in `public/cinematic.m4a`. It can be regenerated with `node mix.mjs`.
+Run `npm run build -- --base=./` and keep the local server on port 4339. From the project root, use the following commands in sequence with the same output folder.
+
+```powershell
+node tools/strips.mjs "C:\path\to\review"
+node --import tsx film-export.mjs "C:\path\to\review" --all
+node tools/phone.mjs "C:\path\to\review"
+```
+
+The first command saves six 12-frame pose sheets. The second renders a silent 900-frame real-time master, eight clean stills and two 1,575-frame H.264 films with stereo AAC. Use `--broadcast`, `--stills`, `--landscape` or `--vertical` for partial output. The phone encoder retains the original dimensions and frame rate and checks that each copy is under 25 MB.
+
+The two films share the soundtrack in `public/cinematic.m4a`. It can be regenerated with `node mix.mjs`.
 
 Keep the dev server running. With Chrome and FFmpeg on the machine, run `node capture.mjs "C:\path\to\review"` to save phone and desktop stills and a silent H.264 video. This replaces the named outputs in the chosen directory. Append `--stills` to skip video. The browser renders the clean broadcast canvas at each of 900 timestamps and pipes JPEG frames to FFmpeg. The controls, replay and optional synthesized sound stay in the interactive viewer.
 
