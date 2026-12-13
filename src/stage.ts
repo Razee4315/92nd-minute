@@ -8,8 +8,8 @@ export const renderer = new T.WebGLRenderer({
 })
 document.body.append(renderer.domElement)
 scene.background = new T.Color(0x030509)
-scene.fog = new T.FogExp2(0x263244, 0.0061)
-scene.add(new T.HemisphereLight(0xe5edff, 0x827869, 0.62))
+scene.fog = new T.FogExp2(0x192233, 0.0053)
+scene.add(new T.HemisphereLight(0xe5edff, 0x867968, 0.53))
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 export const lights = [
@@ -18,7 +18,7 @@ export const lights = [
   [49, 38],
   [-49, -38],
 ].map(([x, z], i) => {
-  const light = new T.DirectionalLight(i % 2 ? 0xfffaf3 : 0xf1f5ff, [2.28, 1.63, 0.46, 0.62][i])
+  const light = new T.DirectionalLight(i % 2 ? 0xfffaf3 : 0xf1f5ff, [2.47, 1.74, 0.33, 0.46][i])
   light.position.set(x + 52.5, 54, z)
   light.target.position.x = 52.5
   scene.add(light, light.target)
@@ -39,9 +39,9 @@ export function moveLights(p: T.Vector3) {
     l.position.copy(l.target.position).add(new T.Vector3(x, 54, z))
   }
 }
-export function mesh(
+export function mesh<M extends T.Material>(
   g: T.BufferGeometry,
-  m: T.Material,
+  m: M,
   x = 0,
   y = 0,
   z = 0,
@@ -67,10 +67,10 @@ export function canvas(w: number, h: number) {
 const { ctx: c, tex } = canvas(4096, 2560)
 c.scale(4096 / 120, 2560 / 75)
 c.translate(7.5, 37.5)
-c.fillStyle = '#367736'
+c.fillStyle = '#284631'
 c.fillRect(-8, -38, 121, 76)
 for (let i = 0; i < 20; i++) {
-  c.fillStyle = i % 2 ? '#446e36' : '#3a6032'
+  c.fillStyle = i % 2 ? '#385638' : '#304b32'
   c.fillRect(i * 5.25, -34, 5.26, 68)
 }
 c.strokeStyle = c.fillStyle = '#ecf4e5'
@@ -117,7 +117,11 @@ turf.onBeforeCompile = (shader) => {
  float g=texture2D(grass,uvG*.245).g;
  float m=texture2D(grass,uvG*.038).g;
  diffuseColor.rgb*=vec3(1.08,.98,.93)*clamp(1.+(g-.41)*2.2+(m-.41)*.85,.32,1.68);
- float flood=1.-.19*pow(abs(vMapUv.y-.5)*2.,1.35)+.075*cos(uvG.x*.143+uvG.y*.04);
+ // Elliptical spill from four banks, with a separate central overlap.
+ vec2 field=uvG-vec2(60.,37.5);
+ vec2 bank=(abs(field)-vec2(34.,16.))/vec2(19.,14.);
+ float flood=.46+.72*exp(-dot(bank,bank))+.45*exp(-dot(field,field)*.00165);
+ flood+=.19*exp(-pow(abs(abs(field.x)-42.)/12.,2.)-field.y*field.y*.003);
  diffuseColor.rgb*=flood;
  `,
     )
@@ -133,7 +137,8 @@ for (const x of [0, 105]) {
 export function shadow(size: number) {
   const { ctx, tex } = canvas(64, 64),
     gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
-  gradient.addColorStop(0, '#000b')
+  gradient.addColorStop(0, '#000d')
+  gradient.addColorStop(.45, '#0005')
   gradient.addColorStop(1, '#0000')
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, 64, 64)

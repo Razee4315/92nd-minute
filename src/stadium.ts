@@ -7,7 +7,26 @@ const TAU = 2 * Math.PI
 const crowd = loader.load('/crowd.webp')
 crowd.colorSpace = T.SRGBColorSpace
 crowd.wrapS = T.MirroredRepeatWrapping
-crowd.anisotropy = 4
+crowd.anisotropy = 2
+const crowdClock={value:0}
+function stands(material:T.MeshBasicMaterial){
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.seconds=crowdClock
+    shader.fragmentShader='uniform float seconds;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      vec2 seat=vMapUv;
+      float seed=dot(floor(seat*vec2(33.,6.)),vec2(91.61,11.713));
+      float n=fract(sin(seed)*1729.69);
+      float depth=gl_FragCoord.z/gl_FragCoord.w;
+      float jump=smoothstep(.75,1.2,seconds);
+      seat.y+=sin(seconds*(2.2+n*2.)+seed)*(.0018+.006*jump);
+      seat.x+=.0025*cos(seconds*1.8+seed);
+      vec4 fans=texture2D(map,seat,1.55+smoothstep(20.,85.,depth));
+      float dim=mix(.45,.19,smoothstep(13.,86.,depth))*(.58+n*.66);
+      diffuseColor.rgb*=fans.rgb*dim*mix(vec3(.79,.9,1.16),vec3(1.1,.9,.77),n);
+    `)
+  }
+  return material
+}
 const led = canvas(1024, 64)
 const c = led.ctx
 c.fillStyle = '#121f4f'
@@ -66,10 +85,8 @@ function band(
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.setAttribute('color', new T.Float32BufferAttribute(col, 3))
   g.setIndex(ids)
-  return mesh(
-    g,
-    new T.MeshBasicMaterial({ map: map ?? null, vertexColors: true, color, side: T.DoubleSide }),
-  )
+  const material=new T.MeshBasicMaterial({ map: map ?? null, vertexColors: true, color, side: T.DoubleSide })
+  return mesh(g,map===crowd?stands(material):material)
 }
 band(-4, -0.35, 0, 1.6, 0x101721)
 band(-3.4, 0, -3.4, 0.97, 0xffffff, led.tex, 19)
@@ -90,7 +107,7 @@ for (const [i, h] of [2, 12.8, 24.5, 37].entries()) {
         i === 0 ? 0xcaccd7 : 0x9fa6b5,
         crowd,
         20 + i * 1.5,
-        0.37 * i + 0.14 * row,
+        0.37 * i + 0.287 * row + .11 * Math.sin(row*8),
         v / 6,
         (v + 1) / 6,
       ),
@@ -155,11 +172,21 @@ for (let i = 0; i < 1450; i++) {
   )
 }
 const twinkle = new T.PointsMaterial({
+  color:0xc3dfff,
   map: glow.tex,
   transparent: true,
   depthWrite: false,
   blending: T.AdditiveBlending,
 })
+twinkle.onBeforeCompile=shader=>{
+  shader.uniforms.seconds=crowdClock
+  shader.vertexShader='uniform float seconds;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+    float phase=dot(position,vec3(3.1,7.3,2.8));
+    transformed.y+=.085*sin(seconds*3.+phase);
+    #include <project_vertex>`).replace('#include <fog_vertex>',`
+    gl_PointSize*=.34+1.91*pow(.5+.5*cos(seconds*(1.7+.73*sin(phase))+phase),7.);
+    #include <fog_vertex>`)
+}
 for (const a of [bulbs, flashes]) {
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(a, 3))
@@ -186,7 +213,7 @@ for (let i = 0; i < 51000; i++) {
     z = rnd() * 24 - 12,
     y = 0.012 + rnd() * 0.024
   blades.push(x, 0, z, x + 0.006, 0, z + 0.004, x - 0.01, y, z - 0.005)
-  colors.push(0.042, 0.135, 0.026, 0.043, 0.139, 0.023, 0.093, 0.25 + rnd() * 0.06, 0.047)
+  colors.push(0.042, 0.135, 0.026, 0.043, 0.139, 0.023, 0.053, 0.114 + rnd() * 0.035, 0.041)
 }
 const bg = new T.BufferGeometry()
 bg.setAttribute('position', new T.Float32BufferAttribute(blades, 3))
@@ -238,7 +265,8 @@ for (let i = 0; i < response.length; i++) {
 }
 export function stadium(t: number) {
   const roar = clamp((t - 0.76) * 3)
-  twinkle.size = 0.43 + roar * (0.43 + 0.29 * Math.sin(t * 35))
+  crowdClock.value=t
+  twinkle.size = 0.51 + roar * .33
   terraces.forEach((row, i) => {
     row.position.y = roar * (0.2 + 0.12 * Math.sin(11 * t + i * 2.37))
   })

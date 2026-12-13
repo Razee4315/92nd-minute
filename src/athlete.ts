@@ -52,10 +52,17 @@ function kit(p:Player,tint:T.Color){
    float ed=min(st.x,1024.-st.x),h=rest.y;
    bool skin=(ed<302.&&st.y>=209.&&st.y<322.)||(ed<304.&&st.y>=594.&&abs(rest.x)>.287);
    bool shoe=h<.155&&st.y>700.;
+   // Use plain synthetic panels on the quarter, heel and tongue.
+   float mid=abs(rest.x)-.114-rest.z*.22;
+   bool plain=shoe&&(abs(mid)>.022||rest.z<.046||rest.z>.138);
    vec3 kit=jersey;
    float printMask=0.;
    if(h>.963&&abs(rest.x)<.209){
-     if(team>.5&&cos(rest.x*72.)>0.)kit=vec3(.32,.006,.032);
+     if(team>.5&&h<1.428&&abs(rest.x)<.159){
+       float band=cos(rest.x*68.);
+       float edge=max(fwidth(band)*.64,.015);
+       kit=mix(kit,vec3(.37,.005,.026),smoothstep(-edge,edge,band));
+     }
      if(rest.z<-.02){
        vec2 q=vec2(.5-rest.x/.30,(h-1.005)/.407);
        if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=texture2D(digits,q).r;
@@ -67,13 +74,34 @@ function kit(p:Player,tint:T.Color){
    }
    if(team>.5&&h>.32&&h<.338)kit=vec3(.57,.007,.033);
    float shade=clamp(diffuseColor.g*1.78,.36,1.52);
-   if(team==0.&&abs(rest.x)>.566)diffuseColor.rgb=vec3(.79,.76,.67)*shade;
+   if(team==0.&&abs(rest.x)>.566){
+     diffuseColor.rgb=vec3(.85,.85,.76)*(.73+.26*shade);
+     if(abs(rest.x)<.601)diffuseColor.rgb=vec3(.018,.027,.04);
+   }
    else if(skin)diffuseColor.rgb*=tint;
-   else if(shoe)diffuseColor.rgb=boot*(.1+diffuseColor.g*1.1);
+   else if(shoe){
+     float grain=.016*sin(2400.*rest.x)*cos(2100.*h);
+     // Moulded sole plate, stitched heel counter and fine woven upper.
+     float seam=h-.023-.009*cos(29.*rest.z);
+     float heel=rest.z-.025+h*.44;
+     float thread=smoothstep(-.14,.18,sin(rest.z*1280.));
+     float leather=.37+.35*smoothstep(.02,.096,h)+grain;
+     leather*=.94+.06*sin(700.*rest.z+470.*h)*sin(730.*h-420.*rest.z);
+     leather*=.76+.24*smoothstep(-.001,.001,heel);
+     leather*=1.-.26*exp(-abs(heel)*680.);
+     leather*=.45+.55*smoothstep(-.001,.001,seam);
+     leather+=.25*thread*exp(-abs(seam-.003)*1200.);
+     leather*=1.-.17*pow(.5+.5*cos(285.*rest.z+102.*h),8.)*smoothstep(.04,.16,rest.z);
+     if(h<.018)leather=.135;
+     diffuseColor.rgb=boot*(plain?leather:.1+diffuseColor.g*1.1);
+   }
    else diffuseColor.rgb=mix(kit,ink,printMask)*shade;
   `).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-  if(skin)roughnessFactor=.46;
-  if(shoe)roughnessFactor=.52;`)
+  if(skin)roughnessFactor=.59;
+  if(shoe)roughnessFactor=.61;`).replace('#include <normal_fragment_maps>',`
+   if(!plain){
+     #include <normal_fragment_maps>
+   }`)
  }
  return m
 }
@@ -137,7 +165,7 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
      if(v.y<.157&&Math.sign(v.x)===(i===0?1:-1))points.push(v.sub(base))
    }
    const level=Math.min(...points.map(v=>v.y))
-   return {s,foot,q,points,level,thigh:lookup[s+'Thigh'],calf:lookup[s+'Calf'],toe:lookup[s+'Toe0']}
+   return {s,foot,q,points,level,occlusion:shadow(.54),thigh:lookup[s+'Thigh'],calf:lookup[s+'Calf'],toe:lookup[s+'Toe0']}
  })
  const sk=new T.Skeleton(bones)
  const skinTint=new T.Color(tone)
@@ -150,10 +178,15 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
  body.name='kit-'+p.id
  const [face,faceMap]=await Promise.all([geometry(head+'_head'),texture(head+'_head')])
  const skin=new T.MeshStandardMaterial({map:faceMap,normalMap:head==='m301'?faceNormal:null,normalScale:new T.Vector2(.52,-.52),roughness:.49})
- skin.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
+ skin.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <roughnessmap_fragment>',`
+ #include <roughnessmap_fragment>
+ roughnessFactor=mix(.94,.54,smoothstep(.042,.18,diffuseColor.r));`).replace('#include <opaque_fragment>',`
  outgoingLight+=diffuseColor.rgb*vec3(.09,.045,.025)*(1.-max(0.,dot(normal,normalize(vViewPosition))));
  #include <opaque_fragment>`)}
  part(face,skin)
+ if(Math.abs(p.id)===1){
+   for(const s of ['_L_','_R_'])lookup[s+'Hand'].scale.set(1.14,1.45,1.28)
+ }
  if(head==='m300')part(await geometry('m300_opacity'),new T.MeshStandardMaterial({map:await texture('m300_opacity'),alphaTest:.39,side:T.DoubleSide,roughness:.85}))
  scene.add(root)
  const scale=p.height/1.821,shade=shadow(1.45),phaseAt=cadence(p),contacts=hits.filter(h=>h.id===p.id&&h.t!==0).map(h=>{
@@ -256,7 +289,7 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
      lookup['_'+side+'Eye'].rotateY(.06*Math.sin(4*t+p.id))
    }
    lookup._MJaw.rotateZ(.05+.022*Math.sin(t*5)+(hero?.29:.16)*cheer)
-   for(const [j,{s,foot,thigh,calf,toe,q,level}] of feet.entries()){
+   for(const [j,{s,foot,thigh,calf,toe,q,level,occlusion}] of feet.entries()){
      const side=j?-1:1,cycle=phase+.5*j,age=cycle-Math.round(cycle)
      const rate=(phaseAt(t+.005)-phaseAt(t-.005))*100
      const planted=Math.max(stop,1-smooth((Math.abs(age)-Math.min(.24,.28*scale*rate/Math.max(speed,1)))/.13))
@@ -305,6 +338,10 @@ export async function athlete(p:Player,head='m301',tone=0xffffff){
      dest.y=Math.max(dest.y,.091*scale)
      solve(thigh,calf,foot,dest,dir.clone().addScaledVector(left,.1*side))
      setWorld(foot,footQ);toe.quaternion.slerp(rest[bones.indexOf(toe)],keeper?1:Math.max(weight,planted,w))
+     const anchor=world(foot)
+     occlusion.position.copy(anchor).addScaledVector(dir,.065).y=.008
+     occlusion.rotation.z=heading
+     occlusion.material.opacity=1-smooth((anchor.y-.115)/.26)
      const upper=lookup[s+'UpperArm'],fore=lookup[s+'Forearm'],hand=lookup[s+'Hand']
      const fist=hero&&side===-1?cheer:0
      if(kick?.pass){

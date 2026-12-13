@@ -33,6 +33,7 @@ screen.add(
    float d=depth(coord);
    float blur=clamp(abs(1.-focus/d)*2.7-.76,0.,3.6);
    if(film.z>0.)blur=clamp(abs(1.-focus/d)*film.z-.8,0.,11.);
+   blur*=min(1.,1./(900.*max(pixel.x,pixel.y)));
    vec3 rgb=texture2D(colorMap,coord).rgb*2.;
    float occ=0.;
    int taps=film.z>5.&&blur>.7?24:8;
@@ -52,6 +53,7 @@ screen.add(
    }
    rgb=mix(vec3(dot(rgb,vec3(.22,.69,.09))),rgb,.93);
    rgb*=vec3(1.025,1.019,1.045)*(1.14-.75*dot(coord-.5,coord-.5));
+   rgb=max(vec3(0.),1.035*rgb-.002);
    rgb=rgb*(2.51*rgb+.03)/(rgb*(2.43*rgb+.59)+.14);
    gl_FragColor=vec4(rgb*film.y,1.);
    #include <colorspace_fragment>

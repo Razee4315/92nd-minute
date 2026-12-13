@@ -19,7 +19,7 @@ for (let i = 0; i < 44000; i++) {
     dx = Math.cos(a) * w,
     dz = Math.sin(a) * w
   pos.push(x, 0, z, x + dx, 0, z + dz, x + 0.009 * Math.sin(3 * a), h, z + 0.009 * Math.cos(a))
-  const green = 0.08 + random() * 0.24
+  const green = 0.055 + random() * 0.10
   color.push(0.016, 0.067, 0.006, 0.019, 0.071, 0.008, green * 0.47, green, green * 0.14)
 }
 const g = new T.BufferGeometry()
@@ -28,7 +28,7 @@ g.setAttribute('color', new T.Float32BufferAttribute(color, 3))
 g.computeVertexNormals()
 const tuft = mesh(
   g,
-  new T.MeshStandardMaterial({ side: T.DoubleSide, vertexColors: true, emissive: 0x365621 }),
+  new T.MeshStandardMaterial({ side: T.DoubleSide, vertexColors: true, emissive: 0x142512 }),
   strike.x,
   0.001,
   strike.z,
