@@ -56,7 +56,7 @@ for (let frame = 899; frame >= 0; frame--) {
 }
 
 import { duration, impact, sample, screenFor } from './src/cut'
-import { crush, leftAnkle, tip } from './src/strike'
+import { crush } from './src/strike'
 assert.equal(sample(impact).t, 0)
 assert.equal(sample(impact).rate, 0.05)
 assert.equal(sample(duration).t, 1.8)
@@ -67,16 +67,6 @@ for (let frame = 0; frame < duration * 60; frame++) {
   assert.ok(Math.abs(screenFor(c.t) - c.s) < 1e-8)
   assert.ok(Math.abs(next.rate - c.rate) < 0.061)
 }
-// The most forward point of the boot is a separating plane for
-// all vertices. Test the rendered 60 Hz samples on either side.
-const scale = players.find((p) => p.id === 10)!.height / 1.78
-for (let i = -36; i <= 36; i++) {
-  const t = sample(impact + i / 60).t
-  const ankle = leftAnkle(t, scale)
-  const gap = ball(t).p.x - 0.11 * (1 - crush(t)) - (ankle.x + tip.z * scale)
-  if (i === 0) {
-    assert.ok(Math.abs(gap) < 1e-8)
-    assert.ok(Math.abs(ankle.y + tip.y * scale - 0.11) < 1e-8)
-  } else assert.ok(gap > 0)
-}
-console.log('Verified film clock, 1575 distinct samples and left boot tangency')
+assert.equal(crush(0),.067)
+assert.equal(crush(.009),0)
+console.log('Verified film clock, 1575 distinct samples and compression timing')

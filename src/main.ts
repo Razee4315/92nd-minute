@@ -3,7 +3,7 @@ import { sample, type Cut } from './cut'
 import { shoot } from './film'
 import { matchBall } from './equipment'
 import { ball, position, players } from './play'
-import { renderer, camera, football, shadow, moveLights } from './stage'
+import { renderer, camera, shadow, moveLights } from './stage'
 import { render, quality, level } from './lens'
 import { team } from './team'
 import { direct } from './cameras'
@@ -27,14 +27,10 @@ resize()
 window.onresize = resize
 function draw(t: number, view = state.view, cut?: Cut, orbit = false) {
   const { p, q, v } = ball(t)
-  football.position.copy(p)
-  football.quaternion.copy(q)
   shade.position.copy(p).y = 0.011
-  const close = !!cut && cut.shot >= 4 && cut.shot <= 7
   effects(cut?.shot || 0, t)
-  football.visible = !close
-  matchBall(close, p, q, t)
-  team.forEach((fn) => fn(t, close))
+  matchBall( p, q, t)
+  team.forEach((fn) => fn(t))
   if (cut) {
     const setup = shoot(cut, p, orbit)
     moveLights(p)

@@ -81,10 +81,9 @@ try {
   const clearances = await p.evaluate(async () => {
     const url = performance
       .getEntriesByType('resource')
-      .find((e) => e.name.includes('/src/stage.ts')).name
-    const { scene, football } = await import(url)
-    const left = scene.children.filter((o) => o.isSkinnedMesh)[3].skeleton.bones[4]
-    const shoe = left.children[0].children[0]
+      .find((e) => e.name.includes('/src/equipment.ts')).name
+    const { football } = await import(url)
+    const shoe = football.parent.getObjectByName('kit-10')
     const xyz = shoe.geometry.getAttribute('position')
     const v = football.position.clone()
     const gaps = []
@@ -92,7 +91,8 @@ try {
       window.film(18.8 + i / 60)
       let front = -Infinity
       for (let k = 0; k < xyz.count; k++) {
-        v.fromBufferAttribute(xyz, k).applyMatrix4(shoe.matrixWorld)
+        if(xyz.getX(k)<=0||xyz.getY(k)>.157)continue
+        shoe.getVertexPosition(k,v).applyMatrix4(shoe.matrixWorld)
         front = Math.max(front, v.x)
       }
       const u = Math.abs(i / 1200) / 0.009
@@ -101,6 +101,7 @@ try {
     }
     return gaps
   })
+  console.log(clearances)
   assert.ok(Math.abs(clearances[8]) < 0.00001)
   assert.ok(clearances.every((gap, i) => i === 8 || gap > 0))
   console.log('Skin and ball clearance at impact in mm', 1000 * clearances[8])

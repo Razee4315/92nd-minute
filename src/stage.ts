@@ -130,29 +130,6 @@ for (const x of [0, 105]) {
   box(x, 2.5, 0, 0.12, 0.12, 7.44, 0xffffff)
 }
 
-export const football = mesh(
-  new T.IcosahedronGeometry(0.11, 3),
-  new T.MeshStandardMaterial({ color: 0xffffff }),
-)
-football.castShadow = true
-const vertices = new T.IcosahedronGeometry(1, 0).attributes.position
-const distinct = new Set<string>()
-for (let i = 0; i < vertices.count; i++) {
-  const v = new T.Vector3().fromBufferAttribute(vertices, i)
-  const key = v.toArray().join()
-  if (distinct.has(key)) continue
-  distinct.add(key)
-  const patch = mesh(
-    new T.CircleGeometry(0.031, 5),
-    new T.MeshStandardMaterial({ color: i % 3 ? 0x1c2244 : 0xeb4419 }),
-    0,
-    0,
-    0,
-    football,
-  )
-  patch.position.copy(v).multiplyScalar(0.109)
-  patch.lookAt(v)
-}
 export function shadow(size: number) {
   const { ctx, tex } = canvas(64, 64),
     gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)

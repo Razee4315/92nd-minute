@@ -19,7 +19,7 @@ base.traverse(o=>{if(o.isBone)nodes.push(o)})
 const index=name=>nodes.findIndex(b=>b.name===name)
 const rig=nodes.map(b=>[b.name.replace('Bip01',''),index(b.parent.name),...b.position.clone().multiplyScalar(.01).toArray(),...b.quaternion.toArray()])
 const clips={}
-for(const name of ['run_fast_01','run_fast_02','run_neutral_01','run_slow_01','run_start','run_stop','run_to_walk','walk_to_run','cheer_02']){
+for(const name of ['run_fast_01','run_fast_02','run_neutral_01','run_slow_01','run_start','run_stop','run_to_walk','walk_to_run','cheer_02','idle_breathe_01']){
  const g=load('m_'+name+'.max'),a=g.animations[0]
  const mixer=new T.AnimationMixer(g);mixer.clipAction(a).setLoop(T.LoopOnce,1).play().clampWhenFinished=true
  const links=nodes.map(b=>g.getObjectByName(b.name)||b)

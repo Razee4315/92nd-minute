@@ -22,7 +22,7 @@ export function shoot(c: Cut, p: V, frozen = false) {
       .add(new V(0.4, 0.82, 0))
     focus.copy(look)
     fov = 36 + phone * 15
-  } else if (shot === 2) {
+  } else if (shot === 2 && s<7.30) {
     const u = smooth((s - 4.3) / 6.2)
     const center = ball(t - 0.35).p.lerp(ball(t + 0.35).p, 0.5)
     eye.set(28 + u * 39, 3.4 + u * 15, 14.3 + u * 2)
@@ -30,6 +30,15 @@ export function shoot(c: Cut, p: V, frozen = false) {
     look.lerp(p, phone * 0.65)
     fov = 37 + phone * 9
     aperture = 2.8
+  } else if (shot===2) {
+    const u=smooth((s-7.3)/4.15)
+    const gomes=position(players[1],t),alba=position(players[2],t)
+    const track=gomes.lerp(alba,smooth((s-10.32)/1.24))
+    eye.copy(track).add(new V(3.5-5.9*u,1.46-.81*u,5.7+1.7*u))
+    look.copy(track).lerp(p,.33+phone*.24).add(new V(.58,.85,0))
+    focus.copy(look)
+    fov=36+phone*18
+    aperture=9
   } else if (shot === 3) {
     const u = smooth((s - 11.45) / 5.6)
     const offset = 1.32 + 6.2 * (1 - u)
@@ -78,10 +87,10 @@ export function shoot(c: Cut, p: V, frozen = false) {
   } else {
     const u = smooth((s - 25.17) / 1.08)
     const hero = position(players[3], t)
-    look.copy(hero).add(new V(0.47, 1.36, 0))
+    look.copy(hero).add(new V(0.04, 1.03, 0))
     focus.copy(look)
-    eye.copy(hero).add(new V(3.2 - u * 2.9, 0.55 + u * 0.64, 6.1 + u * 3))
-    fov = 40 + phone * 12
+    eye.copy(hero).add(new V(3.48 - u*1.21, .92+u*.29, 3.55-u*.41))
+    fov = 31 + phone * 22
     aperture = 4
   }
   const sway =
