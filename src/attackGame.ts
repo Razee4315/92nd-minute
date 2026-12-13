@@ -25,7 +25,7 @@ const logo = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
 main.innerHTML = `
 <header>${logo}
  <div id="match"><b id="remaining">14.0</b><div><strong id="level"></strong><div id="attempts"></div></div><b id="goals">0</b></div>
- <nav><a class="break" href="./">Free kicks ↗</a><button id="audio" aria-label="Toggle sound"></button><button id="pause" aria-label="Pause and controls"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button></nav>
+ <nav><a class="break" href="./">11 v 11 ↗</a><button id="audio" aria-label="Toggle sound"></button><button id="pause" aria-label="Pause and controls"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button></nav>
 </header>
 <div id="activeMark"><span id="number"></span><i></i></div>
 <div id="recipient"></div>
@@ -52,7 +52,7 @@ main.innerHTML = `
  <dt>Pass</dt><dd>Face a teammate. S passes along the ground, A lobs. On a pad use the left or top face button.</dd>
  <dt>Shoot</dt><dd>Hold D, Space or the bottom face button. Steer the crosshair while charging. Release in green for a star strike.</dd>
  <dt>Spin</dt><dd>Z / C or shoulder buttons bend left or right. Tap again to straighten.</dd></dl></div>
- <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><button id="restart">Restart match</button><a href="./">Free kick modes ↗</a></div>
+ <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kick modes ↗</a></div>
  <button id="resume" class="gold">Resume</button></dialog>`
 
 const dots = Array.from(document.querySelectorAll<HTMLElement>('#radar i'))
@@ -151,7 +151,8 @@ function playback(now: number) {
         at: r.at.clone().lerp(next.at, u),
         cycle: lerp(r.cycle, next.cycle),
         pace: lerp(r.pace, next.pace),
-        kicking: Math.abs(r.kicking - next.kicking) < 0.1 ? lerp(r.kicking, next.kicking) : r.kicking,
+        kicking:
+          Math.abs(r.kicking - next.kicking) < 0.1 ? lerp(r.kicking, next.kicking) : r.kicking,
         heading:
           r.heading +
           Math.atan2(Math.sin(next.heading - r.heading), Math.cos(next.heading - r.heading)) * u,
@@ -494,13 +495,23 @@ function tick(now: number) {
         attempt.runner.velocity.length() > 2
       )
         audio.touch()
-      if (passTime && prior < passTime && attempt.time >= passTime) audio.kick()
+      audio.intensity(
+        attempt.celebration ? 1 : Math.max(0.05, (attempt.ball.x - 70) / 49),
+        attempt.ball.z / 22,
+      )
+      if (passTime && prior < passTime && attempt.time >= passTime) audio.pass()
       if (attempt.flight && before < 0 && attempt.elapsed >= 0) audio.kick()
-      if (attempt.flight && before < attempt.flight.event && attempt.elapsed >= attempt.flight.event)
-        audio.outcome(
-          attempt.flight.scored,
-          ['Off the post', 'Crossbar'].includes(attempt.flight.result),
-        )
+      if (
+        attempt.flight &&
+        before < attempt.flight.event &&
+        attempt.elapsed >= attempt.flight.event
+      )
+        attempt.flight.result === 'Saved'
+          ? audio.save()
+          : audio.outcome(
+              attempt.flight.scored,
+              ['Off the post', 'Crossbar'].includes(attempt.flight.result),
+            )
       if (qualitySetting < 0 && quality > 0) {
         slow = Math.max(0, slow + (dt > 0.032 ? 1 : -0.45))
         if (slow > 25) {

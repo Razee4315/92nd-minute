@@ -1,12 +1,40 @@
 # 92nd Minute
 
-A local Three.js football game with three-on-two attacks and three free-kick modes. The original film reconstructs the 23 April 2017 counterattack in Madrid from the supplied event file. The game shuffles the generic heads on load and keeps them consistent through replays. The film retains its fixed cast. No match video is used.
+A local Three.js football game with 11v11 exhibition matches, three-on-two attacks and three free-kick modes. The original film reconstructs the 23 April 2017 counterattack in Madrid from the supplied event file. The game shuffles the generic heads on load and keeps them consistent through replays. The film retains its fixed cast. No match video is used.
 
 ## Run
 
-Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the game at [localhost:4339](http://localhost:4339). Run `npm test` for the physics, animation and gameplay checks and `npm run build` for type checking and production bundling. With the server running and Chrome installed, run `node tools/attack-test.mjs`, `node tools/play-test.mjs` and `node verify.mjs` one at a time to exercise both games and the film.
+Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the game at [localhost:4339](http://localhost:4339). Run `npm test` for the physics, animation and gameplay checks and `npm run build` for type checking and production bundling. With the server running and Chrome installed, run `node tools/match-test.mjs`, `node tools/attack-test.mjs`, `node tools/play-test.mjs` and `node verify.mjs` one at a time to exercise the match, challenges and film. The match browser test sets up specific restarts and jumps the clock for the whistle checks. The simulation tests play a complete AI match without clock jumps.
 
-## Play
+## Play a match
+
+[Match Night](http://localhost:4339/) is a single-player exhibition. Pick a length, difficulty and formation. Marina FC wears stripes and attacks right in the first half. Norte CF wears white. Teams swap ends at half-time. The match clock scales the chosen length to 90 minutes and stops for restarts and celebrations. The 90-minute option uses real-time halves and a more patient opponent that looks for clear shooting lanes.
+
+Pass with **S** to kick off. Follow the yellow triangle and check the white ring for your next pass. The mini-map shows the full teams. The green bar under the player name shows stamina.
+
+| Action | Keyboard | Standard gamepad |
+| --- | --- | --- |
+| Move and aim | Arrow keys | Left stick or D-pad |
+| Sprint | W or left Shift | Right trigger |
+| Pass or switch defender | S | Left face button |
+| Lob or slide | A | Top face button |
+| Through ball or press | E | Right face button |
+| Shoot or standing tackle | D or Space | Bottom face button |
+| Toggle curl | Z or C | Shoulder buttons |
+| Camera | V | Camera button on screen |
+| Pause and settings | P or Escape | Start |
+| Replay the last goal | R | Last goal on the results screen |
+| Skip highlight | Enter or Space | Bottom face button |
+
+Hold shoot, aim with up or down and release in the green zone for a glowing Star Strike. You can start charging as a pass comes in, or queue a first-time pass or shot in the last 0.45 seconds before receiving it. The ball can hit the frame, be blocked or saved, and rebound into play. Scores trigger a run and a skippable alternate-angle replay. The results screen includes possession, shots, passes, saves, corners, fouls and offsides.
+
+Open **Manage team** from pause or half-time to switch formation or replace up to five outfield players. Select a player on the pitch diagram, choose a substitute and press **Replace**. The bars show stamina. Changes queued during play take effect at the next stoppage and can be cancelled before then. At a restart or half-time, a substitution is immediate. Replays keep the lineup from the original goal.
+
+On touchscreens, drag the left stick and use the buttons on the right. They switch to defensive actions when Norte has possession. Pause to adjust the camera, graphics and stadium volume. The stereo crowd, kicks, saves, post impacts and whistles are synthesized locally.
+
+The match uses assisted passing, automatic keeper movement and simplified decisions for offside on reception, late slides, penalties, corners, throw-ins and goal kicks. It ends after two halves and allows a draw. There are no cards, leagues or online multiplayer. Physics steps are at most 1/90 second. The visual ball grows up to 46% in wide shots for legibility, with the physical radius unchanged.
+
+## Challenges
 
 [Counterattack](http://localhost:4339/?break) gives you five chances to beat two defenders and a keeper. The 14-second clock starts with your first move, pass or shot. Your player has a yellow triangle. Face a teammate to move the white pass marker. On the pitch map, blue dots are teammates. Use the ring to find the intended receiver when they are outside the camera view.
 
@@ -23,9 +51,9 @@ Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the game at [l
 
 Hold shoot and steer the crosshair. Release when the white needle enters the green band for a star strike. Try aiming inside the far post. Touchscreens have a movement pad and action buttons. Replays keep up to five seconds of the actual attack in memory, then play it from the side at 0.55×. They never add another goal.
 
-[Free kicks](http://localhost:4339/) starts with five set pieces. Drag to aim or use the arrows. The arrow shows the launch direction, and the dots show the predicted flight at ideal power. The star is worth 150 extra points. Open **Free kick** at bottom left to choose **Sudden death** or **Duel**. In a duel, alternate kicks on the same device. Both players get the same five positions. Free-kick replays run at 0.4×.
+[Free kicks](http://localhost:4339/?kick) starts with five set pieces. Drag to aim or use the arrows. The arrow shows the launch direction, and the dots show the predicted flight at ideal power. The star is worth 150 extra points. Open **Free kick** at bottom left to choose **Sudden death** or **Duel**. In a duel, alternate kicks on the same device. Both players get the same five positions. Free-kick replays run at 0.4×.
 
-The game uses a 240 Hz shot simulation with drag, curve, rebounds and a deforming net. Passes follow an assisted path and goalkeeper saves use a timed reach envelope. The visual ball is enlarged by up to 23% at long camera distances for readability. The collision radius stays fixed. Graphics start on Auto. Pause to change this or see the controls. Sound, quality and free-kick personal bests are local to the browser.
+The challenges use a 240 Hz shot simulation with drag, curve, rebounds and a deforming net. Passes follow an assisted path and goalkeeper saves use a timed reach envelope. The visual ball is enlarged by up to 23% at long camera distances for readability. The collision radius stays fixed. Graphics start on Auto. Pause to change this or see the controls. Sound, quality and free-kick personal bests are local to the browser.
 
 ## Watch the [original film](http://localhost:4339/?film)
 

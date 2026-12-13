@@ -14,17 +14,17 @@ const player = (x: number, z: number, i: number) => ({
 export type Runner = ReturnType<typeof player>
 export type Controls = { forward: number; right: number; sprint: boolean }
 const limit = MathUtils.clamp
-function move(r: Runner, wish: V, h: number) {
+function move(r: Runner, wish: V, h: number, celebrating = false) {
   const delta = wish
     .clone()
     .sub(r.velocity)
     .clampLength(0, h * 24)
   r.velocity.add(delta)
   r.pos.addScaledVector(r.velocity, h)
-  r.pos.x = limit(r.pos.x, 63, 101)
-  r.pos.z = limit(r.pos.z, -17, 17)
-  if (r.pos.x === 63 || r.pos.x === 101) r.velocity.x = 0
-  if (Math.abs(r.pos.z) === 17) r.velocity.z = 0
+  r.pos.x = limit(r.pos.x, celebrating ? 40 : 63, 101)
+  r.pos.z = limit(r.pos.z, celebrating ? -31 : -17, celebrating ? 31 : 17)
+  if (!celebrating && (r.pos.x === 63 || r.pos.x === 101)) r.velocity.x = 0
+  if (!celebrating && Math.abs(r.pos.z) === 17) r.velocity.z = 0
   const pace = r.velocity.length()
   if (pace > 0.2) {
     const angle = Math.atan2(r.face.x, r.face.z),
@@ -92,7 +92,9 @@ export class Attack {
     return this.ready
   }
   get direction() {
-    return this.charging === null ? this.runner.face : unit(105 - this.ball.x, this.aim.z - this.ball.z)
+    return this.charging === null
+      ? this.runner.face
+      : unit(105 - this.ball.x, this.aim.z - this.ball.z)
   }
   get passTarget() {
     let best = -Infinity,
@@ -186,18 +188,27 @@ export class Attack {
           const path =
             i === this.active
               ? unit(-0.63, this.setup!.offset > 3 ? -1 : 1)
-              : this.runner.pos.clone().sub(r.pos).normalize()
+              : this.runner.pos
+                  .clone()
+                  .add(new V(1.35, 0, (i - this.active) * 1.44))
+                  .sub(r.pos)
+                  .normalize()
           move(
             r,
             path.multiplyScalar(
               i === this.active ? 6.4 : 5.35 * smooth((this.celebration - 0.12 * i) / 0.28),
             ),
             h,
+            true,
           )
         } else if (i === this.active) {
           if (this.elapsed < 0.048) r.velocity.setScalar(0)
           else
-            move(r, r.face.clone().multiplyScalar(3.55 * (1 - smooth((this.elapsed - 0.19) / 0.38))), h)
+            move(
+              r,
+              r.face.clone().multiplyScalar(3.55 * (1 - smooth((this.elapsed - 0.19) / 0.38))),
+              h,
+            )
         } else if (i < 3) move(r, r.velocity.clone().multiplyScalar(Math.exp(-h * 4.8)), h)
         else r.velocity.setScalar(0)
       })
@@ -214,7 +225,8 @@ export class Attack {
     const own = this.runner
     const pass = this.transfer
     const defenders = this.runners.slice(3)
-    const close = defenders[0].pos.distanceTo(own.pos) < defenders[1].pos.distanceTo(own.pos) ? 0 : 1
+    const close =
+      defenders[0].pos.distanceTo(own.pos) < defenders[1].pos.distanceTo(own.pos) ? 0 : 1
     if (this.charging !== null) {
       this.aim.z = limit(this.aim.z + input.right * h * 4.34, -4.26, 4.26)
       this.aim.y = limit(this.aim.y + input.forward * h * 1.26, 0.19, 2.74)

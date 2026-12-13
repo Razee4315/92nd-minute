@@ -37,7 +37,7 @@ const brand = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
 root.innerHTML = `
 <header>${brand}
 <div class="tracker"><span id="count"></span><div id="attempts"></div></div>
-<nav><a class="break" href="?break">Counterattack ${icon('arrow')}</a><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
+<nav><a class="break" href="./">11 v 11 ${icon('arrow')}</a><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
 <div id="scores"><span id="scoreLabel">Score</span><b id="score"></b><div>${icon('trophy')} <span id="bestLabel">Best</span> <strong id="best"></strong></div></div>
 <div id="aiming">
  <div id="bonus"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="30"/><circle cx="32" cy="32" r="23"/><path d="M32 16l4.5 10 11 1-8 7.5 2.3 11L32 40l-9.8 5.5 2.3-11-8-7.5 11-1z"/></svg></div>
@@ -70,7 +70,7 @@ root.innerHTML = `
  <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
  <button id="change"> ${icon('target')} Change game mode</button>
  <button id="restart">${icon('replay')} Restart game</button><a href="?film">${icon('film')} Watch original film</a>
- <button id="controls">${icon('help')} How to play</button></div>
+ <a href="?break">Counterattack</a><button id="controls">${icon('help')} How to play</button></div>
  <button class="gold" id="resume">Resume</button></dialog>`
 const dialog = $('menu') as HTMLDialogElement
 const canvas = document.querySelector('canvas')!
@@ -434,7 +434,9 @@ function tick(now: number) {
         if (phase === 'play') $('speed').textContent = Math.round(shot.speed) + ' km/h'
       }
       if (before < shot.event && t >= shot.event)
-        audio.outcome(shot.scored, ['Off the post', 'Crossbar'].includes(shot.result))
+        shot.result === 'Saved'
+          ? audio.save()
+          : audio.outcome(shot.scored, ['Off the post', 'Crossbar'].includes(shot.result))
       const celebrating = shot.scored && phase === 'play' && !reduced.matches
       if (celebrating && t > shot.event + 0.43) {
         $('speed').textContent = 'GOAL!'

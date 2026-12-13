@@ -1,10 +1,21 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
+import { numbers, reserves } from './match'
 import { athlete } from './athlete'
 import { players, position, smooth, clamp } from './play'
 import { strike } from './strike'
 import { matchBall, football } from './equipment'
-import { camera, scene, matchNight, shadow, renderer, moveLights, canvas, mesh, lights } from './stage'
+import {
+  camera,
+  scene,
+  matchNight,
+  shadow,
+  renderer,
+  moveLights,
+  canvas,
+  mesh,
+  lights,
+} from './stage'
 import { render, quality, level } from './lens'
 import './stadium'
 import { cutGrass } from './grass'
@@ -23,26 +34,43 @@ import {
 
 matchNight.value = true
 const heads = ['m301', 'm021', 'm019', 'm007', 'm010', 'm026', 'm001', 'm300']
-const tones: Record<string, number> = { m007: 0x935f49, m300: 0xb7896b, m019: 0xfff5ee, m026: 0xffede4 }
+const tones: Record<string, number> = {
+  m007: 0x935f49,
+  m300: 0xb7896b,
+  m019: 0xfff5ee,
+  m026: 0xffede4,
+}
 for (let i = heads.length - 1; i > 0; i--) {
   const j = Math.floor(Math.random() * (i + 1))
   ;[heads[i], heads[j]] = [heads[j], heads[i]]
 }
 const attack = new URLSearchParams(location.search).has('break')
-const turf = attack ? null : cutGrass()
-const roster = attack ? [10, -1, -8, -6, 20, 21] : [10, -1, -8, -6, -2, -16, -19]
-export const [striker, keeper, ...line] = await Promise.all(
+const fullMatch = !attack && !new URLSearchParams(location.search).has('kick')
+const turf = attack || fullMatch ? null : cutGrass()
+const roster = fullMatch
+  ? [...numbers.flat(), ...reserves.map((r) => r.number)]
+  : attack
+    ? [10, -1, -8, -6, 20, 21]
+    : [10, -1, -8, -6, -2, -16, -19]
+export const squad = await Promise.all(
   roster.map((id, i) =>
     athlete(
-      players.find((p) => p.id === id)!,
-      heads[i],
-      tones[heads[i]],
+      // The supplied event contains 21 paths. The live match supplies the extra forward's movement.
+      players.find((p) => p.id === id) ?? {
+        ...players.find((p) => p.id === (id < 0 ? -20 : 10))!,
+        id,
+        height: 1.8 + 0.05 * Math.sin(id),
+      },
+      heads[i % heads.length],
+      tones[heads[i % heads.length]],
     ),
   ),
 )
+export const [striker, keeper, ...line] = squad
+export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
 export function gameBall(p: V, q: T.Quaternion, t: number) {
   matchBall(p, q, t)
-  const scale = 1 + 0.23 * smooth((camera.position.distanceTo(p) - 6) / 12)
+  const scale = 1 + (fullMatch ? 0.46 : 0.23) * smooth((camera.position.distanceTo(p) - 6) / 12)
   football.scale.multiplyScalar(scale)
   football.position.y += 0.11 * (scale - 1)
   shade.position.copy(p).y = 0.013
@@ -190,7 +218,15 @@ export function graphics(q: number) {
 }
 resize()
 
-function footballers(s: Setup, clock: number, t: number, shot: Shot | null, spot: V, angle: number) {
+function footballers(
+  s: Setup,
+  clock: number,
+  t: number,
+  shot: Shot | null,
+  spot: V,
+  angle: number,
+  celebrating: boolean,
+) {
   const idle = 1 - smooth((t + 0.87) / 0.31)
   const phone = clamp((1.27 - camera.aspect) / 0.74)
   const lane = mix(-0.84, -0.48, phone)
@@ -207,19 +243,20 @@ function footballers(s: Setup, clock: number, t: number, shot: Shot | null, spot
   const step = smooth((t + 0.85) / 0.53)
   local.z = mix(strike.z + lane, local.z, step)
   const bodyYaw = Math.PI / 2 - 0.29 * idle
-  striker(
-    Math.min(t, 1.75),
-    t < -0.49
-      ? { at: local, heading: bodyYaw, clock, idle }
-      : t > 0.53
-        ? {
-            at: local.lerp(position(players[3], 0.93), smooth((t - 0.53) / 0.8)),
-            heading: Math.PI / 2,
-            clock,
-            idle: smooth((t - 0.55) / 0.7),
-          }
-        : undefined,
-  )
+  if (!celebrating)
+    striker(
+      Math.min(t, 1.75),
+      t < -0.49
+        ? { at: local, heading: bodyYaw, clock, idle }
+        : t > 0.53
+          ? {
+              at: local.lerp(position(players[3], 0.93), smooth((t - 0.53) / 0.8)),
+              heading: Math.PI / 2,
+              clock,
+              idle: smooth((t - 0.55) / 0.7),
+            }
+          : undefined,
+    )
   const group = striker.group
   group.rotation.y = -angle
   group.position.copy(spot).sub(strike.clone().applyAxisAngle(up, -angle))
@@ -258,7 +295,9 @@ export function animateKeeper(base: number, clock: number, t: number, shot: Shot
   const far = Math.abs(shot?.reach ?? 0)
   const delay = shot?.meet ? shot.meet - 0.635 : 1
   const dive =
-    shot && far > 0.55 ? T.MathUtils.clamp(t - delay, -0.03, 1.65) : -0.04 + 0.032 * Math.sin(clock * 2)
+    shot && far > 0.55
+      ? T.MathUtils.clamp(t - delay, -0.03, 1.65)
+      : -0.04 + 0.032 * Math.sin(clock * 2)
   keeper(dive)
   const move = smooth((dive - 0.17) / 0.47)
   const shift = (1.76 - far) * move
@@ -291,11 +330,14 @@ export function drawGame(
   const right = new V(-forward.z, 0, forward.x)
   const aspect = camera.aspect,
     phone = clamp((1.35 - aspect) / 0.8)
-  const celebrate = shot?.scored && !replay && !reduced.matches ? Math.max(0, t - shot.event - 0.43) : 0
+  const celebrate =
+    shot?.scored && !replay && !reduced.matches ? Math.max(0, t - shot.event - 0.43) : 0
   const chase = shot && !reduced.matches ? smooth((t + 0.37) / (shot.event + 0.68)) : 0
   const look = new V(105, 1.05, 0)
   const eye = camera.position
-  eye.copy(spot).addScaledVector(forward, -8.35 - 1.45 * phone + chase * (s.distance - 4 - 8.5 * phone))
+  eye
+    .copy(spot)
+    .addScaledVector(forward, -8.35 - 1.45 * phone + chase * (s.distance - 4 - 8.5 * phone))
   eye.addScaledVector(right, 0.38 - 0.24 * phone)
   eye.y = mix(1.25 + phone * 0.81, 2.91, chase) + 2.24 * Math.sin(chase * Math.PI)
   look.y = mix(-0.27 - 0.86 * phone, 1.42, chase) + 0.84 * Math.sin(chase * Math.PI)
@@ -311,7 +353,7 @@ export function drawGame(
       .lerp(p, smooth((t + 0.115) / 0.19))
     camera.fov = 31 + phone * 26 + blend * 12
   }
-  footballers(s, clock, t, shot, spot, angle)
+  footballers(s, clock, t, shot, spot, angle, celebrate > 0)
   if (celebrate > 0) {
     // Move from the last recovery step into a front tracking shot.
     const heading = -0.38

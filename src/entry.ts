@@ -10,7 +10,8 @@ if (['film', 'real', 't', 'view'].some((k) => params.has(k))) {
   document.body.append(loading)
   try {
     if (params.has('break')) await import('./attackGame')
-    else await import('./game')
+    else if (params.has('kick')) await import('./game')
+    else await import('./matchGame')
     loading.remove()
   } catch (error) {
     loading.textContent = 'Could not load the pitch. Reload to retry.'

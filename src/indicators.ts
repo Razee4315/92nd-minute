@@ -33,7 +33,12 @@ pen.strokeStyle = '#fff7c5'
 pen.stroke()
 const pointer = mesh(
   new T.PlaneGeometry(1, 1),
-  new T.MeshBasicMaterial({ map: tex.tex, transparent: true, depthWrite: false, side: T.DoubleSide }),
+  new T.MeshBasicMaterial({
+    map: tex.tex,
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+  }),
 )
 const circle = mesh(
   new T.RingGeometry(0.66, 0.72, 64),
@@ -69,6 +74,21 @@ const fire = Array.from({ length: 30 }, (_, i) => {
   return sprite
 })
 const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+// Short wake behind a well-timed live strike, including the alternate replay angle.
+export function liveTrail(ball: V, velocity: V, age: number) {
+  if (reduce.matches || age <= 0) return
+  for (let i = 0; i < 21; i++) {
+    const dt = (i + 1) * 0.005
+    if (dt > age) break
+    const sprite = fire[i],
+      heat = 1 - i / 21
+    sprite.visible = true
+    sprite.position.copy(ball).addScaledVector(velocity, -dt)
+    sprite.position.y = Math.max(0.11, sprite.position.y - 4.905 * dt * dt)
+    sprite.scale.setScalar(0.16 + 0.29 * heat)
+    sprite.material.opacity = 0.6 * heat
+  }
+}
 export function indicators(
   origin: V,
   velocity: V,
