@@ -89,8 +89,8 @@ export function shoot(c: Cut, p: V, frozen = false) {
     const hero = position(players[3], t)
     look.copy(hero).add(new V(0.04, 1.03, 0))
     focus.copy(look)
-    eye.copy(hero).add(new V(3.48 - u*1.21, .92+u*.29, 3.55-u*.41))
-    fov = 31 + phone * 22
+    eye.copy(hero).add(new V(1.24-u*1.13, 1.08+u*.19, 5.09-u*1.27))
+    fov = 33 + phone * 20
     aperture = 4
   }
   const sway =

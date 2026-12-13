@@ -350,7 +350,7 @@ route(
 function slope(a: Key, b: Key, k: number) {
   return (b[k] - a[k]) / (b[0] - a[0])
 }
-export function position({ path }: Player, t: number) {
+function track({ path }: Player, t: number) {
   let i = 0
   while (i < path.length - 2 && path[i + 1][0] < t) i++
   const a = path[i],
@@ -364,6 +364,25 @@ export function position({ path }: Player, t: number) {
     return a[k] + u * d * (s + u * (3 * m - 2 * s - e + u * (s + e - 2 * m)))
   }
   return new V(component(1), 0, component(2))
+}
+// Integrate a smooth change of velocity from each individual reaction
+// time. This preserves every route through the freeze frame.
+export const reaction=(id:number)=>id===10?.56:id===20?.81:.73+.046*(Math.abs(id*7)%6)
+export function position(p:Player,t:number){
+ const start=reaction(p.id),elapsed=t-start
+ if(elapsed<=0||Math.abs(p.id)===1)return track(p,t)
+ const origin=track(p,start)
+ const initial=track(p,start+.001).sub(track(p,start-.001)).multiplyScalar(500)
+ const target=new V()
+ if(p.id===10)target.set(1.08,0,6.78)
+ else if(p.id>0){
+   const meet=p.id===4?new V(96.4,0,4.3):p.id===20?new V(95.5,0,5.8):new V(95,0,3.6)
+   target.copy(meet).sub(origin).setLength(4.1+.37*(p.id%6))
+ }
+ const ramp=p.id<0?.54+.03*(-p.id%4):p.id===10?.96:Math.max(.85,initial.distanceTo(target)/6.5)
+ const u=clamp(elapsed/ramp)
+ const blend=ramp*u**3*(1-.5*u)+Math.max(0,elapsed-ramp)
+ return origin.addScaledVector(initial,elapsed-blend).addScaledVector(target,blend)
 }
 export const velocity = (p: Player, t: number) =>
   position(p, t + 0.01)

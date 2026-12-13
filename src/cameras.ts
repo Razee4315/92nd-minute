@@ -83,7 +83,7 @@ export function direct(t: number, p: T.Vector3, view: number) {
     camera.fov = 29
   } else if (t > 1.09) {
     const runner = position(players[3], t)
-    camera.position.copy(runner).add(new T.Vector3(2.7, 1.32, 5.5))
+    camera.position.copy(runner).add(new T.Vector3(.75, 1.23, 5.1))
     look.copy(runner).add(new T.Vector3(0.24, 1.03, 0))
     camera.fov = 24 + phone * 23
   } else {

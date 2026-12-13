@@ -20,7 +20,7 @@ function study(t:number,action='strike',front=false){
  const center=position(players.find(p=>p.id===id)!,t).setY(.87)
  if(dive)center.set(104.32,1,-1.92)
  const eye=dive?(front?new V(-5,.23,.06):new V(-3.6,.81,-3.9)):
- run?(front?new V(3.1,.19,3.6):new V(-3.9,.15,3.6)):
+ run?(front?new V(.85,.19,4.6):new V(-3.9,.15,3.6)):
  front?new V(3.8,.03,-.46):new V(.31,-.18,-3.85)
  camera.position.copy(center).add(eye)
  camera.fov=dive?31:run?28:30
