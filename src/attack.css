@@ -1,0 +1,404 @@
+.attack header {
+  z-index: 2;
+}
+.attack #match {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%) skew(-7deg);
+  background: #04132df0;
+  padding: 8px 19px;
+  border-bottom: 3px solid #438dee;
+  border-radius: 4px;
+}
+#match > b {
+  font: italic 800 29px var(--display);
+  font-variant-numeric: tabular-nums;
+}
+#remaining {
+  color: var(--gold);
+  min-width: 44px;
+  text-align: center;
+}
+#match .late {
+  color: #ff6679;
+}
+#level {
+  display: block;
+  font: 600 16px var(--display);
+  margin-bottom: 4px;
+  text-align: center;
+  text-transform: uppercase;
+}
+#match #attempts i {
+  width: 17px;
+  height: 6px;
+}
+#activeMark,
+#recipient {
+  position: absolute;
+  top: 0;
+  left: 0;
+  text-align: center;
+}
+#activeMark span {
+  background: var(--gold);
+  font: italic 800 19px var(--display);
+  padding: 0 8px 1px;
+  border-radius: 4px;
+  color: #081529;
+  text-shadow: none;
+}
+#activeMark i {
+  display: block;
+  border: 7px solid transparent;
+  border-top-color: var(--gold);
+  width: 14px;
+  margin: 0 auto;
+}
+#recipient.edge {
+  background: #418cf1;
+}
+#radar {
+  position: absolute;
+  bottom: 11%;
+  left: var(--pad);
+  width: clamp(88px, 9vw, 147px);
+  aspect-ratio: 114/112;
+  background: #03112e73;
+  border-radius: 4px;
+}
+#radar svg {
+  width: 100%;
+  height: 100%;
+  stroke: #deefff83;
+  stroke-width: 1.2;
+}
+#radar i {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  width: 6%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  box-shadow: 0 0 3px #00142f;
+}
+#radar i:nth-of-type(-n + 3) {
+  background: #4195ff;
+}
+#radar i:last-child {
+  background: #ff8f48;
+}
+#radar i.selected {
+  background: var(--gold);
+  width: 8%;
+}
+#radar i.open {
+  outline: 1px solid #fff;
+  outline-offset: 1px;
+}
+@media (max-width: 850px), (pointer: coarse) {
+  #radar {
+    bottom: auto;
+    top: 16%;
+    width: 76px;
+  }
+}
+@media (orientation: portrait) {
+  #radar {
+    top: 16.5%;
+  }
+}
+@media (max-height: 540px) {
+  #radar {
+    width: 59px;
+  }
+}
+#recipient {
+  border: 2px solid white;
+  border-radius: 50%;
+  width: 13px;
+  height: 13px;
+  box-shadow: 0 1px 5px #0006;
+}
+.moveKeys,
+#intro,
+#force,
+#review,
+#call {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  width: max-content;
+  max-width: 95vw;
+}
+#intro {
+  bottom: 12%;
+  display: flex;
+  gap: 26px;
+  align-items: center;
+  text-align: left;
+}
+.attack #playHud:has(#intro[hidden]) .moveKeys {
+  opacity: 0.78;
+}
+.attack #playHud:has(#force:not([hidden])) .moveKeys {
+  visibility: hidden;
+}
+#intro h1,
+#call {
+  font: italic 800 clamp(40px, 5vw, 90px)/1 var(--display);
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: -0.035em;
+}
+#intro h1 {
+  font-size: clamp(31px, 5.5vh, 58px);
+}
+#intro p {
+  font-size: 17px;
+  margin: 4px 0 0;
+}
+#intro button {
+  width: 186px;
+  font-size: 19px;
+}
+.moveKeys {
+  bottom: 5%;
+  display: flex;
+  gap: clamp(12px, 2.8vw, 54px);
+  align-items: center;
+}
+.moveKeys span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.moveKeys kbd {
+  color: var(--gold);
+}
+#review {
+  bottom: 6%;
+  font-size: 20px;
+}
+#review span {
+  margin-right: 17px;
+}
+#force {
+  bottom: 13%;
+  width: min(320px, 64vw);
+}
+#force b {
+  font: italic 800 22px var(--display);
+  text-transform: uppercase;
+}
+#force .meter {
+  margin-top: 9px;
+}
+#call {
+  bottom: 12%;
+  color: var(--gold);
+  font-size: clamp(24px, 3vw, 48px);
+}
+#spin {
+  display: none;
+  position: absolute;
+  bottom: 145px;
+  right: 5vw;
+  height: 34px;
+  width: 141px;
+  padding: 0;
+  font-size: 14px;
+  background: #061833bd;
+}
+#stick,
+#pads {
+  display: none;
+  touch-action: none;
+  pointer-events: auto;
+  position: absolute;
+  bottom: max(22px, env(safe-area-inset-bottom));
+}
+#stick {
+  left: 6vw;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  border: 2px solid #ffffff82;
+  background: #09192c59;
+}
+#stick div {
+  position: absolute;
+  inset: 30%;
+  border-radius: 50%;
+  background: #ffffff9c;
+}
+#pads {
+  grid-template-columns: repeat(2, 68px);
+  gap: 5px;
+  right: 5vw;
+}
+#pads button {
+  height: 56px;
+  font-size: 15px;
+  background: #071932b0;
+  border-color: #fff7;
+  touch-action: none;
+}
+#pads #strike {
+  background: var(--gold);
+  color: var(--navy);
+}
+#pads button:active {
+  background: #328ae5;
+}
+@media (pointer: coarse), (max-width: 850px) {
+  #spin {
+    display: block;
+  }
+  #stick {
+    display: block;
+  }
+  #pads {
+    display: grid;
+  }
+  .moveKeys {
+    display: none;
+  }
+  #intro {
+    bottom: 5%;
+    display: block;
+    text-align: center;
+  }
+  #intro button {
+    margin-top: 9px;
+  }
+  #force,
+  #review {
+    bottom: 5%;
+  }
+  #intro p {
+    display: none;
+  }
+  #force {
+    width: min(260px, 33vw);
+  }
+  #match #attempts i {
+    width: 10px;
+  }
+  #match #attempts {
+    gap: 3px;
+  }
+  .attack #match {
+    padding: 5px 9px;
+    gap: 10px;
+  }
+  #level {
+    font-size: 13px;
+  }
+  #match > b {
+    font-size: 22px;
+  }
+}
+@media (orientation: portrait) {
+  #intro {
+    bottom: 17%;
+  }
+  #intro p {
+    display: block;
+  }
+  #force {
+    width: 62%;
+    bottom: 20%;
+  }
+}
+@media (max-width: 610px) and (orientation: portrait) {
+  .attack #match {
+    top: 53px;
+    left: 0;
+    transform: skew(-6deg);
+  }
+  #intro p {
+    font-size: 14px;
+  }
+  #intro {
+    bottom: max(20%, 155px);
+  }
+  #force {
+    bottom: 186px;
+  }
+  #call {
+    bottom: 26%;
+  }
+  #stick {
+    width: 100px;
+    height: 100px;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #intro {
+    bottom: 5%;
+  }
+  #intro h1 {
+    font-size: 23px;
+  }
+  #intro p {
+    display: none;
+  }
+  #intro button {
+    height: 35px;
+    margin-top: 7px;
+  }
+  #stick {
+    height: 90px;
+    width: 90px;
+  }
+  #pads button {
+    height: 40px;
+  }
+  #force,
+  #call {
+    bottom: 6%;
+    width: 32vw;
+  }
+  #pads,
+  #stick {
+    bottom: 12px;
+  }
+  #spin {
+    bottom: 103px;
+    height: 29px;
+  }
+}
+@media (orientation: portrait) and (max-height: 775px) {
+  #intro {
+    bottom: 145px;
+  }
+  #intro p {
+    display: none;
+  }
+  #intro h1 {
+    font-size: 28px;
+  }
+  #intro button {
+    height: 36px;
+  }
+  #spin {
+    height: 29px;
+    bottom: 138px;
+  }
+}
+@media (orientation: portrait) and (max-height: 650px) {
+  #intro h1 {
+    display: none;
+  }
+  #intro {
+    bottom: 143px;
+  }
+  #force {
+    bottom: 169px;
+  }
+}

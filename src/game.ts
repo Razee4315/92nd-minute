@@ -3,35 +3,41 @@ import '@fontsource/barlow-condensed/latin-600.css'
 import '@fontsource/barlow/latin-600.css'
 import '@fontsource/barlow/latin-700.css'
 import './game.css'
-import {Vector3 as V,MathUtils} from 'three'
-import {Contest,modes,type Mode} from './contest'
-import {simulate,chargeAt,sweet,type Shot} from './freekick'
-import {drawGame,resize,graphics,pitchPoint,screen} from './arena'
-import {quality} from './lens'
+import { Vector3 as V, MathUtils } from 'three'
+import { controller } from './pad'
+import { Contest, modes, type Mode } from './contest'
+import { simulate, chargeAt, sweet, type Shot } from './freekick'
+import { drawGame, resize, graphics, pitchPoint, screen } from './arena'
+import { quality } from './lens'
 import * as audio from './gameAudio'
 
-const paths={
- sound:'M3 9v6h4l5 4V5L7 9H3z M16 8q4 4 0 8 M19 5q7 7 0 14',
- mute:'M3 9v6h4l5 4V5L7 9H3z M16 9l6 6m0-6-6 6',
- pause:'M8 5v14m8-14v14',help:'M9 9a3.1 3.1 0 1 1 4.4 2.8c-1.2.6-1.4 1.1-1.4 2.2m0 3v.15M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
- target:'M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
- trophy:'M6 3h12v6c0 9-12 9-12 0zM6 5H2c0 4 1 6 5 6m11-6h4q0 6-5 6m-5 5v5m-4 0h8',
- distance:'M2 18h20M4 14V5h16v9M1 18l3-3M1 18l3 3m19-3-3-3m3 3-3 3',
- replay:'M4 5v6h6M4 10a8.5 8.5 0 1 1 1 7',
- left:'M18 21Q19 8 5 6m4-4L4 6l3 6',right:'M6 21Q5 8 19 6m-4-4 5 4-3 6',straight:'M12 21V3M6 9l6-6 6 6',
- arrow:'M4 12h16M14 6l6 6-6 6',close:'M5 5l14 14M5 19 19 5',
- film:'M3 5h18v14H3zM3 9h18M7 5l3 4m4-4 3 4',
- mouse:'M5 10a7 7 0 0 1 14 0v5a7 7 0 0 1-14 0zM12 6v4',
+const paths = {
+  sound: 'M3 9v6h4l5 4V5L7 9H3z M16 8q4 4 0 8 M19 5q7 7 0 14',
+  mute: 'M3 9v6h4l5 4V5L7 9H3z M16 9l6 6m0-6-6 6',
+  pause: 'M8 5v14m8-14v14',
+  help: 'M9 9a3.1 3.1 0 1 1 4.4 2.8c-1.2.6-1.4 1.1-1.4 2.2m0 3v.15M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+  target: 'M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+  trophy: 'M6 3h12v6c0 9-12 9-12 0zM6 5H2c0 4 1 6 5 6m11-6h4q0 6-5 6m-5 5v5m-4 0h8',
+  distance: 'M2 18h20M4 14V5h16v9M1 18l3-3M1 18l3 3m19-3-3-3m3 3-3 3',
+  replay: 'M4 5v6h6M4 10a8.5 8.5 0 1 1 1 7',
+  left: 'M18 21Q19 8 5 6m4-4L4 6l3 6',
+  right: 'M6 21Q5 8 19 6m-4-4 5 4-3 6',
+  straight: 'M12 21V3M6 9l6-6 6 6',
+  arrow: 'M4 12h16M14 6l6 6-6 6',
+  close: 'M5 5l14 14M5 19 19 5',
+  film: 'M3 5h18v14H3zM3 9h18M7 5l3 4m4-4 3 4',
+  mouse: 'M5 10a7 7 0 0 1 14 0v5a7 7 0 0 1-14 0zM12 6v4',
 }
-const icon=(key:keyof typeof paths)=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[key]+'"/></svg>'
-const root=document.createElement('main')
+const icon = (key: keyof typeof paths) =>
+  '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[key] + '"/></svg>'
+const root = document.createElement('main')
 document.body.append(root)
-const $=(id:string)=>document.getElementById(id)!
-const brand='<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
-root.innerHTML=`
+const $ = (id: string) => document.getElementById(id)!
+const brand = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
+root.innerHTML = `
 <header>${brand}
 <div class="tracker"><span id="count"></span><div id="attempts"></div></div>
-<nav><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
+<nav><a class="break" href="?break">Counterattack ${icon('arrow')}</a><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
 <div id="scores"><span id="scoreLabel">Score</span><b id="score"></b><div>${icon('trophy')} <span id="bestLabel">Best</span> <strong id="best"></strong></div></div>
 <div id="aiming">
  <div id="bonus"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="30"/><circle cx="32" cy="32" r="23"/><path d="M32 16l4.5 10 11 1-8 7.5 2.3 11L32 40l-9.8 5.5 2.3-11-8-7.5 11-1z"/></svg></div>
@@ -41,9 +47,9 @@ root.innerHTML=`
   <div class="distance"><button id="modes" aria-label="Change game mode"><span id="mode">Free kick</span><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></button><span>${icon('distance')}<b id="distance"></b> to goal</span></div>
   <div class="shootbox">
    <div class="meter"><i id="power"></i><em></em><b id="needle"></b></div>
-   <button id="shoot"><kbd>Space</kbd><span>Hold to shoot</span><strong id="percent"></strong></button>
+   <button id="shoot"><kbd id="shootkey">D / Space</kbd><span>Hold to shoot</span><strong id="percent"></strong></button>
   </div>
-  <div class="bend"><div><kbd>Q</kbd> Curve <kbd>E</kbd></div><div id="choices" role="group" aria-label="Shot curve">
+  <div class="bend"><div><kbd>Z</kbd> Spin <kbd>C</kbd></div><div id="choices" role="group" aria-label="Shot curve">
     <button aria-label="Bend left">${icon('left')}</button><button aria-label="Straight">${icon('straight')}</button><button aria-label="Bend right">${icon('right')}</button>
   </div></div>
  </footer>
@@ -54,268 +60,403 @@ root.innerHTML=`
 </section>
 <dialog id="menu"><div class="menuHead">${brand}<button id="close" aria-label="Close">${icon('close')}</button></div>
  <h2 id="menuTitle"></h2>
- <div id="formats" hidden>${modes.map((name,i)=>'<button><b>'+name+'</b><span>'+['Five kicks to beat your best score.','Keep scoring from new positions. One miss ends the run.','Two players on one device. Take turns from the same five spots.'][i]+'</span></button>').join('')}</div>
+ <div id="formats" hidden>${modes.map((name, i) => '<button><b>' + name + '</b><span>' + ['Five kicks to beat your best score.', 'Keep scoring from new positions. One miss ends the run.', 'Two players on one device. Take turns from the same five spots.'][i] + '</span></button>').join('')}</div>
  <div id="instructions">
  <p>Score 100 per goal, plus 150 for the star or 50 for a top corner. Perfect power adds 25 to a goal.</p>
- <dl><dt>Aim</dt><dd>Drag on the pitch or use WASD / arrows.</dd>
- <dt>Curve</dt><dd>Use Q / E or the arrows below Curve. The dots show your flight at ideal power.</dd>
- <dt>Shoot</dt><dd>Hold Space or the shot button. Release in the green zone. Too little dips, too much flies high.</dd>
+ <dl><dt>Aim</dt><dd>Drag on the pitch, use the arrows or move the left stick.</dd>
+ <dt>Curve</dt><dd>Z / C or the shoulder buttons change spin. The gold arrow shows launch direction. Dots predict ideal flight.</dd>
+ <dt>Shoot</dt><dd>Hold D, S, Space or the bottom face button. Release in green for a blazing shot. Too little dips, too much flies high.</dd>
  <dt>Replay</dt><dd>Press R after a shot. Enter continues.</dd></dl></div>
  <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
  <button id="change"> ${icon('target')} Change game mode</button>
  <button id="restart">${icon('replay')} Restart game</button><a href="?film">${icon('film')} Watch original film</a>
  <button id="controls">${icon('help')} How to play</button></div>
  <button class="gold" id="resume">Resume</button></dialog>`
-const dialog=$('menu') as HTMLDialogElement
-const canvas=document.querySelector('canvas')!
-const choices=Array.from($('choices').querySelectorAll('button'))
-const keys=new Set<string>()
-const aim={z:-1.26,y:1.51,curl:0}
-let contest=new Contest()
-let previousBest=0
-const bestKey=()=>contest.endless?'92.endless':'92.best'
-let phase:'aim'|'play'|'replay'|'result'='aim'
-let shot:Shot|null=null
-let clock=0,t=-.87,prev=0,start:number|null=null,drag:number|null=null,held:number|null=null
-let dirty=true,slow=0,lastDraw=0
-const settings=$('graphics') as HTMLSelectElement
-settings.value=localStorage.getItem('92.quality')??'-1'
-function applyQuality(){
- graphics(+settings.value===-1?2:+settings.value);slow=0;dirty=true
- localStorage.setItem('92.quality',settings.value)
+const dialog = $('menu') as HTMLDialogElement
+const canvas = document.querySelector('canvas')!
+const choices = Array.from($('choices').querySelectorAll('button'))
+const keys = new Set<string>()
+const aim = { z: -1.26, y: 1.51, curl: 0 }
+let contest = new Contest()
+let previousBest = 0
+const bestKey = () => (contest.endless ? '92.endless' : '92.best')
+let phase: 'aim' | 'play' | 'replay' | 'result' = 'aim'
+let shot: Shot | null = null
+let clock = 0,
+  t = -0.87,
+  prev = 0,
+  start: number | null = null,
+  drag: number | null = null,
+  held: number | null = null
+let dirty = true,
+  slow = 0,
+  lastDraw = 0
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const settings = $('graphics') as HTMLSelectElement
+settings.value = localStorage.getItem('92.quality') ?? '-1'
+function applyQuality() {
+  graphics(+settings.value === -1 ? 2 : +settings.value)
+  slow = 0
+  dirty = true
+  localStorage.setItem('92.quality', settings.value)
 }
-settings.onchange=applyQuality
+settings.onchange = applyQuality
 applyQuality()
-function scoreboard(){
- const {round,score,player,attempts,duo,endless,points}=contest
- $('count').textContent=endless?'Kick '+(round+1):'Kick '+(round+1)+' / 5'
- $('attempts').innerHTML=Array.from({length:5},(_,i)=>{
-   const n=i+(endless?Math.max(0,round-4):0)
-   return '<i class="'+(n<attempts.length?attempts[n]?'goal':'miss':n===round?'active':'')+'"></i>'
- }).join('')
- $('scoreLabel').textContent=duo?'Player '+(player+1):'Score'
- $('bestLabel').textContent=duo?'Player '+(2-player):'Best'
- $('score').textContent=String(score)
- $('best').textContent=String(duo?points[1-player]:Math.max(score,previousBest))
- $('mode').textContent=contest.mode
+function scoreboard() {
+  const { round, score, player, attempts, duo, endless, points } = contest
+  $('count').textContent = endless ? 'Kick ' + (round + 1) : 'Kick ' + (round + 1) + ' / 5'
+  $('attempts').innerHTML = Array.from({ length: 5 }, (_, i) => {
+    const n = i + (endless ? Math.max(0, round - 4) : 0)
+    return (
+      '<i class="' +
+      (n < attempts.length ? (attempts[n] ? 'goal' : 'miss') : n === round ? 'active' : '') +
+      '"></i>'
+    )
+  }).join('')
+  $('scoreLabel').textContent = duo ? 'Player ' + (player + 1) : 'Score'
+  $('bestLabel').textContent = duo ? 'Player ' + (2 - player) : 'Best'
+  $('score').textContent = String(score)
+  $('best').textContent = String(duo ? points[1 - player] : Math.max(score, previousBest))
+  $('mode').textContent = contest.mode
 }
-function curve(n:number){
- aim.curl=MathUtils.clamp(n,-1,1)
- choices.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===aim.curl+1)))
- dirty=true
+function curve(n: number) {
+  aim.curl = MathUtils.clamp(n, -1, 1)
+  choices.forEach((b, i) => b.setAttribute('aria-pressed', String(i === aim.curl + 1)))
+  dirty = true
 }
-choices.forEach((b,i)=>b.onclick=()=>curve(i-1))
-function show(next:typeof phase){
- phase=next
- $('aiming').hidden=next!=='aim'
- $('result').hidden=next!=='result'
- $('flying').hidden=next!=='play'&&next!=='replay'
- $('skip').hidden=next!=='replay'
- root.dataset.phase=next
- dirty=true
+choices.forEach((b, i) => (b.onclick = () => curve(i - 1)))
+function show(next: typeof phase) {
+  phase = next
+  $('aiming').hidden = next !== 'aim'
+  $('result').hidden = next !== 'result'
+  $('flying').hidden = next !== 'play' && next !== 'replay'
+  $('skip').hidden = next !== 'replay'
+  root.dataset.phase = next
+  dirty = true
 }
-function resetCharge(){
- held=null;start=null
- $('shoot').classList.remove('charging','sweet')
- $('shoot').querySelector('span')!.textContent='Hold to shoot'
- $('percent').textContent=''
- $('power').style.width='0%'
- $('needle').style.left='0%'
+function resetCharge() {
+  held = null
+  start = null
+  $('shoot').classList.remove('charging', 'sweet')
+  $('shoot').querySelector('span')!.textContent = 'Hold to shoot'
+  $('percent').textContent = ''
+  $('power').style.width = '0%'
+  $('needle').style.left = '0%'
 }
-function setup(mode?:Mode){
- if(mode){
-   contest=new Contest(mode)
-   previousBest=Number(localStorage.getItem(bestKey()))||0
- }else contest.next()
- const s=contest.setup
- shot=null;t=-.87
- aim.z=-Math.sign(s.wall)*1.26;aim.y=1.51;curve(0)
- resetCharge();show('aim');scoreboard()
- $('distance').textContent=Math.round(Math.hypot(s.distance,s.offset))+' m'
- $('hint').hidden=contest.turn>0
+function setup(mode?: Mode) {
+  if (mode) {
+    contest = new Contest(mode)
+    previousBest = Number(localStorage.getItem(bestKey())) || 0
+  } else contest.next()
+  const s = contest.setup
+  shot = null
+  t = -0.87
+  aim.z = -Math.sign(s.wall) * 1.26
+  aim.y = 1.51
+  curve(0)
+  resetCharge()
+  show('aim')
+  scoreboard()
+  $('distance').textContent = Math.round(Math.hypot(s.distance, s.offset)) + ' m'
+  $('hint').hidden = contest.turn > 0
 }
-function charge(pointer=-1){
- if(start!==null||phase!=='aim'||dialog.open)return
- audio.enable()
- held=pointer;start=performance.now()
- $('hint').hidden=true
- $('shoot').classList.add('charging')
- $('shoot').querySelector('span')!.textContent='Release to shoot'
+function charge(pointer = -1) {
+  if (start !== null || phase !== 'aim' || dialog.open) return
+  audio.enable()
+  held = pointer
+  start = performance.now()
+  $('hint').hidden = true
+  $('shoot').classList.add('charging')
+  $('shoot').querySelector('span')!.textContent = 'Release to shoot'
 }
-function release(pointer=-1){
- if(held!==pointer||start===null||phase!=='aim')return
- const power=chargeAt((performance.now()-start)/1000)
- shot=simulate(contest.setup,aim,power)
- t=-.87;resetCharge();keys.clear();show('play')
- $('speed').textContent=''
+function release(pointer = -1) {
+  if (held !== pointer || start === null || phase !== 'aim') return
+  const power = chargeAt((performance.now() - start) / 1000)
+  shot = simulate(contest.setup, aim, power)
+  t = -0.87
+  resetCharge()
+  keys.clear()
+  show('play')
+  $('speed').textContent = sweet(power) ? '★ Star strike' : ''
 }
-function finish(){
- if(!shot)return
- contest.record(shot)
- const {score,over:final,duo,endless,attempts,player,points}=contest
- if(!duo&&score>previousBest)localStorage.setItem(bestKey(),String(score))
- $('outcome').textContent=final?(duo?'Full time':score>previousBest?'New personal best':endless?'Streak ended':'Challenge complete'):shot.scored?'+'+shot.points+' points':'No points'
- $('title').textContent=final?(duo?contest.winner:score+' points'):shot.result
- const tip=shot.result==='Blocked'?'Bend around the wall':shot.result==='Saved'?'Aim closer to a corner':shot.power>.82?'Release earlier':shot.power<.61?'Hold for more power':'Try inside the posts'
- const stats=attempts.filter(Boolean).length+(endless?' in a row':' of 5 scored')
- $('detail').textContent=final?(duo?'Player 1   '+points[0]+'   �   '+points[1]+'   Player 2':stats+'  �  Last kick: '+shot.result):Math.round(shot.speed)+' km/h   �   '+(shot.scored?sweet(shot.power)?'Perfect power':'On target':tip)
- $('next').innerHTML=(final?'Play again':duo?'Player '+(2-player):'Next kick')+icon('arrow')
- show('result');scoreboard()
+function finish() {
+  if (!shot) return
+  contest.record(shot)
+  const { score, over: final, duo, endless, attempts, player, points } = contest
+  if (!duo && score > previousBest) localStorage.setItem(bestKey(), String(score))
+  $('outcome').textContent = final
+    ? duo
+      ? 'Full time'
+      : score > previousBest
+        ? 'New personal best'
+        : endless
+          ? 'Streak ended'
+          : 'Challenge complete'
+    : shot.scored
+      ? '+' + shot.points + ' points'
+      : 'No points'
+  $('title').textContent = final ? (duo ? contest.winner : score + ' points') : shot.result
+  const tip =
+    shot.result === 'Blocked'
+      ? 'Bend around the wall'
+      : shot.result === 'Saved'
+        ? 'Aim closer to a corner'
+        : shot.power > 0.82
+          ? 'Release earlier'
+          : shot.power < 0.61
+            ? 'Hold for more power'
+            : 'Try inside the posts'
+  const stats = attempts.filter(Boolean).length + (endless ? ' in a row' : ' of 5 scored')
+  $('detail').textContent = final
+    ? duo
+      ? 'Player 1   ' + points[0] + '   –   ' + points[1] + '   Player 2'
+      : stats + '  ·  Last kick: ' + shot.result
+    : Math.round(shot.speed) +
+      ' km/h   ·   ' +
+      (shot.scored ? (sweet(shot.power) ? 'Perfect power' : 'On target') : tip)
+  $('next').innerHTML =
+    (final ? 'Play again' : duo ? 'Player ' + (2 - player) : 'Next kick') + icon('arrow')
+  show('result')
+  scoreboard()
 }
-function replay(){
- if(phase!=='result')return
- t=-.72;show('replay');$('speed').textContent='Replay   /   0.4×'
+function replay() {
+  if (phase !== 'result') return
+  $('skip').innerHTML = 'Skip replay ' + icon('arrow')
+  t = -0.72
+  show('replay')
+  $('speed').textContent = 'Replay   /   0.4×'
 }
-function advance(){if(phase==='result')setup(contest.over?contest.mode:undefined)}
-$('next').onclick=advance
-$('skip').onclick=finish
-$('replay').onclick=replay
-function pause(help:boolean){
- resetCharge();drag=null;keys.clear()
- $('menuTitle').textContent=help?'How to play':'Paused'
- $('formats').hidden=true;$('instructions').hidden=!help;$('options').hidden=help
- $('resume').textContent=help?'Got it':'Resume'
- if(!dialog.open)dialog.showModal()
- audio.quiet(true)
+function advance() {
+  if (phase === 'result') setup(contest.over ? contest.mode : undefined)
 }
-dialog.onclose=()=>{prev=performance.now();audio.quiet(document.hidden);dirty=true}
-$('resume').onclick=$('close').onclick=()=>dialog.close()
-$('restart').onclick=()=>{dialog.close();setup(contest.mode)}
-$('change').onclick=$('modes').onclick=()=>{
- pause(false)
- $('menuTitle').textContent='Game mode'
- $('options').hidden=true
- $('formats').hidden=false
- $('resume').textContent='Cancel'
+$('next').onclick = advance
+$('skip').onclick = finish
+$('replay').onclick = replay
+function pause(help: boolean) {
+  resetCharge()
+  drag = null
+  keys.clear()
+  $('menuTitle').textContent = help ? 'How to play' : 'Paused'
+  $('formats').hidden = true
+  $('instructions').hidden = !help
+  $('options').hidden = help
+  $('resume').textContent = help ? 'Got it' : 'Resume'
+  if (!dialog.open) dialog.showModal()
+  audio.quiet(true)
 }
-Array.from($('formats').querySelectorAll('button')).forEach((button,i)=>{
- button.onclick=()=>{dialog.close();setup(modes[i])}
+dialog.onclose = () => {
+  prev = performance.now()
+  audio.quiet(document.hidden)
+  dirty = true
+}
+$('resume').onclick = $('close').onclick = () => dialog.close()
+$('restart').onclick = () => {
+  dialog.close()
+  setup(contest.mode)
+}
+$('change').onclick = $('modes').onclick = () => {
+  pause(false)
+  $('menuTitle').textContent = 'Game mode'
+  $('options').hidden = true
+  $('formats').hidden = false
+  $('resume').textContent = 'Cancel'
+}
+Array.from($('formats').querySelectorAll('button')).forEach((button, i) => {
+  button.onclick = () => {
+    dialog.close()
+    setup(modes[i])
+  }
 })
-$('pause').onclick=()=>pause(false)
-$('controls').onclick=$('help').onclick=()=>pause(true)
-function soundIcon(){
- $('audio').innerHTML=icon(audio.sound?'sound':'mute')
- $('audio').setAttribute('aria-pressed',String(audio.sound))
+$('pause').onclick = () => pause(false)
+$('controls').onclick = $('help').onclick = () => pause(true)
+function soundIcon() {
+  $('audio').innerHTML = icon(audio.sound ? 'sound' : 'mute')
+  $('audio').setAttribute('aria-pressed', String(audio.sound))
 }
 soundIcon()
-$('audio').onclick=()=>{audio.toggle();soundIcon()}
-function aimAt(y:number,z:number){
- aim.y=MathUtils.clamp(y,.14,3.2)
- aim.z=MathUtils.clamp(z,-4.55,4.55)
- $('hint').hidden=true
- dirty=true
+$('audio').onclick = () => {
+  audio.toggle()
+  soundIcon()
 }
-function point(e:PointerEvent){
- const p=pitchPoint(e.clientX,e.clientY)
- if(p)aimAt(p.y,p.z)
+function aimAt(y: number, z: number) {
+  aim.y = MathUtils.clamp(y, 0.14, 3.2)
+  aim.z = MathUtils.clamp(z, -4.55, 4.55)
+  $('hint').hidden = true
+  dirty = true
 }
-let ox=0,oy=0,baseY=0,baseZ=0,relative=false
-canvas.onpointerdown=e=>{
- if(e.button!==0||phase!=='aim'||drag!==null)return
- drag=e.pointerId;canvas.setPointerCapture(drag)
- const p=pitchPoint(e.clientX,e.clientY)
- relative=!p||p.y<-.42||p.y>3.45||Math.abs(p.z)>4.8
- ox=e.clientX;oy=e.clientY;baseY=aim.y;baseZ=aim.z
- if(!relative)point(e)
+function point(e: PointerEvent) {
+  const p = pitchPoint(e.clientX, e.clientY)
+  if (p) aimAt(p.y, p.z)
 }
-canvas.onpointermove=e=>{
- if(e.pointerId!==drag||phase!=='aim')return
- if(relative){
- const scale=7.2/Math.min(innerWidth*.78,innerHeight*.65)
- aimAt(baseY+(oy-e.clientY)*scale,baseZ+(e.clientX-ox)*scale)
- }else point(e)
+let ox = 0,
+  oy = 0,
+  baseY = 0,
+  baseZ = 0,
+  relative = false
+canvas.onpointerdown = (e) => {
+  if (e.button !== 0 || phase !== 'aim' || drag !== null) return
+  drag = e.pointerId
+  canvas.setPointerCapture(drag)
+  const p = pitchPoint(e.clientX, e.clientY)
+  relative = !p || p.y < -0.42 || p.y > 3.45 || Math.abs(p.z) > 4.8
+  ox = e.clientX
+  oy = e.clientY
+  baseY = aim.y
+  baseZ = aim.z
+  if (!relative) point(e)
 }
-canvas.onlostpointercapture=()=>drag=null
-const shoot=$('shoot')
-shoot.onpointerdown=e=>{
- if(e.button!==0)return
- e.preventDefault();shoot.setPointerCapture(e.pointerId);charge(e.pointerId)
+canvas.onpointermove = (e) => {
+  if (e.pointerId !== drag || phase !== 'aim') return
+  if (relative) {
+    const scale = 7.2 / Math.min(innerWidth * 0.78, innerHeight * 0.65)
+    aimAt(baseY + (oy - e.clientY) * scale, baseZ + (e.clientX - ox) * scale)
+  } else point(e)
 }
-shoot.onpointerup=e=>release(e.pointerId)
-shoot.onlostpointercapture=e=>{if(held===e.pointerId)resetCharge()}
-root.addEventListener('pointerdown',e=>{if(!dialog.open&&e.target instanceof Element&&e.target.closest('button'))e.preventDefault()})
-document.oncontextmenu=e=>e.preventDefault()
-window.onkeydown=e=>{
- if(dialog.open||e.metaKey||e.ctrlKey||e.altKey)return
- const k=e.code
- if(k==='Escape'||k==='KeyP'){pause(false);e.preventDefault();return}
- if(e.target instanceof HTMLButtonElement&&e.target!==shoot&&e.target.matches(':focus-visible')&&(k==='Enter'||k==='Space'))return
- if(['Space','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(k))e.preventDefault()
- if(e.repeat)return
- if(k==='KeyR')replay()
- if(k==='Enter'||k==='Space'){
-  if(phase==='result')advance()
-  else if(phase==='replay')finish()
-  else charge(k==='Space'?-1:-2)
- }
- if(phase!=='aim')return
- if(k==='KeyQ')curve(aim.curl-1)
- if(k==='KeyE')curve(aim.curl+1)
- keys.add(k)
+canvas.onlostpointercapture = () => (drag = null)
+const shoot = $('shoot')
+shoot.onpointerdown = (e) => {
+  if (e.button !== 0) return
+  e.preventDefault()
+  shoot.setPointerCapture(e.pointerId)
+  charge(e.pointerId)
 }
-window.onkeyup=e=>{
- keys.delete(e.code)
- if(e.code==='Space'||e.code==='Enter')release(e.code==='Space'?-1:-2)
+shoot.onpointerup = (e) => release(e.pointerId)
+shoot.onlostpointercapture = (e) => {
+  if (held === e.pointerId) resetCharge()
 }
-window.onblur=()=>{keys.clear();resetCharge();drag=null}
-document.onvisibilitychange=()=>{
- if(document.hidden&&phase!=='result')pause(false)
- audio.quiet(document.hidden||dialog.open)
+root.addEventListener('pointerdown', (e) => {
+  if (!dialog.open && e.target instanceof Element && e.target.closest('button')) e.preventDefault()
+})
+document.oncontextmenu = (e) => e.preventDefault()
+window.onkeydown = (e) => {
+  if (dialog.open || e.metaKey || e.ctrlKey || e.altKey) return
+  const k = e.code
+  if (k === 'Escape' || k === 'KeyP') {
+    pause(false)
+    e.preventDefault()
+    return
+  }
+  if (
+    e.target instanceof HTMLButtonElement &&
+    e.target !== shoot &&
+    e.target.matches(':focus-visible') &&
+    (k === 'Enter' || k === 'Space')
+  )
+    return
+  if (['Space', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k))
+    e.preventDefault()
+  if (e.repeat) return
+  if (k === 'KeyR') replay()
+  if (k === 'Enter' || k === 'Space') {
+    if (phase === 'result') advance()
+    else if (phase === 'replay' || (phase === 'play' && shot && t > shot.event + 0.43)) finish()
+    else charge(k === 'Space' ? -1 : -2)
+  }
+  if (phase !== 'aim') return
+  if (k === 'KeyD' || k === 'KeyS') charge(k === 'KeyD' ? -3 : -4)
+  if (k === 'KeyQ' || k === 'KeyZ') curve(aim.curl - 1)
+  if (k === 'KeyE' || k === 'KeyC') curve(aim.curl + 1)
+  keys.add(k)
 }
-window.onresize=()=>{resize();dirty=true}
-function place(id:string,z:number,y:number){
- const p=screen(new V(105,y,z))
- $(id).style.transform='translate('+p.x+'px,'+p.y+'px) translate(-50%,-50%)'
+window.onkeyup = (e) => {
+  keys.delete(e.code)
+  if (e.code === 'KeyD' || e.code === 'KeyS') release(e.code === 'KeyD' ? -3 : -4)
+  if (e.code === 'Space' || e.code === 'Enter') release(e.code === 'Space' ? -1 : -2)
 }
-function paint(){
- const s=contest.setup
- drawGame(s,aim,.72,clock,t,shot,phase==='replay')
- if(phase==='aim'){
-   place('target',aim.z,aim.y)
-   place('bonus',s.bonus,s.high)
-   const size=Math.abs(screen(new V(105,1,0)).y-screen(new V(105,1.91,0)).y)
-   $('bonus').style.width=size+'px'
- }
- dirty=false
+window.onblur = () => {
+  keys.clear()
+  resetCharge()
+  drag = null
 }
-function tick(now:number){
- const elapsed=prev?(now-prev)/1000:0
- prev=now
- const dt=Math.min(.09,elapsed)
- if(!dialog.open&&!document.hidden){
-   clock+=dt
-   if(phase==='aim'){
-    const key=(a:string,b:string)=>Number(keys.has(a)||keys.has(b))
-    const x=key('KeyD','ArrowRight')-key('KeyA','ArrowLeft'),y=key('KeyW','ArrowUp')-key('KeyS','ArrowDown')
-    if(x||y)aimAt(aim.y+y*dt*1.95,aim.z+x*dt*3.1)
-    if(start!==null){
-      const power=chargeAt(Math.max(0,performance.now()-start)/1000)
-      const pct=Math.round(power*100)+'%'
-      $('power').style.width=pct
-      $('needle').style.left=pct
-      $('percent').textContent=pct
-      shoot.classList.toggle('sweet',sweet(power))
+document.onvisibilitychange = () => {
+  if (document.hidden && phase !== 'result') pause(false)
+  audio.quiet(document.hidden || dialog.open)
+}
+window.onresize = () => {
+  resize()
+  dirty = true
+}
+function place(id: string, z: number, y: number) {
+  const p = screen(new V(105, y, z))
+  $(id).style.transform = 'translate(' + p.x + 'px,' + p.y + 'px) translate(-50%,-50%)'
+}
+function paint() {
+  const s = contest.setup
+  drawGame(s, aim, 0.72, clock, t, shot, phase === 'replay')
+  if (phase === 'aim') {
+    place('target', aim.z, aim.y)
+    place('bonus', s.bonus, s.high)
+    const size = Math.abs(screen(new V(105, 1, 0)).y - screen(new V(105, 1.91, 0)).y)
+    $('bonus').style.width = size + 'px'
+  }
+  dirty = false
+}
+function tick(now: number) {
+  const elapsed = prev ? (now - prev) / 1000 : 0
+  prev = now
+  const dt = Math.min(0.09, elapsed)
+  const pad = controller()
+  if (pad.press(9)) {
+    if (dialog.open) dialog.close()
+    else pause(false)
+  }
+  if (!dialog.open && !document.hidden) {
+    if (pad.press(2)) replay()
+    if (pad.press(0)) {
+      if (phase === 'result') advance()
+      else if (phase === 'replay' || (phase === 'play' && shot && t > shot.event + 0.43)) finish()
+      else charge(-5)
     }
-   }else if(shot&&phase!=='result'){
-     const before=t
-     t+=dt*(phase==='replay'?.4:1)
-     if(before<0&&t>=0){
-       audio.kick()
-       if(phase==='play')$('speed').textContent=Math.round(shot.speed)+' km/h'
-     }
-     if(before<shot.event&&t>=shot.event)audio.outcome(shot.scored,['Off the post','Crossbar'].includes(shot.result))
-     if(t>=shot.event+.84)finish()
-     dirty=true
-   }
-   if((phase!=='result'&&now-lastDraw>45)||dirty){
-     if(+settings.value===-1&&quality>0&&elapsed<.4){
-       slow=Math.max(0,slow+(elapsed>.032?1:-.4))
-       if(slow>24){graphics(quality-1);slow=0}
-     }
-     paint();lastDraw=now
-   }
- }
- requestAnimationFrame(tick)
+    if (pad.release(0)) release(-5)
+    if (phase === 'aim') {
+      if (pad.press(4)) curve(aim.curl - 1)
+      if (pad.press(5)) curve(aim.curl + 1)
+    }
+    clock += dt
+    if (phase === 'aim') {
+      const key = (a: string) => Number(keys.has(a))
+      const x = key('ArrowRight') - key('ArrowLeft') + pad.right,
+        y = key('ArrowUp') - key('ArrowDown') + pad.forward
+      if (x || y) aimAt(aim.y + y * dt * 1.95, aim.z + x * dt * 3.1)
+      if (start !== null) {
+        const power = chargeAt(Math.max(0, performance.now() - start) / 1000)
+        const pct = Math.round(power * 100) + '%'
+        $('power').style.width = pct
+        $('needle').style.left = pct
+        $('percent').textContent = pct
+        shoot.classList.toggle('sweet', sweet(power))
+      }
+    } else if (shot && phase !== 'result') {
+      const before = t
+      t += dt * (phase === 'replay' ? 0.4 : 1)
+      if (before < 0 && t >= 0) {
+        audio.kick()
+        if (phase === 'play') $('speed').textContent = Math.round(shot.speed) + ' km/h'
+      }
+      if (before < shot.event && t >= shot.event)
+        audio.outcome(shot.scored, ['Off the post', 'Crossbar'].includes(shot.result))
+      const celebrating = shot.scored && phase === 'play' && !reduced.matches
+      if (celebrating && t > shot.event + 0.43) {
+        $('speed').textContent = 'GOAL!'
+        $('skip').hidden = false
+        $('skip').textContent = 'Continue ›'
+      }
+      if (t >= shot.event + (celebrating ? 2.35 : 0.84)) finish()
+      dirty = true
+    }
+    if ((phase !== 'result' && now - lastDraw > 45) || dirty) {
+      if (+settings.value === -1 && quality > 0 && elapsed < 0.4) {
+        slow = Math.max(0, slow + (elapsed > 0.032 ? 1 : -0.4))
+        if (slow > 24) {
+          graphics(quality - 1)
+          slow = 0
+        }
+      }
+      paint()
+      lastDraw = now
+    }
+  }
+  requestAnimationFrame(tick)
 }
 setup('Free kick')
 await document.fonts.ready
