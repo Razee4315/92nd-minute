@@ -1,0 +1,845 @@
+{
+ "match": "Real Madrid 2-3 Barcelona, La Liga, 2017-04-23, Santiago Bernabeu",
+ "source": "StatsBomb Open Data, match 267569",
+ "units": "StatsBomb pitch 120 x 80; attacking team always plays towards x=120; end z in yards-like units where the crossbar is 2.67",
+ "shot": {
+  "start": [
+   104.7,
+   37.3
+  ],
+  "end": [
+   120.0,
+   36.5,
+   1.0
+  ],
+  "duration": 0.6669,
+  "technique": "Normal",
+  "body": "Left Foot",
+  "freeze_frame": [
+   {
+    "player": "Keylor Navas Gamboa",
+    "position": "Goalkeeper",
+    "teammate": false,
+    "location": [
+     119.1,
+     38.6
+    ]
+   },
+   {
+    "player": "Marcelo Vieira da Silva Júnior",
+    "position": "Left Back",
+    "teammate": false,
+    "location": [
+     104.9,
+     26.5
+    ]
+   },
+   {
+    "player": "Mateo Kovačić",
+    "position": "Left Center Midfield",
+    "teammate": false,
+    "location": [
+     98.0,
+     40.0
+    ]
+   },
+   {
+    "player": "Daniel Carvajal Ramos",
+    "position": "Right Back",
+    "teammate": false,
+    "location": [
+     112.3,
+     29.5
+    ]
+   },
+   {
+    "player": "José Ignacio Fernández Iglesias",
+    "position": "Right Center Back",
+    "teammate": false,
+    "location": [
+     108.3,
+     36.4
+    ]
+   },
+   {
+    "player": "Toni Kroos",
+    "position": "Left Center Back",
+    "teammate": false,
+    "location": [
+     109.1,
+     38.5
+    ]
+   },
+   {
+    "player": "Luka Modrić",
+    "position": "Right Center Midfield",
+    "teammate": false,
+    "location": [
+     109.4,
+     43.5
+    ]
+   },
+   {
+    "player": "Gerard Piqué Bernabéu",
+    "position": "Right Center Back",
+    "teammate": true,
+    "location": [
+     113.0,
+     43.5
+    ]
+   },
+   {
+    "player": "Ivan Rakitić",
+    "position": "Right Midfield",
+    "teammate": true,
+    "location": [
+     107.9,
+     50.7
+    ]
+   },
+   {
+    "player": "Luis Alberto Suárez Díaz",
+    "position": "Center Forward",
+    "teammate": true,
+    "location": [
+     109.2,
+     36.1
+    ]
+   },
+   {
+    "player": "Sergi Roberto Carnicer",
+    "position": "Right Back",
+    "teammate": true,
+    "location": [
+     106.8,
+     38.5
+    ]
+   },
+   {
+    "player": "Jordi Alba Ramos",
+    "position": "Left Back",
+    "teammate": true,
+    "location": [
+     114.6,
+     18.9
+    ]
+   }
+  ]
+ },
+ "events": [
+  {
+   "t": -20.598,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    14.7,
+    80.0
+   ],
+   "end": [
+    20.8,
+    70.3
+   ],
+   "duration": 1.7789,
+   "height": "Low Pass",
+   "body": null,
+   "recipient": "Sergio Busquets i Burgos",
+   "outcome": null
+  },
+  {
+   "t": -19.194,
+   "type": "Pressure",
+   "team": "Real Madrid",
+   "player": "Mateo Kovačić",
+   "start": [
+    98.9,
+    9.6
+   ],
+   "end": null,
+   "duration": 0.448345,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -18.82,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "Sergio Busquets i Burgos",
+   "start": [
+    20.8,
+    70.3
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -18.82,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Sergio Busquets i Burgos",
+   "start": [
+    20.8,
+    70.3
+   ],
+   "end": [
+    20.1,
+    71.6
+   ],
+   "duration": 0.040000003,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -18.78,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "Sergio Busquets i Burgos",
+   "start": [
+    20.1,
+    71.6
+   ],
+   "end": [
+    12.3,
+    76.8
+   ],
+   "duration": 0.805728,
+   "height": "Low Pass",
+   "body": "Right Foot",
+   "recipient": "Sergi Roberto Carnicer",
+   "outcome": null
+  },
+  {
+   "t": -17.974,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    12.3,
+    76.8
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -17.974,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    12.3,
+    76.8
+   ],
+   "end": [
+    13.5,
+    73.7
+   ],
+   "duration": 0.770972,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -17.568,
+   "type": "Pressure",
+   "team": "Real Madrid",
+   "player": "Mateo Kovačić",
+   "start": [
+    104.4,
+    4.5
+   ],
+   "end": null,
+   "duration": 0.995899,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -17.203,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    13.5,
+    73.7
+   ],
+   "end": [
+    9.8,
+    77.8
+   ],
+   "duration": 0.879269,
+   "height": "Ground Pass",
+   "body": "Right Foot",
+   "recipient": "Gerard Piqué Bernabéu",
+   "outcome": null
+  },
+  {
+   "t": -16.324,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "Gerard Piqué Bernabéu",
+   "start": [
+    9.8,
+    77.8
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -16.324,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Gerard Piqué Bernabéu",
+   "start": [
+    9.8,
+    77.8
+   ],
+   "end": [
+    8.4,
+    76.2
+   ],
+   "duration": 0.273831,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -16.248,
+   "type": "Pressure",
+   "team": "Real Madrid",
+   "player": "Marco Asensio Willemsen",
+   "start": [
+    111.5,
+    5.1
+   ],
+   "end": null,
+   "duration": 0.630264,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -16.05,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "Gerard Piqué Bernabéu",
+   "start": [
+    8.4,
+    76.2
+   ],
+   "end": [
+    1.5,
+    64.6
+   ],
+   "duration": 1.323973,
+   "height": "High Pass",
+   "body": "Right Foot",
+   "recipient": "Sergio Busquets i Burgos",
+   "outcome": null
+  },
+  {
+   "t": -14.931,
+   "type": "Pressure",
+   "team": "Real Madrid",
+   "player": "Mateo Kovačić",
+   "start": [
+    93.8,
+    3.6
+   ],
+   "end": null,
+   "duration": 0.884036,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -14.726,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "Sergio Busquets i Burgos",
+   "start": [
+    1.5,
+    64.6
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -14.726,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Sergio Busquets i Burgos",
+   "start": [
+    1.5,
+    64.6
+   ],
+   "end": [
+    15.5,
+    76.5
+   ],
+   "duration": 0.653527,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -14.072,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "Sergio Busquets i Burgos",
+   "start": [
+    15.5,
+    76.5
+   ],
+   "end": [
+    22.4,
+    67.4
+   ],
+   "duration": 0.867852,
+   "height": "Ground Pass",
+   "body": "Right Foot",
+   "recipient": "Sergi Roberto Carnicer",
+   "outcome": null
+  },
+  {
+   "t": -13.253,
+   "type": "Pressure",
+   "team": "Real Madrid",
+   "player": "Luka Modrić",
+   "start": [
+    93.5,
+    20.1
+   ],
+   "end": null,
+   "duration": 0.497581,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -13.204,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    22.4,
+    67.4
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -13.204,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    22.4,
+    67.4
+   ],
+   "end": [
+    27.1,
+    60.6
+   ],
+   "duration": 0.930148,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -12.274,
+   "type": "Dribbled Past",
+   "team": "Real Madrid",
+   "player": "Luka Modrić",
+   "start": [
+    93.0,
+    19.5
+   ],
+   "end": null,
+   "duration": 0.0,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -12.274,
+   "type": "Dribble",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    27.1,
+    60.6
+   ],
+   "end": null,
+   "duration": 0.0,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": "Complete"
+  },
+  {
+   "t": -12.274,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    27.1,
+    60.6
+   ],
+   "end": [
+    40.8,
+    57.7
+   ],
+   "duration": 0.2546,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -12.02,
+   "type": "Foul Committed",
+   "team": "Real Madrid",
+   "player": "Luka Modrić",
+   "start": [
+    79.3,
+    22.4
+   ],
+   "end": null,
+   "duration": 0.0,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -12.02,
+   "type": "Foul Won",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    40.8,
+    57.7
+   ],
+   "end": null,
+   "duration": 0.0,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -12.02,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    40.8,
+    57.7
+   ],
+   "end": [
+    43.4,
+    48.0
+   ],
+   "duration": 2.2589,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -11.294,
+   "type": "Pressure",
+   "team": "Real Madrid",
+   "player": "Marcelo Vieira da Silva Júnior",
+   "start": [
+    78.2,
+    20.5
+   ],
+   "end": null,
+   "duration": 1.153968,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -9.761,
+   "type": "Dribbled Past",
+   "team": "Real Madrid",
+   "player": "Marcelo Vieira da Silva Júnior",
+   "start": [
+    76.7,
+    32.1
+   ],
+   "end": null,
+   "duration": 0.0,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -9.761,
+   "type": "Dribble",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    43.4,
+    48.0
+   ],
+   "end": null,
+   "duration": 0.0,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": "Complete"
+  },
+  {
+   "t": -9.761,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    43.4,
+    48.0
+   ],
+   "end": [
+    69.6,
+    37.2
+   ],
+   "duration": 3.1382,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -6.623,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "Sergi Roberto Carnicer",
+   "start": [
+    69.6,
+    37.2
+   ],
+   "end": [
+    91.4,
+    16.4
+   ],
+   "duration": 1.526104,
+   "height": "Ground Pass",
+   "body": "Right Foot",
+   "recipient": "André Filipe Tavares Gomes",
+   "outcome": null
+  },
+  {
+   "t": -5.096,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "André Filipe Tavares Gomes",
+   "start": [
+    91.4,
+    16.4
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -5.096,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "André Filipe Tavares Gomes",
+   "start": [
+    91.4,
+    16.4
+   ],
+   "end": [
+    97.1,
+    21.6
+   ],
+   "duration": 2.369796,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -3.032,
+   "type": "Pressure",
+   "team": "Real Madrid",
+   "player": "Marcelo Vieira da Silva Júnior",
+   "start": [
+    24.5,
+    56.5
+   ],
+   "end": null,
+   "duration": 0.527548,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -2.727,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "André Filipe Tavares Gomes",
+   "start": [
+    97.1,
+    21.6
+   ],
+   "end": [
+    109.0,
+    19.6
+   ],
+   "duration": 1.20897,
+   "height": "Ground Pass",
+   "body": "Right Foot",
+   "recipient": "Jordi Alba Ramos",
+   "outcome": null
+  },
+  {
+   "t": -1.518,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "Jordi Alba Ramos",
+   "start": [
+    109.0,
+    19.6
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -1.518,
+   "type": "Carry",
+   "team": "Barcelona",
+   "player": "Jordi Alba Ramos",
+   "start": [
+    109.0,
+    19.6
+   ],
+   "end": [
+    109.8,
+    20.4
+   ],
+   "duration": 0.04003,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": -1.478,
+   "type": "Pass",
+   "team": "Barcelona",
+   "player": "Jordi Alba Ramos",
+   "start": [
+    109.8,
+    20.4
+   ],
+   "end": [
+    104.4,
+    37.8
+   ],
+   "duration": 1.4375,
+   "height": "Ground Pass",
+   "body": "Left Foot",
+   "recipient": "Lionel Andrés Messi Cuccittini",
+   "outcome": null
+  },
+  {
+   "t": -0.04,
+   "type": "Ball Receipt*",
+   "team": "Barcelona",
+   "player": "Lionel Andrés Messi Cuccittini",
+   "start": [
+    104.4,
+    37.8
+   ],
+   "end": null,
+   "duration": null,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  },
+  {
+   "t": 0.0,
+   "type": "Shot",
+   "team": "Barcelona",
+   "player": "Lionel Andrés Messi Cuccittini",
+   "start": [
+    104.7,
+    37.3
+   ],
+   "end": [
+    120.0,
+    36.5,
+    1.0
+   ],
+   "duration": 0.6669,
+   "height": null,
+   "body": "Left Foot",
+   "recipient": null,
+   "outcome": "Goal"
+  },
+  {
+   "t": 0.667,
+   "type": "Goal Keeper",
+   "team": "Real Madrid",
+   "player": "Keylor Navas Gamboa",
+   "start": [
+    1.0,
+    41.5
+   ],
+   "end": null,
+   "duration": 0.0,
+   "height": null,
+   "body": null,
+   "recipient": null,
+   "outcome": null
+  }
+ ]
+}

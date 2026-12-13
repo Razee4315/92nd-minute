@@ -1,0 +1,24 @@
+{
+  "name": "goal-92",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "tsx test.ts",
+    "dev": "vite --port 4338 --strictPort",
+    "build": "tsc --noEmit && vite build"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "playwright-core": "^1.66.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}
