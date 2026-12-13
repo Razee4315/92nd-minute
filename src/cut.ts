@@ -19,7 +19,7 @@ const keys = [
   [duration, 1],
 ]
 export const cuts = [0, 4.3, 11.45, 17.05, 19.5, 21.81, 22.92, 25.17]
-export const stills = [2.42, 7.86, 14.45, impact, 20.69, 22.18, 24.13, 25.76]
+export const stills = [2.68, 6.12, 14.45, impact, 20.69, 22.32, 24.13, 25.76]
 export function sample(screen: number) {
   const s = Math.max(0, Math.min(duration, screen))
   let t = start,

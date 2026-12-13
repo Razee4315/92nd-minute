@@ -34,15 +34,16 @@ export function shoot(c: Cut, p: V, frozen = false) {
     const u=smooth((s-7.3)/4.15)
     const gomes=position(players[1],t),alba=position(players[2],t)
     const track=gomes.lerp(alba,smooth((s-10.32)/1.24))
-    eye.copy(track).add(new V(3.5-5.9*u,1.46-.81*u,5.7+1.7*u))
-    look.copy(track).lerp(p,.33+phone*.24).add(new V(.58,.85,0))
+    const incoming=1-smooth((s-7.3)/1.07)
+    eye.copy(track).add(new V(-3.25+.85*u-6.1*incoming,1.46-.81*u+.84*incoming,5.7+1.7*u+7.1*incoming))
+    look.copy(track).lerp(p,.33+phone*.24+incoming*.32).add(new V(.34,.81,0))
     focus.copy(look)
-    fov=36+phone*18
+    fov=36+phone*18+incoming*14
     aperture=9
   } else if (shot === 3) {
     const u = smooth((s - 11.45) / 5.6)
     const offset = 1.32 + 6.2 * (1 - u)
-    eye.copy(p).add(new V(0.88 - 1.75 * (1 - u), 0.13 + 0.12 * (1 - u), offset))
+    eye.copy(p).add(new V(0.88 - 4.35 * (1 - u), 0.13 + 0.12 * (1 - u), offset))
     look.y = 0.22 + 0.41 * (1 - u)
     fov = 29 + phone * 11
     aperture = 12
