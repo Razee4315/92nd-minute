@@ -53,13 +53,13 @@ function flight(i:number,loft:number){
  }
  for(let j=0;j<12;j++){
    const error=next.p.clone().sub(integrate(initial).p)
-   if(i!==7)error.y=0
+   if(t!==0)error.y=0
    initial.addScaledVector(error,1/duration)
  }
  const frames:State[]=[], end=integrate(initial,frames)
  rotation=end.q
  frames.push(end)
- if(i===7){
+ if(hits[i].t===0){
    for(let j=0;j<280;j++){
      const s=frames.at(-1)!
      const copy={p:s.p.clone(),v:s.v.clone(),q:s.q.clone()}
@@ -69,13 +69,13 @@ function flight(i:number,loft:number){
  return {frames,initial,duration}
 }
 let rotation=new Quaternion()
-export const flights=[0,0,0,.87,0,.46,.68,4.8].map((loft,i)=>flight(i,loft))
+
 export function ball(t:number){
  let i=0
- while(i<7&&hits[i+1].t<=t)i++
+ while(i<flights.length-1&&hits[i+1].t<=t)i++
  const {frames,duration}=flights[i]
  let f=Math.max(0,t-hits[i].t)/dt
- if(i===7&&f>=duration/dt)f=Math.ceil(duration/dt)+(t-duration)/dt
+ if(hits[i].t===0&&f>=duration/dt)f=Math.ceil(duration/dt)+(t-duration)/dt
  else if(f>Math.floor(duration/dt))f=Math.floor(f)+(f%1)/(duration/dt%1)
  const a=frames[Math.floor(f)], b=frames[Math.ceil(f)]
  return {p:a.p.clone().lerp(b.p,f%1),v:a.v.clone().lerp(b.v,f%1),q:a.q.clone().slerp(b.q,f%1)}
@@ -94,11 +94,11 @@ function route(id:number,height:number,index:number,path:Key[],end:Key){
 }
 route(20,1.78,10,[[-13.204,19.22,23.45],[-12.274,23.3,17.8],[-9.761,37.55,7],[-6.623,60.43,-2.42],[-4,75,-1]], [2,98,1])
 route(21,1.88,-1,[[-13.2,31,-7],[-8,63,-16],[-5.097,79.52,-20.35],[-2.727,84.51,-15.98],[0,89,-14]], [2,92,-12])
-route(18,1.7,11,[[-13.2,18,-18],[-7,57,-24],[-3,86,-20],[-1.498,95.38,-16.82]], [2,103,-20])
+route(18,1.7,11,[[-13.2,18,-18],[-7,57,-24],[-3,86,-20],[-1.498,95.42,-17.42]], [2,103,-20])
 route(10,1.69,-1,[[-13.2,26,8],[-8,54,6],[-4,73,3],[-1.6,84,-1],[0,91.15,-2.08],[.8,94,-1]], [2,98,3])
-route(3,1.94,7,[[-13.2,13,26],[-7,53,16],[-3,81,6]], [2,103,2])
-route(4,1.84,8,[[-13.2,25,28],[-6,61,14]], [2,99,8])
-route(9,1.82,9,[[-13.2,48,-2],[-6,76,-8],[-2,90,-6]], [2,101,-6])
+route(3,1.94,7,[[-13.2,13,26],[-7,53,16],[-3,81,8.5]], [2,103,2])
+route(4,1.84,8,[[-13.2,25,28],[-6,61,16.6]], [2,99,8])
+route(9,1.82,9,[[-13.2,48,-2],[-6,76,-8],[-2,90,-6.9]], [2,101,-6])
 route(5,1.89,-1,[[-13.2,16,29],[-6,43,9],[0,66,4]],[2,69,4])
 route(8,1.71,-1,[[-13.2,21,-3],[-7,45,-6],[0,73,-9]],[2,78,-9])
 route(23,1.82,-1,[[-13.2,10,-7],[0,49,-4]],[2,53,-4])
@@ -106,11 +106,11 @@ route(1,1.87,-1,[[-13.2,3,1],[0,19,1]],[2,18,1])
 route(-1,1.85,0,[[-13.2,97,2],[-7,101,-1],[-2,103,-3]], [.22,104.23,-1.15])
 players.at(-1)!.path.push([.94,104.65,-2.45],[2,104.7,-2.68])
 route(-12,1.74,1,[[-13.2,32,21],[-11.294,36.58,16.58],[-9.761,37.95,8.28],[-6,61,-4],[-3.032,83.56,-14.03]], [2,95,-8])
-route(-16,1.78,2,[[-13.2,28,26],[-8,47,11],[-4,68,1]],[2,91,0])
+route(-16,1.78,2,[[-13.2,28,26],[-8,42,10.5],[-4,68,1]],[2,91,0])
 route(-2,1.73,3,[[-13.2,46,-17],[-7,69,-14],[-3,89,-12]],[2,101,-7])
 route(-6,1.8,4,[[-13.2,48,-6],[-6,75,-5],[-2,90,-4.6]],[2,99,-1])
-route(-8,1.83,5,[[-13.2,37,1],[-7,66,3],[-2,90,0]],[2,99,-3])
-route(-19,1.72,6,[[-13.253,23.19,16.92],[-12.274,24.5,17.58],[-10,35,14],[-5,70,8]],[2,101,3])
+route(-8,1.83,5,[[-13.2,37,1],[-7,66,3],[-2,90,0]],[2,99,0])
+route(-19,1.72,6,[[-13.253,23.19,16.92],[-12.274,24.5,17.58],[-10,35,14],[-5,70,6]],[2,101,3])
 route(-7,1.87,-1,[[-13.2,12,9],[0,52,10]],[2,54,11])
 route(-10,1.8,-1,[[-13.2,20,-15],[0,67,-15]],[2,70,-16])
 route(-20,1.82,-1,[[-13.2,10,24],[0,62,16]],[2,66,16])
@@ -130,3 +130,15 @@ export function position({path}:Player,t:number){
 export const velocity=(p:Player,t:number)=>position(p,t+.01).sub(position(p,t-.01)).multiplyScalar(50)
 
 
+
+
+
+// Estimated dribble touches follow the ground track between event tags.
+for(const [t,id,side] of [[-11.08,20,1],[-8.72,20,-1],[-7.66,20,1],[-3.96,21,1]]){
+ const player=players.find(p=>p.id===id)!
+ const dir=velocity(player,t).normalize()
+ const p=position(player,t).addScaledVector(dir,.48).addScaledVector(dir.clone().cross(up),side*.105).setY(R)
+ hits.push({t,id,p,side})
+}
+hits.sort((a,b)=>a.t-b.t)
+export const flights=hits.slice(0,-1).map(({t},i)=>flight(i,t===0?4.8:t===passes[0].t?.87:t===passes[1].t?.46:t===-1.498?.68:0))

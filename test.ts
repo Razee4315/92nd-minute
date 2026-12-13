@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {ball,passes,hits,pitch,players,position,velocity,shot,flights} from './src/play'
 for(const [i,e] of passes.entries()){
- const pair=[3,5,6][i]
+ const pair=[6,9,10][i]
  for(const j of [0,1]){
    const t=e.t+j*e.duration!, h=hits[pair+j],target=pitch(j?e.end!:e.start)
    const error=ball(h.t).p.distanceTo(target)
@@ -23,5 +23,5 @@ for(const p of players){
  }
  assert.ok(max<=9.5); console.log(p.id,max.toFixed(2),acc.toFixed(2))
 }
-console.log('shot km/h',flights[7].initial.length()*3.6,ball(shot.duration).v.length()*3.6)
+console.log('shot km/h',flights.at(-1)!.initial.length()*3.6,ball(shot.duration).v.length()*3.6)
 
