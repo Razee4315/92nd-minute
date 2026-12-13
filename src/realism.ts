@@ -9,7 +9,7 @@ const shade = shadow(0.5)
 renderer.setSize(innerWidth, innerHeight)
 camera.aspect = innerWidth / innerHeight
 await Promise.all(
-  ['/grass.webp', '/crowd.webp'].map((src) => {
+  ['./grass.webp', './crowd.webp'].map((src) => {
     let i = new Image()
     i.src = src
     return i.decode()

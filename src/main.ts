@@ -68,7 +68,7 @@ let last = 0,
   previous = ''
 async function startMatch() {
   await Promise.all(
-    ['/crowd.webp', '/grass.webp'].map((url) => {
+    ['./crowd.webp', './grass.webp'].map((url) => {
       const image = new Image()
       image.src = url
       return image.decode()

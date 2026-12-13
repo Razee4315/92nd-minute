@@ -384,6 +384,14 @@ aside p {
 .live strong {
   color: var(--yellow);
 }
+.data-logo {
+  display: block;
+  width: 156px;
+  margin-top: 16px;
+  background: white;
+  padding: 8px;
+  border-radius: 4px;
+}
 @media (max-width: 945px) {
   nav {
     display: none;

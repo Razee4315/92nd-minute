@@ -4,7 +4,7 @@ import { clamp } from './play'
 let seed = 74731
 const rnd = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
 const TAU = 2 * Math.PI
-const crowd = loader.load('/crowd.webp')
+const crowd = loader.load('./crowd.webp')
 crowd.colorSpace = T.SRGBColorSpace
 crowd.wrapS = T.MirroredRepeatWrapping
 crowd.anisotropy = 2

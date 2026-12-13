@@ -1,5 +1,7 @@
 # 92nd Minute
 
+[Play Match Night](https://razee4315.github.io/92nd-minute/) · [Free kicks](https://razee4315.github.io/92nd-minute/?kick) · [Counterattack](https://razee4315.github.io/92nd-minute/?break) · [Watch the film](https://razee4315.github.io/92nd-minute/?film)
+
 A local Three.js football game with 11v11 exhibition matches, three-on-two attacks and three free-kick modes. The original film reconstructs the 23 April 2017 counterattack in Madrid from the supplied event file. The game shuffles the generic heads on load and keeps them consistent through replays. The film retains its fixed cast. No match video is used.
 
 ## Run
@@ -93,6 +95,12 @@ The two films share the soundtrack in `public/cinematic.m4a`. It can be regenera
 
 Keep the dev server running. With Chrome and FFmpeg on the machine, run `node capture.mjs "C:\path\to\review"` to save phone and desktop stills and a silent H.264 video. This replaces the named outputs in the chosen directory. Append `--stills` to skip video. The browser renders the clean broadcast canvas at each of 900 timestamps and pipes JPEG frames to FFmpeg. The controls, replay and optional synthesized sound stay in the interactive viewer.
 
+## Deployment
+
+Push to `main` to run the tests and publish the production build to GitHub Pages. The workflow uses Node 24 and serves only the contents of `dist/`. Run `npm run build -- --base=./` for an equivalent local build.
+
 ## Attribution
 
-[Data: StatsBomb](https://github.com/statsbomb/open-data). StatsBomb's terms ask for their logo when publishing. This local unofficial recreation does not include that logo. Review the terms before any publication. See [CREDITS.md](CREDITS.md) for assets and permissions.
+[Match data provided by StatsBomb](https://github.com/hudl/open-data). This is an unofficial, non-commercial project. See [CREDITS.md](CREDITS.md) for assets and permissions.
+
+<img src="public/statsbomb.png" width="200" alt="StatsBomb">

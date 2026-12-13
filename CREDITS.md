@@ -1,6 +1,6 @@
 # Sources and permissions
 
-- Match 267569, event coordinates and shot freeze frame in data/goal.json supplied for this project. Shirt numbers checked against the [StatsBomb open data lineup](https://github.com/statsbomb/open-data/blob/master/data/lineups/267569.json). Data: StatsBomb. [Open data agreement](https://github.com/statsbomb/open-data). Local, non-commercial use.
+- Match 267569, event coordinates and shot freeze frame in data/goal.json supplied for this project. Shirt numbers checked against the [StatsBomb open data lineup](https://github.com/statsbomb/open-data/blob/master/data/lineups/267569.json). Match data and [attribution logo](https://github.com/hudl/open-data/tree/master/img) from [StatsBomb Open Data](https://github.com/hudl/open-data). Unofficial, non-commercial use.
 - [Three.js](https://github.com/mrdoob/three.js) including FBXLoader for offline conversion, MIT. [Vite](https://vite.dev), MIT. [TypeScript](https://github.com/microsoft/TypeScript), Apache 2.0.
 - The crowd and turf textures in public were generated for this project with OpenAI image generation and converted to WebP locally. No third-party images were imported. The stadium, net grid, ball, lighting and print masks are original procedural work.
 - [Barlow and Barlow Condensed](https://github.com/jpt/barlow) by Jeremy Tribby, SIL Open Font License 1.1. Latin subsets bundled locally by Fontsource.

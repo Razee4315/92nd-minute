@@ -19,7 +19,7 @@ import { animateLive, createLiveState, type GoalkeepingPose, type LivePose } fro
 
 export type { GoalkeepingPose, LivePose }
 
-const url = '/players/'
+const url = './players/'
 type Rig = [string, number, ...number[]]
 type Clip = { frames: number[][]; ids: number[] }
 const { rig, clips }: { rig: Rig[]; clips: Record<string, Clip> } = await fetch(

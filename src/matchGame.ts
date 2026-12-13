@@ -84,6 +84,7 @@ main.innerHTML = `
 <div id="options"><label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
 <label>Camera<select id="angle"><option>Broadcast</option><option>Close</option><option>Wide</option></select></label>
 <label>Stadium volume<input id="mix" type="range" min="0" max="100" value="80"></label>
+<a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Film data <img src="./statsbomb.png" alt="StatsBomb" style="width:132px;background:white;padding:6px;border-radius:4px"></a>
 <button id="quit">End match and return to menu</button></div>
 <button class="gold" id="resume">Resume</button></dialog>`
 

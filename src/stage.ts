@@ -101,7 +101,7 @@ for (let i = 0; i < 2; i++) {
 }
 tex.anisotropy = 8
 export const loader = new T.TextureLoader()
-const grass = loader.load('/grass.webp')
+const grass = loader.load('./grass.webp')
 grass.wrapS = grass.wrapT = T.RepeatWrapping
 grass.anisotropy = 8
 export const matchNight = { value: false }

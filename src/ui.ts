@@ -61,6 +61,7 @@ hud.innerHTML = `
  <p>The simulation estimates movement between events, extra touches and ball speed. It smooths one impossible carry and pairs first-time touches within 0.5 m and 0.05 s of the event tags.</p>
  <p>All faces are generic. The stadium and the keeper’s dive are interpretations.</p>
  <div class="live">Ball speed estimate <strong id="velocity"></strong></div>
+ <a href="https://github.com/hudl/open-data" target="_blank" rel="noopener"><img class="data-logo" src="./statsbomb.png" alt="Match data provided by StatsBomb"></a>
 </aside>
 <footer>
  <div class="status"><span id="ramp"></span><span id="replay" hidden>Slow-motion replay</span><span id="hint" hidden>Drag to orbit · Scroll or pinch to zoom</span></div>
@@ -119,7 +120,7 @@ function view(i: number) {
   $('hint').hidden = i !== 4
 }
 
-const soundtrack = new Audio('/cinematic.m4a')
+const soundtrack = new Audio('./cinematic.m4a')
 soundtrack.preload = 'none'
 function syncAudio(force = false) {
   const enabled = !state.mute && state.cinema && state.playing && !document.hidden
