@@ -13,7 +13,7 @@ for (let i = 0; i < 44000; i++) {
     w = 0.001 + random() * 0.003
   const h =
     (1 - smooth((Math.hypot(x, z) - 0.58) / 0.61)) *
-    (0.007 + 0.023 * random()) *
+    (0.005 + 0.019 * random()) *
     (1 - 0.66 * Math.exp(-24 * (x * x + z * z)))
   const a = random() * 6.28,
     dx = Math.cos(a) * w,
@@ -28,7 +28,7 @@ g.setAttribute('color', new T.Float32BufferAttribute(color, 3))
 g.computeVertexNormals()
 const tuft = mesh(
   g,
-  new T.MeshStandardMaterial({ side: T.DoubleSide, vertexColors: true, emissive: 0x172e08 }),
+  new T.MeshStandardMaterial({ side: T.DoubleSide, vertexColors: true, emissive: 0x365621 }),
   strike.x,
   0.001,
   strike.z,

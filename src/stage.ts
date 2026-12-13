@@ -7,9 +7,9 @@ export const renderer = new T.WebGLRenderer({
   preserveDrawingBuffer: true,
 })
 document.body.append(renderer.domElement)
-scene.background = new T.Color(0x0c1621)
-scene.fog = new T.FogExp2(0x384860, 0.0068)
-scene.add(new T.HemisphereLight(0xe5edff, 0x918779, 0.83))
+scene.background = new T.Color(0x030509)
+scene.fog = new T.FogExp2(0x263244, 0.0061)
+scene.add(new T.HemisphereLight(0xe5edff, 0x827869, 0.62))
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 export const lights = [
@@ -18,7 +18,7 @@ export const lights = [
   [49, 38],
   [-49, -38],
 ].map(([x, z], i) => {
-  const light = new T.DirectionalLight(i % 2 ? 0xe1ebff : 0xfff9e9, [1.72, 1.35, 0.9, 1.08][i])
+  const light = new T.DirectionalLight(i % 2 ? 0xfffaf3 : 0xf1f5ff, [2.28, 1.63, 0.46, 0.62][i])
   light.position.set(x + 52.5, 54, z)
   light.target.position.x = 52.5
   scene.add(light, light.target)
@@ -27,8 +27,8 @@ export const lights = [
   Object.assign(light.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 30, far: 140 })
   light.shadow.camera.updateProjectionMatrix()
   light.shadow.bias = -0.00036
-  light.shadow.normalBias = 0.012
-  light.shadow.radius = 3
+  light.shadow.normalBias = 0.006
+  light.shadow.radius = 2.25
   return light
 })
 export function moveLights(p: T.Vector3) {
@@ -70,7 +70,7 @@ c.translate(7.5, 37.5)
 c.fillStyle = '#367736'
 c.fillRect(-8, -38, 121, 76)
 for (let i = 0; i < 20; i++) {
-  c.fillStyle = i % 2 ? '#407934' : '#336d32'
+  c.fillStyle = i % 2 ? '#446e36' : '#3a6032'
   c.fillRect(i * 5.25, -34, 5.26, 68)
 }
 c.strokeStyle = c.fillStyle = '#ecf4e5'
@@ -116,7 +116,9 @@ turf.onBeforeCompile = (shader) => {
  vec2 uvG=vMapUv*vec2(120.,75.);
  float g=texture2D(grass,uvG*.245).g;
  float m=texture2D(grass,uvG*.038).g;
- diffuseColor.rgb*=vec3(.95,.92,.99)*clamp(1.+(g-.41)*2.2+(m-.41)*.85,.32,1.68);
+ diffuseColor.rgb*=vec3(1.08,.98,.93)*clamp(1.+(g-.41)*2.2+(m-.41)*.85,.32,1.68);
+ float flood=1.-.19*pow(abs(vMapUv.y-.5)*2.,1.35)+.075*cos(uvG.x*.143+uvG.y*.04);
+ diffuseColor.rgb*=flood;
  `,
     )
 }

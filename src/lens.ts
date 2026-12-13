@@ -50,6 +50,7 @@ screen.add(
      rgb+=vec3(.001,.004,.009)*(1.-smoothstep(.0,.08,rgb.g));
      rgb*=.81;
    }
+   rgb=mix(vec3(dot(rgb,vec3(.22,.69,.09))),rgb,.93);
    rgb*=vec3(1.025,1.019,1.045)*(1.14-.75*dot(coord-.5,coord-.5));
    rgb=rgb*(2.51*rgb+.03)/(rgb*(2.43*rgb+.59)+.14);
    gl_FragColor=vec4(rgb*film.y,1.);

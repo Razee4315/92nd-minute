@@ -1,0 +1,243 @@
+import * as T from 'three'
+import {Vector3 as V,Quaternion as Q} from 'three'
+import {canvas,scene,shadow} from './stage'
+import {ball,clamp,flights,hits,position,smooth,velocity,type Player} from './play'
+import {crush} from './strike'
+
+const url='/players/'
+type Rig=[string,number,...number[]]
+type Clip={frames:number[][],ids:number[]}
+const {rig,clips}: {rig:Rig[],clips:Record<string,Clip>}=await fetch(url+'motion.json').then(r=>r.json())
+const geoCache=new Map<string,Promise<T.BufferGeometry>>(),texCache=new Map<string,Promise<T.Texture>>()
+async function geometry(name:string){
+ if(!geoCache.has(name))geoCache.set(name,fetch(url+name+'.bin').then(r=>r.arrayBuffer()).then(data=>{
+  const [count,indexCount]=new Uint32Array(data,0,2)
+  const g=new T.BufferGeometry()
+  let offset=8
+  for(const [key,n,Type] of [['position',3,Float32Array],['normal',3,Float32Array],['uv',2,Float32Array],['skinIndex',4,Uint16Array],['skinWeight',4,Float32Array]] as const){
+    const a=new Type(data,offset,count*n);offset+=a.byteLength
+    g.setAttribute(key,new T.BufferAttribute(a,n))
+  }
+  g.setIndex(new T.BufferAttribute(new Uint16Array(data,offset,indexCount),1))
+  return g
+ }))
+ return geoCache.get(name)!
+}
+function texture(name:string){
+ if(!texCache.has(name))texCache.set(name,new T.TextureLoader().loadAsync(url+name+'.webp').then(tex=>{
+  tex.colorSpace=name.includes('normal')?T.NoColorSpace:T.SRGBColorSpace
+  tex.anisotropy=4;return tex
+ }))
+ return texCache.get(name)!
+}
+const [bodyGeo,cloth,normal,faceNormal]=await Promise.all([geometry('m301_body'),texture('fabric'),texture('body_normal'),texture('head_normal')])
+function kit(p:Player,tint:T.Color){
+ const {tex,ctx}=canvas(512,512)
+ ctx.fillStyle='black';ctx.fillRect(0,0,512,512)
+ ctx.fillStyle='white';ctx.font='bold 420px Arial';ctx.textAlign='center';ctx.fillText(String(Math.abs(p.id)),256,404,485)
+ const m=new T.MeshStandardMaterial({map:cloth,normalMap:normal,normalScale:new T.Vector2(.82,-.82),roughness:.84})
+ m.onBeforeCompile=s=>{
+  const keeper=Math.abs(p.id)===1
+  const team=keeper?0:Math.sign(p.id)
+  const base=keeper?p.id===-1?0xffa31e:0x24cbb6:p.id>0?0x102e71:0xf8faff
+  s.uniforms.digits={value:tex};s.uniforms.jersey={value:new T.Color(base)}
+  s.uniforms.ink={value:new T.Color(team===1?0xffdd52:0x202040)}
+  s.uniforms.tint={value:tint};s.uniforms.team={value:team}
+  s.uniforms.boot={value:new T.Color([0xe5f252,0xee401b,0x1a1d29,0xf8f5e3,0xe05123][Math.abs(p.id)%5])}
+  s.vertexShader='varying vec3 rest;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n rest=position;')
+  s.fragmentShader='varying vec3 rest;uniform sampler2D digits;uniform vec3 ink,jersey,tint,boot;uniform float team;\n'+s.fragmentShader.replace('#include <map_fragment>',`
+   #include <map_fragment>
+   vec2 st=vec2(vMapUv.x,1.-vMapUv.y)*1024.;
+   float ed=min(st.x,1024.-st.x),h=rest.y;
+   bool skin=(ed<302.&&st.y>=209.&&st.y<322.)||(ed<304.&&st.y>=594.&&abs(rest.x)>.287);
+   bool shoe=h<.155&&st.y>700.;
+   vec3 kit=jersey;
+   float printMask=0.;
+   if(h>.963&&abs(rest.x)<.209){
+     if(team>.5&&cos(rest.x*72.)>0.)kit=vec3(.32,.006,.032);
+     if(rest.z<-.02){
+       vec2 q=vec2(.5-rest.x/.30,(h-1.005)/.407);
+       if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=texture2D(digits,q).r;
+     }
+   }
+   if(h>.6&&h<.84&&rest.z>.004){
+     vec2 q=vec2(.5+(rest.x+.102)/.102,(h-.633)/.136);
+     if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=texture2D(digits,q).r;
+   }
+   if(team>.5&&h>.32&&h<.338)kit=vec3(.57,.007,.033);
+   float shade=clamp(diffuseColor.g*1.78,.36,1.52);
+   if(skin)diffuseColor.rgb*=tint;
+   else if(shoe)diffuseColor.rgb=boot*(.1+diffuseColor.g*1.1);
+   else diffuseColor.rgb=mix(kit,ink,printMask)*shade;
+  `).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+  if(skin)roughnessFactor=.46;
+  if(shoe)roughnessFactor=.52;`)
+ }
+ return m
+}
+const up=new V(0,1,0),right=new V(1,0,0)
+function actorBones(){
+ const bones=rig.map(([name,,x,y,z,...q])=>{
+    const b=new T.Bone();b.name=name;b.position.set(x,y,z);b.quaternion.fromArray(q).normalize();return b
+ })
+ rig.forEach(([,parent],i)=>{if(parent>=0)bones[parent].add(bones[i])})
+ return bones
+}
+const world=(b:T.Object3D)=>b.getWorldPosition(new V())
+const rot=(b:T.Object3D)=>b.getWorldQuaternion(new Q())
+function setWorld(b:T.Bone,q:Q,w=1){
+ const local=rot(b.parent!).invert().multiply(q)
+ b.quaternion.slerp(local,w)
+}
+function turn(b:T.Bone,axis:V,amount:number){
+ setWorld(b,new Q().setFromAxisAngle(axis,amount).multiply(rot(b)))
+}
+function aim(b:T.Bone,child:T.Bone,target:V,w=1){
+ const dir=world(child).sub(world(b)).normalize()
+ const q=new Q().setFromUnitVectors(dir,target.normalize())
+ setWorld(b,q.multiply(rot(b)),w)
+}
+// Position the ankle by solving a two-link chain in world space, keeping
+// the bend plane forward of the pelvis even as the player turns.
+function solve(hip:T.Bone,knee:T.Bone,foot:T.Bone,dest:V,pole:V){
+ const start=world(hip),link=dest.clone().sub(start),a=world(knee).distanceTo(start),b=world(foot).distanceTo(world(knee))
+ const len=Math.min(link.length(),a+b-.0001),axis=link.normalize()
+ const x=(a*a+len*len-b*b)/(2*len)
+ pole.addScaledVector(axis,-pole.dot(axis)).normalize()
+ const bend=axis.clone().multiplyScalar(x).addScaledVector(pole,Math.sqrt(Math.max(0,a*a-x*x)))
+ aim(hip,knee,bend)
+ aim(knee,foot,dest.clone().sub(world(knee)))
+}
+function cadence(p:Player){
+ const cycles=[p.id*.137]
+ for(let i=1;i<=1800;i++){
+  const speed=velocity(p,i/100-15).length()
+  cycles.push(cycles[i-1]+Math.min(2.13,.57+.53*Math.sqrt(speed))/100)
+ }
+ return (t:number)=>{
+   const f=(t+15)*100,i=Math.floor(f)
+   return T.MathUtils.lerp(cycles[i],cycles[i+1],f-i)
+ }
+}
+export async function athlete(p:Player,head='m301',tone=0xffffff){
+ const root=new T.Group(),bones=actorBones(),lookup=Object.fromEntries(bones.map(b=>[b.name,b]))
+ root.add(bones[0]);root.updateMatrixWorld(true)
+ const rest=bones.map(b=>b.quaternion.clone())
+ const feet=['_L_','_R_'].map((s,i)=>{
+   const foot=lookup[s+'Foot']
+   const base=world(foot),q=rot(foot)
+   const points:V[]=[]
+   const a=bodyGeo.getAttribute('position')
+   for(let j=0;j<a.count;j++){
+     const v=new V().fromBufferAttribute(a,j)
+     if(v.y<.157&&Math.sign(v.x)===(i===0?1:-1))points.push(v.sub(base))
+   }
+   const level=Math.min(...points.map(v=>v.y))
+   const pitch=-.13
+   const tip=points.map(v=>v.clone().applyAxisAngle(right,pitch)).sort((a,b)=>b.z-a.z)[0]
+   return {s,foot,q,tip,pitch,level,thigh:lookup[s+'Thigh'],calf:lookup[s+'Calf'],toe:lookup[s+'Toe0']}
+ })
+ const sk=new T.Skeleton(bones)
+ const skinTint=new T.Color(tone)
+ function part(geo:T.BufferGeometry,mat:T.Material){
+   const m=new T.SkinnedMesh(geo,mat);root.add(m);m.bind(sk,new T.Matrix4())
+   m.castShadow=true;m.receiveShadow=true;m.boundingSphere=new T.Sphere(new V(0,.91,0),1.42)
+   return m
+ }
+ const body=part(bodyGeo,kit(p,skinTint))
+ const [face,faceMap]=await Promise.all([geometry(head+'_head'),texture(head+'_head')])
+ const skin=new T.MeshStandardMaterial({map:faceMap,normalMap:head==='m301'?faceNormal:null,normalScale:new T.Vector2(.52,-.52),roughness:.49})
+ skin.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
+ outgoingLight+=diffuseColor.rgb*vec3(.09,.045,.025)*(1.-max(0.,dot(normal,normalize(vViewPosition))));
+ #include <opaque_fragment>`)}
+ part(face,skin)
+ if(head==='m300')part(await geometry('m300_opacity'),new T.MeshStandardMaterial({map:await texture('m300_opacity'),alphaTest:.39,side:T.DoubleSide,roughness:.85}))
+ scene.add(root)
+ const scale=p.height/1.821,shade=shadow(1.45),phaseAt=cadence(p),contacts=hits.filter(h=>h.id===p.id)
+ root.scale.setScalar(scale)
+ const temp=new Q(),dest=new Q()
+ function clip(name:string,f:number,w=1){
+   const {frames,ids}=clips[name],u=clamp(f)*(frames.length-1),j=Math.floor(u)
+   const a=frames[j],b=frames[Math.min(j+1,frames.length-1)]
+   for(let n=0;n<ids.length;n++){
+     const q=temp.fromArray(a,1+n*4).slerp(dest.fromArray(b,1+n*4),u-j).normalize()
+     bones[ids[n]].quaternion.slerp(q,w)
+   }
+   bones[0].position.y=T.MathUtils.lerp(bones[0].position.y,T.MathUtils.lerp(a[0],b[0],u-j),w)
+ }
+ return (t:number)=>{
+   const v=velocity(p,t),speed=v.length(),loc=position(p,t),target=ball(t).p.sub(loc)
+   const keeper=p.id===-1
+   const heading=keeper?-Math.PI/2+Math.atan2(-target.z,Math.max(5,-target.x))*.65:Math.atan2(v.x,v.z)
+   const dir=new V(Math.sin(heading),0,Math.cos(heading)),left=new V(dir.z,0,-dir.x)
+   root.rotation.set(0,heading,0);root.position.copy(loc)
+   shade.position.copy(loc).y=.005
+   bones.forEach((b,i)=>b.quaternion.copy(rest[i]))
+   const phase=phaseAt(t),loop=(x:number)=>x-Math.floor(x)
+   const kick=contacts.find(h=>Math.abs(h.t-t)<.36),dt=kick?t-kick.t:1
+   const weight=1-smooth((Math.abs(dt)-.08)/.26)
+   clip('run_slow_01',loop(phase+.96))
+   const run=smooth((speed-2.5)/2.2),sprint=smooth((speed-4.6)/2.25)
+   if(run)clip('run_neutral_01',loop(phase+.94),run)
+   if(sprint)clip(p.id%2?'run_fast_01':'run_fast_02',loop(phase+(p.id%2?.89:.46)),sprint)
+   if(speed<2.3)clip('run_start',.06+.042*Math.sin(t*3+p.id),1-smooth((speed-.6)/1.7))
+   const cheer=p.id>1?smooth((t-.66)/.63):0
+   if(cheer)clip('cheer_02',.13+.035*(t-.65),cheer*.54)
+   const pelvis=bones[0]
+   pelvis.position.y=T.MathUtils.lerp(pelvis.position.y+.014,.827+.032*smooth(dt/.18),weight)
+   pelvis.position.y+=.005*Math.sin(t*5+p.id)
+   root.updateMatrixWorld(true)
+   turn(pelvis,up,weight*(kick?.side||0)*(.27-.67*smooth((dt+.145)/.28)))
+   turn(lookup._Spine1,dir,.22*weight)
+   turn(lookup._Spine1,left,.39*weight+.012*Math.cos(t*3))
+   const bodyAngle=Math.atan2(target.dot(left),target.dot(dir))
+   turn(lookup._Head,up,T.MathUtils.clamp(bodyAngle,-.86,.86)*.8*(1-weight))
+   turn(lookup._Head,left,.18*weight+.065)
+   const blink=Math.pow(Math.max(0,Math.cos(t*1.92+p.id)),85)
+   for(const side of ['L','R']){
+     lookup['_'+side+'EyeBlinkTop'].rotateZ(.31*blink)
+     lookup['_'+side+'Eye'].rotateY(.06*Math.sin(4*t+p.id))
+   }
+   lookup._MJaw.rotateZ(.05+.022*Math.sin(t*5)+.09*cheer)
+   for(const [j,{s,foot,thigh,calf,toe,q,tip,pitch,level}] of feet.entries()){
+     const side=j?-1:1,cycle=phase+.5*j,age=cycle-Math.round(cycle)
+     const rate=(phaseAt(t+.005)-phaseAt(t-.005))*100
+     const planted=1-smooth((Math.abs(age)-Math.min(.24,.28*scale*rate/Math.max(speed,1)))/.15)
+     const current=world(foot),normal=rot(foot)
+     const stand=position(p,t-age/rate).addScaledVector(left,side*(keeper?.23:.11))
+     stand.y=-scale*level
+     const dest=current.clone().lerp(stand,planted)
+     const flat=new Q().setFromAxisAngle(up,heading).multiply(q)
+     const footQ=normal.slerp(flat,planted)
+     if(kick){
+       const aimDir=flights[hits.indexOf(kick)].initial.clone().setY(0).normalize()
+       if(kick.t===0)aimDir.set(1,0,0)
+       const axis=new V(aimDir.z,0,-aimDir.x)
+       const yaw=Math.atan2(aimDir.x,aimDir.z)
+       const goal=kick.p.clone()
+       if(kick.side===-side){
+         const snap=kick.t===0?15.4:11
+         const travel=(dt<0?.057:.065)*snap*Math.tanh(dt/(dt<0?.057:.065))
+         goal.addScaledVector(aimDir,-.11*(1-crush(dt))-tip.z*scale+travel).addScaledVector(axis,-tip.x*scale)
+         goal.y+=-tip.y*scale+(dt<0?.39:.31)*Math.sin(clamp(Math.abs(dt)/.15)*1.57)**2
+         footQ.slerp(new Q().setFromAxisAngle(up,yaw).multiply(new Q().setFromAxisAngle(right,pitch)).multiply(q),weight)
+       }else{
+         goal.addScaledVector(aimDir,-.25).addScaledVector(axis,.295*side)
+         goal.y=-level*scale
+         footQ.slerp(flat,weight)
+       }
+       dest.lerp(goal,weight)
+     }
+     dest.y=Math.max(dest.y,.091*scale)
+     solve(thigh,calf,foot,dest,dir.clone().addScaledVector(left,.1*side))
+     setWorld(foot,footQ);toe.quaternion.slerp(rest[bones.indexOf(toe)],Math.max(weight,planted))
+     const upper=lookup[s+'UpperArm'],fore=lookup[s+'Forearm'],hand=lookup[s+'Hand']
+     const reach=Math.max(weight,cheer)
+     if(reach){
+       aim(upper,fore,left.clone().multiplyScalar(side).addScaledVector(up,-.37+.53*cheer+side*.38*(1-cheer)).addScaledVector(dir,-side*.8*(1-cheer)),reach)
+       aim(fore,hand,left.clone().multiplyScalar(side).addScaledVector(up,-.32+.67*cheer-side*.23).addScaledVector(dir,.22-side*.88*(1-cheer)),reach)
+     }
+     for(let k=1;k<=4;k++)lookup[s+'Finger'+k+'1'].rotateZ(-.21)
+   }
+ }
+}
