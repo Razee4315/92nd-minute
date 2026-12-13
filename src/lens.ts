@@ -10,6 +10,7 @@ const uniforms = {
   focus: { value: 10 },
   pixel: { value: new T.Vector2() },
   motion: { value: new T.Vector2() },
+  film:{value:new T.Vector4(0,1,0,0)},
 }
 screen.add(
   new T.Mesh(
@@ -22,28 +23,36 @@ screen.add(
  varying vec2 coord;
  uniform sampler2D colorMap,depthMap;
  uniform vec2 pixel,motion;
- uniform float focus;
+ uniform float focus; uniform vec4 film;
  float depth(vec2 p){
    float z=texture2D(depthMap,p).x;
    return 15./(300.-z*299.95);
  }
  void main(){
+   if(abs(coord.y-.5)>.5-film.x){gl_FragColor=vec4(0.,0.,0.,1.);return;}
    float d=depth(coord);
    float blur=clamp(abs(1.-focus/d)*2.7-.76,0.,3.6);
+   if(film.z>0.)blur=clamp(abs(1.-focus/d)*film.z-.8,0.,11.);
    vec3 rgb=texture2D(colorMap,coord).rgb*2.;
    float occ=0.;
-   for(int i=0;i<8;i++){
+   int taps=film.z>5.&&blur>.7?24:8;
+   for(int i=0;i<taps;i++){
      float f=float(i);
      vec2 dir=vec2(cos(f*2.4),sin(f*2.4));
      vec2 offset=pixel*dir*(2.+f);
-     float diff=d-depth(coord+offset);
+     float diff=i<8?d-depth(coord+offset):0.;
      occ+=smoothstep(.018,.14,diff)*(1.-smoothstep(.18,.76,diff));
-     rgb+=texture2D(colorMap,coord+pixel*(dir*blur*sqrt((f+.5)/8.)+motion*(f/7.-.5))).rgb;
+     rgb+=texture2D(colorMap,coord+pixel*(dir*blur*sqrt((f+.5)/float(taps))+motion*(f/float(taps-1)-.5))).rgb;
    }
-   rgb*=.1*(1.-occ*.055);
+   rgb*=(1.-occ*.055)/(float(taps)+2.);
+   if(film.z>0.){
+     rgb=mix(vec3(dot(rgb,vec3(.22,.69,.09))),rgb,.92)*vec3(1.02,.94,.93);
+     rgb+=vec3(.001,.004,.009)*(1.-smoothstep(.0,.08,rgb.g));
+     rgb*=.81;
+   }
    rgb*=vec3(1.025,1.019,1.045)*(1.14-.75*dot(coord-.5,coord-.5));
    rgb=rgb*(2.51*rgb+.03)/(rgb*(2.43*rgb+.59)+.14);
-   gl_FragColor=vec4(rgb,1.);
+   gl_FragColor=vec4(rgb*film.y,1.);
    #include <colorspace_fragment>
  }`,
     }),
@@ -56,10 +65,10 @@ export function level(q: number) {
   output.samples = q === 2 ? 2 : 0
   output.dispose()
 }
-export function render(t: number, point: T.Vector3, velocity: T.Vector3) {
+export function render(t: number, point:T.Vector3, velocity:T.Vector3,film?:{bars:number,fade:number,aperture:number}) {
   stadium(t)
   lawn.visible = lawn.visible && quality > 0
-  if (quality === 0) {
+  if (quality === 0 && !film) {
     renderer.toneMapping = T.ACESFilmicToneMapping
     renderer.render(scene, camera)
     return
@@ -67,6 +76,7 @@ export function render(t: number, point: T.Vector3, velocity: T.Vector3) {
   renderer.toneMapping = T.NoToneMapping
   const { width: w, height: h } = renderer.domElement
   output.setSize(w, h)
+  uniforms.film.value.set(film?.bars||0,film?.fade??1,film?.aperture||0,0)
   uniforms.pixel.value.set(1 / w, 1 / h)
   uniforms.focus.value = point.distanceTo(camera.position)
   camera.updateMatrixWorld()
