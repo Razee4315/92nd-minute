@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { scene, mesh, canvas, loader, camera, box } from './stage'
+import { matchNight, scene, mesh, canvas, loader, camera, box } from './stage'
 import { clamp } from './play'
 let seed = 74731
 const rnd = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
@@ -12,19 +12,24 @@ const crowdClock = { value: 0 }
 function stands(material: T.MeshBasicMaterial) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.seconds = crowdClock
+    shader.uniforms.matchNight = matchNight
     shader.fragmentShader =
-      'uniform float seconds;\n' +
+      'uniform bool matchNight; uniform float seconds;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
       vec2 seat=vMapUv;
       float seed=dot(floor(seat*vec2(33.,6.)),vec2(91.61,11.713));
       float n=fract(sin(seed)*1729.69);
+      if(matchNight){
+        seed=sin(seat.x*101.+seat.y*36.)*2.+cos(seat.x*237.-seat.y*14.);
+        n=.5+.5*sin(seed);
+      }
       float depth=gl_FragCoord.z/gl_FragCoord.w;
       float jump=smoothstep(.75,1.2,seconds);
       seat.y+=sin(seconds*(2.2+n*2.)+seed)*(.0018+.006*jump);
       seat.x+=.0025*cos(seconds*1.8+seed);
-      float bias=1.55+smoothstep(20.,85.,depth);
+      float bias=(matchNight?2.45:1.55)+smoothstep(20.,85.,depth);
       vec4 fans=textureGrad(map,seat,dFdx(vMapUv)*exp2(bias),dFdy(vMapUv)*exp2(bias));
       float dim=mix(.45,.19,smoothstep(13.,86.,depth))*(.86+n*.21);
       diffuseColor.rgb*=fans.rgb*dim*mix(vec3(.79,.9,1.16),vec3(1.1,.9,.77),n);
@@ -284,9 +289,9 @@ for (let i = 0; i < response.length; i++) {
     Math.exp(-1.55 * ((y - 0.91) ** 2 + (z + 3.05) ** 2)) *
     Math.min(1, 1.9 * y, 1.8 * (3.66 + z))
 }
-export type NetHit={age:number,y:number,z:number,depth:number}
-export function stadium(t: number,hit?:NetHit) {
-  const roar = hit?clamp(hit.age*3):clamp((t - 0.76) * 3)
+export type NetHit = { age: number; y: number; z: number; depth: number }
+export function stadium(t: number, hit?: NetHit) {
+  const roar = hit ? clamp(hit.age * 3) : clamp((t - 0.76) * 3)
   crowdClock.value = t
   twinkle.size = 0.51 + roar * 0.33
   terraces.forEach((row, i) => {
@@ -294,14 +299,22 @@ export function stadium(t: number,hit?:NetHit) {
   })
   const h = Math.max(0, t - 0.758),
     deflect = 0.98 * Math.sin(h * 15) * Math.exp(-h * 5.7)
-  for (let i = 0; i < response.length; i++){
-    const x=strands[i*3],y=strands[i*3+1],z=strands[i*3+2]
-    if(hit&&hit.age>=0){
-      const r=Math.hypot(y-hit.y,z-hit.z)
-      const pulse=Math.max(0,hit.age-.075*r)
-      const ripple=.145*Math.sin(pulse*32)*Math.exp(-3.6*pulse-.92*r)
-      attr.setX(i,x+clamp((x-105)/1.8)*clamp(Math.min(y,3.66-Math.abs(z))*4)*(hit.depth*Math.exp(-1.6*r*r)+ripple))
-    }else attr.setX(i,x+(hit?0:response[i]*deflect))
+  for (let i = 0; i < response.length; i++) {
+    const x = strands[i * 3],
+      y = strands[i * 3 + 1],
+      z = strands[i * 3 + 2]
+    if (hit && hit.age >= 0) {
+      const r = Math.hypot(y - hit.y, z - hit.z)
+      const pulse = Math.max(0, hit.age - 0.075 * r)
+      const ripple = 0.145 * Math.sin(pulse * 32) * Math.exp(-3.6 * pulse - 0.92 * r)
+      attr.setX(
+        i,
+        x +
+          clamp((x - 105) / 1.8) *
+            clamp(Math.min(y, 3.66 - Math.abs(z)) * 4) *
+            (hit.depth * Math.exp(-1.6 * r * r) + ripple),
+      )
+    } else attr.setX(i, x + (hit ? 0 : response[i] * deflect))
   }
   attr.needsUpdate = true
   const forward = camera.getWorldDirection(new T.Vector3())
@@ -310,6 +323,6 @@ export function stadium(t: number,hit?:NetHit) {
     0,
     Math.round((camera.position.z + forward.z * 7) / 24) * 24,
   )
-  lawn.visible = camera.position.y < 6
-  net.material.opacity = camera.position.x > 105 ? 0.115 : 0.34
+  lawn.visible = !hit && camera.position.y < 6
+  net.material.opacity = camera.position.x > 105 ? 0.115 : hit ? 0.19 : 0.34
 }

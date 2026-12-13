@@ -104,14 +104,17 @@ export const loader = new T.TextureLoader()
 const grass = loader.load('/grass.webp')
 grass.wrapS = grass.wrapT = T.RepeatWrapping
 grass.anisotropy = 8
+export const matchNight = { value: false }
 const turf = new T.MeshStandardMaterial({ map: tex, roughness: 0.91 })
 turf.onBeforeCompile = (shader) => {
+  shader.uniforms.matchNight = matchNight
   shader.uniforms.grass = { value: grass }
   shader.fragmentShader =
-    'uniform sampler2D grass;\n' +
-    shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `
+    'uniform bool matchNight; uniform sampler2D grass;\n' +
+    shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `
  #include <map_fragment>
  vec2 uvG=vMapUv*vec2(120.,75.);
  float g=texture2D(grass,uvG*.245).g;
@@ -123,8 +126,27 @@ turf.onBeforeCompile = (shader) => {
  float flood=.46+.72*exp(-dot(bank,bank))+.45*exp(-dot(field,field)*.00165);
  flood+=.19*exp(-pow(abs(abs(field.x)-42.)/12.,2.)-field.y*field.y*.003);
  diffuseColor.rgb*=flood;
+ if(matchNight){
+    // Two cuts of grass, fine scuff marks, and wear in the goalmouth.
+    vec2 fiber=mat2(.8,.6,-.6,.8)*uvG;
+    float cut=texture2D(grass,fiber*vec2(.54,.84)).g;
+    float nap=texture2D(grass,uvG*vec2(.086,.22)).g;
+    float white=smoothstep(.18,.42,diffuseColor.r);
+    float recess=1.-smoothstep(.22,.32,nap*.6+cut*.4);
+    float wear=exp(-dot((field-vec2(51.,0.))*vec2(.46,.31),(field-vec2(51.,0.))*vec2(.46,.31)));
+    vec3 green=vec3(1.18,1.55,.83)*clamp(1.+(cut-.41)*1.54+(nap-.41)*.69,.48,1.48);
+    green=mix(green,vec3(1.88,1.16,.68),wear*.7+recess*.29);
+    diffuseColor.rgb*=mix(green,vec3(.85+cut*.23),white);
+ }
  `,
-    )
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `
+    if(matchNight) outgoingLight-=.84*(reflectedLight.directSpecular+reflectedLight.indirectSpecular);
+    #include <opaque_fragment>
+    `,
+      )
 }
 const field = mesh(new T.PlaneGeometry(120, 75), turf, 52.5)
 field.rotation.x = -Math.PI / 2
