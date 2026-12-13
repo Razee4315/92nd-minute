@@ -22,7 +22,7 @@ export function shoot(c: Cut, p: V, frozen = false) {
       .add(new V(0.4, 0.82, 0))
     focus.copy(look)
     fov = 36 + phone * 15
-  } else if (shot === 2 && s<7.30) {
+  } else if (shot === 2 && s < 7.3) {
     const u = smooth((s - 4.3) / 6.2)
     const center = ball(t - 0.35).p.lerp(ball(t + 0.35).p, 0.5)
     eye.set(28 + u * 39, 3.4 + u * 15, 14.3 + u * 2)
@@ -30,16 +30,28 @@ export function shoot(c: Cut, p: V, frozen = false) {
     look.lerp(p, phone * 0.65)
     fov = 37 + phone * 9
     aperture = 2.8
-  } else if (shot===2) {
-    const u=smooth((s-7.3)/4.15)
-    const gomes=position(players[1],t),alba=position(players[2],t)
-    const track=gomes.lerp(alba,smooth((s-10.32)/1.24))
-    const incoming=1-smooth((s-7.3)/1.07)
-    eye.copy(track).add(new V(-3.25+.85*u-6.1*incoming,1.46-.81*u+.84*incoming,5.7+1.7*u+7.1*incoming))
-    look.copy(track).lerp(p,.33+phone*.24+incoming*.32).add(new V(.34,.81,0))
+  } else if (shot === 2) {
+    const u = smooth((s - 7.3) / 4.15)
+    const gomes = position(players[1], t),
+      alba = position(players[2], t)
+    const track = gomes.lerp(alba, smooth((s - 10.32) / 1.24))
+    const incoming = 1 - smooth((s - 7.3) / 1.07)
+    eye
+      .copy(track)
+      .add(
+        new V(
+          -3.25 + 0.85 * u - 6.1 * incoming,
+          1.46 - 0.81 * u + 0.84 * incoming,
+          5.7 + 1.7 * u + 7.1 * incoming,
+        ),
+      )
+    look
+      .copy(track)
+      .lerp(p, 0.33 + phone * 0.24 + incoming * 0.32)
+      .add(new V(0.34, 0.81, 0))
     focus.copy(look)
-    fov=36+phone*18+incoming*14
-    aperture=9
+    fov = 36 + phone * 18 + incoming * 14
+    aperture = 9
   } else if (shot === 3) {
     const u = smooth((s - 11.45) / 5.6)
     const offset = 1.32 + 6.2 * (1 - u)
@@ -90,7 +102,7 @@ export function shoot(c: Cut, p: V, frozen = false) {
     const hero = position(players[3], t)
     look.copy(hero).add(new V(0.04, 1.03, 0))
     focus.copy(look)
-    eye.copy(hero).add(new V(1.24-u*1.13, 1.08+u*.19, 5.09-u*1.27))
+    eye.copy(hero).add(new V(1.24 - u * 1.13, 1.08 + u * 0.19, 5.09 - u * 1.27))
     fov = 33 + phone * 20
     aperture = 4
   }

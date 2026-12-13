@@ -138,7 +138,7 @@ export function shadow(size: number) {
   const { ctx, tex } = canvas(64, 64),
     gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
   gradient.addColorStop(0, '#000d')
-  gradient.addColorStop(.45, '#0005')
+  gradient.addColorStop(0.45, '#0005')
   gradient.addColorStop(1, '#0000')
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, 64, 64)

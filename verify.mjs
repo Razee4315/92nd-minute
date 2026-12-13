@@ -80,6 +80,7 @@ try {
   // Inspect the skinned left foot, including its final IK transform, in
   // world coordinates on either side of the impact.
   await p.goto('http://localhost:4339/?t=0', { waitUntil: 'networkidle' })
+  await p.waitForFunction(() => typeof window.film === 'function')
   const clearances = await p.evaluate(async () => {
     const url = performance
       .getEntriesByType('resource')
