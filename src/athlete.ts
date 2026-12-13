@@ -230,6 +230,7 @@ function cadence(p: Player) {
     return T.MathUtils.lerp(cycles[i], cycles[i + 1], f - i)
   }
 }
+export type LivePose={at:V,heading:number,clock:number,wall?:boolean,idle:number}
 export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   const root = new T.Group(),
     bones = actorBones(),
@@ -351,7 +352,10 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     }
     bones[0].position.y = T.MathUtils.lerp(bones[0].position.y, T.MathUtils.lerp(a[0], b[0], u - j), w)
   }
-  return (t: number) => {
+  const group=new T.Group()
+  group.add(root,shade,...feet.map(f=>f.occlusion))
+  scene.add(group)
+  const animate=(t:number,live?:LivePose)=>{
     const v = velocity(p, t),
       speed = v.length(),
       loc = position(p, t),
@@ -372,6 +376,11 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
           Math.atan2(target.z, Math.max(5, -target.x)) * 0.65 * (1 - smooth((t + 0.38) / 0.55))
         : Math.atan2(facing.x, facing.z)
     if (kick?.pass) heading = T.MathUtils.lerp(heading, kick.yaw, weight * 0.65)
+    if(live){
+      heading=live.heading
+      loc.copy(live.at)
+      target.set(Math.sin(heading),0,Math.cos(heading))
+    }
     const dir = new V(Math.sin(heading), 0, Math.cos(heading)),
       left = new V(dir.z, 0, -dir.x)
     root.rotation.set(0, heading, 0, 'YXZ')
@@ -386,6 +395,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     }
     if (keeper) root.position.copy(keeper.center)
     if (finish) root.position.lerp(finish.root, w)
+    if(live)root.position.copy(live.at)
     shade.position.copy(root.position).y = 0.005
     bones.forEach((b, i) => b.quaternion.copy(rest[i]))
     const phase = phaseAt(t),
@@ -409,8 +419,9 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       clip(change > 0 ? 'walk_to_run' : 'run_to_walk', change > 0 ? 0.52 : 0.48, w)
       if (change < 0) clip('run_stop', 0.76, w)
     }
+    if(live?.idle)clip('idle_breathe_01',.5+.42*Math.sin(live.clock*1.35+p.id),live.idle)
     const hero = p.id === 10
-    const cheer = p.id > 1 ? smooth((t - reaction(p.id) - 0.12) / 0.36) : 0
+    const cheer = !live&&p.id > 1 ? smooth((t - reaction(p.id) - 0.12) / 0.36) : 0
     if (cheer && !hero) clip('cheer_02', 0.115 + 0.063 * (t - reaction(p.id)), cheer * 0.16)
     const pump =
       smooth((t - 0.76) / 0.46) * (1 - smooth((t - 1.26) / 0.32)) + 0.55 * smooth((t - 1.57) / 0.25)
@@ -426,6 +437,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       bones.forEach((b, i) => b.quaternion.slerp(rest[i], w))
       pelvis.position.y = T.MathUtils.lerp(pelvis.position.y, finish.h / scale, w)
     }
+    if(live?.idle)pelvis.position.y=T.MathUtils.lerp(pelvis.position.y,.887+.006*Math.sin(live.clock*2+p.id),live.idle)
     if (keeper) {
       bones.forEach((b, i) => b.quaternion.copy(rest[i]))
       pelvis.position.y = keeper.height / scale
@@ -477,6 +489,10 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       turn(lookup._Head, up, w * (-finish.chest + 0.27 * (1 - finish.release)))
       turn(lookup._Head, left, w * (0.24 + 0.21 * finish.spread - 0.52 * finish.release))
     }
+    if(live?.idle){
+      turn(lookup._Head,up,.102*Math.sin(live.clock*.93+p.id))
+      turn(lookup._Spine,left,.046)
+    }
     const blink = Math.pow(Math.max(0, Math.cos(t * 1.92 + p.id)), 85)
     for (const side of ['L', 'R']) {
       lookup['_' + side + 'EyeBlinkTop'].rotateZ(0.31 * blink)
@@ -494,11 +510,15 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       )
       const current = world(foot),
         normal = rot(foot)
-      const stand = position(p, t - age / rate).addScaledVector(left, side * (keeper ? 0.23 : 0.11))
+      const stand = live ? live.at.clone().addScaledVector(left,side*.143).addScaledVector(dir,side*(live.wall?.025:.096)):position(p, t - age / rate).addScaledVector(left, side * (keeper ? 0.23 : 0.11))
       stand.y = -scale * level
       const dest = current.clone().lerp(stand, planted)
       const flat = new Q().setFromAxisAngle(up, heading).multiply(q)
       const footQ = normal.slerp(flat, planted)
+      if(live?.idle){
+        dest.lerp(stand,live.idle)
+        footQ.slerp(flat,live.idle)
+      }
       if (kick) {
         const { forward, axis, yaw, offset, pass } = kick
         const goal = kick.p.clone()
@@ -556,6 +576,11 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       const upper = lookup[s + 'UpperArm'],
         fore = lookup[s + 'Forearm'],
         hand = lookup[s + 'Hand']
+      if(live?.idle){
+        const guard=live.wall
+        aim(upper,fore,left.clone().multiplyScalar(side*(guard?.26:.19)).addScaledVector(up,-1).addScaledVector(dir,guard?.22:-.18),live.idle)
+        aim(fore,hand,left.clone().multiplyScalar(-side*(guard?.8:.16)).addScaledVector(up,guard?-.45:-.95).addScaledVector(dir,guard?.28:.36),live.idle)
+      }
       const fist = hero && side === -1 ? cheer : 0
       if (kick?.pass) {
         const push = side * kick.side * (0.76 - 1.31 * smooth((dt + 0.027) / 0.19))
@@ -674,4 +699,5 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       lookup[s + 'Finger0'].rotateZ(0.46 * fist)
     }
   }
+  return Object.assign(animate,{group})
 }

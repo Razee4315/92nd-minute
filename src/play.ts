@@ -25,12 +25,12 @@ export const hits = [
 type State = { p: V; v: V; q: Quaternion }
 const dt = 1 / 240,
   up = new V(0, 1, 0)
-function advance(s: State, h: number, spin: number, net = false) {
+export function advance(s: State, h: number, spin: number, net = false, sideways = 0) {
   const { p, v, q } = s
   const ground = p.y <= R + 0.000001 && v.y <= 0
   const a = v.clone().multiplyScalar(-0.013 * v.length())
   if (ground) a.addScaledVector(v.clone().normalize(), -Math.min(0.95, v.length() / h))
-  else a.y -= 9.81
+  else { a.y -= 9.81; a.z += sideways }
   if (net && p.x > 106.68) {
     a.x -= 310 * (p.x - 106.68) + 19 * v.x
     a.z -= 12 * v.z

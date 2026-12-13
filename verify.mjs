@@ -5,7 +5,7 @@ try {
   const p = await b.newPage({ viewport: { width: 1280, height: 720 } })
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))
-  await p.goto('http://localhost:4339/', { waitUntil: 'networkidle' })
+  await p.goto('http://localhost:4339/?film', { waitUntil: 'networkidle' })
   await p.waitForFunction(() => Number(document.querySelector('#seek').value) > 0.1)
   await p.keyboard.press('Space')
   await p.waitForSelector('[aria-label="Play"]')

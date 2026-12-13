@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { camera, scene, renderer, lights } from './stage'
-import { lawn, stadium } from './stadium'
+import { lawn, stadium, type NetHit } from './stadium'
 const output = new T.WebGLRenderTarget(1, 1, { depthTexture: new T.DepthTexture(1, 1), samples: 2 })
 const screen = new T.Scene(),
   ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
@@ -72,9 +72,9 @@ export function render(
   t: number,
   point: T.Vector3,
   velocity: T.Vector3,
-  film?: { bars: number; fade: number; aperture: number },
+  film?: { bars: number; fade: number; aperture: number; hit?:NetHit },
 ) {
-  stadium(t)
+  stadium(t,film?.hit)
   lawn.visible = lawn.visible && quality > 0
   if (quality === 0 && !film) {
     renderer.toneMapping = T.ACESFilmicToneMapping

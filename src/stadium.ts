@@ -24,8 +24,9 @@ function stands(material: T.MeshBasicMaterial) {
       float jump=smoothstep(.75,1.2,seconds);
       seat.y+=sin(seconds*(2.2+n*2.)+seed)*(.0018+.006*jump);
       seat.x+=.0025*cos(seconds*1.8+seed);
-      vec4 fans=texture2D(map,seat,1.55+smoothstep(20.,85.,depth));
-      float dim=mix(.45,.19,smoothstep(13.,86.,depth))*(.58+n*.66);
+      float bias=1.55+smoothstep(20.,85.,depth);
+      vec4 fans=textureGrad(map,seat,dFdx(vMapUv)*exp2(bias),dFdy(vMapUv)*exp2(bias));
+      float dim=mix(.45,.19,smoothstep(13.,86.,depth))*(.86+n*.21);
       diffuseColor.rgb*=fans.rgb*dim*mix(vec3(.79,.9,1.16),vec3(1.1,.9,.77),n);
     `,
       )
@@ -283,8 +284,9 @@ for (let i = 0; i < response.length; i++) {
     Math.exp(-1.55 * ((y - 0.91) ** 2 + (z + 3.05) ** 2)) *
     Math.min(1, 1.9 * y, 1.8 * (3.66 + z))
 }
-export function stadium(t: number) {
-  const roar = clamp((t - 0.76) * 3)
+export type NetHit={age:number,y:number,z:number,depth:number}
+export function stadium(t: number,hit?:NetHit) {
+  const roar = hit?clamp(hit.age*3):clamp((t - 0.76) * 3)
   crowdClock.value = t
   twinkle.size = 0.51 + roar * 0.33
   terraces.forEach((row, i) => {
@@ -292,7 +294,15 @@ export function stadium(t: number) {
   })
   const h = Math.max(0, t - 0.758),
     deflect = 0.98 * Math.sin(h * 15) * Math.exp(-h * 5.7)
-  for (let i = 0; i < response.length; i++) attr.setX(i, strands[i * 3] + response[i] * deflect)
+  for (let i = 0; i < response.length; i++){
+    const x=strands[i*3],y=strands[i*3+1],z=strands[i*3+2]
+    if(hit&&hit.age>=0){
+      const r=Math.hypot(y-hit.y,z-hit.z)
+      const pulse=Math.max(0,hit.age-.075*r)
+      const ripple=.145*Math.sin(pulse*32)*Math.exp(-3.6*pulse-.92*r)
+      attr.setX(i,x+clamp((x-105)/1.8)*clamp(Math.min(y,3.66-Math.abs(z))*4)*(hit.depth*Math.exp(-1.6*r*r)+ripple))
+    }else attr.setX(i,x+(hit?0:response[i]*deflect))
+  }
   attr.needsUpdate = true
   const forward = camera.getWorldDirection(new T.Vector3())
   lawn.position.set(

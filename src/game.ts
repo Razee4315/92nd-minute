@@ -1,0 +1,301 @@
+import '@fontsource/barlow-condensed/latin-800-italic.css'
+import '@fontsource/barlow-condensed/latin-600.css'
+import '@fontsource/barlow/latin-600.css'
+import '@fontsource/barlow/latin-700.css'
+import './game.css'
+import {Vector3 as V,MathUtils} from 'three'
+import {stages,simulate,chargeAt,sweet,type Shot} from './freekick'
+import {drawGame,resize,graphics,pitchPoint,screen} from './arena'
+import {quality} from './lens'
+import * as audio from './gameAudio'
+
+const paths={
+ sound:'M3 9v6h4l5 4V5L7 9H3z M16 8q4 4 0 8 M19 5q7 7 0 14',
+ mute:'M3 9v6h4l5 4V5L7 9H3z M16 9l6 6m0-6-6 6',
+ pause:'M8 5v14m8-14v14',help:'M9 9a3.1 3.1 0 1 1 4.4 2.8c-1.2.6-1.4 1.1-1.4 2.2m0 3v.15M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+ target:'M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+ trophy:'M6 3h12v6c0 9-12 9-12 0zM6 5H2c0 4 1 6 5 6m11-6h4q0 6-5 6m-5 5v5m-4 0h8',
+ distance:'M2 18h20M4 14V5h16v9M1 18l3-3M1 18l3 3m19-3-3-3m3 3-3 3',
+ replay:'M4 5v6h6M4 10a8.5 8.5 0 1 1 1 7',
+ left:'M18 21Q19 8 5 6m4-4L4 6l3 6',right:'M6 21Q5 8 19 6m-4-4 5 4-3 6',straight:'M12 21V3M6 9l6-6 6 6',
+ arrow:'M4 12h16M14 6l6 6-6 6',close:'M5 5l14 14M5 19 19 5',
+ film:'M3 5h18v14H3zM3 9h18M7 5l3 4m4-4 3 4',
+ mouse:'M5 10a7 7 0 0 1 14 0v5a7 7 0 0 1-14 0zM12 6v4',
+}
+const icon=(key:keyof typeof paths)=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[key]+'"/></svg>'
+const root=document.createElement('main')
+document.body.append(root)
+const $=(id:string)=>document.getElementById(id)!
+const brand='<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
+root.innerHTML=`
+<header>${brand}
+<div class="tracker"><span id="count"></span><div id="attempts"></div></div>
+<nav><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
+<div id="scores"><span>Score</span><b id="score"></b><div>${icon('trophy')} Best <strong id="best"></strong></div></div>
+<div id="aiming">
+ <div id="bonus"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="30"/><circle cx="32" cy="32" r="23"/><path d="M32 16l4.5 10 11 1-8 7.5 2.3 11L32 40l-9.8 5.5 2.3-11-8-7.5 11-1z"/></svg></div>
+ <div id="target">${icon('target')}</div>
+ <div id="hint">${icon('mouse')} <span>Drag to aim</span></div>
+ <footer>
+  <div class="distance"><div>Free kick</div><span>${icon('distance')}<b id="distance"></b> to goal</span></div>
+  <div class="shootbox">
+   <div class="meter"><i id="power"></i><em></em><b id="needle"></b></div>
+   <button id="shoot"><kbd>Space</kbd><span>Hold to shoot</span><strong id="percent"></strong></button>
+  </div>
+  <div class="bend"><div><kbd>Q</kbd> Curve <kbd>E</kbd></div><div id="choices" role="group" aria-label="Shot curve">
+    <button aria-label="Bend left">${icon('left')}</button><button aria-label="Straight">${icon('straight')}</button><button aria-label="Bend right">${icon('right')}</button>
+  </div></div>
+ </footer>
+</div>
+<div id="flying" hidden><span id="speed"></span><button id="skip">Skip replay ${icon('arrow')}</button></div>
+<section id="result" hidden aria-live="polite"><div id="outcome"></div><h1 id="title"></h1><p id="detail"></p>
+ <div class="actions"><button id="replay">${icon('replay')} Replay</button><button id="next" class="gold"></button></div>
+</section>
+<dialog id="menu"><div class="menuHead">${brand}<button id="close" aria-label="Close">${icon('close')}</button></div>
+ <h2 id="menuTitle"></h2>
+ <div id="instructions">
+ <p>Take five free kicks. Score 100 per goal, plus 150 for the star or 50 for a top corner. Perfect power adds 25 to a goal.</p>
+ <dl><dt>Aim</dt><dd>Drag on the pitch or use WASD / arrows.</dd>
+ <dt>Curve</dt><dd>Use Q / E or the arrows below Curve. The dots show your flight at ideal power.</dd>
+ <dt>Shoot</dt><dd>Hold Space or the shot button. Release in the green zone. Too little dips, too much flies high.</dd>
+ <dt>Replay</dt><dd>Press R after a shot. Enter continues.</dd></dl></div>
+ <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
+ <button id="restart">${icon('replay')} Restart challenge</button><a href="?film">${icon('film')} Watch original film</a>
+ <button id="controls">${icon('help')} How to play</button></div>
+ <button class="gold" id="resume">Resume</button></dialog>`
+const dialog=$('menu') as HTMLDialogElement
+const canvas=document.querySelector('canvas')!
+const choices=Array.from($('choices').querySelectorAll('button'))
+const keys=new Set<string>()
+const aim={z:-1.26,y:1.51,curl:0}
+let round=0,score=0,previousBest=Number(localStorage.getItem('92.best'))||0
+let goals:boolean[]=[]
+let phase:'aim'|'play'|'replay'|'result'='aim'
+let shot:Shot|null=null
+let clock=0,t=-.87,prev=0,start:number|null=null,drag:number|null=null,held:number|null=null
+let dirty=true,slow=0,lastDraw=0
+const settings=$('graphics') as HTMLSelectElement
+settings.value=localStorage.getItem('92.quality')??'-1'
+function applyQuality(){
+ graphics(+settings.value===-1?2:+settings.value);slow=0;dirty=true
+ localStorage.setItem('92.quality',settings.value)
+}
+settings.onchange=applyQuality
+applyQuality()
+function scoreboard(){
+ $('count').textContent='Kick '+(round+1)+' / 5'
+ $('attempts').innerHTML=stages.map((_,i)=>'<i class="'+(i<goals.length?goals[i]?'goal':'miss':i===round?'active':'')+'"></i>').join('')
+ $('score').textContent=String(score)
+ $('best').textContent=String(Math.max(score,previousBest))
+}
+function curve(n:number){
+ aim.curl=MathUtils.clamp(n,-1,1)
+ choices.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===aim.curl+1)))
+ dirty=true
+}
+choices.forEach((b,i)=>b.onclick=()=>curve(i-1))
+function show(next:typeof phase){
+ phase=next
+ $('aiming').hidden=next!=='aim'
+ $('result').hidden=next!=='result'
+ $('flying').hidden=next!=='play'&&next!=='replay'
+ $('skip').hidden=next!=='replay'
+ root.dataset.phase=next
+ dirty=true
+}
+function resetCharge(){
+ held=null;start=null
+ $('shoot').classList.remove('charging','sweet')
+ $('shoot').querySelector('span')!.textContent='Hold to shoot'
+ $('percent').textContent=''
+ $('power').style.width='0%'
+ $('needle').style.left='0%'
+}
+function setup(index:number){
+ if(index===0){score=0;goals=[];previousBest=Number(localStorage.getItem('92.best'))||0}
+ round=index
+ const s=stages[round]
+ shot=null;t=-.87
+ aim.z=-Math.sign(s.wall)*1.26;aim.y=1.51;curve(0)
+ resetCharge();show('aim');scoreboard()
+ $('distance').textContent=Math.round(Math.hypot(s.distance,s.offset))+' m'
+ $('hint').hidden=index>0
+}
+function charge(pointer=-1){
+ if(start!==null||phase!=='aim'||dialog.open)return
+ audio.enable()
+ held=pointer;start=performance.now()
+ $('hint').hidden=true
+ $('shoot').classList.add('charging')
+ $('shoot').querySelector('span')!.textContent='Release to shoot'
+}
+function release(pointer=-1){
+ if(held!==pointer||start===null||phase!=='aim')return
+ const power=chargeAt((performance.now()-start)/1000)
+ shot=simulate(stages[round],aim,power)
+ t=-.87;resetCharge();keys.clear();show('play')
+ $('speed').textContent=''
+}
+function finish(){
+ if(!shot)return
+ if(phase==='play'){
+  score+=shot.points;goals.push(shot.scored)
+  if(score>previousBest)localStorage.setItem('92.best',String(score))
+ }
+ const final=round===stages.length-1
+ $('outcome').textContent=final?(score>previousBest?'New personal best':'Challenge complete'):shot.scored?'+'+shot.points+' points':'No points'
+ $('title').textContent=final?score+' points':shot.result
+ const tip=shot.result==='Blocked'?'Bend around the wall':shot.result==='Saved'?'Aim closer to a corner':shot.power>.82?'Release earlier':shot.power<.61?'Hold for more power':'Try inside the posts'
+ $('detail').textContent=final?goals.filter(Boolean).length+' of 5 scored  ·  Last kick: '+shot.result:Math.round(shot.speed)+' km/h   ·   '+(shot.scored?sweet(shot.power)?'Perfect power':'On target':tip)
+ $('next').innerHTML=(final?'Play again':'Next kick')+icon('arrow')
+ show('result');scoreboard()
+}
+function replay(){
+ if(phase!=='result')return
+ t=-.72;show('replay');$('speed').textContent='Replay   /   0.4×'
+}
+function advance(){if(phase==='result')setup((round+1)%stages.length)}
+$('next').onclick=advance
+$('skip').onclick=finish
+$('replay').onclick=replay
+function pause(help:boolean){
+ resetCharge();drag=null;keys.clear()
+ $('menuTitle').textContent=help?'How to play':'Paused'
+ $('instructions').hidden=!help;$('options').hidden=help
+ $('resume').textContent=help?'Got it':'Resume'
+ if(!dialog.open)dialog.showModal()
+ audio.quiet(true)
+}
+dialog.onclose=()=>{prev=performance.now();audio.quiet(document.hidden);dirty=true}
+$('resume').onclick=$('close').onclick=()=>dialog.close()
+$('restart').onclick=()=>{dialog.close();setup(0)}
+$('pause').onclick=()=>pause(false)
+$('controls').onclick=$('help').onclick=()=>pause(true)
+function soundIcon(){
+ $('audio').innerHTML=icon(audio.sound?'sound':'mute')
+ $('audio').setAttribute('aria-pressed',String(audio.sound))
+}
+soundIcon()
+$('audio').onclick=()=>{audio.toggle();soundIcon()}
+function aimAt(y:number,z:number){
+ aim.y=MathUtils.clamp(y,.14,3.2)
+ aim.z=MathUtils.clamp(z,-4.55,4.55)
+ $('hint').hidden=true
+ dirty=true
+}
+function point(e:PointerEvent){
+ const p=pitchPoint(e.clientX,e.clientY)
+ if(p)aimAt(p.y,p.z)
+}
+let ox=0,oy=0,baseY=0,baseZ=0,relative=false
+canvas.onpointerdown=e=>{
+ if(e.button!==0||phase!=='aim'||drag!==null)return
+ drag=e.pointerId;canvas.setPointerCapture(drag)
+ const p=pitchPoint(e.clientX,e.clientY)
+ relative=!p||p.y<-.42||p.y>3.45||Math.abs(p.z)>4.8
+ ox=e.clientX;oy=e.clientY;baseY=aim.y;baseZ=aim.z
+ if(!relative)point(e)
+}
+canvas.onpointermove=e=>{
+ if(e.pointerId!==drag||phase!=='aim')return
+ if(relative){
+ const scale=7.2/Math.min(innerWidth*.78,innerHeight*.65)
+ aimAt(baseY+(oy-e.clientY)*scale,baseZ+(e.clientX-ox)*scale)
+ }else point(e)
+}
+canvas.onlostpointercapture=()=>drag=null
+const shoot=$('shoot')
+shoot.onpointerdown=e=>{
+ if(e.button!==0)return
+ e.preventDefault();shoot.setPointerCapture(e.pointerId);charge(e.pointerId)
+}
+shoot.onpointerup=e=>release(e.pointerId)
+shoot.onlostpointercapture=e=>{if(held===e.pointerId)resetCharge()}
+root.addEventListener('pointerdown',e=>{if(!dialog.open&&e.target instanceof Element&&e.target.closest('button'))e.preventDefault()})
+document.oncontextmenu=e=>e.preventDefault()
+window.onkeydown=e=>{
+ if(dialog.open||e.metaKey||e.ctrlKey||e.altKey)return
+ const k=e.code
+ if(k==='Escape'||k==='KeyP'){pause(false);e.preventDefault();return}
+ if(e.target instanceof HTMLButtonElement&&e.target!==shoot&&e.target.matches(':focus-visible')&&(k==='Enter'||k==='Space'))return
+ if(['Space','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(k))e.preventDefault()
+ if(e.repeat)return
+ if(k==='KeyR')replay()
+ if(k==='Enter'||k==='Space'){
+  if(phase==='result')advance()
+  else if(phase==='replay')finish()
+  else charge(k==='Space'?-1:-2)
+ }
+ if(phase!=='aim')return
+ if(k==='KeyQ')curve(aim.curl-1)
+ if(k==='KeyE')curve(aim.curl+1)
+ keys.add(k)
+}
+window.onkeyup=e=>{
+ keys.delete(e.code)
+ if(e.code==='Space'||e.code==='Enter')release(e.code==='Space'?-1:-2)
+}
+window.onblur=()=>{keys.clear();resetCharge();drag=null}
+document.onvisibilitychange=()=>{
+ if(document.hidden&&phase!=='result')pause(false)
+ audio.quiet(document.hidden||dialog.open)
+}
+window.onresize=()=>{resize();dirty=true}
+function place(id:string,z:number,y:number){
+ const p=screen(new V(105,y,z))
+ $(id).style.transform='translate('+p.x+'px,'+p.y+'px) translate(-50%,-50%)'
+}
+function paint(){
+ const s=stages[round]
+ drawGame(s,aim,.72,clock,t,shot,phase==='replay')
+ if(phase==='aim'){
+   place('target',aim.z,aim.y)
+   place('bonus',s.bonus,s.high)
+   const size=Math.abs(screen(new V(105,1,0)).y-screen(new V(105,1.91,0)).y)
+   $('bonus').style.width=size+'px'
+ }
+ dirty=false
+}
+function tick(now:number){
+ const elapsed=prev?(now-prev)/1000:0
+ prev=now
+ const dt=Math.min(.09,elapsed)
+ if(!dialog.open&&!document.hidden){
+   clock+=dt
+   if(phase==='aim'){
+    const key=(a:string,b:string)=>Number(keys.has(a)||keys.has(b))
+    const x=key('KeyD','ArrowRight')-key('KeyA','ArrowLeft'),y=key('KeyW','ArrowUp')-key('KeyS','ArrowDown')
+    if(x||y)aimAt(aim.y+y*dt*1.95,aim.z+x*dt*3.1)
+    if(start!==null){
+      const power=chargeAt(Math.max(0,performance.now()-start)/1000)
+      const pct=Math.round(power*100)+'%'
+      $('power').style.width=pct
+      $('needle').style.left=pct
+      $('percent').textContent=pct
+      shoot.classList.toggle('sweet',sweet(power))
+    }
+   }else if(shot&&phase!=='result'){
+     const before=t
+     t+=dt*(phase==='replay'?.4:1)
+     if(before<0&&t>=0){
+       audio.kick()
+       if(phase==='play')$('speed').textContent=Math.round(shot.speed)+' km/h'
+     }
+     if(before<shot.event&&t>=shot.event)audio.outcome(shot.scored,['Off the post','Crossbar'].includes(shot.result))
+     if(t>=shot.event+.84)finish()
+     dirty=true
+   }
+   if((phase!=='result'&&now-lastDraw>45)||dirty){
+     if(+settings.value===-1&&quality>0&&elapsed<.4){
+       slow=Math.max(0,slow+(elapsed>.032?1:-.4))
+       if(slow>24){graphics(quality-1);slow=0}
+     }
+     paint();lastDraw=now
+   }
+ }
+ requestAnimationFrame(tick)
+}
+setup(0)
+await document.fonts.ready
+paint()
+requestAnimationFrame(tick)

@@ -48,7 +48,7 @@ const hud = document.createElement('main')
 document.body.append(hud)
 hud.innerHTML = `
 <header>
- <div class="identity"><h1>92<sup>ND</sup> MINUTE</h1><div class="meta">Madrid &nbsp; / &nbsp; 23 April 2017</div></div>
+ <div class="identity"><a href="./" style="text-decoration:none;color:inherit;display:block" title="Play free kicks"><h1>92<sup>ND</sup> MINUTE</h1><div class="meta">‹ &nbsp; Play free kicks</div></a></div>
  <div class="editions" aria-label="Playback mode" role="group"><button id="cinema">Cinematic</button><button id="real">Real time</button></div>
  <div class="score"><span id="clock"></span><b>RMA</b><strong id="result"></strong><b>BAR</b></div>
  <div class="tools"><button id="audio" aria-label="Enable stadium sound">${icon('mute')}</button><button id="info" aria-label="What is real?" aria-expanded="false" aria-controls="facts">${icon('data')}<span>What is real?</span></button></div>
