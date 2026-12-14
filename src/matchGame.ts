@@ -51,7 +51,8 @@ ${lobby}
  <button id="halfTeam">Manage team</button>
  <div class="matchActions"><button class="gold" id="continue"></button><button id="again">Last goal</button><button id="exit">Menu</button></div>
 </section>
-<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">×</button></div><h2 id="menuTitle">Controls</h2>
+<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">×</button></div>
+<div class="menuBody"><h2 id="menuTitle">Controls</h2>
 <div id="pauseStats"></div>
 <button id="manage">Manage team</button>
 <section id="teamSheet" hidden>
@@ -74,8 +75,8 @@ ${lobby}
 <label>Camera<select id="angle"><option>Broadcast</option><option>Close</option><option>Wide</option></select></label>
 <label>Stadium volume<input id="mix" type="range" min="0" max="100" value="80"></label>
 <a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Film data <img src="./statsbomb.png" alt="StatsBomb" style="width:132px;background:white;padding:6px;border-radius:4px"></a>
-<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music by Scott Buckley · CC BY 4.0</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound credits</a><button id="quit">End match and return to menu</button></div>
-<button class="gold" id="resume">Resume</button></dialog>`
+<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music by Scott Buckley · CC BY 4.0</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound credits</a><button id="quit">End match and return to menu</button></div></div>
+<div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
 
 const setup = fixture(main)
 let pitch: typeof import('./pitch')
@@ -287,7 +288,7 @@ function pause() {
   $('resume').textContent = home ? 'Got it' : 'Resume'
   $('manage').hidden = intro >= 0 || home || !m.live || review >= 0
   teamScreen(false)
-  menu.scrollTop = 0
+  menu.querySelector('.menuBody')!.scrollTop = 0
   menu.showModal()
   audio.quiet(true)
 }

@@ -59,7 +59,7 @@ root.innerHTML = `
  <div class="actions"><button id="replay">${icon('replay')} Replay</button><button id="next" class="gold"></button></div>
 </section>
 <dialog id="menu"><div class="menuHead">${brand}<button id="close" aria-label="Close">${icon('close')}</button></div>
- <h2 id="menuTitle"></h2>
+ <div class="menuBody"><h2 id="menuTitle"></h2>
  <div id="formats" hidden>${modes.map((name, i) => '<button><b>' + name + '</b><span>' + ['Five kicks to beat your best score.', 'Keep scoring from new positions. One miss ends the run.', 'Two players on one device. Take turns from the same five spots.'][i] + '</span></button>').join('')}</div>
  <div id="instructions">
  <p>Score 100 per goal, plus 150 for the star or 50 for a top corner. Perfect power adds 25 to a goal.</p>
@@ -70,8 +70,8 @@ root.innerHTML = `
  <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
  <button id="change"> ${icon('target')} Change game mode</button>
  <button id="restart">${icon('replay')} Restart game</button><a href="?film">${icon('film')} Watch original film</a>
- <a href="?break">Counterattack</a><button id="controls">${icon('help')} How to play</button></div>
- <button class="gold" id="resume">Resume</button></dialog>`
+ <a href="?break">Counterattack</a><button id="controls">${icon('help')} How to play</button></div></div>
+ <div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
 const dialog = $('menu') as HTMLDialogElement
 const canvas = document.querySelector('canvas')!
 const choices = Array.from($('choices').querySelectorAll('button'))
@@ -244,6 +244,7 @@ function pause(help: boolean) {
   $('instructions').hidden = !help
   $('options').hidden = help
   $('resume').textContent = help ? 'Got it' : 'Resume'
+  dialog.querySelector('.menuBody')!.scrollTop = 0
   if (!dialog.open) dialog.showModal()
   audio.quiet(true)
 }

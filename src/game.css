@@ -462,13 +462,16 @@ dialog {
   background: #0b1d35;
   border: 1px solid #ffffff33;
   border-radius: 18px;
-  width: min(440px, 93vw);
+  width: min(460px, 93vw);
   max-height: 92dvh;
-  overflow: auto;
-  padding: 28px;
+  overflow: hidden;
+  padding: 0;
   box-shadow: 0 22px 100px #0008;
   color: white;
-  touch-action: pan-y;
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 dialog::backdrop {
   background: #01091d91;
@@ -479,6 +482,42 @@ dialog label {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.menuHead {
+  flex: 0 0 auto;
+  padding: 20px 26px 14px;
+  border-bottom: 1px solid #ffffff16;
+  background: #0b1d35;
+}
+.menuBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 18px 26px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff38 transparent;
+}
+.menuBody::-webkit-scrollbar {
+  width: 6px;
+}
+.menuBody::-webkit-scrollbar-track {
+  background: transparent;
+}
+.menuBody::-webkit-scrollbar-thumb {
+  background: #ffffff38;
+  border-radius: 999px;
+}
+.menuBody::-webkit-scrollbar-thumb:hover {
+  background: #ffffff5c;
+}
+.menuFoot {
+  flex: 0 0 auto;
+  padding: 14px 26px 20px;
+  background: #0b1d35;
+  border-top: 1px solid #ffffff18;
+  box-shadow: 0 -10px 24px #06122488;
 }
 .menuHead .logo {
   font-size: 25px;
@@ -491,6 +530,10 @@ h2 {
   font-size: 47px;
   margin: 26px 0;
 }
+dialog h2 {
+  font-size: clamp(34px, 5vw, 44px);
+  margin: 2px 0 18px;
+}
 #instructions {
   line-height: 1.43;
   color: #e7edf6;
@@ -500,12 +543,15 @@ dl {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 12px 18px;
+  margin: 0 0 18px;
+  line-height: 1.42;
 }
 dt {
   color: var(--gold);
 }
 dd {
   margin: 0;
+  color: #e7edf6;
 }
 #options > * {
   display: flex;
@@ -534,7 +580,22 @@ select {
 }
 #resume {
   width: 100%;
-  margin-top: 24px;
+  margin-top: 0;
+}
+@media (max-height: 540px) {
+  .menuHead {
+    padding: 12px 18px 10px;
+  }
+  .menuBody {
+    padding: 12px 18px 14px;
+  }
+  .menuFoot {
+    padding: 10px 18px 12px;
+  }
+  dialog h2 {
+    font-size: 30px;
+    margin: 0 0 12px;
+  }
 }
 @keyframes show {
   from {

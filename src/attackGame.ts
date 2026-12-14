@@ -46,14 +46,14 @@ main.innerHTML = `
 <div id="review" hidden><span>Replay &nbsp; 0.55×</span><button id="skip">Skip ›</button></div>
 <section id="result" hidden aria-live="polite"><div id="outcome"></div><h1 id="title"></h1><p id="detail"></p><div class="actions"><button id="replay">↻ Replay</button><button class="gold" id="next"></button></div></section>
 <dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">×</button></div>
- <h2>Counterattack</h2>
+ <div class="menuBody"><h2>Counterattack</h2>
  <div id="instructions"><p>Take five attacks. Each lasts 14 seconds. The triangle marks your player. The ring marks your pass target.</p>
  <dl><dt>Move</dt><dd>Arrows, left stick or touch pad. Sprint with W, right trigger or the Sprint button.</dd>
  <dt>Pass</dt><dd>Face a teammate. S passes along the ground, A lobs. On a pad use the left or top face button.</dd>
  <dt>Shoot</dt><dd>Hold D, Space or the bottom face button. Steer the crosshair while charging. Release in green for a star strike.</dd>
  <dt>Spin</dt><dd>Z / C or shoulder buttons bend left or right. Tap again to straighten.</dd></dl></div>
- <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kick modes ↗</a></div>
- <button id="resume" class="gold">Resume</button></dialog>`
+ <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kick modes ↗</a></div></div>
+ <div class="menuFoot"><button id="resume" class="gold">Resume</button></div></dialog>`
 
 const dots = Array.from(document.querySelectorAll<HTMLElement>('#radar i'))
 const menu = $('menu') as HTMLDialogElement
@@ -259,6 +259,7 @@ function cancel() {
 }
 function pause() {
   cancel()
+  menu.querySelector('.menuBody')!.scrollTop = 0
   menu.showModal()
   audio.quiet(true)
 }
