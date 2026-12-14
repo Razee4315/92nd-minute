@@ -83,13 +83,13 @@ let pitch: typeof import('./pitch')
 let loading: Promise<void> | undefined
 let starting = false
 function prepare() {
-  audio.prepareMatch(!prefersReduced.matches)
   if (!loading)
     loading = import('./pitch')
       .then((module) => {
         pitch = module
         graphicsSetting()
         window.onresize = pitch.resize
+        audio.prepareMatch(!prefersReduced.matches)
       })
       .catch((error) => {
         console.error(error)
