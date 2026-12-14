@@ -1,10 +1,14 @@
 import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+export const detail = { value: 2 }
 export const scene = new T.Scene()
 export const camera = new T.PerspectiveCamera(36, 1, 0.05, 300)
 export const renderer = new T.WebGLRenderer({
-  antialias: true,
+  antialias: false,
+  // Only the film/export tools read pixels back from the drawing buffer.
+  preserveDrawingBuffer:
+    /[?&](film|real|t|view)(=|&|$)/.test(location.search) || location.pathname.endsWith('realism.html'),
   powerPreference: 'high-performance',
-  preserveDrawingBuffer: true,
 })
 document.body.append(renderer.domElement)
 scene.background = new T.Color(0x030509)
@@ -36,7 +40,7 @@ export function moveLights(p: T.Vector3) {
     const x = i % 2 ? 49 : -49,
       z = i === 0 || i === 2 ? 38 : -38
     l.target.position.set(Math.round(p.x), 0, Math.round(p.z))
-    l.position.copy(l.target.position).add(new T.Vector3(x, 54, z))
+    l.position.set(l.target.position.x + x, 54, l.target.position.z + z)
   }
 }
 export function mesh<M extends T.Material>(
@@ -64,42 +68,44 @@ export function canvas(w: number, h: number) {
   tex.colorSpace = T.SRGBColorSpace
   return { ctx, tex }
 }
-const { ctx: c, tex } = canvas(4096, 2560)
-c.scale(4096 / 120, 2560 / 75)
+// Mirror one quadrant of the pitch. Both axes meet on texel boundaries,
+// so the centre stripe and circle retain the same density as the sidelines.
+const { ctx: c, tex } = canvas(2048, 1280)
+c.scale(2048 / 60, 1280 / 37.5)
 c.translate(7.5, 37.5)
 c.fillStyle = '#284631'
-c.fillRect(-8, -38, 121, 76)
-for (let i = 0; i < 20; i++) {
-  c.fillStyle = i % 2 ? '#385638' : '#304b32'
-  c.fillRect(i * 5.25, -34, 5.26, 68)
+c.fillRect(-8, -38, 61, 39)
+for (let i = 0; i < 10; i++) {
+  c.fillStyle = i % 2 ? '#385938' : '#314f34'
+  const width = 52.5 / 9.5
+  c.fillRect(i * width, -34, width + 0.03, 35)
 }
-c.strokeStyle = c.fillStyle = '#ecf4e5'
-c.lineWidth = 0.11
+// A subtler cross-cut is visible across the main mowing lanes.
+c.fillStyle = 'rgba(170,204,125,.045)'
+for (let z = -34; z < 0; z += 8.5) c.fillRect(0, z, 53, 4.25)
+c.strokeStyle = c.fillStyle = '#edf5e8'
+c.lineWidth = 0.115
 function arc(x: number, y: number, r: number, a = 0, b = Math.PI * 2) {
   c.beginPath()
   c.arc(x, y, r, a, b)
   c.stroke()
 }
-c.strokeRect(0, -34, 105, 68)
-c.beginPath()
-c.moveTo(52.5, -34)
-c.lineTo(52.5, 34)
-c.stroke()
+c.strokeRect(0, -34, 52.5, 68)
+c.strokeRect(0, -20.16, 16.5, 40.32)
+c.strokeRect(0, -9.16, 5.5, 18.32)
 arc(52.5, 0, 9.15)
-arc(52.5, 0, 0.1)
-for (let i = 0; i < 2; i++) {
-  c.strokeRect(0, -20.16, 16.5, 40.32)
-  c.strokeRect(0, -9.16, 5.5, 18.32)
+arc(11, 0, 9.15, -Math.acos(5.5 / 9.15), 0)
+arc(0, -34, 1, 0, Math.PI / 2)
+for (const x of [11, 52.5]) {
   c.beginPath()
-  c.arc(11, 0, 0.12, 0, Math.PI * 2)
+  c.arc(x, 0, 0.12, 0, Math.PI * 2)
   c.fill()
-  arc(11, 0, 9.15, -0.925, 0.925)
-  arc(0, -34, 1, 0, Math.PI / 2)
-  arc(0, 34, 1, -Math.PI / 2, 0)
-  c.translate(105, 0)
-  c.scale(-1, 1)
 }
+c.fillRect(9.15, -34.33, 0.115, 0.22)
+c.fillRect(-0.33, -24.85, 0.22, 0.115)
+tex.wrapS = tex.wrapT = T.MirroredRepeatWrapping
 tex.anisotropy = 8
+export const pitchMarkings = tex
 export const loader = new T.TextureLoader()
 const grass = loader.load('./grass.webp')
 grass.wrapS = grass.wrapT = T.RepeatWrapping
@@ -107,15 +113,17 @@ grass.anisotropy = 8
 export const matchNight = { value: false }
 const turf = new T.MeshStandardMaterial({ map: tex, roughness: 0.91 })
 turf.onBeforeCompile = (shader) => {
+  shader.uniforms.detail = detail
   shader.uniforms.matchNight = matchNight
   shader.uniforms.grass = { value: grass }
   shader.fragmentShader =
-    'uniform bool matchNight; uniform sampler2D grass;\n' +
+    'uniform float detail; uniform bool matchNight; uniform sampler2D grass;\n' +
     shader.fragmentShader
       .replace(
         '#include <map_fragment>',
         `
- #include <map_fragment>
+ diffuseColor *= texture2D(map, vec2(vMapUv.x*2.,1.-vMapUv.y*2.));
+ float white=smoothstep(.18,.42,diffuseColor.r);
  vec2 uvG=vMapUv*vec2(120.,75.);
  float g=texture2D(grass,uvG*.245).g;
  float m=texture2D(grass,uvG*.038).g;
@@ -125,15 +133,17 @@ turf.onBeforeCompile = (shader) => {
  vec2 bank=(abs(field)-vec2(34.,16.))/vec2(19.,14.);
  float flood=.46+.72*exp(-dot(bank,bank))+.45*exp(-dot(field,field)*.00165);
  flood+=.19*exp(-pow(abs(abs(field.x)-42.)/12.,2.)-field.y*field.y*.003);
- diffuseColor.rgb*=flood;
+ // Directional nap reverses on either side of the halfway line.
+ float lane=smoothstep(-.12,.12,field.x);
+ diffuseColor.rgb*=flood*mix(1.,mix(.96,1.04,lane),1.-white);
  if(matchNight){
     // Two cuts of grass, fine scuff marks, and wear in the goalmouth.
     vec2 fiber=mat2(.8,.6,-.6,.8)*uvG;
-    float cut=texture2D(grass,fiber*vec2(.54,.84)).g;
-    float nap=texture2D(grass,uvG*vec2(.086,.22)).g;
-    float white=smoothstep(.18,.42,diffuseColor.r);
+    float cut=detail<.5?g:texture2D(grass,fiber*vec2(.54,.84)).g;
+    float nap=detail<.5?m:texture2D(grass,uvG*vec2(.086,.22)).g;
+
     float recess=1.-smoothstep(.22,.32,nap*.6+cut*.4);
-    float wear=exp(-dot((field-vec2(51.,0.))*vec2(.46,.31),(field-vec2(51.,0.))*vec2(.46,.31)));
+    float wear=exp(-dot((abs(field)-vec2(51.,0.))*vec2(.46,.31),(abs(field)-vec2(51.,0.))*vec2(.46,.31)));
     vec3 green=vec3(1.18,1.55,.83)*clamp(1.+(cut-.41)*1.54+(nap-.41)*.69,.48,1.48);
     green=mix(green,vec3(1.88,1.16,.68),wear*.7+recess*.29);
     diffuseColor.rgb*=mix(green,vec3(.85+cut*.23),white);
@@ -151,12 +161,20 @@ turf.onBeforeCompile = (shader) => {
 const field = mesh(new T.PlaneGeometry(120, 75), turf, 52.5)
 field.rotation.x = -Math.PI / 2
 field.receiveShadow = true
+const frame: T.BufferGeometry[] = []
 for (const x of [0, 105]) {
-  for (const z of [-3.66, 3.66]) box(x, 1.22, z, 0.12, 2.44, 0.12, 0xffffff)
-  box(x, 2.5, 0, 0.12, 0.12, 7.44, 0xffffff)
+  for (const z of [-3.66, 3.66])
+    frame.push(new T.CylinderGeometry(0.06, 0.06, 2.5, 16).translate(x, 1.25, z))
+  frame.push(new T.CylinderGeometry(0.06, 0.06, 7.44, 16).rotateX(Math.PI / 2).translate(x, 2.5, 0))
 }
+const posts = mesh(
+  mergeGeometries(frame),
+  new T.MeshStandardMaterial({ color: 0xf6f8ff, roughness: 0.38 }),
+)
+posts.receiveShadow = true
 
-export function shadow(size: number) {
+const shadowGeo = new T.PlaneGeometry(1, 0.6)
+const shadowTexture = (() => {
   const { ctx, tex } = canvas(64, 64),
     gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
   gradient.addColorStop(0, '#000d')
@@ -164,10 +182,14 @@ export function shadow(size: number) {
   gradient.addColorStop(1, '#0000')
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, 64, 64)
+  return tex
+})()
+export function shadow(size: number) {
   const o = mesh(
-    new T.PlaneGeometry(size, size * 0.6),
-    new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+    shadowGeo,
+    new T.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false }),
   )
+  o.scale.set(size, size, 1)
   o.rotation.x = -Math.PI / 2
   return o
 }

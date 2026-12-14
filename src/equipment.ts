@@ -1,68 +1,112 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
-import { canvas, mesh, scene } from './stage'
+import { canvas, mesh, scene, camera } from './stage'
 import { crush } from './strike'
 import { R } from './play'
 
 const tau = 2 * Math.PI
-const leather = canvas(512, 512)
 let seed = 987
 export const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
-leather.ctx.fillStyle = '#babeae'
-leather.ctx.fillRect(0, 0, 512, 512)
-for (let y = 0; y < 512; y += 3)
-  for (let x = 0; x < 512; x += 3) {
-    const c = leather.ctx
-    c.fillStyle = 'hsl(0 0% ' + (49 + random() * 43) + '%)'
-    c.fillRect(x, y, 2, 2)
-  }
-for (const { tex } of [leather]) {
-  tex.wrapS = tex.wrapT = T.RepeatWrapping
-  tex.anisotropy = 8
-  tex.colorSpace = T.NoColorSpace
-}
 
-function material(color: number, texture = leather.tex, bumpScale = 0.00055) {
-  return new T.MeshStandardMaterial({
-    color,
-    roughness: 0.55,
-    bumpMap: texture,
-    bumpScale,
-    side: T.DoubleSide,
-  })
-}
-function surface(
-  parent: T.Object3D,
-  mat: T.Material,
-  u: number,
-  v: number,
-  point: (i: number, j: number) => V,
-) {
-  const pts: number[] = [],
-    uv: number[] = [],
-    ids: number[] = []
-  for (let j = 0; j <= v; j++)
-    for (let i = 0; i <= u; i++) {
-      const k = pts.length / 3
-      pts.push(...point(i, j).toArray())
-      uv.push(i / u, j / v)
-      if (i && j) ids.push(k - u - 2, k - u - 1, k, k - u - 2, k, k - 1)
+// A repeating, staggered emboss. Store the slope so it softens naturally
+// through the mip levels, without paying for height derivatives per pixel.
+const leather = (() => {
+  const { ctx, tex } = canvas(256, 256)
+  const data = ctx.createImageData(256, 256)
+  for (let y = 0; y < 256; y++) {
+    const row = Math.floor(y / 8)
+    for (let x = 0; x < 256; x++) {
+      const dx = (((x + (row % 2) * 4) % 8) - 3.5) / 4
+      const dy = (3.5 - (y % 8)) / 4
+      const slope = Math.max(0, 1 - dx * dx - dy * dy) * (0.42 + 0.18 * random())
+      const i = (y * 256 + x) * 4
+      data.data[i] = 128 + 128 * dx * slope + 12 * (random() - 0.5)
+      data.data[i + 1] = 128 + 128 * dy * slope + 12 * (random() - 0.5)
+      data.data[i + 2] = 253
+      data.data[i + 3] = 255
     }
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(pts, 3))
-  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  g.setIndex(ids)
-  g.computeVertexNormals()
-  const o = mesh(g, mat, 0, 0, 0, parent)
-  o.castShadow = true
-  o.receiveShadow = true
-  return o
+  }
+  ctx.putImageData(data, 0, 0)
+  tex.wrapS = tex.wrapT = T.RepeatWrapping
+  tex.repeat.set(4, 4)
+  tex.anisotropy = 4
+  tex.colorSpace = T.NoColorSpace
+  return tex
+})()
+
+// One sweep of the artwork crosses a seam between a pentagon and a hexagon.
+// The four print plates fit in one atlas, including the unprinted panels.
+const print = canvas(1024, 1024)
+const ink = print.ctx
+function paint(
+  path: string,
+  color: string | CanvasGradient,
+  edge?: string | CanvasGradient,
+  width = 2,
+) {
+  const p = new Path2D(path)
+  ink.fillStyle = color
+  ink.fill(p)
+  if (edge) {
+    ink.lineWidth = width
+    ink.strokeStyle = edge
+    ink.stroke(p)
+  }
 }
-export const football = new T.Group(), bladder = football,
+function foil(colors: string[]) {
+  const g = ink.createLinearGradient(-180, 100, 160, -150)
+  colors.forEach((color, i) => g.addColorStop(i / (colors.length - 1), color))
+  return g
+}
+ink.fillStyle = '#f4f3ef'
+ink.fillRect(0, 0, 1024, 1024)
+for (let tile = 0; tile < 4; tile++) {
+  ink.save()
+  ink.translate(256 + (tile % 2) * 512, 256 + Math.floor(tile / 2) * 512)
+  ink.beginPath()
+  ink.rect(-256, -256, 512, 512)
+  ink.clip()
+  if (tile === 1) {
+    // Draw the mark as outlines for identical, sharply angled figures on every OS.
+    const blue = foil(['#050e21', '#05244d', '#06122b'])
+    ink.transform(1, 0, -0.31, 1, 0, 0)
+    paint(
+      'M-130 63H-32L-12 43V-49L-26 -63H-112L-128 -47V6L-114 20H-50V32H-117ZM-92 -32H-50V-10H-92Z',
+      blue,
+    )
+    paint('M0 -30L11 -63H108L124 -47V-16L111 0L39 24V32H125L114 63H2V15L17 -3L88 -26V-32Z', blue)
+  } else if (tile > 1) {
+    // Unfold both panels against the same edge so the curves meet exactly.
+    const a = tile === 2 ? Math.PI / 6 : -Math.PI / 10
+    const scale = tile === 2 ? 1 : 2 * Math.sin(Math.PI / 5)
+    const radius = 1024 * 0.224
+    if (tile === 2) ink.translate(-radius * 0.5, -radius * Math.cos(Math.PI / 6))
+    else ink.translate(radius * Math.sin(Math.PI / 5), -radius * Math.cos(Math.PI / 5))
+    ink.rotate(a)
+    ink.scale(scale, scale)
+    const blue = foil(['#050e21', '#072650', '#0754a7', '#051b38', '#02091e'])
+    const red = foil(['#730723', '#df1236', '#ba002a', '#81001b'])
+    const gold = foil(['#83561d', '#fff1b9', '#be8628', '#ffea9e', '#895c24'])
+    paint(
+      'M-322 152Q-232 56 -84 30Q-130 56 -155 90Q67 -46 365 70Q269 49 132 90Q246 117 334 204Q96 69 -86 155Q-68 122 -37 100Q-210 119 -257 219Q-254 168 -188 101Q-264 111 -322 152Z',
+      blue,
+      gold,
+      3,
+    )
+    paint('M-243 236Q-7 17 327 220Q127 152 -24 191Q-149 205 -243 236Z', red, gold, 3)
+    paint('M-100 87Q106 2 316 62Q103 22 -100 87Z', '#0c8bd2')
+    paint('M-80 131Q98 50 310 187Q92 70 -80 131Z', '#031733')
+    paint('M-214 199Q-15 6 355 182Q84 66 -91 138Z', gold)
+    paint('M-172 239Q100 147 286 234Q66 168 -172 239Z', gold)
+  }
+  ink.restore()
+}
+print.tex.anisotropy = 4
+export const football = new T.Group(),
+  bladder = football,
   panels = new T.Group()
 scene.add(bladder)
 bladder.add(panels)
-mesh(new T.SphereGeometry(R - 0.0011, 80, 48), material(0x48454a), 0, 0, 0, panels)
 const base = new T.IcosahedronGeometry(1, 0).getAttribute('position')
 const points: V[] = [],
   faces: V[][] = []
@@ -91,46 +135,105 @@ for (const p of points) {
       .map((q) => p.clone().lerp(q, 1 / 3)),
   )
 }
-const white = material(0xe7e8dc),
-  navy = material(0x172338),
-  red = material(0xce4028)
-for (const mat of [white, navy, red]) {
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader =
-      'varying vec3 localP;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nlocalP=position;')
-    shader.fragmentShader =
-      'varying vec3 localP;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `
-     #include <color_fragment>
-     vec3 d=sin(localP*3150.);
-     diffuseColor.rgb*=.93+.062*(d.x*d.y+d.z*d.y);
-   `,
-      )
-  }
-}
-faces.forEach((face, k) => {
-  const center = face.reduce((a, b) => a.add(b), new V()).divideScalar(face.length)
-  const radius = [0, 0.18, 0.36, 0.54, 0.72, 0.87, 0.95, 0.976, 0.986]
-  surface(
-    panels,
-    k < 20 ? white : k % 4 === 0 ? red : navy,
-    face.length * 10,
-    radius.length - 1,
-    (i, j) => {
-      const a = Math.floor(i / 10) % face.length
-      const edge = face[a].clone().lerp(face[(a + 1) % face.length], (i % 10) / 10)
-      return center
-        .clone()
-        .lerp(edge, radius[j])
-        .normalize()
-        .multiplyScalar(R - [0, 0, 0, 0, 0, 0, 0.00006, 0.00028, 0.00085][j])
-    },
-  )
+// The four alternating cube diagonals touch four non-adjacent hexagons.
+// Each forms a rosette of exactly six unique neighbours. Turn the common
+// edge of each neighbour towards its badge before looking up the print.
+const badges = faces.filter((face) => {
+  const n = face.reduce((a, b) => a.add(b), new V())
+  return n.x * n.y * n.z > 0.01
 })
+const plates = faces.map((face) => {
+  if (badges.includes(face)) return { tile: 1, rotation: 0 }
+  const common = face.findIndex((v, i) =>
+    badges.some(
+      (badge) =>
+        badge.some((a) => a.distanceToSquared(v) < 1e-8) &&
+        badge.some((b) => b.distanceToSquared(face[(i + 1) % face.length]) < 1e-8),
+    ),
+  )
+  const rotation = Math.PI / 2 - (tau * (common + 0.5)) / face.length
+  return { tile: common < 0 ? 0 : face.length === 6 ? 2 : 3, rotation }
+})
+const front = badges[0].reduce((a, b) => a.add(b), new V()).normalize()
+const right = badges[0][0].clone().projectOnPlane(front).normalize()
+const upright = new T.Matrix4().makeBasis(right, front.clone().cross(right), front).transpose()
+
+// Radial rings roll down into a recessed seam. Duplicate the UV boundary
+// only between panels, sharing every vertex inside a panel.
+function shell(close: boolean) {
+  const pts: number[] = [],
+    uv: number[] = [],
+    tint: number[] = [],
+    ids: number[] = []
+  const steps = close ? 8 : 3
+  const rings = close ? [0.2, 0.4, 0.6, 0.8, 0.93, 0.97, 0.992, 1] : [0.5, 0.95, 1]
+  faces.forEach((face, k) => {
+    const center = face.reduce((a, b) => a.add(b), new V()).divideScalar(face.length)
+    const { tile, rotation } = plates[k]
+    const u = 0.25 + 0.5 * (tile % 2),
+      v = 0.75 - 0.5 * Math.floor(tile / 2)
+    const origin = pts.length / 3,
+      count = steps * face.length
+    pts.push(...center.clone().setLength(R).toArray())
+    uv.push(u, v)
+    tint.push(1, 1, 1)
+    rings.forEach((r, row) => {
+      for (let i = 0; i < count; i++) {
+        const j = Math.floor(i / steps),
+          f = (i % steps) / steps
+        const edge = face[j].clone().lerp(face[(j + 1) % face.length], f)
+        const inset = r === 1 ? 0.00135 : r > 0.99 ? 0.00072 : r > 0.96 ? 0.00019 : 0
+        const seam = r === 1 ? (close ? 0.34 : 0.84) : r > 0.99 ? 0.79 : 1
+        tint.push(seam, seam, seam)
+        pts.push(
+          ...center
+            .clone()
+            .lerp(edge, r)
+            .setLength(R - inset)
+            .toArray(),
+        )
+        const a = (tau * j) / face.length + rotation,
+          b = (tau * (j + 1)) / face.length + rotation
+        uv.push(
+          u + 0.224 * r * ((1 - f) * Math.cos(a) + f * Math.cos(b)),
+          v + 0.224 * r * ((1 - f) * Math.sin(a) + f * Math.sin(b)),
+        )
+        const x = origin + 1 + row * count + i,
+          y = i + 1 === count ? x - count + 1 : x + 1
+        if (!row) ids.push(origin, x, y)
+        else ids.push(x - count, x, y, x - count, y, y - count)
+      }
+    })
+  })
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(pts, 3))
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  g.setAttribute('color', new T.Float32BufferAttribute(tint, 3))
+  g.setIndex(ids)
+  g.applyMatrix4(upright)
+  g.computeVertexNormals()
+  const o = mesh(
+    g,
+    new T.MeshStandardMaterial({
+      map: print.tex,
+      roughness: close ? 0.38 : 0.54,
+      normalMap: close ? leather : null,
+      vertexColors: true,
+    }),
+    0,
+    0,
+    0,
+    panels,
+  )
+  o.castShadow = o.receiveShadow = true
+  return o
+}
+const detailed = shell(true),
+  distant = shell(false)
 export function matchBall(p: V, q: T.Quaternion, t: number) {
+  const near = camera.position.distanceToSquared(p) < 36
+  detailed.visible = near
+  distant.visible = !near
   bladder.position.copy(p)
   panels.quaternion.copy(q)
   const c = crush(t)

@@ -21,7 +21,7 @@ try {
   const shot = async (name) => {
     if (process.env.REVIEW) await page.screenshot({ path: '.capture/' + name + '.png' })
   }
-  await page.goto('http://localhost:4339/?break', { waitUntil: 'networkidle' })
+  await page.goto((process.env.MATCH_URL ?? 'http://localhost:4339/') + '?break', { waitUntil: 'networkidle' })
   await el('start').waitFor({ timeout: 14000 })
   await page.waitForTimeout(600)
   await shot('start')

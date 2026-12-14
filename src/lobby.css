@@ -1,0 +1,646 @@
+/* Floodlit menu. The stadium is opaque even when returning from live play. */
+.match[data-scene='menu'] {
+  --top: max(env(safe-area-inset-top), clamp(12px, 3.8dvh, 50px));
+  --panel: #061932e8;
+  --rule: #aacfff45;
+  padding: calc(var(--top) + 50px) var(--edge) max(4dvh, var(--base));
+  align-items: safe center;
+  background:
+    linear-gradient(#04102480, #0311274a 35%, #041227cc),
+    url('/night.webp') center/cover #041024;
+}
+.match[data-scene='menu'][data-page='landing'] {
+  background:
+    linear-gradient(90deg, #020b19a6, transparent 62%),
+    url('/kickoff.webp') 64% center/cover #020b19;
+}
+.match[data-scene='menu'] header {
+  top: var(--top);
+}
+.match[data-scene='menu'] nav button,
+#back {
+  width: 44px;
+  height: 44px;
+  background: #04142bb8;
+}
+#back,
+.match[data-scene='menu'] #help {
+  width: auto;
+  padding: 0 16px;
+  border-radius: 24px;
+}
+#back {
+  padding-left: 10px;
+  gap: 4px;
+}
+#lobby {
+  width: 100%;
+}
+#lobby h1 {
+  margin: 0;
+  font: italic 800 clamp(44px, min(6vw, 9dvh), 120px)/0.98 var(--display);
+  text-transform: uppercase;
+  letter-spacing: -0.028em;
+}
+#lobby #matchTitle {
+  font-size: clamp(56px, min(8.8vw, 15dvh), 190px);
+  margin: 0 0 0.3em -0.014em;
+}
+#matchModes {
+  width: clamp(320px, 31vw, 590px);
+  max-width: 100%;
+  display: grid;
+  gap: 4px;
+}
+#matchModes > *,
+#lobby .primary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.62em;
+  font: italic 800 clamp(23px, min(2.2vw, 4dvh), 44px)/1 var(--display);
+  padding: 0 0.8em;
+  height: clamp(50px, 8.25dvh, 100px);
+  background: linear-gradient(105deg, #102845ed, #091a309e);
+  border: 0;
+  border-radius: 4px;
+  transition:
+    background-color 0.18s,
+    color 0.18s;
+}
+#matchModes span {
+  flex: 1;
+  text-align: left;
+}
+#matchModes svg,
+#lobby .primary svg {
+  width: 1em;
+  height: 1em;
+  stroke-width: 1.8;
+}
+#matchModes a svg:last-child {
+  width: 0.64em;
+  color: #adc1db;
+}
+#matchModes > :is(:hover, :focus-visible),
+#lobby .primary {
+  background: var(--gold);
+  color: #061329;
+  text-shadow: none;
+}
+#matchModes a:is(:hover, :focus-visible) svg {
+  color: inherit;
+}
+#lobby .primary:hover {
+  background: #ffeb8c;
+}
+#lobby #playMatch {
+  height: clamp(58px, 10dvh, 122px);
+  font-size: clamp(28px, min(2.6vw, 4.9dvh), 56px);
+}
+#teams {
+  max-width: min(1200px, 125dvh);
+  margin: auto;
+  text-align: center;
+}
+#choicesMatch {
+  margin: clamp(18px, 5dvh, 84px) 0;
+  gap: 2%;
+}
+#choicesMatch em {
+  font-size: clamp(26px, 4.5dvh, 60px);
+  color: #f6faff;
+}
+.club {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  gap: clamp(10px, 2dvh, 32px);
+}
+.emblem {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2vw, 48px);
+}
+.emblem button {
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.emblem .badge {
+  width: min(16vw, 24dvh);
+  height: min(17.6vw, 26.4dvh);
+  filter: drop-shadow(0 7px 14px #0009);
+}
+.club label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.club strong {
+  font: italic 800 clamp(26px, min(4.4vw, 7dvh), 86px)/1.1 var(--display);
+  white-space: nowrap;
+}
+.club label:focus-within {
+  outline: 3px solid #8ddcff;
+  outline-offset: 3px;
+}
+.club select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+.club option {
+  color: white;
+  background: #061932;
+}
+.club > button {
+  border-radius: 30px;
+  font-weight: 700;
+  min-width: 148px;
+}
+.club > button[aria-pressed='true'] {
+  color: #061329;
+  background: var(--gold);
+}
+#matchSettings {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: auto;
+  max-width: min(100%, 92dvh);
+}
+#matchSettings label {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+  background: var(--panel);
+  color: #bed2ed;
+  font-size: clamp(13px, 1.8dvh, 20px);
+  padding: 0.6em 1em;
+  border-radius: 4px;
+}
+#matchSettings select {
+  width: 100%;
+  display: block;
+  background: transparent;
+  color: white;
+  font-size: 1.24em;
+  font-weight: 700;
+  padding: 0.13em 0 0;
+}
+#matchSettings option {
+  background: #061932;
+}
+#lobby #next {
+  height: auto;
+  flex: 1.12;
+}
+#tactics {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
+  gap: 6%;
+  align-items: center;
+  margin: auto;
+  max-width: min(1380px, 128dvh);
+}
+#yourClub {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  color: #b7d0ec;
+  margin: 1em 0;
+  font-size: clamp(16px, 2.15dvh, 32px);
+}
+#yourClub span {
+  color: white;
+  font-weight: 700;
+}
+#yourClub .badge {
+  width: 1.55em;
+  height: 1.7em;
+}
+#formations {
+  display: grid;
+  gap: 4px;
+}
+#formations button {
+  background: var(--panel);
+  border: 0;
+  border-radius: 4px;
+  justify-content: flex-start;
+  text-align: left;
+  height: clamp(65px, 10dvh, 144px);
+  gap: 6%;
+  font: italic 800 clamp(24px, 4dvh, 62px)/1 var(--display);
+}
+#formations button:hover {
+  background: #163558;
+}
+#formations small {
+  display: block;
+  font: 600 clamp(13px, 1.8dvh, 28px) Barlow;
+  margin-top: 0.2em;
+}
+#formations button[aria-pressed='true'] {
+  color: #061329;
+  background: var(--white);
+}
+#formations svg:first-child {
+  width: 2.1em;
+  height: 1.55em;
+  fill: currentColor;
+  stroke: none;
+}
+#formations svg:last-child {
+  margin-left: auto;
+  width: 0.65em;
+}
+#start {
+  margin-top: clamp(14px, 3dvh, 54px);
+  width: 100%;
+}
+#tacticalBoard {
+  background: #041425df;
+  padding: clamp(12px, 2.3dvh, 45px);
+  padding-bottom: 0;
+  border-radius: 6px;
+}
+#plan {
+  position: relative;
+  height: min(65dvh, 50vw);
+  background: repeating-linear-gradient(#115156 0 10%, #10494e 10% 20%);
+}
+#plan > svg {
+  width: 100%;
+  height: 100%;
+  stroke: #a6e9da75;
+  stroke-width: 1.25;
+}
+#plan button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  border: 0;
+  padding: 0;
+  background: none;
+  gap: 0;
+  border-radius: 2px;
+  height: auto;
+  width: 20%;
+  font: 600 clamp(13px, min(2.05dvh, 1.5vw), 30px)/1.15 var(--display);
+  transition:
+    top 0.32s ease,
+    left 0.32s ease;
+}
+#plan button:disabled {
+  cursor: default;
+  --kit: #ff834e;
+  --number: #061329;
+  --stripe: #061329;
+}
+#plan button svg {
+  width: 2.75em;
+  height: 2.46em;
+  fill: var(--kit);
+  stroke: #f6faff;
+  stroke-width: 1.8;
+  filter: drop-shadow(0 2px 2px #0007);
+}
+#plan button svg path + path {
+  fill: none;
+  stroke: var(--stripe);
+  stroke-width: 3;
+}
+#plan button b {
+  position: absolute;
+  top: 0.59em;
+  color: var(--number);
+  font: italic 800 1.25em/1 var(--display);
+  text-shadow: none;
+}
+#plan button span {
+  background: #041024ed;
+  padding: 0.1em 0.4em 0.18em;
+  border-radius: 2px;
+}
+#plan button:is([aria-pressed='true'], :enabled:hover) span {
+  background: var(--gold);
+  color: var(--navy);
+}
+#plan button[aria-pressed='true'] svg {
+  stroke: var(--gold);
+  stroke-width: 4;
+  filter: drop-shadow(0 0 6px #ffda48aa);
+}
+#tacticsHint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: clamp(13px, 1.85dvh, 24px);
+}
+#resetXI {
+  color: var(--gold);
+  padding: 0 5px;
+  border: 0;
+  background: none;
+  font-weight: 700;
+}
+#loadPitch {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  background: #031127ed;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  text-align: center;
+  padding: 20px;
+  font-size: 20px;
+}
+#loadPitch progress {
+  width: min(78vw, 320px);
+  accent-color: var(--gold);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #lobby > section {
+    animation: lobbyIn 0.26s ease-out;
+  }
+  .emblem .badge {
+    animation: crestIn 0.24s ease-out;
+  }
+  @keyframes lobbyIn {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  @keyframes crestIn {
+    from {
+      opacity: 0.4;
+      transform: scale(0.92);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #plan button {
+    transition: none;
+  }
+}
+
+@media (max-aspect-ratio: 1/1), (max-width: 680px) and (min-height: 540px) {
+  .match[data-scene='menu'] {
+    padding-bottom: max(2.6dvh, var(--base));
+  }
+  .match[data-scene='menu'][data-page='landing'] {
+    align-items: safe end;
+    background:
+      linear-gradient(#0211278a, transparent 20%, transparent 33%, #041024ed 60%, #041024),
+      url('/kickoff.webp') 91% 0 / auto 61dvh no-repeat #041024;
+  }
+  #lobby #matchTitle {
+    font-size: min(16.4vw, 9dvh);
+  }
+  #matchModes {
+    width: min(100%, 480px);
+  }
+  #matchModes > * {
+    height: clamp(44px, 6.8dvh, 72px);
+  }
+  #lobby #playMatch {
+    height: clamp(50px, 8dvh, 90px);
+  }
+  #choicesMatch {
+    gap: 0;
+    grid-template-columns: 1fr 1fr;
+    position: relative;
+  }
+  #choicesMatch em {
+    display: none;
+  }
+  .emblem {
+    gap: 0;
+  }
+  .emblem button {
+    background: transparent;
+    border: 0;
+    width: clamp(31px, 8.5vw, 44px);
+  }
+  .emblem .badge {
+    width: 24vw;
+    height: 26.4vw;
+  }
+  .club strong {
+    font-size: min(5.8vw, 38px);
+  }
+  .club label {
+    height: 44px;
+    gap: 3px;
+  }
+  .club label svg {
+    width: 15px;
+  }
+  .club > button {
+    min-width: 0;
+    width: 94%;
+    font-size: clamp(13px, 3.8vw, 18px);
+    padding: 0;
+    gap: 5px;
+  }
+  #matchSettings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #lobby #next {
+    grid-column: 1/-1;
+    height: clamp(48px, 7.1dvh, 76px);
+  }
+  #tactics {
+    grid-template-columns: 1fr;
+    gap: 1.3dvh;
+    max-width: min(64dvh, 640px);
+  }
+  #tacticalMenu {
+    display: contents;
+  }
+  #lobby #shapeTitle {
+    font-size: min(9.6vw, 5.4dvh);
+    grid-row: 1;
+    grid-column: 1;
+  }
+  #yourClub {
+    margin: 0;
+    grid-row: 1;
+    grid-column: 1;
+    justify-self: end;
+    font-size: 0;
+  }
+  #yourClub span {
+    font-size: min(4.1vw, 2.3dvh);
+    margin-left: 6px;
+  }
+  #yourClub .badge {
+    width: 3.5dvh;
+    height: 3.85dvh;
+  }
+  #formations {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  #formations button {
+    justify-content: center;
+    font-size: clamp(20px, 3.1dvh, 32px);
+    padding: 0;
+    height: clamp(44px, 7dvh, 80px);
+  }
+  #formations small,
+  #formations svg:last-child {
+    display: none;
+  }
+  #formations svg:first-child {
+    width: 1.45em;
+    height: 1.4em;
+  }
+  #tacticalBoard {
+    padding: 10px 8px 0;
+  }
+  #plan {
+    height: min(55dvh, 118vw, calc(100dvh - var(--top) - var(--base) - 250px));
+  }
+  #plan button {
+    font-size: clamp(12px, min(2.1dvh, 3.8vw), 22px);
+  }
+  #tacticsHint {
+    font-size: clamp(12px, 3.3vw, 16px);
+  }
+  #resetXI {
+    height: 39px;
+  }
+  #start {
+    grid-row: 4;
+    margin: 0;
+  }
+}
+@media (max-width: 620px) {
+  .match[data-scene='menu'] #help {
+    width: 44px;
+    padding: 0;
+  }
+  #help span {
+    display: none;
+  }
+  #matchSettings label {
+    padding: 0.55em 0.65em;
+  }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .match[data-scene='menu'] {
+    --top: max(5px, env(safe-area-inset-top));
+    padding-top: calc(var(--top) + 44px);
+    padding-bottom: var(--base);
+  }
+  .match[data-scene='menu'] nav button,
+  #back {
+    height: 39px;
+  }
+  #lobby h1,
+  #lobby #matchTitle {
+    font-size: min(8.5vw, 12.5dvh);
+  }
+  #lobby #matchTitle {
+    margin-bottom: 0.22em;
+  }
+  #matchModes {
+    width: min(41vw, 340px);
+    gap: 2px;
+  }
+  #matchModes > * {
+    height: clamp(40px, 12.6dvh, 60px);
+    font-size: clamp(19px, 5.8dvh, 28px);
+  }
+  #lobby #playMatch {
+    height: clamp(44px, 14dvh, 66px);
+    font-size: clamp(23px, 6.6dvh, 31px);
+  }
+  #teams {
+    max-width: min(170dvh, 100%);
+  }
+  #choicesMatch {
+    margin: 2.6dvh 0;
+  }
+  .club {
+    gap: 1dvh;
+  }
+  .emblem {
+    gap: 1.5vw;
+  }
+  .emblem .badge {
+    width: 18dvh;
+    height: 19.8dvh;
+  }
+  .club label {
+    height: 8.7dvh;
+  }
+  .club > button {
+    height: clamp(34px, 10dvh, 44px);
+    font-size: 14px;
+  }
+  #matchSettings {
+    max-width: 100%;
+  }
+  #matchSettings label {
+    padding: 3px 10px;
+    font-size: 12px;
+  }
+  #tactics {
+    max-width: 157dvh;
+    gap: 5%;
+    grid-template-columns: 0.85fr 1fr;
+  }
+  #yourClub {
+    font-size: 13px;
+    margin: 1.3dvh 0;
+  }
+  #formations button {
+    height: 13dvh;
+    font-size: 6dvh;
+    padding: 0 10px;
+    gap: 4%;
+  }
+  #formations small {
+    font-size: 11px;
+    margin: 0;
+  }
+  #lobby #start {
+    margin-top: 2dvh;
+    height: 12dvh;
+    font-size: 6.5dvh;
+  }
+  #tacticalBoard {
+    padding: 6px 6px 0;
+  }
+  #plan {
+    height: min(63dvh, calc(90dvh - var(--top) - var(--base) - 54px));
+  }
+  #plan button {
+    font-size: clamp(10px, 2.8dvh, 14px);
+  }
+  #plan button svg {
+    height: 2.1em;
+  }
+  #plan button b {
+    top: 0.53em;
+    font-size: 1.1em;
+  }
+  #tacticsHint {
+    font-size: clamp(10px, 2.8dvh, 13px);
+  }
+  #resetXI {
+    height: 10dvh;
+  }
+}

@@ -130,6 +130,7 @@ function capture() {
 }
 type Snapshot = ReturnType<typeof capture>
 let tape: Snapshot[] = []
+let lastReplay: Snapshot | null = null
 // Keep the final approach, strike and save. Re-sample the poses at replay speed.
 function playback(now: number) {
   let i = 0
@@ -163,6 +164,7 @@ function playback(now: number) {
 function kickOff() {
   if (attempt.result || menu.open) return
   if (!attempt.started) {
+    audio.scene('match')
     audio.enable()
     attempt.started = true
     $('intro').hidden = true
@@ -190,7 +192,12 @@ function end() {
   if (review < 0) {
     goals.push(!!attempt.flight?.scored)
     score()
-  } else review = -1
+  } else {
+    review = -1
+    lastReplay = null
+    audio.scene('match')
+  }
+  audio.intensity(0.12)
   const last = goals.length === 5
   $('outcome').textContent = last ? 'Full time' : attempt.flight?.scored ? 'Goal!' : 'Chance over'
   $('title').textContent = last ? goals.filter(Boolean).length + ' of 5 scored' : attempt.result
@@ -211,11 +218,13 @@ function end() {
   dirty = true
 }
 function reset(all = false) {
+  audio.scene('match')
   if (all || goals.length === 5) goals = []
   cancel()
   attempt = new Attack(goals.length)
   tape = []
   review = -1
+  lastReplay = null
   score()
   dirty = true
   $('result').hidden = $('review').hidden = true
@@ -226,6 +235,8 @@ function reset(all = false) {
 function replay() {
   if (!attempt.result || review >= 0 || tape.length < 2) return
   review = tape[0].time
+  lastReplay = playback(review)
+  audio.scene('replay')
   main.dataset.phase = 'replay'
   $('result').hidden = true
   $('review').hidden = false
@@ -251,12 +262,17 @@ function pause() {
   menu.showModal()
   audio.quiet(true)
 }
+function closeMenu() {
+  audio.quiet(false)
+  if (menu.open) menu.close()
+}
 $('pause').onclick = pause
-$('close').onclick = $('resume').onclick = () => menu.close()
+$('close').onclick = $('resume').onclick = closeMenu
 $('restart').onclick = () => {
-  menu.close()
+  closeMenu()
   reset(true)
 }
+menu.oncancel = () => audio.quiet(false)
 menu.onclose = () => {
   last = performance.now()
   dirty = true
@@ -455,7 +471,7 @@ function tick(now: number) {
   const dt = Math.min(0.09, (now - last) / 1000)
   last = now
   const pad = controller()
-  if (pad.press(9)) menu.open ? menu.close() : pause()
+  if (pad.press(9)) menu.open ? closeMenu() : pause()
   if (!menu.open && !document.hidden) {
     clock += dt
     if (pad.press(0)) {
@@ -471,7 +487,25 @@ function tick(now: number) {
       review += dt * 0.55
       if (review >= tape.at(-1)!.time) end()
       else {
-        draw(playback(review))
+        const frame = playback(review)
+        const before = lastReplay
+        lastReplay = frame
+        audio.intensity(0.18, frame.ball.z / 22)
+        if (before) {
+          if (before.travel === 0 && frame.travel > 0) audio.pass()
+          if (frame.shot && before.elapsed < 0 && frame.elapsed >= 0) audio.kick()
+          if (
+            frame.shot &&
+            before.elapsed < frame.shot.event &&
+            frame.elapsed >= frame.shot.event
+          ) {
+            const post = ['Off the post', 'Crossbar'].includes(frame.shot.result)
+            if (frame.shot.result === 'Saved') audio.save()
+            else if (frame.shot.result === 'Blocked') audio.impact()
+            else if (post) audio.outcome(false, true)
+          }
+        }
+        draw(frame)
         dirty = false
       }
     } else if (!attempt.result) {
@@ -505,13 +539,15 @@ function tick(now: number) {
         attempt.flight &&
         before < attempt.flight.event &&
         attempt.elapsed >= attempt.flight.event
-      )
-        attempt.flight.result === 'Saved'
-          ? audio.save()
-          : audio.outcome(
-              attempt.flight.scored,
-              ['Off the post', 'Crossbar'].includes(attempt.flight.result),
-            )
+      ) {
+        if (attempt.flight.result === 'Saved') audio.save()
+        else if (attempt.flight.result === 'Blocked') audio.impact()
+        else
+          audio.outcome(
+            attempt.flight.scored,
+            ['Off the post', 'Crossbar'].includes(attempt.flight.result),
+          )
+      }
       if (qualitySetting < 0 && quality > 0) {
         slow = Math.max(0, slow + (dt > 0.032 ? 1 : -0.45))
         if (slow > 25) {
@@ -529,7 +565,11 @@ function tick(now: number) {
         dirty = false
         lastPaint = now
       }
-      if (attempt.result) end()
+      if (attempt.result) {
+        if (attempt.result === 'Time up') audio.whistle(goals.length === 4 ? 3 : 2)
+        else if (attempt.result === 'Tackled' || attempt.result === 'Intercepted') audio.impact()
+        end()
+      }
     }
     if (dirty) {
       draw(capture())

@@ -18,9 +18,31 @@
       canvas {
         display: block;
       }
+      #boot {
+        --loaded: 8%;
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        background: radial-gradient(ellipse at 50% 40%, #15315a, #061329 68%);
+        font: 600 15px Arial, sans-serif;
+        text-align: center;
+        padding: 24px;
+        transition: opacity .3s;
+      }
+      #boot.ready { opacity: 0; pointer-events: none }
+      #boot strong { font: italic 1000 clamp(72px, 15vw, 150px)/1 Arial, sans-serif; letter-spacing: -.09em; color: #ffda48 }
+      #boot sup { font-size: .38em; letter-spacing: -.07em; vertical-align: top; line-height: 1.65 }
+      #boot i { width: min(65vw, 300px); margin: 26px 0 15px; height: 5px; background: #223859; transform: skew(-18deg) }
+      #boot i::before { content: ''; display: block; height: 100%; width: var(--loaded); background: linear-gradient(90deg, #eb2859 8%, #448dff 8% 17%, #ffda48 17%); transition: width .24s }
+      #boot small { color: #ceddf3; letter-spacing: .05em }
+      #boot button { background: #ffda48; color: #061329; padding: 12px 24px; font: inherit; border: none }
     </style>
   </head>
   <body>
+    <div id="boot" role="status"><strong>92<sup>ND</sup></strong><i></i><small>Opening the stadium</small></div>
     <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>

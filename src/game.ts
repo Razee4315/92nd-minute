@@ -144,6 +144,7 @@ function resetCharge() {
   $('needle').style.left = '0%'
 }
 function setup(mode?: Mode) {
+  audio.scene('match')
   if (mode) {
     contest = new Contest(mode)
     previousBest = Number(localStorage.getItem(bestKey())) || 0
@@ -181,6 +182,7 @@ function release(pointer = -1) {
 }
 function finish() {
   if (!shot) return
+  audio.scene('match')
   contest.record(shot)
   const { score, over: final, duo, endless, attempts, player, points } = contest
   if (!duo && score > previousBest) localStorage.setItem(bestKey(), String(score))
@@ -223,6 +225,7 @@ function replay() {
   if (phase !== 'result') return
   $('skip').innerHTML = 'Skip replay ' + icon('arrow')
   t = -0.72
+  audio.scene('replay')
   show('replay')
   $('speed').textContent = 'Replay   /   0.4×'
 }
@@ -244,14 +247,19 @@ function pause(help: boolean) {
   if (!dialog.open) dialog.showModal()
   audio.quiet(true)
 }
+function closeDialog() {
+  audio.quiet(false)
+  if (dialog.open) dialog.close()
+}
+dialog.oncancel = () => audio.quiet(false)
 dialog.onclose = () => {
   prev = performance.now()
   audio.quiet(document.hidden)
   dirty = true
 }
-$('resume').onclick = $('close').onclick = () => dialog.close()
+$('resume').onclick = $('close').onclick = closeDialog
 $('restart').onclick = () => {
-  dialog.close()
+  closeDialog()
   setup(contest.mode)
 }
 $('change').onclick = $('modes').onclick = () => {
@@ -263,7 +271,7 @@ $('change').onclick = $('modes').onclick = () => {
 }
 Array.from($('formats').querySelectorAll('button')).forEach((button, i) => {
   button.onclick = () => {
-    dialog.close()
+    closeDialog()
     setup(modes[i])
   }
 })
@@ -397,7 +405,7 @@ function tick(now: number) {
   const dt = Math.min(0.09, elapsed)
   const pad = controller()
   if (pad.press(9)) {
-    if (dialog.open) dialog.close()
+    if (dialog.open) closeDialog()
     else pause(false)
   }
   if (!dialog.open && !document.hidden) {
@@ -433,10 +441,12 @@ function tick(now: number) {
         audio.kick()
         if (phase === 'play') $('speed').textContent = Math.round(shot.speed) + ' km/h'
       }
-      if (before < shot.event && t >= shot.event)
-        shot.result === 'Saved'
-          ? audio.save()
-          : audio.outcome(shot.scored, ['Off the post', 'Crossbar'].includes(shot.result))
+      if (before < shot.event && t >= shot.event) {
+        const post = ['Off the post', 'Crossbar'].includes(shot.result)
+        if (shot.result === 'Saved') audio.save()
+        else if (shot.result === 'Blocked') audio.impact()
+        else if (phase === 'play' || post) audio.outcome(shot.scored, post)
+      }
       const celebrating = shot.scored && phase === 'play' && !reduced.matches
       if (celebrating && t > shot.event + 0.43) {
         $('speed').textContent = 'GOAL!'

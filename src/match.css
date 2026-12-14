@@ -2,6 +2,7 @@ body:has(.match) canvas {
   cursor: default;
 }
 .match {
+  z-index: 1;
   background: linear-gradient(#02091d99, transparent 18%, transparent 81%, #020d24a6);
   --edge: clamp(24px, 5.1vw, 100px);
 }

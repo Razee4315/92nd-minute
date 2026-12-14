@@ -2,20 +2,10 @@ import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { numbers, reserves } from './match'
 import { athlete } from './athlete'
-import { players, position, smooth, clamp } from './play'
+import { players, position, smooth, clamp, playerHeight } from './play'
 import { strike } from './strike'
 import { matchBall, football } from './equipment'
-import {
-  camera,
-  scene,
-  matchNight,
-  shadow,
-  renderer,
-  moveLights,
-  canvas,
-  mesh,
-  lights,
-} from './stage'
+import { camera, scene, matchNight, shadow, renderer, moveLights, canvas, mesh, lights } from './stage'
 import { render, quality, level } from './lens'
 import './stadium'
 import { cutGrass } from './grass'
@@ -31,6 +21,11 @@ import {
   type Aim,
   type Shot,
 } from './freekick'
+import {
+  createChallengeKeeperState,
+  solveChallengeKeeper,
+  type ChallengeKeeperContext,
+} from './challengeKeeper'
 
 matchNight.value = true
 const heads = ['m301', 'm021', 'm019', 'm007', 'm010', 'm026', 'm001', 'm300']
@@ -40,12 +35,12 @@ const tones: Record<string, number> = {
   m019: 0xfff5ee,
   m026: 0xffede4,
 }
+const attack = new URLSearchParams(location.search).has('break')
+const fullMatch = !attack && !new URLSearchParams(location.search).has('kick')
 for (let i = heads.length - 1; i > 0; i--) {
   const j = Math.floor(Math.random() * (i + 1))
   ;[heads[i], heads[j]] = [heads[j], heads[i]]
 }
-const attack = new URLSearchParams(location.search).has('break')
-const fullMatch = !attack && !new URLSearchParams(location.search).has('kick')
 const turf = attack || fullMatch ? null : cutGrass()
 const roster = fullMatch
   ? [...numbers.flat(), ...reserves.map((r) => r.number)]
@@ -59,7 +54,7 @@ export const squad = await Promise.all(
       players.find((p) => p.id === id) ?? {
         ...players.find((p) => p.id === (id < 0 ? -20 : 10))!,
         id,
-        height: 1.8 + 0.05 * Math.sin(id),
+        height: playerHeight(id),
       },
       heads[i % heads.length],
       tones[heads[i % heads.length]],
@@ -68,9 +63,31 @@ export const squad = await Promise.all(
 )
 export const [striker, keeper, ...line] = squad
 export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
-export function gameBall(p: V, q: T.Quaternion, t: number) {
+export function setKits(ours: number, theirs: number) {
+  squad.forEach((actor, i) => actor.setClub(roster[i] > 0 ? ours : theirs))
+}
+
+export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, 'm019', tones.m019)
+referee.group.visible = false
+const card = new T.Mesh(
+  new T.BoxGeometry(0.137, 0.003, 0.091),
+  new T.MeshStandardMaterial({ roughness: 0.55 }),
+)
+// Local X runs from the wrist through the fingers. Keep the bottom edge in the grip.
+card.position.set(0.174, 0.023, 0.012)
+card.rotation.x = 0.55
+card.visible = false
+referee.group.getObjectByName('_R_Hand')!.add(card)
+export function showCard(color: 'yellow' | 'red' | null) {
+  card.visible = color !== null
+  card.material.color.setHex(color === 'red' ? 0xff1015 : 0xffeb00)
+  card.material.emissive.copy(card.material.color).multiplyScalar(0.38)
+}
+export function gameBall(p: V, q: T.Quaternion, t: number, held = false) {
   matchBall(p, q, t)
-  const scale = 1 + (fullMatch ? 0.46 : 0.23) * smooth((camera.position.distanceTo(p) - 6) / 12)
+  const scale = held
+    ? 1
+    : 1 + (fullMatch ? 0.46 : 0.23) * smooth((camera.position.distanceTo(p) - 6) / 12)
   football.scale.multiplyScalar(scale)
   football.position.y += 0.11 * (scale - 1)
   shade.position.copy(p).y = 0.013
@@ -208,14 +225,22 @@ function trajectory(s: Setup, a: Aim, power: number) {
 
 export function resize() {
   const cap = [620000, 1250000, 2350000][quality]
-  renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(cap / (innerWidth * innerHeight)), 2))
-  renderer.setSize(innerWidth, innerHeight)
-  camera.aspect = innerWidth / innerHeight
+  // An old landscape canvas must never enlarge the mobile layout viewport on rotation.
+  const { clientWidth: width, clientHeight: height } = document.documentElement
+  renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(cap / (width * height)), 2))
+  renderer.setSize(width, height, false)
+  camera.aspect = width / height
 }
 export function graphics(q: number) {
   level(q)
   resize()
 }
+Object.assign(renderer.domElement.style, {
+  position: 'fixed',
+  inset: '0',
+  width: '100%',
+  height: '100%',
+})
 resize()
 
 function footballers(
@@ -224,6 +249,7 @@ function footballers(
   t: number,
   shot: Shot | null,
   spot: V,
+  ball: V,
   angle: number,
   celebrating: boolean,
 ) {
@@ -257,10 +283,6 @@ function footballers(
             }
           : undefined,
     )
-  const group = striker.group
-  group.rotation.y = -angle
-  group.position.copy(spot).sub(strike.clone().applyAxisAngle(up, -angle))
-  group.position.y = 0
   const barrier = wall(s)
   line.forEach((fn, i) => {
     fn.group.visible = i < s.count
@@ -284,30 +306,37 @@ function footballers(
       defeat,
     })
   })
-  animateKeeper(s.keeper, clock, t, shot)
+  animateKeeper(s.keeper, clock, t, shot, { ball, spot, setPiece: true })
 }
 
-export function animateKeeper(base: number, clock: number, t: number, shot: Shot | null) {
+const keeperScale = playerHeight(-1) / 1.821
+const challengeKeeperState = createChallengeKeeperState()
+
+export function animateKeeper(
+  base: number,
+  clock: number,
+  t: number,
+  shot: Shot | null,
+  context?: ChallengeKeeperContext,
+) {
   keeper.group.position.setScalar(0)
-  keeper.group.scale.z = 1
+  keeper.group.rotation.set(0, 0, 0)
+  keeper.group.scale.setScalar(1)
+  keeper.group.updateMatrix()
   keeper.group.updateMatrixWorld()
-  const side = (shot?.reach ?? 0) > 0 ? -1 : 1
-  const far = Math.abs(shot?.reach ?? 0)
-  const delay = shot?.meet ? shot.meet - 0.635 : 1
-  const dive =
-    shot && far > 0.55
-      ? T.MathUtils.clamp(t - delay, -0.03, 1.65)
-      : -0.04 + 0.032 * Math.sin(clock * 2)
-  keeper(dive)
-  const move = smooth((dive - 0.17) / 0.47)
-  const shift = (1.76 - far) * move
-  keeper.group.scale.z = side
-  keeper.group.position.set(
-    0,
-    T.MathUtils.clamp((shot?.height ?? 1) - 0.92, -0.51, 0.87) *
-      move *
-      (1 - smooth((dive - 0.65) / 0.23)),
-    base + side * (1.15 + shift) + 0.07 * Math.sin(clock * 2) * (1 - move),
+  const ball =
+    context?.ball ??
+    (shot
+      ? sampleShot(shot, Math.max(0, t)).p
+      : football.position.x > 40
+        ? new V(football.position.x, Math.max(0.11, football.position.y), football.position.z)
+        : undefined)
+  keeper(
+    -1.3,
+    solveChallengeKeeper(challengeKeeperState, base, clock, t, shot, keeperScale, {
+      ...context,
+      ball,
+    }),
   )
 }
 
@@ -330,14 +359,11 @@ export function drawGame(
   const right = new V(-forward.z, 0, forward.x)
   const aspect = camera.aspect,
     phone = clamp((1.35 - aspect) / 0.8)
-  const celebrate =
-    shot?.scored && !replay && !reduced.matches ? Math.max(0, t - shot.event - 0.43) : 0
+  const celebrate = shot?.scored && !replay && !reduced.matches ? Math.max(0, t - shot.event - 0.43) : 0
   const chase = shot && !reduced.matches ? smooth((t + 0.37) / (shot.event + 0.68)) : 0
   const look = new V(105, 1.05, 0)
   const eye = camera.position
-  eye
-    .copy(spot)
-    .addScaledVector(forward, -8.35 - 1.45 * phone + chase * (s.distance - 4 - 8.5 * phone))
+  eye.copy(spot).addScaledVector(forward, -8.35 - 1.45 * phone + chase * (s.distance - 4 - 8.5 * phone))
   eye.addScaledVector(right, 0.38 - 0.24 * phone)
   eye.y = mix(1.25 + phone * 0.81, 2.91, chase) + 2.24 * Math.sin(chase * Math.PI)
   look.y = mix(-0.27 - 0.86 * phone, 1.42, chase) + 0.84 * Math.sin(chase * Math.PI)
@@ -353,7 +379,7 @@ export function drawGame(
       .lerp(p, smooth((t + 0.115) / 0.19))
     camera.fov = 31 + phone * 26 + blend * 12
   }
-  footballers(s, clock, t, shot, spot, angle, celebrate > 0)
+  footballers(s, clock, t, shot, spot, p, angle, celebrate > 0)
   if (celebrate > 0) {
     // Move from the last recovery step into a front tracking shot.
     const heading = -0.38
@@ -375,6 +401,11 @@ export function drawGame(
     eye.copy(look).add(new V(-3.1, 0.26, 4.95).applyAxisAngle(up, -angle))
     camera.fov = 27 + phone * 15
   }
+  // Both the approach and celebration solve joints in the striker's local space.
+  const group = striker.group
+  group.rotation.y = -angle
+  group.position.copy(spot).sub(strike.clone().applyAxisAngle(up, -angle))
+  group.position.y = 0
   camera.lookAt(look)
   camera.updateProjectionMatrix()
   camera.updateMatrixWorld()

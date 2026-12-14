@@ -8,7 +8,7 @@ const errors = []
 try {
   const page = await browser.newPage({ viewport: { width: 1120, height: 680 } })
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto('http://localhost:4339/?kick', { waitUntil: 'networkidle' })
+  await page.goto((process.env.MATCH_URL ?? 'http://localhost:4339/') + '?kick', { waitUntil: 'networkidle' })
   const el = (id) => page.locator('#' + id)
   const snap = async (name) => {
     if (process.env.REVIEW) await page.screenshot({ path: '.capture/' + name + '.png' })

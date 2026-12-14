@@ -5,7 +5,7 @@ try {
   const p = await b.newPage({ viewport: { width: 1280, height: 720 } })
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))
-  await p.goto('http://localhost:4339/?film', { waitUntil: 'networkidle' })
+  await p.goto((process.env.MATCH_URL ?? 'http://localhost:4339/') + '?film', { waitUntil: 'networkidle' })
   await p.waitForFunction(() => Number(document.querySelector('#seek').value) > 0.1)
   await p.keyboard.press('Space')
   await p.waitForSelector('[aria-label="Play"]')
@@ -79,7 +79,7 @@ try {
   assert.equal(await p.getAttribute('#real', 'aria-pressed'), 'true')
   // Inspect the skinned left foot, including its final IK transform, in
   // world coordinates on either side of the impact.
-  await p.goto('http://localhost:4339/?t=0', { waitUntil: 'networkidle' })
+  await p.goto((process.env.MATCH_URL ?? 'http://localhost:4339/') + '?t=0', { waitUntil: 'networkidle' })
   await p.waitForFunction(() => typeof window.film === 'function')
   const clearances = await p.evaluate(async () => {
     const url = performance

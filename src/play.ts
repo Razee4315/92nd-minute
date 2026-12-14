@@ -3,8 +3,13 @@ import match from '../data/goal.json'
 export const start = -13.2,
   finish = 1.8,
   R = 0.11
+export const slideDuration = 0.58
 export const pitch = ([x, z, h = 0]: number[], mirror = false) =>
-  new V((mirror ? 120 - x : x) * 0.875, h ? (h * 2.44) / 2.67 : R, (mirror ? 40 - z : z - 40) * 0.85)
+  new V(
+    (mirror ? 120 - x : x) * 0.875,
+    h ? (h * 2.44) / 2.67 : R,
+    (mirror ? 40 - z : z - 40) * 0.85,
+  )
 export const clamp = (n: number) => MathUtils.clamp(n, 0, 1)
 export const smooth = (n: number) => clamp(n) ** 2 * (3 - 2 * clamp(n))
 export const passes = match.events.filter((e) => e.type === 'Pass' && e.t >= start)
@@ -30,7 +35,10 @@ export function advance(s: State, h: number, spin: number, net = false, sideways
   const ground = p.y <= R + 0.000001 && v.y <= 0
   const a = v.clone().multiplyScalar(-0.013 * v.length())
   if (ground) a.addScaledVector(v.clone().normalize(), -Math.min(0.95, v.length() / h))
-  else { a.y -= 9.81; a.z += sideways }
+  else {
+    a.y -= 9.81
+    a.z += sideways
+  }
   if (net && p.x > 106.68) {
     a.x -= 310 * (p.x - 106.68) + 19 * v.x
     a.z -= 12 * v.z
@@ -102,6 +110,18 @@ export function ball(t: number) {
 type Key = [number, number, number]
 export type Player = { id: number; height: number; path: Key[] }
 export const players: Player[] = []
+export function playerHeight(number: number) {
+  return players.find((p) => p.id === number)?.height ?? 1.8 + 0.05 * Math.sin(number)
+}
+
+// One overhead arc for the simulation and both wrists. Time zero is release.
+export function throwCenter(out: V, at: V, facing: V, scale: number, time: number) {
+  const u = smooth((time + 0.16) / 0.31)
+  return out
+    .copy(at)
+    .addScaledVector(facing, (-0.19 + u * 0.85) * scale)
+    .setY((1.99 + 0.07 * Math.sin(Math.PI * u) - 0.23 * u) * scale)
+}
 function route(id: number, height: number, index: number, path: Key[], end: Key) {
   if (index >= 0) {
     const p = pitch(shot.freeze_frame[index].location)

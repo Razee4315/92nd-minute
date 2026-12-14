@@ -4,11 +4,14 @@ import '@fontsource/barlow/latin-600.css'
 import '@fontsource/barlow/latin-700.css'
 import './game.css'
 import './match.css'
+import './broadcast.css'
+import { sweet } from './freekick'
+import { fixture } from './fixture'
+import { lobby, backButton, menuTools, lobbyControls } from './lobby'
+import './lobby.css'
 import { Vector3 as V } from 'three'
-import { Match, neutral, formations, type Shape } from './match'
-import { capture, cover, drawMatch, interpolate, type Frame, type Angle } from './matchView'
-import { graphics, resize, screen } from './arena'
-import { quality } from './lens'
+import { Match, neutral, booking, formations, type Shape } from './match'
+import type { Frame, Angle } from './matchView'
 import { controller } from './pad'
 import * as audio from './gameAudio'
 
@@ -18,37 +21,19 @@ document.body.append(main)
 const $ = (id: string) => document.getElementById(id)!
 const select = (id: string) => $(id) as HTMLSelectElement
 const logo = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
-const crest = (home: boolean) =>
-  home
-    ? '<svg class="badge" viewBox="0 0 46 54"><path fill="#142e7e" stroke="#fad44b" d="M3 4L23 1 43 4V28Q42 43 23 52Q4 43 3 28Z"/><path stroke="#e92951" stroke-width="7" d="M12 8V36M23 6V45M34 8V36"/><path fill="#ffd859" stroke="none" d="M6 14H40V27H6Z"/><path stroke="#11235e" stroke-width="3" d="M14 24V17L19 22 23 17V24 M28 17V24H34"/></svg>'
-    : '<svg class="badge" viewBox="0 0 46 54"><path fill="white" stroke="#8bc4ff" d="M3 6L23 1 43 6V28Q42 44 23 52Q4 44 3 28Z"/><path fill="#223663" stroke="none" d="M6 28L38 8 41 18 10 39Z"/><path stroke="#d4a75a" stroke-width="3" d="M5 27L38 6 M10 41L42 20"/><path stroke="#193968" stroke-width="3" d="M11 20V10L20 15V8"/></svg>'
-const clubs = ['Marina FC', 'Norte CF']
 const icon = (d: string) => '<svg viewBox="0 0 24 24"><path d="' + d + '"/></svg>'
-const pair =
-  crest(true) + '<strong>Marina FC</strong><em>VS</em>' + crest(false) + '<strong>Norte CF</strong>'
 main.innerHTML = `
-<header><div id="identity">${logo}</div>
+<header>${backButton}<div id="identity">${logo}</div>
  <div id="scorebug" hidden><b id="period">1H</b><time id="clock">00:00</time><span>MAR</span><strong id="scoreline">0 – 0</strong><span>NOR</span></div>
- <nav><div id="other"><a href="?kick">Free kicks</a><a href="?break">Counterattack</a><a href="?film">Film</a></div>
+ <nav>${menuTools}
  <button id="view" aria-label="Change camera" hidden>${icon('M3 6h12v12H3zM15 10l6-3v10l-6-3Z')}</button>
  <button id="audio" aria-label="Toggle sound"></button>
  <button id="pause" aria-label="Pause match" hidden>${icon('M8 6v12m8-12v12')}</button></nav>
 </header>
-<section id="welcome">
- <div class="eyebrow"><i></i> Exhibition <b>11 v 11</b></div>
- <h1>Match <span>night</span></h1>
- <div class="fixture">${pair}</div>
- <div id="config">
-  <label>Match length<select id="duration"><option value="2">2 minutes</option><option selected value="4">4 minutes</option><option value="6">6 minutes</option><option value="10">10 minutes</option><option value="90">90 minutes</option></select></label>
-  <label>Difficulty<select id="difficulty"><option value="0">Rookie</option><option selected value="1">Regular</option><option value="2">Pro</option></select></label>
-  <label>Formation<select id="formation"><option>4-3-3</option><option>4-4-2</option><option>3-5-2</option></select></label>
- </div>
- <div class="matchActions"><button class="gold" id="start">Kick off ${icon('M4 12H20 M13 5l7 7-7 7')}</button><button id="help">Controls</button></div>
- <p id="tag">You play as Marina FC <span>•</span> Single player</p>
-</section>
+${lobby}
 <div id="onPitch" hidden>
  <section id="notice" hidden></section>
- <div id="marker"><b></b></div><div id="bull" hidden>⊕</div>
+ <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>⊕</div>
  <div id="strength" hidden><small></small><div class="meter"><i id="power"></i><em></em><b id="needle"></b></div></div>
  <div id="hud">
   <div id="who"><b></b><span></span><i></i></div>
@@ -56,11 +41,12 @@ main.innerHTML = `
   <div id="shortcuts"></div>
  </div>
  <div id="stick"><i></i></div>
- <div id="touch"><button id="lob">Lob</button><button id="dash">Sprint</button><button id="pass">Pass</button><button class="gold" id="shoot">Shoot</button></div>
+ <div id="touch"><button id="through">Through</button><button id="lob">Lob</button><button id="dash">Sprint</button><button id="pass">Pass</button><button class="gold" id="shoot">Shoot</button></div>
 </div>
+<div id="formationBoard" hidden></div>
 <div id="highlight" hidden><div><small></small><b></b></div><button id="skip">Skip ›</button></div>
 <section id="summary" hidden>
- <h2></h2><div class="fixture">${crest(true)} Marina FC <strong id="finalScore"></strong> Norte CF ${crest(false)}</div>
+ <h2></h2><div class="fixture"></div>
  <p id="scorers"></p><div id="report"></div>
  <button id="halfTeam">Manage team</button>
  <div class="matchActions"><button class="gold" id="continue"></button><button id="again">Last goal</button><button id="exit">Menu</button></div>
@@ -75,7 +61,10 @@ main.innerHTML = `
  <button id="replace" class="gold"></button>
  <p id="changes" aria-live="polite"></p>
 </section>
-<dl><dt>Move</dt><dd>Arrow keys or left stick. Hold W or right trigger to sprint.</dd>
+<dl><dt>Touch</dt><dd>Drag the stick to move or aim. Hold Sprint while running. Hold Shoot and release in green for a Star Strike. Slide your shooting thumb up or down to add curl.</dd>
+<dt>Restarts</dt><dd>Pass for a short throw or corner. Lob for a long throw or cross. Aim and hold Shoot for penalties and direct free kicks.</dd>
+<dt>Keeper</dt><dd>Keepers save and distribute automatically. Pass back to take control at their feet.</dd>
+<dt>Move</dt><dd>Arrow keys or left stick. Hold W or right trigger to sprint.</dd>
 <dt>Pass</dt><dd>S passes to the white ring. A lobs and E plays into space. Aim with the arrows.</dd>
 <dt>Shoot</dt><dd>Hold D or Space and aim up or down. Release in green. Tap Z or C to add curl.</dd>
 <dt>Defend</dt><dd>S or Q switches players. Hold E to press. D tackles. A slides and can give away a foul.</dd>
@@ -85,9 +74,33 @@ main.innerHTML = `
 <label>Camera<select id="angle"><option>Broadcast</option><option>Close</option><option>Wide</option></select></label>
 <label>Stadium volume<input id="mix" type="range" min="0" max="100" value="80"></label>
 <a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Film data <img src="./statsbomb.png" alt="StatsBomb" style="width:132px;background:white;padding:6px;border-radius:4px"></a>
-<button id="quit">End match and return to menu</button></div>
+<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music by Scott Buckley · CC BY 4.0</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound credits</a><button id="quit">End match and return to menu</button></div>
 <button class="gold" id="resume">Resume</button></dialog>`
 
+const setup = fixture(main)
+let pitch: typeof import('./pitch')
+let loading: Promise<void> | undefined
+let starting = false
+function prepare() {
+  audio.prepareMatch(!prefersReduced.matches)
+  if (!loading)
+    loading = import('./pitch')
+      .then((module) => {
+        pitch = module
+        graphicsSetting()
+        window.onresize = pitch.resize
+      })
+      .catch((error) => {
+        console.error(error)
+        $('loadPitch').hidden = false
+        $('loadPitch').innerHTML =
+          'Unable to load 3D. Check WebGL and your connection. <button>Reload</button>'
+        $('loadPitch').querySelector('button')!.onclick = () => location.reload()
+      })
+  return loading
+}
+const flow = lobbyControls(main, setup, prepare)
+let clubs = setup.clubs
 const menu = $('menu') as HTMLDialogElement
 const map = Array.from(document.querySelectorAll<HTMLElement>('#pitchMap i'))
 const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -105,25 +118,29 @@ let m = new Match(),
 let prev = performance.now(),
   clock = 0,
   slow = 0,
-  lastPaint = 0,
   mode = -1,
   angle: Angle = 'Broadcast'
 let frames: Frame[] = [],
   lastGoal: Frame[] = [],
   review = -1,
   reviewIndex = 0,
-  reviewFromGoal = false
+  reviewFromGoal = false,
+  clip: Frame[] = [],
+  intro = -1
 let toast = '',
   until = 0,
   previousTip = ''
-const live = () => !home && !summary && !menu.open && review < 0 && m.live
+const live = () => intro < 0 && !home && !summary && !menu.open && review < 0 && m.live
 const status = (text: string) => {
   toast = text
   until = clock + 1.35
 }
 function graphicsSetting() {
   mode = +select('quality').value
-  graphics(mode < 0 ? 2 : mode)
+  const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
+  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
+  pitch?.graphics(mode < 0 ? (limited ? 0 : phone ? 1 : 2) : mode)
   slow = 0
   localStorage.setItem('92.quality', String(mode))
 }
@@ -164,44 +181,101 @@ function clear() {
   $('stick').firstElementChild!.removeAttribute('style')
 }
 function layout() {
-  const watching = review >= 0 || m.phase === 'goal'
-  $('welcome').hidden = $('identity').hidden = $('other').hidden = !home
-  $('scorebug').hidden = home || summary
+  const watching = intro >= 0 || review >= 0 || m.phase === 'goal' || !!m.incident
+  $('formationBoard').hidden = intro < 0 || intro < pitch.lineupTime
+  $('skip').hidden = !!m.incident && review < 0
+  $('highlight').removeAttribute('data-card')
+  $('lobby').hidden = $('expand').hidden = $('help').hidden = !home
+  $('expand').hidden ||= !document.fullscreenEnabled
+  $('identity').hidden = !home || flow.page !== 0
+  $('back').hidden = !home || flow.page === 0
+  $('scorebug').hidden = home || summary || intro >= 0
   $('view').hidden = home || summary || watching
   $('pause').hidden = home || summary
   $('onPitch').hidden = home || summary || watching
   $('highlight').hidden = home || summary || !watching
   $('summary').hidden = !summary
+  audio.scene(
+    home
+      ? 'menu'
+      : summary
+        ? 'summary'
+        : intro >= 0
+          ? intro >= pitch.lineupTime
+            ? 'lineup'
+            : 'walkout'
+          : review >= 0
+            ? 'replay'
+            : m.incident
+              ? 'foul'
+              : m.phase === 'goal'
+                ? 'goal'
+                : 'match',
+  )
   main.dataset.scene = home ? 'menu' : summary ? 'summary' : watching ? 'goal' : 'play'
 }
 function toMenu() {
   clear()
   home = true
+  intro = -1
+  clip = []
   summary = false
   review = -1
   lastGoal = []
   frames = []
-  if (menu.open) menu.close()
+  if (menu.open) closeMenu()
   audio.intensity(0)
+  flow.open(0)
   layout()
 }
-function start() {
+async function start() {
+  if (starting) return
+  starting = true
+  audio.enable()
+  if (!pitch) {
+    $('loadPitch').hidden = false
+    await prepare()
+    if (!pitch) return
+    $('loadPitch').hidden = true
+  }
+  starting = false
+  pitch.setKits(...setup.kits)
   clear()
+  clubs = setup.clubs
   m = new Match(
     +select('duration').value,
     +select('difficulty').value,
-    select('formation').value as Shape,
+    flow.shape,
+    false,
+    setup.away,
+    Math.random() * Math.PI * 2,
   )
+  setup.setRoster(m, flow.order)
   home = summary = false
   review = -1
   lastGoal = []
   frames = []
   previousTip = ''
   until = 0
-  audio.enable()
+  intro = prefersReduced.matches ? -1 : 0
+  clip = []
+  $('formationBoard').innerHTML = setup.lineup(m)
+  caption('Match night', setup.title)
+  prev = performance.now()
   layout()
 }
 $('start').onclick = start
+main.addEventListener(
+  'click',
+  (e) => {
+    if (!home || menu.open || !(e.target instanceof Element)) return
+    const control = e.target.closest('button,a')
+    if (!control || control.id === 'audio') return
+    audio.enable()
+    audio.select(control.classList.contains('primary'))
+  },
+  true,
+)
 $('exit').onclick = $('quit').onclick = toMenu
 function pause() {
   if (menu.open) return
@@ -211,7 +285,7 @@ function pause() {
     : clubs[0] + '   ' + m.stats[0].goals + '  –  ' + m.stats[1].goals + '   ' + clubs[1]
   $('quit').hidden = home
   $('resume').textContent = home ? 'Got it' : 'Resume'
-  $('manage').hidden = home || !m.live || review >= 0
+  $('manage').hidden = intro >= 0 || home || !m.live || review >= 0
   teamScreen(false)
   menu.scrollTop = 0
   menu.showModal()
@@ -223,7 +297,7 @@ function teamScreen(show: boolean) {
   menu.querySelector('dl')!.hidden = $('options').hidden = show
   $('manage').textContent = show ? 'Controls and settings' : 'Manage team'
   $('menuTitle').textContent = show
-    ? 'Marina FC'
+    ? clubs[0]
     : home
       ? 'Controls'
       : summary
@@ -231,7 +305,10 @@ function teamScreen(show: boolean) {
         : 'Paused'
   if (!show) return
   select('shape').value = m.shape
-  selected = m.players.slice(1, 11).reduce((a, b) => (a.energy < b.energy ? a : b)).i
+  selected = m.players
+    .slice(1, 11)
+    .filter((p) => !p.sentOff)
+    .reduce((a, b) => (a.energy < b.energy ? a : b)).i
   teamSheet()
 }
 function teamSheet() {
@@ -250,6 +327,8 @@ function teamSheet() {
       el.innerHTML =
         '<b>' + p.number + '</b>' + p.name + '<i style="width:' + 100 * p.energy + '%"></i>'
       el.setAttribute('aria-label', p.name + ', ' + Math.round(p.energy * 100) + '% stamina')
+      el.disabled = p.sentOff
+      if (p.sentOff || p.yellows) el.dataset.booked = p.sentOff ? 'red' : 'yellow'
       el.onclick = () => {
         selected = p.i
         teamSheet()
@@ -298,7 +377,12 @@ $('halfTeam').onclick = () => {
   teamScreen(true)
 }
 $('pause').onclick = $('help').onclick = pause
-$('resume').onclick = $('close').onclick = () => menu.close()
+function closeMenu() {
+  audio.quiet(document.hidden)
+  menu.close()
+}
+$('resume').onclick = $('close').onclick = closeMenu
+menu.oncancel = () => audio.quiet(document.hidden)
 menu.onclose = () => {
   prev = performance.now()
   audio.quiet(document.hidden)
@@ -317,7 +401,7 @@ function report() {
         : a.goals === b.goals
           ? 'Draw'
           : 'Defeat'
-  $('finalScore').textContent = a.goals + ' – ' + b.goals
+  $('finalScore').textContent = score()
   $('scorers').textContent = m.scoreLog.map((g) => g.name + ' ' + g.minute + '′').join('   ·   ')
   const share = Math.round((a.seconds / Math.max(1, a.seconds + b.seconds)) * 100)
   $('report').innerHTML = [
@@ -328,9 +412,13 @@ function report() {
     [a.saves, 'Saves', b.saves],
     [a.corners, 'Corners', b.corners],
     [a.fouls, 'Fouls', b.fouls],
+    [a.yellows + ' / ' + a.reds, 'Yellow / red', b.yellows + ' / ' + b.reds],
     [a.offsides, 'Offsides', b.offsides],
   ]
-    .map(([x, s, y]) => '<div><b>' + x + '</b>' + s + '<b>' + y + '</b></div>')
+    .map(
+      ([x, s, y]) =>
+        '<div><b>' + (m.away ? y : x) + '</b>' + s + '<b>' + (m.away ? x : y) + '</b></div>',
+    )
     .join('')
   $('continue').textContent = m.half === 1 ? 'Second half' : 'Rematch'
   $('halfTeam').hidden = m.half !== 1
@@ -345,24 +433,37 @@ function proceed() {
   } else start()
 }
 $('continue').onclick = proceed
-function replay(fromGoal = false) {
-  if (lastGoal.length < 2 || review >= 0 || home || menu.open) return
+function caption(label: string, text: string) {
+  setText($('highlight').querySelector('small')!, label)
+  setText($('highlight').querySelector('b')!, text)
+}
+function replay(fromGoal = false, corner?: Frame[]) {
+  if (review >= 0 || home || menu.open || intro >= 0 || m.incident) return
+  clip = corner ?? lastGoal
+  if (clip.length < 2) return
   clear()
   reviewIndex = 0
-  review = lastGoal[0].time
+  review = clip[0].time
   reviewFromGoal = fromGoal
   audio.intensity(0.18)
   summary = false
   layout()
-  $('highlight').querySelector('small')!.textContent = 'Instant replay'
-  $('highlight').querySelector('b')!.textContent = '0.55×'
+  caption(corner ? 'Corner replay' : 'Instant replay', corner ? clubs[m.possession] : '0.55×')
 }
 function skip() {
+  if (intro >= 0) {
+    intro = -1
+    clear()
+    layout()
+    return
+  }
+  clip = []
   const advance = review < 0 || reviewFromGoal
   review = -1
   reviewFromGoal = false
   if (advance && m.phase === 'goal') {
     m.resumeGoal()
+    sounds()
     frames = []
   }
   if (m.phase === 'full' || m.phase === 'interval') report()
@@ -379,7 +480,15 @@ function input() {
   }
 }
 function action(k: string) {
-  if (menu.open) return
+  if (menu.open || starting) return
+  if (home && k === 'Escape' && flow.page) {
+    flow.open(flow.page - 1)
+    return
+  }
+  if (home && k.startsWith('Arrow')) {
+    flow.navigate(k === 'ArrowUp' || k === 'ArrowLeft' ? -1 : 1)
+    return
+  }
   if (k === 'Escape' || k === 'KeyP') {
     if (!summary) pause()
     return
@@ -390,14 +499,14 @@ function action(k: string) {
   }
   if (k === 'Enter' || k === 'Space') {
     if (home) {
-      start()
+      flow.advance()
       return
     }
     if (summary) {
       proceed()
       return
     }
-    if (review >= 0 || m.phase === 'goal') {
+    if (intro >= 0 || review >= 0 || m.phase === 'goal') {
       skip()
       return
     }
@@ -420,7 +529,7 @@ window.onkeydown = (e) => {
   if ((home || summary) && e.target instanceof HTMLSelectElement) return
   if (
     (home || summary) &&
-    e.target instanceof HTMLButtonElement &&
+    (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) &&
     ['Space', 'Enter'].includes(e.code)
   )
     return
@@ -440,7 +549,6 @@ document.onvisibilitychange = () => {
   audio.quiet(document.hidden || menu.open)
 }
 document.oncontextmenu = (e) => e.preventDefault()
-window.onresize = resize
 const stick = $('stick')
 function steer(e: PointerEvent) {
   if (e.pointerId !== stickId) return
@@ -469,14 +577,25 @@ for (const [id, key] of [
   ['shoot', 'KeyD'],
   ['pass', 'KeyS'],
   ['lob', 'KeyA'],
+  ['through', 'KeyE'],
   ['dash', 'KeyW'],
 ]) {
   const el = $(id)
+  let pressY = 0
   el.onpointerdown = (e) => {
     e.preventDefault()
+    if (!live()) return
     el.setPointerCapture(e.pointerId)
+    pressY = e.clientY
     if (id === 'dash') sprint = true
     else action(key)
+  }
+  if (id === 'shoot') {
+    el.onpointermove = (e) => {
+      if (m.charge < 0 || !el.hasPointerCapture(e.pointerId)) return
+      const dy = e.clientY - pressY
+      m.spin = Math.abs(dy) > 25 ? Math.sign(dy) : 0
+    }
   }
   el.onpointerup = () => {
     if (id === 'shoot') m.release()
@@ -487,57 +606,87 @@ for (const [id, key] of [
   }
 }
 
+function score() {
+  const first = Number(m.away)
+  return m.stats[first].goals + ' – ' + m.stats[1 - first].goals
+}
+let nextMap = 0
+function setText(node: Element, value: string) {
+  if (node.textContent !== value) node.textContent = value
+}
 function hud(point: { x: number; y: number }) {
-  $('period').textContent = m.half + 'H'
+  setText($('period'), m.half + 'H')
   const mm = Math.floor(m.clock / 60),
     ss = Math.floor(m.clock % 60)
-  $('clock').textContent = String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0')
-  $('scoreline').textContent = m.stats[0].goals + ' – ' + m.stats[1].goals
+  setText($('clock'), String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0'))
+  setText($('scoreline'), score())
   if (!m.live) return
   const p = m.active
   $('marker').style.transform =
     'translate(' + point.x + 'px,' + point.y + 'px) translate(-50%,-100%)'
   $('marker').hidden = point.x < 0 || point.x > innerWidth
-  $('who').querySelector('b')!.textContent = String(p.number)
-  $('who').querySelector('span')!.textContent = p.name
+  setText($('who').querySelector('b')!, String(p.number))
+  setText($('who').querySelector('span')!, p.name)
   $('who').querySelector('i')!.style.width = p.energy * 100 + '%'
   const offence = m.possession === 0
-  const tip = offence
-    ? 'W Sprint|S Pass|A Lob|E Through|D Shoot'
-    : 'Q Switch|E Press|D Tackle|A Slide'
+  const throwing = m.phase === 'restart' && m.restart === 'Throw-in' && offence
+  const tip = throwing
+    ? 'S Throw|A Long throw'
+    : offence
+      ? 'W Sprint|S Pass|A Lob|E Through|D Shoot'
+      : 'Q Switch|E Press|D Tackle|A Slide'
   if (tip !== previousTip) {
     previousTip = tip
     $('shortcuts').innerHTML = tip
       .split('|')
       .map((t) => '<span><kbd>' + t[0] + '</kbd>' + t.slice(1) + '</span>')
       .join('')
-    $('pass').textContent = offence ? 'Pass' : 'Switch'
-    $('shoot').textContent = offence ? 'Shoot' : 'Tackle'
+    $('through').hidden = !offence || throwing
+    $('lob').hidden = $('dash').hidden = throwing
+    $('pass').textContent = throwing ? 'Throw' : offence ? 'Pass' : 'Switch'
+    $('shoot').textContent = throwing ? 'Long' : offence ? 'Shoot' : 'Tackle'
     $('dash').textContent = offence ? 'Sprint' : 'Press'
     $('lob').textContent = offence ? 'Lob' : 'Slide'
   }
-  for (const [i, dot] of map.entries()) {
-    const pos = i === 22 ? m.ball.p : m.players[i].pos
-    dot.style.left = pos.x / 1.05 + '%'
-    dot.style.top = 50 + pos.z / 0.68 + '%'
-    dot.classList.toggle('selected', i === m.control)
+  if (clock >= nextMap) {
+    nextMap = clock + 1 / 20
+    for (const [i, dot] of map.entries()) {
+      dot.hidden = i !== 22 && m.players[i].sentOff
+      const pos = i === 22 ? m.ball.p : m.players[i].pos
+      dot.style.left = pos.x / 1.05 + '%'
+      dot.style.top = 50 + pos.z / 0.68 + '%'
+      dot.classList.toggle('selected', i === m.control)
+    }
   }
   const restart = m.phase === 'restart'
-  const note = restart
-    ? (m.reason ? m.reason + '  ·  ' : '') +
-      m.restart +
-      '  ·  ' +
-      clubs[m.possession] +
-      (offence ? (m.restart === 'Penalty' ? '   /   Hold shoot' : '   /   Pass to play') : '')
-    : clock < until
-      ? toast
-      : ''
+  const instruction = throwing
+    ? 'Aim and throw'
+    : m.restart === 'Penalty'
+      ? 'Hold shoot'
+      : m.restart === 'Corner'
+        ? 'Pass or lob'
+        : m.restart === 'Free kick'
+          ? 'Pass or shoot'
+          : 'Pass to play'
+  const note = m.keeperAI
+    ? clubs[m.possession] + '  ·  Keeper distributing'
+    : restart
+      ? (m.reason ? m.reason + '  ·  ' : '') +
+        m.restart +
+        '  ·  ' +
+        clubs[m.possession] +
+        (offence ? '   /   ' + instruction : '')
+      : clock < until
+        ? toast
+        : ''
+  $('notice').classList.toggle('keeper',m.keeperAI)
   $('notice').hidden = !note
-  $('notice').textContent = note
+  setText($('notice'), note)
   const aiming = m.charge >= 0
+  $('marker').classList.toggle('hot', aiming && sweet(m.power))
   $('strength').hidden = $('bull').hidden = !aiming
   if (aiming) {
-    const to = screen(new V(m.dir(0) === 1 ? 105 : 0, 0.26 + m.power * 1.47, m.aim))
+    const to = pitch.screen(new V(m.dir(0) === 1 ? 105 : 0, 0.26 + m.power * 1.47, m.aim))
     const x = Math.min(innerWidth - 25, Math.max(25, to.x)),
       y = Math.max(85, Math.min(innerHeight - 95, to.y))
     $('bull').style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-50%)'
@@ -545,30 +694,71 @@ function hud(point: { x: number; y: number }) {
       (m.aim < -0.65 ? 'Far side' : m.aim > 0.65 ? 'Near side' : 'Centre') +
       '   ' +
       Math.round(100 * m.power) +
-      '%'
+      '%' +
+      (m.spin ? (m.spin < 0 ? '  ↶' : '  ↷') : '')
     $('power').style.width = $('needle').style.left = 100 * m.power + '%'
   }
 }
 function sounds() {
   const d = Math.min(m.ball.p.x, 105 - m.ball.p.x)
-  audio.intensity(m.phase === 'goal' ? 1 : Math.max(0.02, 0.75 - d / 34), m.ball.p.x / 73 - 0.72)
+  const calm = m.holder?.role === 0 || (m.phase === 'restart' && m.restart === 'Goal kick')
+  audio.intensity(
+    m.phase === 'goal' ? 1 : calm ? 0.06 : Math.max(0.02, 0.75 - d / 34),
+    m.ball.p.x / 73 - 0.72,
+  )
   for (const k of m.tickSounds) {
     if (k === 'post' || k === 'goal') audio.outcome(k === 'goal', k === 'post')
     else if (k === 'half' || k === 'end' || k === 'whistle')
       audio.whistle(k === 'end' ? 3 : k === 'half' ? 2 : 1)
+    else if (k === 'kick' || k === 'pass') audio[k](m.ball.v.length())
     else audio[k]()
   }
   m.tickSounds.length = 0
 }
+let spareFrame: Frame | undefined
 function play(dt: number) {
   const before = m.phase,
+    incident = m.incident,
     keys = input()
   for (let left = dt; left > 0; left -= 1 / 90) m.tick(Math.min(1 / 90, left), keys)
+  if (m.incident !== incident) {
+    clear()
+    layout()
+  }
+  if (m.incident) {
+    const { offender, card, age } = m.incident
+    const booked = m.players[offender]
+    const shown = age >= booking.first && card
+    const red = card === 'red' || (card === 'second' && age >= booking.red)
+    if (shown) $('highlight').dataset.card = red ? 'red' : 'yellow'
+    caption(
+      shown
+        ? (red ? 'Sent off' : card === 'second' ? 'Second yellow' : 'Yellow card') +
+            '  /  ' +
+            m.restart
+        : m.reason,
+      clubs[booked.team] + '  ·  ' + booked.name,
+    )
+  }
   sounds()
   if (before !== m.phase) {
     if (m.phase === 'interval' || m.phase === 'full') {
       report()
       return
+    }
+    if (
+      m.phase === 'restart' &&
+      m.restart === 'Corner' &&
+      !prefersReduced.matches &&
+      frames.length > 1
+    ) {
+      const corner = frames.filter((f) => f.time > m.time - 2.6)
+      if (corner.length > 1) {
+        for (const frame of corner) frame.side = m.dir(m.possession)
+        replay(false, corner)
+        frames = []
+        return
+      }
     }
     if (m.phase === 'goal') {
       clear()
@@ -578,31 +768,36 @@ function play(dt: number) {
       $('highlight').querySelector('b')!.textContent = row.name + '   ' + row.minute + '′'
     }
   }
-  if (m.phase === 'restart') frames = []
-  const s = capture(m)
-  if (m.phase === 'play' || (m.phase === 'goal' && m.timer < 0.52)) {
-    if (!frames.length || s.time - frames.at(-1)!.time > 1 / 50) frames.push(s)
-    while (frames.length && frames[0].time < s.time - 5) frames.shift()
-    if (m.phase === 'goal') lastGoal = frames.slice()
+  if (m.phase === 'restart' && frames.length) frames = []
+  const s = pitch.capture(m, spareFrame)
+  spareFrame = s
+  if ((m.phase === 'play' && !m.incident) || (m.phase === 'goal' && m.timer < 0.52)) {
+    if (!frames.length || s.time - frames.at(-1)!.time > 1 / 32) {
+      frames.push(s)
+      spareFrame = undefined
+      while (frames.length && frames[0].time < s.time - 5) spareFrame = frames.shift()
+    }
+    if (m.phase === 'goal') lastGoal = frames
   }
-  hud(drawMatch(m, s, angle, keys))
+  hud(pitch.drawMatch(m, s, angle, keys))
   if (m.phase === 'goal' && m.timer > 3.12) {
     if (prefersReduced.matches || lastGoal.length < 2) skip()
     else replay(true)
   }
 }
 function tick(now: number) {
-  const dt = Math.min(0.095, Math.max(0, (now - prev) / 1000))
+  const elapsed = Math.max(0, (now - prev) / 1000)
+  const dt = Math.min(0.095, elapsed)
   prev = now
   const pad = controller()
-  if (pad.press(9)) menu.open ? menu.close() : !summary && pause()
+  if (pad.press(9)) menu.open ? closeMenu() : !summary && pause()
   if (!menu.open && !document.hidden) {
     clock += dt
     axisX = pad.right
     axisY = -pad.forward
     padRun = pad.sprint
     if (pad.press(0))
-      action(home || summary || m.phase === 'goal' || review >= 0 ? 'Enter' : 'KeyD')
+      action(home || intro >= 0 || summary || m.phase === 'goal' || review >= 0 ? 'Enter' : 'KeyD')
     if (pad.release(0) && live()) m.release()
     if (pad.press(2)) action('KeyS')
     if (pad.press(3)) action('KeyA')
@@ -614,35 +809,45 @@ function tick(now: number) {
     if (pad.press(4)) action('KeyZ')
     if (pad.press(5)) action('KeyC')
     if (home) {
-      if (now - lastPaint > 55) {
-        cover(clock)
-        lastPaint = now
+      if (pad.press(1) && flow.page) flow.open(flow.page - 1)
+    } else if (intro >= 0) {
+      intro += elapsed
+      audio.syncEntrance(intro)
+      if (intro >= pitch.introLength) skip()
+      else {
+        if (intro >= pitch.lineupTime && $('formationBoard').hidden) {
+          $('formationBoard').hidden = false
+          caption('Starting XI', clubs[0])
+          audio.scene('lineup')
+        } else if (intro >= pitch.anthemTime && intro < pitch.lineupTime)
+          caption('Club anthem', setup.title)
+        pitch.walkout(m, intro)
       }
     } else if (review >= 0) {
-      review += dt * 0.55
-      while (reviewIndex < lastGoal.length - 2 && lastGoal[reviewIndex + 1].time < review) {
-        const a = lastGoal[reviewIndex++],
-          b = lastGoal[reviewIndex]
+      review += dt * (clip === lastGoal ? 0.55 : 0.76)
+      while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) {
+        const a = clip[reviewIndex++],
+          b = clip[reviewIndex]
         if (a.owner >= 0 && b.owner < 0) {
           if (b.shot) audio.kick()
           else audio.pass()
         }
         if (a.goal < 0 && b.goal >= 0) audio.intensity(0.85)
       }
-      if (review >= lastGoal.at(-1)!.time) skip()
+      if (review >= clip.at(-1)!.time) skip()
       else
-        drawMatch(
+        pitch.drawMatch(
           m,
-          interpolate(lastGoal[reviewIndex], lastGoal[reviewIndex + 1], review),
+          pitch.interpolate(clip[reviewIndex], clip[reviewIndex + 1], review),
           angle,
           neutral,
           true,
         )
     } else if (!summary) {
-      if (mode < 0 && quality > 0) {
+      if (mode < 0 && pitch.quality > 0) {
         slow = Math.max(0, slow + (dt > 0.033 ? 1 : -0.45))
         if (slow > 19) {
-          graphics(quality - 1)
+          pitch.graphics(pitch.quality - 1)
           slow = 0
         }
       }
@@ -653,5 +858,4 @@ function tick(now: number) {
 }
 layout()
 await document.fonts.ready
-cover(0)
 requestAnimationFrame(tick)
