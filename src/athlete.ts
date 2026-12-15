@@ -499,13 +499,15 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     bone,
     neutral: rest[bones.indexOf(bone)],
   }))
-  function emote(t: number, live?: LivePose, cheer = 0) {
+  function emote(t: number, live?: LivePose, cheer = 0, exertion = 0) {
     const weights = portrait.morphTargetInfluences!
     if (live?.light && !live.reaction && !live.anthem && live.celebrate === undefined) {
       weights.fill(0)
+      jaw.quaternion.copy(jawRest)
+      for (const { bone, neutral } of lids) bone.quaternion.copy(neutral)
       return
     }
-    expression(weights, p.id, t, live, cheer)
+    expression(weights, p.id, t, live, cheer, exertion)
     // Replace the clip's jaw and lid rotations so two expressions never stack.
     jaw.quaternion.copy(jawRest)
     jaw.rotateZ(0.14 * weights[0])
@@ -552,23 +554,24 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   const temp = new Q(),
     dest = new Q()
   function clip(name: string, f: number, w = 1) {
+    if (w <= 0) return
     const { frames, ids } = clips[name],
       u = clamp(f) * (frames.length - 1),
-      j = Math.floor(u)
+      j = Math.floor(u),
+      frac = u - j
     const a = frames[j],
       b = frames[Math.min(j + 1, frames.length - 1)]
+    const full = w >= 1
     for (let n = 0; n < ids.length; n++) {
       const q = temp
         .fromArray(a, 1 + n * 4)
-        .slerp(dest.fromArray(b, 1 + n * 4), u - j)
+        .slerp(dest.fromArray(b, 1 + n * 4), frac)
         .normalize()
-      bones[ids[n]].quaternion.slerp(q, w)
+      if (full) bones[ids[n]].quaternion.copy(q)
+      else bones[ids[n]].quaternion.slerp(q, w)
     }
-    bones[0].position.y = T.MathUtils.lerp(
-      bones[0].position.y,
-      T.MathUtils.lerp(a[0], b[0], u - j),
-      w,
-    )
+    const py = T.MathUtils.lerp(a[0], b[0], frac)
+    bones[0].position.y = full ? py : T.MathUtils.lerp(bones[0].position.y, py, w)
   }
   const group = new T.Group()
   group.add(root, shade, ...feet.map((f) => f.occlusion))
@@ -609,7 +612,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
         ? finishPose(t, impactX, -feet[1].level * scale)
         : undefined
       animateLive(liveRig, liveState, t, live, approachFinish)
-      emote(t, live)
+      emote(t, live, 0, liveState.exertion)
       return
     }
     const v = velocity(p, t),

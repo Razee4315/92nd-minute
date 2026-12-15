@@ -5,9 +5,17 @@ import { athlete } from './athlete'
 import { players, position, smooth, clamp, playerHeight } from './play'
 import { strike } from './strike'
 import { matchBall, football } from './equipment'
-import { camera, scene, matchNight, shadow, renderer, moveLights, canvas, mesh, lights } from './stage'
+import { camera, scene, matchNight, shadow, renderer, moveLights, canvas, lights } from './stage'
 import { render, quality, level } from './lens'
 import './stadium'
+import { teams } from './clubs'
+import {
+  notifyCardEvent,
+  setStadiumClubs,
+  stadiumUniforms,
+  updateBallTelemetry,
+  updateFreeKickMood,
+} from './stadiumAtmosphere'
 import { cutGrass } from './grass'
 import { indicators } from './indicators'
 import {
@@ -65,7 +73,9 @@ export const [striker, keeper, ...line] = squad
 export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
 export function setKits(ours: number, theirs: number) {
   squad.forEach((actor, i) => actor.setClub(roster[i] > 0 ? ours : theirs))
+  setStadiumClubs(ours, theirs)
 }
+setStadiumClubs(0, Math.min(1, teams.length - 1))
 
 export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, 'm019', tones.m019)
 referee.group.visible = false
@@ -82,116 +92,106 @@ export function showCard(color: 'yellow' | 'red' | null) {
   card.visible = color !== null
   card.material.color.setHex(color === 'red' ? 0xff1015 : 0xffeb00)
   card.material.emissive.copy(card.material.color).multiplyScalar(0.38)
+  notifyCardEvent(color)
 }
 export function gameBall(p: V, q: T.Quaternion, t: number, held = false) {
   matchBall(p, q, t)
+  updateBallTelemetry(p, t, held)
   const scale = held
     ? 1
     : 1 + (fullMatch ? 0.46 : 0.23) * smooth((camera.position.distanceTo(p) - 6) / 12)
   football.scale.multiplyScalar(scale)
   football.position.y += 0.11 * (scale - 1)
+  const height = Math.max(0, p.y - 0.11)
+  const shadowSize = 0.52 * (1 + Math.min(1.45, height * 0.28))
+  shade.scale.set(shadowSize, shadowSize, 1)
   shade.position.copy(p).y = 0.013
-  shade.material.opacity = 1 / (1 + Math.max(0, p.y - 0.11) * 1.7)
+  shade.material.opacity = 0.94 / (1 + height * 1.65)
 }
 export const shade = shadow(0.52)
 const zero = new V(),
   up = new V(0, 1, 0)
 lights[0].shadow.radius = 1.8
-const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const reduced =
+  typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false }
 const mix = T.MathUtils.lerp
 const plane = new T.Plane(new V(-1, 0, 0), 105)
 const pointer = new T.Raycaster()
+const pointerNdc = new T.Vector2()
+const screenProj = new V()
 export function pitchPoint(x: number, y: number) {
-  pointer.setFromCamera(new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera)
+  pointerNdc.set((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2)
+  pointer.setFromCamera(pointerNdc, camera)
   return pointer.ray.intersectPlane(plane, new V())
 }
 export function screen(v: V) {
-  const u = v.clone().project(camera)
-  return { x: ((u.x + 1) * innerWidth) / 2, y: ((1 - u.y) * innerHeight) / 2 }
+  screenProj.copy(v).project(camera)
+  return { x: ((screenProj.x + 1) * innerWidth) / 2, y: ((1 - screenProj.y) * innerHeight) / 2 }
 }
 
-// A ribbon between the lower stand and the pitch, with light banks
-// aimed down the pitch and a cooler rim on the players.
-const ribbon = canvas(2048, 96)
-const ctx = ribbon.ctx
-ctx.fillStyle = '#122354'
-ctx.fillRect(0, 0, 2048, 96)
-for (let i = 0; i < 4; i++) {
-  ctx.save()
-  ctx.translate(i * 512, 0)
-  ctx.fillStyle = '#a6bdec'
-  ctx.font = 'italic 900 52px Arial'
-  ctx.fillText('92ND MINUTE', 28, 68)
-  for (let j = 0; j < 5; j++) {
-    ctx.fillStyle = j % 2 ? '#236bfb' : '#e52258'
-    ctx.beginPath()
-    ctx.moveTo(405 + j * 22, 0)
-    ctx.lineTo(422 + j * 22, 0)
-    ctx.lineTo(369 + j * 22, 96)
-    ctx.lineTo(352 + j * 22, 96)
-    ctx.fill()
-  }
-  ctx.restore()
-}
-ribbon.tex.wrapS = T.RepeatWrapping
-ribbon.tex.repeat.x = 3
-ctx.fillStyle = '#0a1c3c'
-ctx.fillRect(650, 0, 748, 96)
-const boards = mesh(
-  new T.PlaneGeometry(80, 0.87),
-  new T.MeshBasicMaterial({ map: ribbon.tex }),
-  111.94,
-  0.47,
-  0,
-)
-boards.rotation.y = -Math.PI / 2
-const bank = canvas(1024, 384),
+// Architectural behind-goal fascia floodlight glow banks mounted cleanly under the Tier-1 overhang.
+// Single instanced additive draw with smooth aerial elevation fade so it never clips the crowd tiers.
+const bank = canvas(512, 192),
   c = bank.ctx
-for (let row = 0; row < 3; row++)
-  for (let j = 0; j < 14; j++) {
-    const x = 97 + j * 64,
-      y = 145 + row * 46
-    const glow = c.createRadialGradient(x, y, 5, x, y, 82)
-    glow.addColorStop(0, '#efffff')
-    glow.addColorStop(0.28, '#bddfff9a')
+const flareGrad = c.createRadialGradient(256, 96, 8, 256, 96, 236)
+flareGrad.addColorStop(0, '#dff5ff8c')
+flareGrad.addColorStop(0.35, '#8ac6ff38')
+flareGrad.addColorStop(1, '#3283ff00')
+c.fillStyle = flareGrad
+c.fillRect(0, 0, 512, 192)
+for (let row = 0; row < 2; row++)
+  for (let j = 0; j < 10; j++) {
+    const x = 94 + j * 36,
+      y = 82 + row * 28
+    const glow = c.createRadialGradient(x, y, 2, x, y, 34)
+    glow.addColorStop(0, '#f4ffffe8')
+    glow.addColorStop(0.36, '#b7dcff62')
     glow.addColorStop(1, '#429aff00')
     c.fillStyle = glow
-    c.fillRect(x - 82, y - 82, 164, 164)
-    c.fillStyle = '#fff'
-    c.fillRect(x - 19, y - 12, 38, 24)
+    c.fillRect(x - 34, y - 34, 68, 68)
+    c.fillStyle = '#ffffffd8'
+    c.fillRect(x - 9, y - 5, 18, 10)
   }
-for (const side of [-1, 1]) {
-  const array = new T.Sprite(
-    new T.SpriteMaterial({
-      map: bank.tex,
-      transparent: true,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-      fog: false,
-    }),
+const overhangGlowMat = new T.MeshBasicMaterial({
+  map: bank.tex,
+  transparent: true,
+  depthWrite: false,
+  blending: T.AdditiveBlending,
+  fog: false,
+})
+overhangGlowMat.customProgramCacheKey = () => 'arena-overhang-glow-v1'
+overhangGlowMat.onBeforeCompile = (shader) => {
+  shader.uniforms.uAerialFade = stadiumUniforms.aerialFade
+  shader.uniforms.uRoar = stadiumUniforms.roar
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <project_vertex>',
+    `
+    vec4 mvPosition = modelViewMatrix * instanceMatrix[3];
+    mvPosition.xy += position.xy;
+    gl_Position = projectionMatrix * mvPosition;
+  `,
   )
-  array.scale.set(6.8, 1.98, 1)
-  array.position.set(114.7, 5.65, side * 8.36)
-  scene.add(array)
-  const flare = canvas(256, 128)
-  const g = flare.ctx.createRadialGradient(128, 64, 0, 128, 64, 116)
-  g.addColorStop(0, '#deffffaf')
-  g.addColorStop(0.3, '#78bdff48')
-  g.addColorStop(1, '#3283ff00')
-  flare.ctx.fillStyle = g
-  flare.ctx.fillRect(0, 0, 256, 128)
-  const halo = new T.Sprite(
-    new T.SpriteMaterial({
-      map: flare.tex,
-      blending: T.AdditiveBlending,
-      depthWrite: false,
-      transparent: true,
-    }),
-  )
-  halo.position.copy(array.position)
-  halo.scale.set(16, 9.1, 1)
-  scene.add(halo)
+  shader.fragmentShader =
+    'uniform float uAerialFade, uRoar;\n' +
+    shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      #include <map_fragment>
+      diffuseColor.rgb *= uAerialFade * (0.72 + 0.24 * uRoar);
+    `,
+    )
 }
+const overhangGlows = new T.InstancedMesh(new T.PlaneGeometry(13.2, 4.6), overhangGlowMat, 4)
+overhangGlows.frustumCulled = false
+const glowPos = new T.Matrix4()
+let glowIdx = 0
+for (const x of [122.8, -17.8]) {
+  for (const side of [-1, 1]) {
+    overhangGlows.setMatrixAt(glowIdx++, glowPos.makeTranslation(x, 11.2, side * 9.8))
+  }
+}
+overhangGlows.instanceMatrix.needsUpdate = true
+scene.add(overhangGlows)
 lights[1].color.setHex(0xbfdeff)
 lights[1].intensity = 1.94
 lights[2].intensity = 0.87
@@ -223,15 +223,18 @@ function trajectory(s: Setup, a: Aim, power: number) {
   guide.instanceMatrix.needsUpdate = true
 }
 
+let lowResolution = false
 export function resize() {
-  const cap = [620000, 1250000, 2350000][quality]
+  const cap = [lowResolution ? 390000 : 620000, 1250000, 2350000][quality]
   // An old landscape canvas must never enlarge the mobile layout viewport on rotation.
   const { clientWidth: width, clientHeight: height } = document.documentElement
+  if (!width || !height) return
   renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(cap / (width * height)), 2))
   renderer.setSize(width, height, false)
   camera.aspect = width / height
 }
-export function graphics(q: number) {
+export function graphics(q: number, conserve = false) {
+  lowResolution = conserve
   level(q)
   resize()
 }
@@ -243,6 +246,7 @@ Object.assign(renderer.domElement.style, {
 })
 resize()
 
+const fkStrikeIdle = new V()
 function footballers(
   s: Setup,
   clock: number,
@@ -264,7 +268,8 @@ function footballers(
     rig.group.updateMatrixWorld()
   }
   const local = position(players[3], Math.max(-0.87, t))
-  local.lerp(strike.clone().add(new V(-3.29, -0.11, lane)), idle)
+  fkStrikeIdle.set(strike.x - 3.29, strike.y - 0.11, strike.z + lane)
+  local.lerp(fkStrikeIdle, idle)
   // Ease into the approach and align the strike frame with the ball.
   const step = smooth((t + 0.85) / 0.53)
   local.z = mix(strike.z + lane, local.z, step)
@@ -311,6 +316,18 @@ function footballers(
 
 const keeperScale = playerHeight(-1) / 1.821
 const challengeKeeperState = createChallengeKeeperState()
+const keeperBallBuf = new V()
+const idleQuat = new T.Quaternion().setFromAxisAngle(up, 0.65)
+const fkForward = new V()
+const fkRight = new V()
+const fkLook = new V()
+const fkGoalCenter = new V(105, 0, 0)
+const fkReplayTarget = new V()
+const fkDir = new V()
+const fkStrikeRotated = new V()
+const fkOffsetRotated = new V()
+const fkLightTarget = new V()
+const fkFocus = new V()
 
 export function animateKeeper(
   base: number,
@@ -329,7 +346,7 @@ export function animateKeeper(
     (shot
       ? sampleShot(shot, Math.max(0, t)).p
       : football.position.x > 40
-        ? new V(football.position.x, Math.max(0.11, football.position.y), football.position.z)
+        ? keeperBallBuf.set(football.position.x, Math.max(0.11, football.position.y), football.position.z)
         : undefined)
   keeper(
     -1.3,
@@ -350,31 +367,30 @@ export function drawGame(
   replay: boolean,
 ) {
   const spot = origin(s)
-  const state = shot
-    ? sampleShot(shot, t)
-    : { p: spot, q: new T.Quaternion().setFromAxisAngle(up, 0.65), v: zero }
+  const state = shot ? sampleShot(shot, t) : { p: spot, q: idleQuat, v: zero }
   const { p, q } = state
   const angle = Math.atan2(-s.offset, s.distance)
-  const forward = new V(Math.cos(angle), 0, Math.sin(angle))
-  const right = new V(-forward.z, 0, forward.x)
+  fkForward.set(Math.cos(angle), 0, Math.sin(angle))
+  fkRight.set(-fkForward.z, 0, fkForward.x)
   const aspect = camera.aspect,
     phone = clamp((1.35 - aspect) / 0.8)
   const celebrate = shot?.scored && !replay && !reduced.matches ? Math.max(0, t - shot.event - 0.43) : 0
   const chase = shot && !reduced.matches ? smooth((t + 0.37) / (shot.event + 0.68)) : 0
-  const look = new V(105, 1.05, 0)
+  fkLook.set(105, 1.05, 0)
   const eye = camera.position
-  eye.copy(spot).addScaledVector(forward, -8.35 - 1.45 * phone + chase * (s.distance - 4 - 8.5 * phone))
-  eye.addScaledVector(right, 0.38 - 0.24 * phone)
+  eye.copy(spot).addScaledVector(fkForward, -8.35 - 1.45 * phone + chase * (s.distance - 4 - 8.5 * phone))
+  eye.addScaledVector(fkRight, 0.38 - 0.24 * phone)
   eye.y = mix(1.25 + phone * 0.81, 2.91, chase) + 2.24 * Math.sin(chase * Math.PI)
-  look.y = mix(-0.27 - 0.86 * phone, 1.42, chase) + 0.84 * Math.sin(chase * Math.PI)
+  fkLook.y = mix(-0.27 - 0.86 * phone, 1.42, chase) + 0.84 * Math.sin(chase * Math.PI)
   camera.fov = 28 + phone * 11 - 4 * chase
   if (replay && shot) {
     const blend = smooth((t + 0.005) / 0.41)
-    eye.copy(spot).addScaledVector(forward, 1.8).addScaledVector(right, 4.35).setY(0.84)
-    eye.lerp(new V(97, 2.55, shot.reach > 0 ? -8 : 8), blend)
-    look
+    eye.copy(spot).addScaledVector(fkForward, 1.8).addScaledVector(fkRight, 4.35).setY(0.84)
+    fkReplayTarget.set(97, 2.55, shot.reach > 0 ? -8 : 8)
+    eye.lerp(fkReplayTarget, blend)
+    fkLook
       .copy(spot)
-      .addScaledVector(forward, mix(-2.34, -0.42, smooth((t + 0.72) / 0.68)))
+      .addScaledVector(fkForward, mix(-2.34, -0.42, smooth((t + 0.72) / 0.68)))
       .setY(0.83)
       .lerp(p, smooth((t + 0.115) / 0.19))
     camera.fov = 31 + phone * 26 + blend * 12
@@ -383,10 +399,10 @@ export function drawGame(
   if (celebrate > 0) {
     // Move from the last recovery step into a front tracking shot.
     const heading = -0.38
-    const dir = new V(Math.sin(heading), 0, Math.cos(heading))
+    fkDir.set(Math.sin(heading), 0, Math.cos(heading))
     const runner = position(players[3], 0.93)
       .setY(0)
-      .addScaledVector(dir, celebrate * 6.32)
+      .addScaledVector(fkDir, celebrate * 6.32)
     striker(-1.3, {
       at: runner,
       heading,
@@ -397,28 +413,34 @@ export function drawGame(
       lead: true,
       celebrate,
     })
-    look.copy(runner).sub(strike).applyAxisAngle(up, -angle).add(spot).setY(1.04)
-    eye.copy(look).add(new V(-3.1, 0.26, 4.95).applyAxisAngle(up, -angle))
+    fkLook.copy(runner).sub(strike).applyAxisAngle(up, -angle).add(spot).setY(1.04)
+    fkOffsetRotated.set(-3.1, 0.26, 4.95).applyAxisAngle(up, -angle)
+    eye.copy(fkLook).add(fkOffsetRotated)
     camera.fov = 27 + phone * 15
   }
   // Both the approach and celebration solve joints in the striker's local space.
   const group = striker.group
   group.rotation.y = -angle
-  group.position.copy(spot).sub(strike.clone().applyAxisAngle(up, -angle))
+  fkStrikeRotated.copy(strike).applyAxisAngle(up, -angle)
+  group.position.copy(spot).sub(fkStrikeRotated)
   group.position.y = 0
-  camera.lookAt(look)
+  camera.lookAt(fkLook)
   camera.updateProjectionMatrix()
   camera.updateMatrixWorld()
   turf?.(spot)
   gameBall(p, q, t)
+  updateFreeKickMood(!shot, !!shot, !!shot?.scored, replay, a.z)
   guide.visible = !shot
   if (!shot) trajectory(s, a, power)
   indicators(spot, launch(s, a, power).v, t, shot, clock)
-  moveLights(spot.clone().lerp(new V(105, 0, 0), 0.52))
+  fkLightTarget.copy(spot).lerp(fkGoalCenter, 0.52)
+  moveLights(fkLightTarget)
   const age = shot?.netTime ? t - shot.netTime : -1
   const hit = shot?.netTime ? sampleShot(shot, shot.netTime).p : p
-  const focus = celebrate ? look : shot ? p : spot.clone().addScaledVector(forward, 1)
-  render(clock, focus, zero, {
+  if (celebrate) fkFocus.copy(fkLook)
+  else if (shot) fkFocus.copy(p)
+  else fkFocus.copy(spot).addScaledVector(fkForward, 1)
+  render(clock, fkFocus, zero, {
     bars: 0,
     fade: 1,
     aperture: celebrate ? 7 : replay ? 5 : 1.25,

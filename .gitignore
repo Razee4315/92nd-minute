@@ -2,3 +2,9 @@ node_modules/
 dist/
 .capture/
 *.log
+src-tauri/target/
+src-tauri/gen/
+artifacts/
+*.keystore
+*.jks
+keystore.properties

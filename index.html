@@ -3,9 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/svg+xml" href="./mark.svg" />
     <title>92nd Minute · Match Night</title>
     <style>
+      :root {
+        --inset-top: max(env(safe-area-inset-top, 0px), var(--safe-top, 0px));
+        --inset-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px));
+        --inset-left: max(env(safe-area-inset-left, 0px), var(--safe-left, 0px));
+        --inset-right: max(env(safe-area-inset-right, 0px), var(--safe-right, 0px));
+        --sides: max(var(--inset-left), var(--inset-right));
+      }
       * {
         box-sizing: border-box;
       }
@@ -39,6 +46,18 @@
       #boot i::before { content: ''; display: block; height: 100%; width: var(--loaded); background: linear-gradient(90deg, #eb2859 8%, #448dff 8% 17%, #ffda48 17%); transition: width .24s }
       #boot small { color: #ceddf3; letter-spacing: .05em }
       #boot button { background: #ffda48; color: #061329; padding: 12px 24px; font: inherit; border: none }
+      #graphicsRecovery {
+        font: 600 16px Barlow, sans-serif;
+        background: #0b1e38;
+        color: white;
+        width: min(90vw, 380px);
+        padding: 24px;
+        border: 1px solid #365372;
+        border-radius: 12px;
+      }
+      #graphicsRecovery::backdrop { background: #031020c9; }
+      #graphicsRecovery strong { font-size: 1.4em; }
+      #graphicsRecovery a { color: #ffda48; display: block; padding-block: 10px; }
     </style>
   </head>
   <body>

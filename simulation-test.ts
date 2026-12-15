@@ -63,6 +63,20 @@ advance(miss, 0.65)
 assert.equal(miss.stats[0].fouls, 0)
 assert.equal(miss.players[9].slide, 0)
 
+// A fifth dismissal ends the fixture even in the first half.
+const depleted = duel(true, 8, 10)
+for (const i of [1, 2, 3, 4]) depleted.players[i].sentOff = true
+depleted.stats[0].reds = 4
+depleted.press('lob')
+advance(depleted, 4.2)
+assert.equal(depleted.forfeitedBy, 0)
+assert.equal(depleted.phase, 'full')
+assert.equal(depleted.incident, null)
+assert.ok(depleted.tickSounds.includes('end'))
+const ended = depleted.clock
+advance(depleted, 1)
+assert.equal(depleted.clock, ended)
+
 for (const card of ['red', 'second'] as const) {
   const m = duel(true, card === 'red' ? 8 : 0, 10)
   const defender = m.active

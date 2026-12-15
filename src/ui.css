@@ -4,7 +4,7 @@
     sans-serif;
   --yellow: #ffda4c;
   --ink: #0a1220;
-  --pad: clamp(18px, 3.1vw, 64px);
+  --pad: max(var(--sides), clamp(18px, 3.1vw, 64px));
   color-scheme: dark;
 }
 body {
@@ -93,7 +93,7 @@ nav,
 }
 header {
   position: absolute;
-  top: calc(env(safe-area-inset-top) + 28px);
+  top: calc(var(--inset-top) + 28px);
   left: var(--pad);
   right: var(--pad);
   justify-content: space-between;
@@ -195,7 +195,7 @@ sup {
 }
 footer {
   position: absolute;
-  bottom: calc(19px + env(safe-area-inset-bottom));
+  bottom: calc(19px + var(--inset-bottom));
   left: var(--pad);
   right: var(--pad);
   flex-direction: column;
@@ -339,7 +339,7 @@ aside {
   backdrop-filter: blur(16px);
   position: absolute;
   right: var(--pad);
-  top: calc(env(safe-area-inset-top) + 84px);
+  top: calc(var(--inset-top) + 84px);
   padding: 25px;
   width: min(380px, 100% - 2 * var(--pad));
   border: 1px solid #ffffff2b;
@@ -424,7 +424,7 @@ aside p {
 }
 @media (max-width: 700px) {
   header {
-    top: calc(17px + env(safe-area-inset-top));
+    top: calc(17px + var(--inset-top));
   }
   h1 {
     font-size: 30px;

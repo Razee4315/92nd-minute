@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "test.ts", "game-test.ts", "match-test.ts", "simulation-test.ts", "keeper-test.ts", "vite.config.ts"]
+  "include": ["src", "test.ts", "*-test.ts", "tools/endurance.ts", "vite.config.ts"]
 }

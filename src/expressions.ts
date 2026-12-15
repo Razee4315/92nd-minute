@@ -3,6 +3,7 @@ import { slideDuration } from './play'
 import type { LivePose } from './liveMotion'
 
 const smooth = T.MathUtils.smoothstep
+const cap = T.MathUtils.clamp
 const bell = (x: number) => Math.exp(-x * x)
 
 // Relative offsets in bind space, before skinning. All heads share the face atlas,
@@ -61,6 +62,7 @@ export function expression(
   t: number,
   live?: LivePose,
   filmCheer = 0,
+  exertion = 0,
 ) {
   const time = live?.clock ?? t
   const phase = time + id * 4.391
@@ -68,21 +70,42 @@ export function expression(
   const age = live?.reactionTime ?? Math.max(0, time)
   const onset = smooth(age, 0, 0.16)
   const cheer = filmCheer || smooth(live?.celebrate ?? 0, 0, 0.28)
+  const heroCheer = live?.lead ? cheer : 0
   const fall = live?.fall ?? 0
   const pain = Math.max(
     r === 'hurt' ? onset : 0,
     smooth(fall, 0, 0.15) * (1 - smooth(fall, 0.48, 0.86)),
   )
   const flinch = bell((fall - 0.235) / 0.068)
-  const running = smooth(live?.pace ?? 0, 2.6, 7.4)
-  const breath = 0.5 + 0.5 * Math.sin(phase * 4.6)
+  const running = smooth(live?.pace ?? 0, 2.4, 7.2)
+  const tired = cap(exertion, 0, 1)
+  const breath = 0.5 + 0.5 * Math.sin(phase * (4.4 + 1.2 * tired))
   const slide = live?.slide ?? 0
   const kick = live?.kicking ?? 1
+  const kickStrike = bell((kick + 0.015) / 0.14)
+  const gkDive = Math.abs(live?.goalkeeping?.dive ?? 0)
+  const gkFocus = live?.goalkeeping ? smooth(gkDive, 0.05, 0.52) : 0
+  const gkHold = live?.holding ? 1 : 0
+  const wallBrace = live?.wall ? 0.34 + 0.52 * cap(live.load ?? 0, 0, 1) : 0
+  const wallSquint = live?.wall ? smooth(live.load ?? 0, 0.18, 0.85) : 0
+  const tackleGrit =
+    !live?.wall && !live?.goalkeeping && slide <= 0 ? smooth(live?.load ?? 0, 0.06, 0.36) : 0
+  const throwGrit = live?.throwing !== undefined ? bell((live.throwing + 0.03) / 0.2) : 0
+  const distGrit = live?.distribute !== undefined ? bell((live.distribute + 0.03) / 0.2) : 0
+  const cutGrit = smooth(Math.abs(live?.bank ?? 0), 0.12, 0.3) * running * 0.65
+
   const effort = Math.max(
     pain,
     0.48 * running,
+    0.34 * tired,
     smooth(slide, 0, 0.2) * smooth(slideDuration - slide, 0, 0.18),
-    bell(kick / 0.15),
+    kickStrike,
+    0.82 * gkFocus,
+    0.58 * tackleGrit,
+    0.46 * throwGrit,
+    0.42 * distGrit,
+    0.82 * wallBrace,
+    cutGrit,
   )
   const singing = live?.anthem ?? 0
   const voice = (live?.reactionTime ?? time) + id * 1.73
@@ -105,25 +128,49 @@ export function expression(
             ? 0.42
             : 0.73
   const period = 3.8 + 0.83 * Math.sin(id * 9)
-  const blink = bell(((((phase % period) + period) % period) - 0.25) / 0.065)
-  weights[0] = Math.max(
+  const rawBlink = bell(((((phase % period) + period) % period) - 0.25) / 0.065)
+  // Suppress involuntary idle blinks at peak kick contact or mid-dive so eyes stay locked on the ball.
+  const focusLock = Math.max(gkFocus * 0.9, kickStrike * 0.85, protest ? 0.6 * onset : 0)
+  const blink = rawBlink * (1 - focusLock)
+
+  const openW = Math.max(
     0.035 + 0.03 * Math.sin(phase * 3),
     singing * speech * 0.56,
     running * (0.17 + 0.14 * breath),
+    tired * (0.12 + 0.16 * breath),
     effort * 0.39 + pain * (0.21 * flinch + 0.13 * breath),
-    cheer * (0.68 + 0.24 * Math.sin(phase * 6)),
+    gkFocus * 0.34,
+    cheer * (0.64 + 0.28 * Math.sin(phase * 6) + 0.1 * heroCheer),
     talk ? onset * (0.05 + phrase * (0.1 + speech * volume)) : 0,
   )
-  weights[1] = cheer - 0.44 * pain - 0.28 * (live?.defeat ?? 0) - (protest ? 0.21 * onset : 0)
-  weights[2] =
+  const smileW =
+    cheer * (1 + 0.12 * heroCheer) -
+    0.44 * pain -
+    0.28 * (live?.defeat ?? 0) -
+    0.16 * gkFocus -
+    0.14 * wallBrace -
+    (protest ? 0.21 * onset : 0)
+  const browW =
     0.14 +
     0.56 * effort +
-    0.22 * cheer +
+    0.18 * gkHold +
+    0.22 * cheer -
+    0.12 * heroCheer +
     (protest ? 0.51 + 0.25 * phrase : surprise ? -0.49 - 0.49 * first : 0) * onset -
     0.24 * singing
-  weights[3] = Math.max(
+  const blinkW = Math.max(
     blink,
     flinch,
-    0.055 + 0.15 * cheer + (0.36 + 0.24 * breath) * pain + (protest ? 0.22 * onset : 0),
+    0.28 * wallSquint,
+    0.055 +
+      0.16 * cheer +
+      0.12 * gkFocus +
+      (0.36 + 0.24 * breath) * pain +
+      (protest ? 0.22 * onset : 0),
   )
+
+  weights[0] = cap(openW, 0, 1.05)
+  weights[1] = cap(smileW, -0.75, 1.15)
+  weights[2] = cap(browW, -0.95, 1.15)
+  weights[3] = cap(blinkW, 0, 1.05)
 }

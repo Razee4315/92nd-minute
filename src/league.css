@@ -1,0 +1,371 @@
+/* Keep the ball clear of the menu. The two short drills share a row. */
+#matchModes {
+  grid-template-columns: 0.86fr 1.14fr;
+  width: clamp(370px, 34vw, 590px);
+}
+#matchModes > :is(button, a:last-child) {
+  grid-column: 1 / -1;
+}
+#matchModes > a:not(:last-child) {
+  padding: 0 0.65em;
+  gap: 0.45em;
+  font-size: clamp(20px, min(1.8vw, 3.6dvh), 36px);
+}
+#matchModes > a:not(:last-child) svg:last-child {
+  display: none;
+}
+#matchModes #playLeague {
+  border-left: 3px solid var(--gold);
+  padding-left: calc(0.8em - 3px);
+}
+#playLeague small {
+  font: 700 clamp(12px, 1vw, 18px) Barlow, sans-serif;
+  color: #c5dcff;
+}
+#playLeague svg:last-child {
+  width: 0.64em;
+}
+#playLeague:is(:hover, :focus-visible) small {
+  color: inherit;
+}
+#league {
+  width: min(100%, 1160px, 149dvh);
+  margin: auto;
+  display: grid;
+  grid-template-columns: 0.85fr 1.15fr;
+  align-items: center;
+  gap: 5%;
+  font-size: clamp(15px, min(1.45vw, 2.4dvh), 24px);
+}
+#leagueBrief, #leagueBoard {
+  min-width: 0;
+}
+#leagueStatus {
+  margin: 0.65em 0 1em;
+  color: #daeaff;
+}
+#honours {
+  display: inline-flex;
+  align-items: center;
+  float: right;
+  margin-top: 0.22em;
+  gap: 0.4em;
+  font: 700 max(11px, 0.5em) Barlow, sans-serif;
+  color: var(--gold);
+}
+#leagueCup {
+  display: none;
+  position: relative;
+  margin-left: 0.35em;
+  color: var(--gold);
+}
+.champions #leagueCup { display: inline-flex; vertical-align: top; }
+#leagueCup svg, #honours svg {
+  width: 1em;
+  height: 1em;
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+}
+#leagueClubs .winner { position: relative; }
+#leagueClubs .winner::after {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  content: '★';
+  color: var(--gold);
+  font-size: 0.9em;
+  text-shadow: 0 1px 3px #081221;
+}
+#leagueClubs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+#leagueClubs button {
+  flex-direction: column;
+  padding: 0.45em;
+  height: auto;
+  gap: 0.3em;
+  font-size: 0.85em;
+  border-radius: 4px;
+  background: var(--panel);
+  color: #d8e8ff;
+}
+#leagueClubs button[aria-pressed=true] {
+  border-color: var(--gold);
+  background: #132e51;
+  color: var(--gold);
+  box-shadow: inset 0 -3px var(--gold);
+}
+#leagueClubs .badge {
+  width: min(9dvh, 7vw);
+  height: min(10dvh, 7.7vw);
+}
+#leagueOptions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 5px;
+}
+#leagueOptions label {
+  display: grid;
+  color: #bfd8ff;
+  font-size: 0.82em;
+  background: var(--panel);
+  padding: 0.55em 0.8em;
+  border-radius: 4px;
+}
+#leagueOptions select {
+  width: 100%;
+  background: #081c35;
+  color: white;
+  font-size: 1.27em;
+  border: 0;
+  min-height: 1.6em;
+}
+#league #leagueAction {
+  width: 100%;
+  justify-content: center;
+  margin-top: min(2dvh, 20px);
+}
+#leagueFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  color: #c5daf5;
+  font-size: max(12px, 0.78em);
+}
+#leagueReset {
+  height: 40px;
+  border: none;
+  color: var(--gold);
+  background: none;
+  padding: 0 0 0 8px;
+}
+#leagueBoard {
+  background: var(--panel);
+  border-radius: 5px;
+  padding: 1.25em 1.45em;
+}
+#leagueBoard table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+#leagueBoard caption {
+  text-align: left;
+  font: italic 800 1.8em/1 var(--display);
+  margin-bottom: 0.4em;
+}
+#leagueBoard thead {
+  color: #b9d3ef;
+  font-size: 0.8em;
+}
+#leagueBoard th:first-child {
+  text-align: left;
+  padding-left: 0.5em;
+}
+#leagueBoard tr {
+  border-bottom: 1px solid var(--rule);
+}
+#leagueBoard td {
+  width: 9%;
+}
+#leagueBoard td:last-child {
+  font-weight: 700;
+}
+#leagueBoard th div, #rounds div {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  height: clamp(34px, 6.1dvh, 86px);
+  white-space: nowrap;
+}
+#leagueBoard small, #rounds small {
+  color: #b9d3ef;
+  width: 0.8em;
+}
+#leagueBoard .badge, #rounds .badge {
+  width: 1.6em;
+  height: 1.8em;
+}
+#leagueBoard .mine, #rounds [aria-current] {
+  background: #1e426a;
+  color: var(--gold);
+  box-shadow: inset 3px 0 var(--gold);
+}
+#otherScores {
+  margin: 1.25em 0 0;
+  font-size: max(12px, 0.8em);
+  text-align: center;
+  color: #d9eaff;
+}
+#rounds div {
+  background: var(--panel);
+  padding: 0 0.8em;
+  border-bottom: 1px solid var(--rule);
+}
+#rounds small {
+  width: 3em;
+}
+#rounds b {
+  margin-left: auto;
+}
+#leagueResult, #league.champions #leagueStatus {
+  color: var(--gold);
+  font-weight: 700;
+}
+.match[data-scene='summary'] {
+  touch-action: pan-y;
+}
+#summary {
+  position: static;
+  margin: auto;
+  transform: none;
+}
+.match[data-scene='summary'] {
+  display: flex;
+}
+#report div {
+  position: relative;
+}
+#report div::before, #report div::after {
+  content: '';
+  height: 2px;
+  position: absolute;
+  bottom: -1px;
+  width: 45%;
+  background: #69b6ff;
+  transform-origin: left;
+  left: 0;
+  transform: scaleX(var(--home));
+}
+#report div::after {
+  left: auto;
+  right: 0;
+  transform-origin: right;
+  background: #ffcc5e;
+  transform: scaleX(var(--away));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .champions #leagueCup svg {
+    animation: liftCup 780ms cubic-bezier(.18,.73,.28,1.26) both;
+  }
+  .champions #leagueCup::after {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    left: 50%;
+    top: 45%;
+    width: 0.08em;
+    height: 0.14em;
+    box-shadow: -.58em -.5em #fff, 0 -.68em #ffe68a, .55em -.47em #fff,
+      .68em 0 #ffce33, .5em .35em #ffe68a, -.64em .31em #ffce33, -.6em 0 #fff;
+    animation: titleSpark 930ms 300ms ease-out both;
+  }
+  @keyframes liftCup {
+    from { opacity: 0; transform: translateY(.55em) scale(.7) rotate(-14deg); }
+    62% { opacity: 1; transform: translateY(-.13em) scale(1.12) rotate(6deg); }
+  }
+  @keyframes titleSpark {
+    from { opacity: 0; transform: scale(.6); }
+    25% { opacity: 1; }
+    to { opacity: 0; transform: scale(1.7) rotate(53deg); }
+  }
+  #report div::before, #report div::after {
+    animation: lineIn 440ms cubic-bezier(.2,.75,.3,1) both;
+  }
+  @keyframes lineIn { from { transform: scaleX(0); } }
+}
+/* Keep the score visible with the action buttons on a landscape phone. */
+@media (orientation: landscape) and (max-height: 680px) {
+  #summary {
+    display: grid;
+    align-content: center;
+    align-items: center;
+    grid-template-columns: 1.1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    column-gap: 4%;
+    width: min(94%, 1120px);
+    max-width: calc(100% - max(24px, var(--inset-left) + var(--inset-right)));
+    padding: max(9px, var(--inset-top)) 0 max(9px, var(--inset-bottom));
+  }
+  #resultCard { grid-column: 1; align-self: end; padding-bottom: 2dvh; }
+  #resultActions { grid-column: 1; align-self: start; padding-top: 2dvh; }
+  #summary h2 { margin: 0 0 2dvh; font-size: clamp(30px, 10dvh, 54px); }
+  #summary .fixture { font-size: min(3vw, 5.6dvh); gap: 0.25em; }
+  #finalScore { margin: 0 0.18em; }
+  #report { grid-column: 2; grid-row: 1 / 3; margin: 0; }
+  #report div { padding: 0 0.5em; height: 8.8dvh; font-size: clamp(12px, 3.6dvh, 17px); }
+  #report b { font-size: inherit; }
+  #scorers, #leagueResult { font-size: clamp(13px, 3.6dvh, 18px); margin: 0.32em 0; }
+  #scorers:empty { display: none; }
+  #summary .matchActions { gap: 5px; flex-wrap: wrap; }
+  #summary button { padding: 0 5px; height: clamp(37px, 10.5dvh, 52px); font-size: clamp(13px, 3.6dvh, 18px); }
+  #summary .gold { font-size: clamp(16px, 4.8dvh, 24px); }
+  #halfTeam { margin: 0 0 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #leagueBoard tr.mine, #rounds [aria-current] {
+    animation: teamReveal 0.38s ease-out;
+  }
+  @keyframes teamReveal {
+    from { background-color: #4b7099; }
+  }
+  #leagueClubs button[aria-pressed=true] .badge {
+    animation: crestIn 0.22s ease-out;
+  }
+  #matchModes > :is(button,a) svg:last-child {
+    transition: transform 160ms ease;
+  }
+  #matchModes > :is(button,a):is(:hover,:focus-visible) svg:last-child {
+    transform: translateX(0.15em);
+  }
+}
+@media (max-width: 950px) {
+  #league { gap: 3%; }
+  #leagueBoard { padding: 0.9em; }
+  #leagueBoard th div { gap: 0.28em; }
+}
+@media (max-aspect-ratio: 1/1), (max-width: 680px) and (min-height: 540px) {
+  #matchModes { width: min(100%, 480px); }
+  #matchModes > a:not(:last-child) { font-size: clamp(16px, 5vw, 24px); }
+  #league {
+    width: min(100%, 510px);
+    grid-template-columns: 1fr;
+    gap: 0.55em;
+    font-size: clamp(13px, 3.9vw, 18px);
+  }
+  #leagueStatus { margin: 0.45em 0 0.75em; }
+  #leagueClubs button { flex-direction: row; }
+  #leagueClubs .badge { width: 8vw; height: min(9vw, 50px); }
+  #leagueBoard th div, #rounds div { height: clamp(28px, 4.5dvh, 48px); }
+  #leagueBoard { padding: 0.75em; }
+  #leagueBoard caption { font-size: 1.5em; }
+  #otherScores { margin-top: 0.7em; }
+  .match[data-scene='menu'][data-page='league'] { align-items: safe center; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  #matchModes { width: min(49vw, 360px); }
+  #matchModes > a:not(:last-child) { font-size: clamp(15px, min(5dvh, 2.8vw), 22px); }
+  #league {
+    width: 100%;
+    font-size: clamp(12px, min(2.2vw, 3.6dvh), 18px);
+    gap: 3%;
+  }
+  #league #leagueTitle { font-size: 9dvh; }
+  #leagueStatus { margin: 0.3em 0 0.48em; }
+  #leagueClubs button { flex-direction: row; padding: 0.2em; min-height: 11dvh; }
+  #leagueClubs .badge { width: 7dvh; height: 8dvh; }
+  #leagueOptions label { padding: 0.2em 0.4em; }
+  #leagueOptions select { min-height: 1.8em; }
+  #league #leagueAction { margin-top: 1.5dvh; height: 12dvh; font-size: 6dvh; }
+  #leagueFooter, #leagueReset { height: 10dvh; min-height: 0; font-size: 11px; }
+  #leagueBoard { padding: 0.55em; }
+  #leagueBoard caption { font-size: 1.4em; margin-bottom: 0.14em; }
+  #leagueBoard th div, #rounds div { height: 8.4dvh; }
+  #otherScores { margin-top: 0.45em; font-size: 0.9em; }
+}

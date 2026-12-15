@@ -66,6 +66,7 @@ if (fixed) {
 let last = 0,
   slow = 0,
   previous = ''
+renderer.domElement.addEventListener('webglcontextrestored', () => { previous = '' })
 async function startMatch() {
   await Promise.all(
     ['./crowd.webp', './grass.webp'].map((url) => {

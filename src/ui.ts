@@ -134,6 +134,17 @@ function syncAudio(force = false) {
   if (soundtrack.paused && !soundtrack.ended) void soundtrack.play().catch(() => {})
 }
 document.addEventListener('visibilitychange', () => syncAudio(true))
+window.addEventListener('minute-pause', () => {
+  state.playing = false
+  syncAudio(true)
+})
+Object.assign(window, {
+  minuteBack() {
+    if (!$('facts').hidden) details()
+    else location.href = './'
+    return true
+  },
+})
 const runningTime = () => (state.cinema ? duration : 15)
 const elapsed = () => (state.cinema ? state.screen : state.t - start)
 const markers = Array.from(hud.querySelectorAll<HTMLElement>('.track i'))

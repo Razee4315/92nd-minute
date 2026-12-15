@@ -1,6 +1,6 @@
 /* Floodlit menu. The stadium is opaque even when returning from live play. */
 .match[data-scene='menu'] {
-  --top: max(env(safe-area-inset-top), clamp(12px, 3.8dvh, 50px));
+  --top: max(var(--inset-top), clamp(12px, 3.8dvh, 50px));
   --panel: #061932e8;
   --rule: #aacfff45;
   padding: calc(var(--top) + 50px) var(--edge) max(4dvh, var(--base));
@@ -540,7 +540,7 @@
 }
 @media (max-height: 560px) and (orientation: landscape) {
   .match[data-scene='menu'] {
-    --top: max(5px, env(safe-area-inset-top));
+    --top: max(5px, var(--inset-top));
     padding-top: calc(var(--top) + 44px);
     padding-bottom: var(--base);
   }

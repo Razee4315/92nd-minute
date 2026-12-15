@@ -36,6 +36,10 @@
   width: 17px;
   height: 6px;
 }
+#breakBrief {
+  left: var(--pad);
+  top: clamp(86px, 13.5vh, 142px);
+}
 #activeMark,
 #recipient {
   position: absolute;
@@ -105,6 +109,13 @@
     top: 16%;
     width: 76px;
   }
+  #breakBrief {
+    left: auto;
+    right: var(--pad);
+    top: 116px;
+    align-items: flex-end;
+    max-width: min(210px, 48vw);
+  }
 }
 @media (orientation: portrait) {
   #radar {
@@ -122,6 +133,10 @@
   width: 13px;
   height: 13px;
   box-shadow: 0 1px 5px #0006;
+}
+.attack #target.sweet svg {
+  color: var(--mint);
+  filter: drop-shadow(0 0 9px #5eeeb1b8);
 }
 .moveKeys,
 #intro,
@@ -162,6 +177,13 @@
   font-size: 17px;
   margin: 4px 0 0;
 }
+#introBest {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--gold);
+  letter-spacing: 0.02em;
+}
 #intro button {
   width: 186px;
   font-size: 19px;
@@ -191,9 +213,23 @@
   bottom: 13%;
   width: min(320px, 64vw);
 }
+#force .forceHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+}
 #force b {
   font: italic 800 22px var(--display);
   text-transform: uppercase;
+}
+#forcePct {
+  font: italic 800 19px var(--display);
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+#force.sweet #forcePct {
+  color: var(--mint);
 }
 #force .meter {
   margin-top: 9px;
@@ -207,12 +243,22 @@
   display: none;
   position: absolute;
   bottom: 145px;
-  right: 5vw;
+  right: max(5vw, var(--inset-right));
   height: 34px;
   width: 141px;
   padding: 0;
   font-size: 14px;
   background: #061833bd;
+  transition:
+    background 0.14s,
+    border-color 0.14s,
+    color 0.14s;
+}
+#spin[data-curl='-1'],
+#spin[data-curl='1'] {
+  background: #ffda4826;
+  border-color: var(--gold);
+  color: var(--gold);
 }
 #stick,
 #pads {
@@ -220,21 +266,37 @@
   touch-action: none;
   pointer-events: auto;
   position: absolute;
-  bottom: max(22px, env(safe-area-inset-bottom));
+  bottom: max(22px, var(--inset-bottom));
 }
 #stick {
-  left: 6vw;
+  left: max(6vw, var(--inset-left));
   width: 120px;
   height: 120px;
   border-radius: 50%;
   border: 2px solid #ffffff82;
   background: #09192c59;
+  transition:
+    border-color 0.14s,
+    box-shadow 0.14s;
+}
+#stick.active {
+  border-color: var(--gold);
+  box-shadow: 0 0 18px #ffda4842;
+}
+#stick.aimHint {
+  border-color: var(--mint);
+  box-shadow: 0 0 16px #5eeeb14d;
 }
 #stick div {
   position: absolute;
   inset: 30%;
   border-radius: 50%;
   background: #ffffff9c;
+  transition: transform 0.1s ease-out;
+}
+#stick.active div {
+  background: #ffda48de;
+  transition: none;
 }
 #pads {
   grid-template-columns: repeat(2, 68px);
@@ -251,9 +313,21 @@
 #pads #strike {
   background: var(--gold);
   color: var(--navy);
+  font-weight: 700;
 }
+#pads #strike.charging {
+  box-shadow: 0 0 16px #ffda4878;
+}
+#pads #strike.charging.sweet {
+  background: var(--mint);
+  border-color: var(--mint);
+  box-shadow: 0 0 18px #5eeeb199;
+}
+#pads #run.active,
+#pads button.pressed,
 #pads button:active {
   background: #328ae5;
+  border-color: #9dd1ff;
 }
 @media (pointer: coarse), (max-width: 850px) {
   #spin {
@@ -321,6 +395,11 @@
     left: 0;
     transform: skew(-6deg);
   }
+  #breakBrief {
+    top: 112px;
+    right: var(--pad);
+    max-width: min(200px, 56vw);
+  }
   #intro p {
     font-size: 14px;
   }
@@ -339,8 +418,39 @@
   }
 }
 @media (max-height: 540px) and (orientation: landscape) {
+  #breakBrief {
+    top: 86px;
+    right: var(--pad);
+    left: auto;
+    align-items: flex-end;
+    max-width: 160px;
+    gap: 3px;
+  }
+  #breakBrief .challenge-pill {
+    padding: 3px 7px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  #breakBrief .challenge-pill b {
+    font-size: 11px;
+  }
+  #breakBrief .challenge-pill em,
+  #breakBrief .challenge-streak {
+    display: none;
+  }
+  #breakBrief .challenge-pb {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+  #breakBrief .challenge-pb strong {
+    font-size: 14px;
+  }
+  #breakBrief .challenge-pb small {
+    display: none;
+  }
   #intro {
     bottom: 5%;
+    max-width: 240px;
   }
   #intro h1 {
     font-size: 23px;
@@ -348,9 +458,13 @@
   #intro p {
     display: none;
   }
+  #introBest {
+    font-size: 11px;
+    margin-top: 2px;
+  }
   #intro button {
     height: 35px;
-    margin-top: 7px;
+    margin-top: 6px;
   }
   #stick {
     height: 90px;
@@ -364,6 +478,10 @@
     bottom: 6%;
     width: 32vw;
   }
+  #force b,
+  #forcePct {
+    font-size: 17px;
+  }
   #pads,
   #stick {
     bottom: 12px;
@@ -371,6 +489,11 @@
   #spin {
     bottom: 103px;
     height: 29px;
+  }
+}
+@media (max-height: 360px) and (orientation: landscape) {
+  #breakBrief .challenge-pb {
+    display: none;
   }
 }
 @media (orientation: portrait) and (max-height: 775px) {
@@ -400,5 +523,12 @@
   }
   #force {
     bottom: 169px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #stick,
+  #stick div,
+  #spin {
+    transition: none !important;
   }
 }

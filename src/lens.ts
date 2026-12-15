@@ -1,7 +1,12 @@
 import * as T from 'three'
 import { camera, scene, renderer, lights, detail } from './stage'
 import { lawn, stadium, type NetHit } from './stadium'
-const output = new T.WebGLRenderTarget(1, 1, { depthTexture: new T.DepthTexture(1, 1), samples: 2 })
+
+const maxSamples = Math.min(2, renderer.capabilities.maxSamples || 0)
+const output = new T.WebGLRenderTarget(1, 1, {
+  depthTexture: new T.DepthTexture(1, 1),
+  samples: maxSamples,
+})
 const screen = new T.Scene(),
   ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
 const uniforms = {
@@ -12,6 +17,7 @@ const uniforms = {
   pixel: { value: new T.Vector2() },
   motion: { value: new T.Vector2() },
   film: { value: new T.Vector4(0, 1, 0, 0) },
+  depthParams: { value: new T.Vector3(15, 300, 299.95) },
 }
 screen.add(
   new T.Mesh(
@@ -24,10 +30,10 @@ screen.add(
  varying vec2 coord;
  uniform sampler2D colorMap,depthMap;
  uniform vec2 pixel,motion;
- uniform float detail, focus; uniform vec4 film;
+ uniform float detail, focus; uniform vec4 film; uniform vec3 depthParams;
  float depth(vec2 p){
    float z=textureLod(depthMap,p,0.).x;
-   return 15./(300.-z*299.95);
+   return depthParams.x/(depthParams.y-z*depthParams.z);
  }
  void main(){
    if(abs(coord.y-.5)>.5-film.x){gl_FragColor=vec4(0.,0.,0.,1.);return;}
@@ -42,13 +48,24 @@ screen.add(
    float occ=0.;
    int taps=fast?0:detail<.5?4:(film.z>5.&&blur>.7?(detail>1.5?24:12):8);
    bool stationary=blur<.05 && dot(motion,motion)<.0025;
+   float invTaps=taps>0?1./float(taps):0.;
+   float invTapsM1=taps>1?1./float(taps-1):0.;
+   // Incremental 2.4 rad rotation avoids per-tap sin/cos on mobile GPUs.
+   const float kCos=-0.7373937155412454;
+   const float kSin=0.675463180551151;
+   vec2 dir=vec2(1.,0.);
    for(int i=0;i<taps;i++){
      float f=float(i);
-     vec2 dir=vec2(cos(f*2.4),sin(f*2.4));
-     vec2 offset=pixel*dir*(2.+f);
-     float diff=i<8?d-depth(coord+offset):0.;
-     occ+=smoothstep(.018,.14,diff)*(1.-smoothstep(.18,.76,diff));
-     if(!stationary) rgb+=textureLod(colorMap,coord+pixel*(dir*blur*sqrt((f+.5)/float(taps))+motion*(f/float(taps-1)-.5)),0.).rgb;
+     if(i<8){
+       vec2 offset=pixel*dir*(2.+f);
+       float diff=d-depth(coord+offset);
+       occ+=smoothstep(.018,.14,diff)*(1.-smoothstep(.18,.76,diff));
+     }
+     if(!stationary){
+       vec2 tapUv=coord+pixel*(dir*blur*sqrt((f+.5)*invTaps)+motion*(f*invTapsM1-.5));
+       rgb+=textureLod(colorMap,tapUv,0.).rgb;
+     }
+     dir=vec2(dir.x*kCos-dir.y*kSin,dir.x*kSin+dir.y*kCos);
    }
    rgb*=(1.-occ*(detail<.5?.11:.055))/(stationary?2.:float(taps)+2.);
    if(film.z>0.){
@@ -71,14 +88,18 @@ export function level(q: number) {
   if (q === quality) return
   quality = detail.value = q
   lights[1].castShadow = q > 0
-  for (const light of lights.slice(0, 2)) {
-    const size = [768, 1024, 1536][q]
-    light.shadow.mapSize.set(size, size)
-    light.shadow.map?.dispose()
-    light.shadow.map = null
+  const size = [768, 1024, 1536][q]
+  lights[0].shadow.mapSize.set(size, size)
+  lights[0].shadow.map?.dispose()
+  lights[0].shadow.map = null
+  if (q > 0) lights[1].shadow.mapSize.set(size, size)
+  lights[1].shadow.map?.dispose()
+  lights[1].shadow.map = null
+  const nextSamples = q === 2 ? maxSamples : 0
+  if (output.samples !== nextSamples) {
+    output.samples = nextSamples
+    output.dispose()
   }
-  output.samples = q === 2 ? 2 : 0
-  output.dispose()
 }
 const a = new T.Vector3(),
   b = new T.Vector3()
@@ -90,21 +111,36 @@ export function render(
 ) {
   stadium(t, film?.hit)
   lawn.visible = lawn.visible && quality > 0
-  if (quality === 0 && !film) {
+  const bars = film?.bars || 0
+  const fade = film?.fade ?? 1
+  const aperture = film?.aperture || 0
+  // Bypass offscreen FBO + DepthTexture on Performance mode during live play (no bars/fade/DOF/blur).
+  const direct =
+    quality === 0 &&
+    (!film || (bars === 0 && fade > 0.999 && aperture < 1 && velocity.lengthSq() < 1e-4))
+  if (direct) {
     renderer.toneMapping = T.ACESFilmicToneMapping
+    renderer.toneMappingExposure = film ? 0.92 : 1
     renderer.render(scene, camera)
     return
   }
-  renderer.toneMapping = T.NoToneMapping
   const { width: w, height: h } = renderer.domElement
-  output.setSize(w, h)
-  uniforms.film.value.set(film?.bars || 0, film?.fade ?? 1, film?.aperture || 0, 0)
+  if (w <= 0 || h <= 0) return
+  renderer.toneMapping = T.NoToneMapping
+  renderer.toneMappingExposure = 1
+  if (output.width !== w || output.height !== h) output.setSize(w, h)
+  uniforms.film.value.set(bars, fade, aperture, 0)
   uniforms.pixel.value.set(1 / w, 1 / h)
+  uniforms.depthParams.value.set(camera.near * camera.far, camera.far, camera.far - camera.near)
   uniforms.focus.value = point.distanceTo(camera.position)
   camera.updateMatrixWorld()
-  a.copy(point).project(camera)
-  b.copy(point).addScaledVector(velocity, 0.004).project(camera)
-  uniforms.motion.value.set(((b.x - a.x) * w) / 2, ((b.y - a.y) * h) / 2).clampLength(0, 1.75)
+  if (velocity.lengthSq() > 1e-8) {
+    a.copy(point).project(camera)
+    b.copy(point).addScaledVector(velocity, 0.004).project(camera)
+    uniforms.motion.value.set(((b.x - a.x) * w) / 2, ((b.y - a.y) * h) / 2).clampLength(0, 1.75)
+  } else {
+    uniforms.motion.value.set(0, 0)
+  }
   renderer.setRenderTarget(output)
   renderer.render(scene, camera)
   renderer.setRenderTarget(null)

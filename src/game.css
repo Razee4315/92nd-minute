@@ -3,7 +3,7 @@
   --navy: #061329;
   --white: #f6faff;
   --mint: #5eeeb1;
-  --pad: clamp(22px, 3vw, 64px);
+  --pad: max(var(--sides), clamp(22px, 3vw, 64px));
   --display: 'Barlow Condensed', Impact, sans-serif;
   font:
     600 16px Barlow,
@@ -97,7 +97,7 @@ footer {
   right: var(--pad);
 }
 header {
-  top: max(env(safe-area-inset-top), clamp(17px, 3.9vh, 45px));
+  top: max(var(--inset-top), clamp(17px, 3.9vh, 45px));
 }
 .logo {
   font: italic 800 clamp(29px, 2.8vw, 52px)/1 var(--display);
@@ -260,7 +260,7 @@ nav button,
   width: 17px;
 }
 footer {
-  bottom: max(env(safe-area-inset-bottom), clamp(28px, 5vh, 62px));
+  bottom: max(var(--inset-bottom), clamp(28px, 5vh, 62px));
   align-items: flex-end;
 }
 .distance div,
@@ -622,7 +622,7 @@ select {
   }
 
   :root {
-    --pad: 17px;
+    --pad: max(var(--sides), 17px);
   }
   nav {
     gap: 6px;
@@ -691,7 +691,7 @@ select {
     margin-top: 2px;
   }
   footer {
-    bottom: max(22px, env(safe-area-inset-bottom));
+    bottom: max(22px, var(--inset-bottom));
     padding-bottom: 100px;
   }
   .distance div {
@@ -725,7 +725,7 @@ select {
 }
 @media (max-height: 540px) and (orientation: landscape) {
   :root {
-    --pad: 17px;
+    --pad: max(var(--sides), 17px);
   }
   header {
     top: 10px;

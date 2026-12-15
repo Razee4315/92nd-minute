@@ -1,0 +1,86 @@
+name: Android test APK
+
+on:
+  push:
+    branches: [android/match-night]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: APK architectures
+        type: choice
+        options: [universal, arm64]
+        default: universal
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Optimized Android test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      APK: ${{ inputs.package || 'universal' }}
+      GRADLE_OPTS: -Dorg.gradle.daemon=false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Use the runner's Android SDK and NDK
+        run: |
+          ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -f "$ndk/source.properties"
+          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          cat "$ndk/source.properties"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: minute92-gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock', 'tools/android.mjs') }}
+          restore-keys: minute92-gradle-${{ runner.os }}-
+      - name: Preserve the test key for in-place updates
+        uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: minute92-android-debug-keystore
+      - run: npm ci
+      - run: npm test
+      - run: npm run android:check
+      - name: Build and verify the test APK
+        run: |
+          if [ "$APK" = arm64 ]; then
+            npm run android:apk
+          else
+            npm run android:universal
+          fi
+      - name: Verify the renderer recovery hook reached Wry
+        run: grep -rq --include=RustWebViewClient.kt "override fun onRenderProcessGone" src-tauri/gen/android
+      - name: Record the package checksum
+        working-directory: artifacts
+        run: |
+          sha256sum *.apk | tee SHA256SUMS
+          echo "### 92nd Minute · $APK · optimized test build" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download the artifact below and extract the APK. This build uses a test signing key." >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 92nd-Minute-Android-${{ env.APK }}
+          path: artifacts/
+          compression-level: 0
+          if-no-files-found: error

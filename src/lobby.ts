@@ -1,4 +1,5 @@
 import { teams } from './clubs'
+import { cup, leagueMenu, leaguePanel } from './leagueMenu'
 import { formations, numbers, type Shape } from './match'
 
 const path = (d: string) =>
@@ -33,11 +34,13 @@ export const lobby = `
     <h1 id="matchTitle">Match Night</h1>
     <div id="matchModes">
       <button id="playMatch" class="primary">${match}<span>Play match</span>${arrow}</button>
+      <button id="playLeague">${cup}<span>Night league</span><small id="leagueTag"></small>${next}</button>
       <a href="?kick">${shot}<span>Free kicks</span>${next}</a>
       <a href="?break">${steps}<span>Counterattack</span>${next}</a>
       <a href="?film">${film}<span>Match film</span>${next}</a>
     </div>
   </section>
+  ${leaguePanel}
   <section id="teams" hidden aria-labelledby="teamsTitle">
     <h1 id="teamsTitle">Choose teams</h1>
     <div id="choicesMatch">${['Home', 'Away']
@@ -95,7 +98,8 @@ export function lobbyControls(
   let shape: Shape = '4-3-3',
     pick = -1
   let page = 0
-  const pages = ['landing', 'teams', 'tactics']
+  const pages = ['landing', 'teams', 'tactics', 'league']
+  const league = leagueMenu(root, setup, open)
   const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('#formations button'))
   const hint = el('tacticsHint').querySelector('span')!
   const shirts = defaultOrder().map((_, slot) => {
@@ -162,7 +166,9 @@ export function lobbyControls(
     pages.forEach((id, j) => (el(id).hidden = j !== page))
     el('back').hidden = page === 0
     el('identity').hidden = page !== 0
-    if (page === 1) prepare()
+    if (page === 0 || page === 1) league.leave()
+    if (page === 3) league.enter()
+    if (page === 1 || page === 2) prepare()
     if (page === 2) {
       pick = -1
       el('yourClub').innerHTML =
@@ -173,7 +179,9 @@ export function lobbyControls(
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }
   el('playMatch').onclick = () => open(1)
-  el('back').onclick = () => open(Math.max(0, page - 1))
+  el('playLeague').onclick = () => open(3)
+  const back = () => open(page === 2 ? (league.current ? 3 : 1) : 0)
+  el('back').onclick = back
   el('next').onclick = () => open(2)
   const expand = el('expand')
   expand.hidden = !document.fullscreenEnabled
@@ -190,6 +198,8 @@ export function lobbyControls(
   open(0)
   return {
     open,
+    back,
+    league,
     get order() {
       return currentOrder()
     },
@@ -200,12 +210,12 @@ export function lobbyControls(
       return page
     },
     advance() {
-      el(['playMatch', 'next', 'start'][page]).click()
+      el(['playMatch', 'next', 'start', 'leagueAction'][page]).click()
     },
     navigate(dir: number) {
       const items = Array.from(
         el(pages[page]).querySelectorAll<HTMLElement>('button:not(:disabled),a,select'),
-      )
+      ).filter(item => item.getClientRects().length)
       const active = items.indexOf(document.activeElement as HTMLElement)
       items[active === -1 ? 0 : (active + dir + items.length) % items.length].focus({
         preventScroll: true,

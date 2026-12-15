@@ -61,6 +61,13 @@ export function fixture(root: HTMLElement) {
   })
   refresh()
   return {
+    choose(home: number, away: number, playing: number) {
+      picked[0] = home
+      picked[1] = away
+      side = playing
+      selects.forEach((select, i) => (select.value = String(picked[i])))
+      refresh()
+    },
     get kits(): [number, number] {
       return [picked[side], picked[1 - side]]
     },

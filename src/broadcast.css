@@ -1,7 +1,7 @@
 /* Match setup shares one screen with the live kit preview. */
 .match {
-  --edge: max(env(safe-area-inset-left), env(safe-area-inset-right), clamp(16px, 5vw, 100px));
-  --base: max(env(safe-area-inset-bottom), 12px);
+  --edge: max(var(--inset-left), var(--inset-right), clamp(16px, 5vw, 100px));
+  --base: max(var(--inset-bottom), 12px);
 }
 .match header {
   left: var(--edge);
@@ -155,6 +155,42 @@
 #skip {
   flex-shrink: 0;
 }
+#recent {
+  width: 100%;
+  margin-top: 8px;
+}
+#transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px;
+  width: min(42vw, 480px);
+  background: #05152bea;
+  border-radius: 8px;
+  pointer-events: auto;
+}
+#transport button {
+  flex: none;
+  border: 0;
+  height: 42px;
+  padding: 0;
+  width: 42px;
+}
+#transport #reviewRate { width: 61px; font-variant-numeric: tabular-nums; }
+#scrub {
+  min-width: 0;
+  flex: 1;
+  height: 36px;
+  margin: 0;
+  accent-color: var(--gold);
+  touch-action: none;
+}
+@media (max-width: 680px) {
+  #highlight:has(#transport:not([hidden])) { flex-wrap: wrap; align-items: center; }
+  #transport { order: 1; width: 100%; }
+  #highlight:has(#transport:not([hidden])) div { padding: 6px 10px; }
+  #highlight:has(#transport:not([hidden])) b { font-size: 18px; }
+}
 #formationBoard {
   position: absolute;
   width: min(90vw, 68dvh, 540px);
@@ -232,6 +268,25 @@
   #stick i {
     box-shadow: 0 2px 6px #06132980;
   }
+  .match[data-stick='right'] #stick {
+    left: auto;
+    right: var(--edge);
+  }
+  .match[data-stick='right'] #touch {
+    left: var(--edge);
+    right: auto;
+  }
+  #stick.steering {
+    border-color: var(--gold);
+  }
+  #stick.steering i {
+    background: var(--gold);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #stick:not(.steering) i {
+      transition: transform 115ms ease-out;
+    }
+  }
   #touch button {
     height: clamp(44px, 7dvh, 60px);
     font: italic 800 18px var(--display);
@@ -294,11 +349,11 @@
 }
 @media (orientation: portrait) and (max-width: 700px) {
   .match {
-    --edge: 16px;
+    --edge: max(var(--sides), 16px);
   }
   .match[data-scene='menu'] {
     align-items: safe end;
-    padding-top: max(116px, calc(88px + env(safe-area-inset-top)));
+    padding-top: max(116px, calc(88px + var(--inset-top)));
     padding-bottom: max(3.8dvh, var(--base));
   }
   #welcome {
@@ -361,7 +416,7 @@
   }
   #pitchMap {
     position: fixed;
-    top: max(78px, calc(44px + env(safe-area-inset-top)));
+    top: max(78px, calc(44px + var(--inset-top)));
     left: var(--edge);
   }
   #notice {
@@ -389,7 +444,7 @@
 @media (max-height: 440px) {
   .match[data-scene='menu'] {
     padding-top: 52px;
-    padding-bottom: max(6px, env(safe-area-inset-bottom));
+    padding-bottom: max(6px, var(--inset-bottom));
   }
   #welcome {
     width: min(410px, 67vw);
@@ -457,7 +512,7 @@
 
 /* Keep the carrier's face clear during the save cutaway. */
 .match #notice.keeper {
-  top: max(80px, calc(env(safe-area-inset-top) + 70px));
+  top: max(80px, calc(var(--inset-top) + 70px));
   left: var(--edge, 4vw);
   max-width: 35vw;
   transform: none;
@@ -466,13 +521,13 @@
 }
 @media (orientation: portrait) {
   .match #notice.keeper {
-    top: max(86px, calc(env(safe-area-inset-top) + 80px));
+    top: max(86px, calc(var(--inset-top) + 80px));
     max-width: 75vw;
   }
 }
 @media (max-height: 520px) {
   .match #notice.keeper {
-    top: max(54px, calc(env(safe-area-inset-top) + 48px));
+    top: max(54px, calc(var(--inset-top) + 48px));
     max-width: 28vw;
     font-size: 14px;
   }

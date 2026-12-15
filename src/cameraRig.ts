@@ -1,0 +1,729 @@
+import * as T from 'three'
+import { Vector3 as V } from 'three'
+import { clamp, smooth } from './play'
+import { booking, type Phase } from './match'
+import type { Frame } from './replayMotion'
+
+export type Angle = 'Broadcast' | 'Close' | 'Wide'
+export type CameraMode = Angle | 'foul' | 'goal' | 'save' | 'replay'
+
+export type CameraIncident = {
+  offender: number
+  victim: number
+  card: 'yellow' | 'second' | 'red' | null
+  age: number
+}
+
+export type CameraInput = {
+  frame: Frame
+  angle: Angle
+  aspect: number
+  replay: boolean
+  reducedMotion: boolean
+  phase: Phase
+  restart: string
+  live: boolean
+  control: number
+  charge: number
+  aim: number
+  keeperAI: boolean
+  held: number
+  pendingPunt: boolean
+  attackDir0: number
+  ownerTeamDir: number
+  celebrationRun: V
+  incident: CameraIncident | null
+}
+
+export type CameraOutput = {
+  eye: V
+  focus: V
+  fov: number
+  near: number
+  mode: CameraMode
+  fade: number
+  aperture: number
+}
+
+export type Spring1D = { x: number; v: number; tx?: number }
+export type Spring3D = {
+  x: number
+  y: number
+  z: number
+  vx: number
+  vy: number
+  vz: number
+  tx?: number
+  ty?: number
+  tz?: number
+}
+
+const cap = T.MathUtils.clamp
+
+function rampCoefficients(wdt: number, e: number): [number, number] {
+  if (wdt < 1e-3) {
+    const w2 = wdt * wdt
+    return [w2 * (1 / 6 - wdt * (1 / 12 - wdt / 40)), wdt * (0.5 - wdt * (1 / 3 - wdt / 8))]
+  }
+  return [1 + e - (2 * (1 - e)) / wdt, (1 - (1 + wdt) * e) / wdt]
+}
+
+// Exact closed-form analytical solution for a critically damped harmonic oscillator tracking a
+// linearly moving target. Frame-rate independent across 30/60/90/120/240Hz with zero overshoot.
+export function stepSpring1D(s: Spring1D, target: number, omega: number, dt: number): number {
+  if (dt <= 0) return s.x
+  const tx0 = s.tx ?? target
+  const delta = target - tx0
+  const d0 = s.x - tx0
+  const v0 = s.v
+  const wdt = omega * dt
+  const e = Math.exp(-wdt)
+  const c = v0 + omega * d0
+  let x = tx0 + (d0 + c * dt) * e
+  let v = (v0 - omega * c * dt) * e
+  if (delta !== 0) {
+    const [rx, rv] = rampCoefficients(wdt, e)
+    x += delta * rx
+    v += delta * omega * rv
+  }
+  s.x = x
+  s.v = v
+  s.tx = target
+  return x
+}
+
+export function snapSpring1D(s: Spring1D, value: number) {
+  s.x = value
+  s.v = 0
+  s.tx = value
+}
+
+export function stepSpring3D(s: Spring3D, tx: number, ty: number, tz: number, omega: number, dt: number) {
+  if (dt <= 0) return
+  const tx0 = s.tx ?? tx
+  const ty0 = s.ty ?? ty
+  const tz0 = s.tz ?? tz
+  const wdt = omega * dt
+  const e = Math.exp(-wdt)
+  const [rx, rv] = rampCoefficients(wdt, e)
+
+  const dx = s.x - tx0
+  const cx = s.vx + omega * dx
+  const delX = tx - tx0
+  s.x = tx0 + (dx + cx * dt) * e + delX * rx
+  s.vx = (s.vx - omega * cx * dt) * e + delX * omega * rv
+
+  const dy = s.y - ty0
+  const cy = s.vy + omega * dy
+  const delY = ty - ty0
+  s.y = ty0 + (dy + cy * dt) * e + delY * rx
+  s.vy = (s.vy - omega * cy * dt) * e + delY * omega * rv
+
+  const dz = s.z - tz0
+  const cz = s.vz + omega * dz
+  const delZ = tz - tz0
+  s.z = tz0 + (dz + cz * dt) * e + delZ * rx
+  s.vz = (s.vz - omega * cz * dt) * e + delZ * omega * rv
+
+  s.tx = tx
+  s.ty = ty
+  s.tz = tz
+}
+
+export function snapSpring3D(s: Spring3D, x: number, y: number, z: number) {
+  s.x = x
+  s.y = y
+  s.z = z
+  s.vx = s.vy = s.vz = 0
+  s.tx = x
+  s.ty = y
+  s.tz = z
+}
+
+// Infinitely differentiable lower/upper soft bounds (no sharp velocity kinks).
+export function softMax(floor: number, x: number, k: number): number {
+  const d = x - floor
+  return floor + 0.5 * (d + Math.sqrt(d * d + k * k))
+}
+
+export function softMin(ceil: number, x: number, k: number): number {
+  const d = ceil - x
+  return ceil - 0.5 * (d + Math.sqrt(d * d + k * k))
+}
+
+const isLiveAngle = (mode: CameraMode | ''): mode is Angle =>
+  mode === 'Broadcast' || mode === 'Close' || mode === 'Wide'
+
+// Keep pitch-level cameras strictly inside the stadium's rounded perimeter boards.
+export function clampInsideStadiumPerimeter(v: V) {
+  const rx = 56.5
+  const rz = 36.8
+  const dx = (v.x - 52.5) / rx
+  const dz = v.z / rz
+  const norm = Math.pow(Math.abs(dx), 6) + Math.pow(Math.abs(dz), 6)
+  if (norm > 1) {
+    const scale = Math.pow(norm, -1 / 6)
+    v.x = 52.5 + dx * scale * rx
+    v.z = dz * scale * rz
+  }
+  v.x = cap(v.x, -3.5, 108.5)
+  v.z = cap(v.z, -36.2, 36.2)
+}
+
+function insidePerimeterMargin(x: number, z: number): number {
+  const dx = (x - 52.5) / 56.5
+  const dz = z / 36.8
+  return 1 - (Math.pow(Math.abs(dx), 6) + Math.pow(Math.abs(dz), 6))
+}
+
+// Keep the broadcast gantry strictly inside the open stadium bowl:
+// in front of Tier 1/2 overhangs (z <= 52.5), above Tier 0 fascia, and below the roof lip (y < 37.5).
+export function clampGantryInBowl(eye: V) {
+  eye.z = softMin(52.2, eye.z, 2.8)
+  if (eye.z > 44) {
+    const minStandY = 14.2 + (eye.z - 44) * 0.65
+    eye.y = softMax(minStandY, eye.y, 1.4)
+  }
+  eye.y = softMin(36.8, eye.y, 1.6)
+}
+
+// Project a ground focus point into a directional shadow camera's orthonormal basis and snap it
+// to exact shadow-map texel increments, eliminating shadow edge swimming during smooth camera pans.
+export function snapShadowTarget(
+  px: number,
+  pz: number,
+  ox: number,
+  oy: number,
+  oz: number,
+  frustumSpan: number,
+  mapSize: number,
+  out: V,
+): V {
+  const texel = frustumSpan / Math.max(1, mapSize)
+  const hLen = Math.hypot(ox, oz)
+  const len = Math.hypot(hLen, oy)
+  if (hLen < 1e-5 || len < 1e-5) return out.set(Math.round(px), 0, Math.round(pz))
+
+  // Orthonormal ground basis aligned with Three.js DirectionalLightShadow camera (lookAt with +Y up).
+  const lxX = oz / hLen
+  const lxZ = -ox / hLen
+  const hyX = -ox / hLen
+  const hyZ = -oz / hLen
+  const lyHorizScale = oy / len
+
+  const u = px * lxX + pz * lxZ
+  const v = (px * hyX + pz * hyZ) * lyHorizScale
+  const uSnap = Math.round(u / texel) * texel
+  const vSnap = Math.round(v / texel) * texel
+  const vHoriz = vSnap / lyHorizScale
+
+  return out.set(uSnap * lxX + vHoriz * hyX, 0, uSnap * lxZ + vHoriz * hyZ)
+}
+
+export type CameraRigState = {
+  priorMode: CameraMode | ''
+  wasRestart: boolean
+  lastTime: number
+  restartAt: number
+  foulPhase: number
+  foulSide: number
+  saveSide: number
+  replaySide: number
+  // Live gantry state (springs)
+  pitch: Spring3D
+  leadX: Spring1D
+  leadZ: Spring1D
+  controlX: Spring1D
+  controlZ: Spring1D
+  zoom: Spring1D
+  focusY: Spring1D
+  fov: Spring1D
+  // Cutaway / replay springs
+  cutEye: Spring3D
+  cutFocus: Spring3D
+  cutFov: Spring1D
+  // Scratch vectors (zero per-frame heap allocations)
+  tmpA: V
+  tmpB: V
+  out: CameraOutput
+}
+
+export function createCameraRig(): CameraRigState {
+  return {
+    priorMode: '',
+    wasRestart: false,
+    lastTime: -Infinity,
+    restartAt: -Infinity,
+    foulPhase: -1,
+    foulSide: 1,
+    saveSide: 1,
+    replaySide: -1,
+    pitch: { x: 52.5, y: 0, z: 0, vx: 0, vy: 0, vz: 0 },
+    leadX: { x: 0, v: 0 },
+    leadZ: { x: 0, v: 0 },
+    controlX: { x: 0, v: 0 },
+    controlZ: { x: 0, v: 0 },
+    zoom: { x: 1.18, v: 0 },
+    focusY: { x: 0.2, v: 0 },
+    fov: { x: 37.5, v: 0 },
+    cutEye: { x: 52.5, y: 18, z: 24, vx: 0, vy: 0, vz: 0 },
+    cutFocus: { x: 52.5, y: 0.5, z: 0, vx: 0, vy: 0, vz: 0 },
+    cutFov: { x: 34, v: 0 },
+    tmpA: new V(),
+    tmpB: new V(),
+    out: {
+      eye: new V(52.5, 20, 24),
+      focus: new V(52.5, 0.2, 0),
+      fov: 37.5,
+      near: 0.25,
+      mode: 'Broadcast',
+      fade: 1,
+      aperture: 0.64,
+    },
+  }
+}
+
+export function resetCameraRig(rig: CameraRigState) {
+  rig.priorMode = ''
+  rig.wasRestart = false
+  rig.lastTime = -Infinity
+  rig.restartAt = -Infinity
+  rig.foulPhase = -1
+  rig.foulSide = 1
+  rig.saveSide = 1
+  rig.replaySide = -1
+}
+
+export function updateCameraRig(rig: CameraRigState, input: CameraInput): CameraOutput {
+  const s = input.frame
+  const { ball, time, goal } = s
+  const aspect = cap(Number.isFinite(input.aspect) ? input.aspect : 16 / 9, 0.35, 3.2)
+  const portrait = clamp((1.3 - aspect) / 0.82)
+  const ultraWide = clamp((aspect - 1.85) / 0.65)
+  const reduced = input.reducedMotion
+
+  const celebrate = goal > 0.56 && !input.replay && !reduced
+  const foul = !input.replay ? input.incident : null
+  const ownerRunner = s.owner >= 0 ? s.runners[s.owner] : undefined
+  const save =
+    !input.replay &&
+    !reduced &&
+    input.angle !== 'Wide' &&
+    input.phase === 'play' &&
+    input.keeperAI &&
+    input.held > 0.12 &&
+    Boolean(ownerRunner?.holding || input.pendingPunt)
+
+  const mode: CameraMode =
+    foul && !reduced
+      ? 'foul'
+      : celebrate
+        ? 'goal'
+        : input.replay
+          ? 'replay'
+          : save
+            ? 'save'
+            : input.angle
+
+  // Detect time rewind, rematch reset, or large pause gap cleanly.
+  const rawDt = rig.lastTime === -Infinity ? 0 : time - rig.lastTime
+  const timeReset = rig.lastTime === -Infinity || rawDt < -1e-4 || rawDt > 0.35
+  const step = timeReset ? 0 : cap(rawDt, 0, 0.12)
+  rig.lastTime = time
+
+  const out = rig.out
+  const eye = out.eye
+  const focus = out.focus
+  const tmpA = rig.tmpA
+  const tmpB = rig.tmpB
+  const hero = s.runners[s.scorer] ?? s.runners[input.control] ?? s.runners[0]
+
+  if (mode === 'foul' && foul) {
+    const a = s.runners[foul.offender].at
+    const b = s.runners[foul.victim].at
+    const ref = s.official.at
+    const bookingPhase = foul.card && foul.age >= booking.approach ? 1 : 0
+    const cut = rig.priorMode !== 'foul' || rig.foulPhase !== bookingPhase || timeReset
+
+    let desiredFov: number
+    if (bookingPhase === 1) {
+      tmpA.copy(a).sub(ref).setY(0)
+      const distance = tmpA.length()
+      if (distance > 1e-4) tmpA.divideScalar(distance)
+      else tmpA.set(1, 0, 0)
+
+      const close = smooth((foul.age - booking.approach) / 0.76)
+      tmpB.lerpVectors(ref, a, 0.48).setY(1.03 + close * 0.18)
+      desiredFov = 32 + portrait * 14
+      const halfWidth = Math.tan((desiredFov * Math.PI) / 360) * aspect
+      const reach = Math.min(12.5, Math.max(6.2 - close * 1.65, (distance / 2 + 0.78) / halfWidth))
+      const offset = reach * (0.55 + close * 0.1)
+
+      if (cut) {
+        const naturalSide = (b.x - a.x) * tmpA.z - (b.z - a.z) * tmpA.x > 0 ? -1 : 1
+        // Prefer natural side unless it pushes outside the stadium perimeter.
+        const nx = tmpB.x + naturalSide * tmpA.z * reach + tmpA.x * offset
+        const nz = tmpB.z - naturalSide * tmpA.x * reach + tmpA.z * offset
+        const ox = tmpB.x - naturalSide * tmpA.z * reach + tmpA.x * offset
+        const oz = tmpB.z + naturalSide * tmpA.x * reach + tmpA.z * offset
+        rig.foulSide =
+          insidePerimeterMargin(nx, nz) < 0 && insidePerimeterMargin(ox, oz) > insidePerimeterMargin(nx, nz)
+            ? -naturalSide
+            : naturalSide
+      }
+
+      eye.set(
+        tmpB.x + rig.foulSide * tmpA.z * reach + tmpA.x * offset,
+        1.58,
+        tmpB.z - rig.foulSide * tmpA.x * reach + tmpA.z * offset,
+      )
+      clampInsideStadiumPerimeter(eye)
+      focus.copy(tmpB)
+    } else {
+      const facing = s.runners[foul.victim].heading
+      const x = Math.sin(facing)
+      const z = Math.cos(facing)
+      const push = smooth(foul.age / booking.approach)
+      const reach = 5.15 - 1.05 * push + portrait * 2.65
+      focus.lerpVectors(a, b, 0.63).setY(0.84 - 0.24 * push)
+
+      if (cut) {
+        const px = focus.x + z * reach + x * 0.94
+        const pz = focus.z - x * reach + z * 0.94
+        const qx = focus.x - z * reach + x * 0.94
+        const qz = focus.z + x * reach + z * 0.94
+        rig.foulSide =
+          insidePerimeterMargin(px, pz) < 0 && insidePerimeterMargin(qx, qz) > insidePerimeterMargin(px, pz)
+            ? -1
+            : 1
+      }
+
+      eye.set(
+        focus.x + rig.foulSide * z * reach + x * 0.94,
+        1.64 - 0.34 * push,
+        focus.z - rig.foulSide * x * reach + z * 0.94,
+      )
+      clampInsideStadiumPerimeter(eye)
+      desiredFov = 31 + portrait * 18
+    }
+
+    rig.foulPhase = bookingPhase
+    if (cut) {
+      snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
+      snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
+      snapSpring1D(rig.cutFov, desiredFov)
+    } else {
+      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 11, step)
+      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 13, step)
+      stepSpring1D(rig.cutFov, desiredFov, 9, step)
+    }
+    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
+    focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
+    out.fov = rig.cutFov.x
+    out.near = 0.2
+    out.aperture = bookingPhase === 1 ? 1.85 : 0.85
+  } else if (mode === 'goal') {
+    const cut = rig.priorMode !== 'goal' || timeReset
+    const run = input.celebrationRun
+    const runLen = Math.hypot(run.x, run.z)
+    const rx = runLen > 1e-4 ? run.x / runLen : -s.side
+    const rz = runLen > 1e-4 ? run.z / runLen : 0
+    // Subtle lateral Steadicam angle so the scorer's face and chasing teammates read together.
+    const acrossX = rz
+    const acrossZ = -rx
+    const progress = smooth((goal - 0.65) / 2.2)
+    const reach = 5.75 + 0.7 * progress + portrait * 0.75
+    const lateral = (0.55 - 0.9 * progress) * (hero.at.z > 0 ? -1 : 1)
+    eye.set(
+      hero.at.x + rx * reach + acrossX * lateral,
+      1.32 + 0.08 * progress,
+      hero.at.z + rz * reach + acrossZ * lateral,
+    )
+    clampInsideStadiumPerimeter(eye)
+    focus.set(hero.at.x + rx * 0.35, 1.06, hero.at.z + rz * 0.35)
+    const desiredFov = 26 + portrait * 15
+
+    if (cut) {
+      snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
+      snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
+      snapSpring1D(rig.cutFov, desiredFov)
+    } else {
+      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 8.5, step)
+      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 12.5, step)
+      stepSpring1D(rig.cutFov, desiredFov, 7, step)
+    }
+    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
+    focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
+    out.fov = rig.cutFov.x
+    out.near = 0.2
+    out.aperture = 5.8
+  } else if (mode === 'save') {
+    const cut = rig.priorMode !== 'save' || timeReset
+    const keeper = ownerRunner ?? s.runners[0]
+    const d = input.ownerTeamDir || 1
+    const pull = smooth((input.held - 0.65) / 1.1)
+    const reach = 4.45 + portrait * 1.5 + pull * 1.45
+
+    if (cut) rig.saveSide = keeper.at.z > 8 ? -1 : 1
+
+    // Smoothly track the keeper's upper body without jerking down when the punt ball drops.
+    const ballWeight = keeper.holding ? 0.38 : 0.18
+    focus.lerpVectors(keeper.at, ball, ballWeight)
+    focus.y = 0.8 + 0.22 * smooth(ball.y)
+    eye.set(
+      keeper.at.x + d * reach * 0.74,
+      1.58 + pull * 0.4,
+      keeper.at.z + reach * rig.saveSide * 0.72,
+    )
+    clampInsideStadiumPerimeter(eye)
+    const desiredFov = 31 + portrait * 14
+
+    if (cut) {
+      snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
+      snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
+      snapSpring1D(rig.cutFov, desiredFov)
+    } else {
+      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 9.5, step)
+      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 11.5, step)
+      stepSpring1D(rig.cutFov, desiredFov, 8, step)
+    }
+    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
+    focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
+    out.fov = rig.cutFov.x
+    out.near = 0.2
+    out.aperture = 1.6
+  } else if (mode === 'replay') {
+    const enteringReplay = rig.priorMode !== 'replay'
+    const cut = enteringReplay || timeReset
+    const side = s.side || 1
+    const goalX = side === 1 ? 105 : 0
+    if (enteringReplay) {
+      // Lock camera side once per replay clip so scrubbing backward/forward never flips across the pitch.
+      rig.replaySide = ball.z < -17 ? 1 : -1
+    }
+
+    // Anchor gently to the carrier during dribbles to suppress stride-frequency camera buzz.
+    if (ownerRunner && !ownerRunner.holding) {
+      tmpA.lerpVectors(ball, ownerRunner.at, 0.26)
+      tmpA.y = ball.y
+    } else {
+      tmpA.copy(ball)
+    }
+
+    const distToGoal = Math.abs(tmpA.x - goalX)
+    const boxBlend = 1 - smooth((distToGoal - 3) / 18)
+    const scored = goal >= 0 ? smooth(goal / 0.22) : 0
+
+    // Frame both the curling strike and the goalmouth / diving goalkeeper together.
+    const goalMouthWeight = boxBlend * (0.22 + 0.22 * scored)
+    const mouthX = goalX - side * 1.15
+    const mouthZ = cap(tmpA.z * 0.42, -3.1, 3.1)
+    const targetFocusX = T.MathUtils.lerp(tmpA.x, mouthX, goalMouthWeight)
+    const targetFocusZ = T.MathUtils.lerp(tmpA.z, mouthZ, goalMouthWeight)
+    const targetFocusY = T.MathUtils.lerp(softMax(0.86, ball.y, 0.42), 1.05, goalMouthWeight * 0.65)
+
+    // Smooth reverse-angle broadcast tracking arc; never hits hard min/max kinks or clips stands.
+    const backOffset = 4.8 + 4.9 * boxBlend + portrait * 1.35
+    const targetEyeX = cap(tmpA.x - side * backOffset, 2.2, 102.8)
+    const targetEyeY = 3.1 + boxBlend * 1.35 + smooth((ball.y - 1.6) / 4.2) * 0.65
+    const baseZ = rig.replaySide * (11.2 + portrait * 4.4) + tmpA.z * 0.56
+    const minSep = 7.2 + portrait * 3.1
+    const targetEyeZ =
+      rig.replaySide < 0
+        ? softMin(tmpA.z - minSep, baseZ, 2.2)
+        : softMax(tmpA.z + minSep, baseZ, 2.2)
+
+    tmpB.set(targetEyeX, targetEyeY, targetEyeZ)
+    clampInsideStadiumPerimeter(tmpB)
+
+    // Telephoto framing stays crisp on both desktop and portrait phones without fisheye distortion.
+    const desiredFov = 32.5 + portrait * 14.5 - (reduced ? 0 : 2.2 * boxBlend + 1.4 * scored)
+
+    if (cut) {
+      snapSpring3D(rig.cutEye, tmpB.x, tmpB.y, tmpB.z)
+      snapSpring3D(rig.cutFocus, targetFocusX, targetFocusY, targetFocusZ)
+      snapSpring1D(rig.cutFov, desiredFov)
+    } else {
+      // Decelerate pan gracefully after net contact so the camera settles on the ripple instead of twitching.
+      const settle = 1 - 0.42 * scored
+      const eyeOmega = (reduced ? 6.5 : 8.2) * settle
+      const focusOmega = (reduced ? 9.0 : 12.2) * settle
+      stepSpring3D(rig.cutEye, tmpB.x, tmpB.y, tmpB.z, eyeOmega, step)
+      stepSpring3D(rig.cutFocus, targetFocusX, targetFocusY, targetFocusZ, focusOmega, step)
+      stepSpring1D(rig.cutFov, desiredFov, 7.2, step)
+    }
+
+    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
+    focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
+    out.fov = rig.cutFov.x
+    out.near = 0.25
+    out.aperture = 2.35
+  } else {
+    // Live broadcast gantry camera ('Broadcast' | 'Close' | 'Wide')
+    const baseScale = input.angle === 'Close' ? 0.905 : input.angle === 'Wide' ? 1.46 : 1.185
+    const inRestart = input.phase === 'restart'
+    const enteringLive = !isLiveAngle(rig.priorMode) || timeReset
+    const enteringRestart = inRestart && !rig.wasRestart
+
+    // Anchor gently to the carrier during dribbles so foot-touch oscillations never vibrate the gantry.
+    let anchorX = ball.x
+    let anchorZ = ball.z
+    if (ownerRunner && !ownerRunner.holding && input.phase === 'play') {
+      anchorX = T.MathUtils.lerp(ball.x, ownerRunner.at.x, 0.34)
+      anchorZ = T.MathUtils.lerp(ball.z, ownerRunner.at.z, 0.34)
+    }
+
+    const vx = ownerRunner ? ownerRunner.vel.x : s.velocity.x
+    const vz = ownerRunner ? ownerRunner.vel.z : s.velocity.z
+    const speed = Math.hypot(vx, vz)
+
+    // Taper look-ahead near the goal lines so the camera stays on the penalty box rather than empty stands.
+    const edgeTaper = smooth(Math.min(anchorX, 105 - anchorX) / 14)
+    const dirLead = ownerRunner ? input.ownerTeamDir * (2.45 * (0.4 + 0.6 * edgeTaper)) : 0
+    const portraitLeadScale = 1 - portrait * 0.44
+    let rawLeadX = portraitLeadScale * (cap(vx * 0.24, -4.6, 4.6) + dirLead)
+    let rawLeadZ = (1 - portrait * 0.28) * cap(vz * 0.12, -2.1, 2.1)
+
+    // Context-aware composition biases for restarts, shot charging, and attacking box action.
+    const boxDepth = 1 - smooth((Math.min(anchorX, 105 - anchorX) - 4) / 19)
+    let contextZoom = 1
+
+    if (inRestart) {
+      rawLeadZ = 0
+      if (input.restart === 'Corner') {
+        const inwardX = anchorX > 52.5 ? -1 : 1
+        const inwardZ = anchorZ > 0 ? -1 : 1
+        rawLeadX = inwardX * (5.2 - portrait * 2.1)
+        rawLeadZ = inwardZ * (5.4 - portrait * 1.4)
+        contextZoom = 1.04
+      } else if (input.restart === 'Penalty') {
+        const goalDir = anchorX > 52.5 ? 1 : -1
+        rawLeadX = goalDir * 4.9
+        contextZoom = 0.91 + 0.17 * portrait
+      } else if (input.restart === 'Free kick') {
+        const goalDir = input.ownerTeamDir || (anchorX > 52.5 ? 1 : -1)
+        const distGoal = goalDir > 0 ? 105 - anchorX : anchorX
+        rawLeadX = goalDir * (distGoal < 35 ? 4.4 - portrait * 1.6 : 2.6 - portrait * 1.0)
+        contextZoom = distGoal < 30 ? 0.95 : 1.02
+      } else if (input.restart === 'Goal kick') {
+        rawLeadX = (input.ownerTeamDir || 1) * (4.2 - portrait * 1.6)
+        contextZoom = 1.07
+      } else if (input.restart === 'Throw-in') {
+        rawLeadX = (input.ownerTeamDir || 0) * (2.4 - portrait * 0.9)
+        rawLeadZ = -Math.sign(anchorZ || 1) * (3.2 - portrait * 0.9)
+      } else {
+        rawLeadX = 0
+      }
+    } else if (goal >= 0) {
+      // Hold steadily on the goalmouth during the 0.56s before celebration cut instead of following net bounce.
+      const goalDir = anchorX > 52.5 ? 1 : -1
+      rawLeadX = goalDir * (2.6 - portrait * 0.6)
+      rawLeadZ = 0
+      contextZoom *= 1 - (reduced ? 0 : 0.06)
+    } else {
+      // Subtle attacking-box pull toward the goalmouth so striker, keeper, and posts frame together.
+      if (boxDepth > 0.01 && Math.abs(anchorZ) < 24) {
+        const goalDir = anchorX > 52.5 ? 1 : -1
+        rawLeadX += goalDir * boxDepth * (1.25 - portrait * 0.45)
+        contextZoom *= 1 - (reduced ? 0 : 0.055 * boxDepth)
+      }
+      // Shot charging: keep goalmouth and crosshair comfortably inside the viewport.
+      if (input.charge >= 0) {
+        rawLeadX += input.attackDir0 * (1.65 - portrait * 0.65)
+        contextZoom *= reduced ? 1 : 0.96
+      }
+    }
+
+    // Aerial pullback: keep lofted crosses, corners, and punts cleanly inside vertical view.
+    const aerial = smooth((ball.y - 1.4) / 5.4)
+    contextZoom *= 1 + aerial * (0.12 + 0.05 * ultraWide + 0.04 * portrait)
+
+    // Off-ball active player framing bias (damped so player switches glide instead of snapping).
+    let rawCtrlX = 0
+    let rawCtrlZ = 0
+    if (input.live && !inRestart && s.owner !== input.control) {
+      const active = s.runners[input.control]?.at
+      if (active) {
+        const baseX = cap(anchorX + rawLeadX, 5.5, 99.5)
+        const baseZ = cap(anchorZ + rawLeadZ, -31.5, 31.5)
+        rawCtrlX = cap((active.x - baseX) * (0.22 + portrait * 0.05), -2.35, 2.35)
+        rawCtrlZ = cap((active.z - baseZ) * 0.21, -2.1, 2.1)
+      }
+    }
+
+    const desiredZoom = baseScale * contextZoom * (1 + 0.39 * portrait) * (1 + 0.055 * ultraWide)
+    const desiredFocusY = 0.2 + aerial * 1.15
+    const desiredFov =
+      37.5 + portrait * 12.2 + ultraWide * 2.2 - (reduced ? 0 : (s.shot ? 1.4 : 0.8 * boxDepth))
+
+    const previewX = cap(anchorX + rawLeadX + rawCtrlX, 5.5, 99.5)
+    const previewZ = cap(anchorZ + rawLeadZ + rawCtrlZ, -31.5, 31.5)
+    const teleported = Math.hypot(rig.pitch.x - previewX, rig.pitch.z - previewZ) > 19
+    const snap = enteringLive || enteringRestart || teleported
+
+    if (snap) {
+      snapSpring1D(rig.leadX, rawLeadX)
+      snapSpring1D(rig.leadZ, rawLeadZ)
+      snapSpring1D(rig.controlX, rawCtrlX)
+      snapSpring1D(rig.controlZ, rawCtrlZ)
+      snapSpring3D(rig.pitch, previewX, 0, previewZ)
+      snapSpring1D(rig.zoom, desiredZoom)
+      snapSpring1D(rig.focusY, desiredFocusY)
+      snapSpring1D(rig.fov, desiredFov)
+    } else {
+      // Smoothly filter look-ahead & player-switch offsets so turnovers and switches never whip the camera.
+      const leadOmega = s.shot ? 8.5 : 4.8
+      stepSpring1D(rig.leadX, rawLeadX, leadOmega, step)
+      stepSpring1D(rig.leadZ, rawLeadZ, 4.4, step)
+      stepSpring1D(rig.controlX, rawCtrlX, 5.6, step)
+      stepSpring1D(rig.controlZ, rawCtrlZ, 5.6, step)
+
+      const targetX = cap(anchorX + rig.leadX.x + rig.controlX.x, 5.5, 99.5)
+      const targetZ = cap(anchorZ + rig.leadZ.x + rig.controlZ.x, -31.5, 31.5)
+
+      // Continuous speed-adaptive gantry tracking: silky on dribbles, locked-on for hard shots.
+      const ballSpeed = s.velocity.length()
+      const fastPlay = smooth((Math.max(speed, ballSpeed) - 7) / 17)
+      const pitchOmega = s.shot ? 14.5 : 8.2 + fastPlay * 5.2
+      stepSpring3D(rig.pitch, targetX, 0, targetZ, pitchOmega, step)
+
+      // Smooth angle-switch and dynamic context zoom/elevation.
+      stepSpring1D(rig.zoom, desiredZoom, 7.6, step)
+      stepSpring1D(rig.focusY, desiredFocusY, 6.2, step)
+      stepSpring1D(rig.fov, desiredFov, 6.8, step)
+    }
+
+    const px = rig.pitch.x
+    const pz = rig.pitch.z
+    const zScale = rig.zoom.x
+
+    // Authentic broadcast gantry perspective: subtle midfield parallax + compressed near-stand Z travel.
+    const gantryParallax = 0.088 - 0.02 * portrait
+    eye.set(px + (52.5 - px) * gantryParallax, 17.5 * zScale, pz * 0.91 + 19.7 * zScale)
+    clampGantryInBowl(eye)
+
+    // Keep the action comfortably centered in the unobstructed viewport band on portrait phones.
+    const focusZBias = -1.35 + portrait * 0.95
+    focus.set(px, rig.focusY.x, pz + focusZBias)
+    out.fov = rig.fov.x
+    out.near = 0.35
+    out.aperture = 0.64
+  }
+
+  // Preserve foul-to-restart crossfade timing.
+  if (rig.priorMode === 'foul' && !foul && input.phase === 'restart') rig.restartAt = time
+  if (time < rig.restartAt || input.phase !== 'restart') rig.restartAt = -Infinity
+
+  rig.wasRestart = input.phase === 'restart'
+  rig.priorMode = mode
+  if (mode !== 'foul') rig.foulPhase = -1
+
+  out.mode = mode
+  out.fade = reduced
+    ? 1
+    : foul
+      ? smooth(((foul.card ? booking.end : 2.32) - foul.age) / 0.16)
+      : smooth((time - rig.restartAt) / 0.18)
+
+  return out
+}

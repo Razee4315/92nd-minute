@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { snapShadowTarget } from './cameraRig'
 export const detail = { value: 2 }
 export const scene = new T.Scene()
 export const camera = new T.PerspectiveCamera(36, 1, 0.05, 300)
@@ -11,17 +12,39 @@ export const renderer = new T.WebGLRenderer({
   powerPreference: 'high-performance',
 })
 document.body.append(renderer.domElement)
+// A mobile GPU can drop the drawing context while the WebView stays alive.
+// Keep match state in memory while Three rebuilds its resources. Never
+// resume a live match automatically after the app has been backgrounded.
+let recovery: HTMLDialogElement | undefined
+renderer.domElement.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault()
+  window.dispatchEvent(new Event('minute-pause'))
+  if (recovery) return
+  recovery = document.createElement('dialog')
+  recovery.id = 'graphicsRecovery'
+  recovery.innerHTML = '<strong>Restoring the pitch…</strong><p>Play is paused while graphics restart.</p><a href="./">Leave game and return to menu</a>'
+  recovery.oncancel = e => e.preventDefault()
+  document.body.append(recovery)
+  recovery.showModal()
+})
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  recovery?.close()
+  recovery?.remove()
+  recovery = undefined
+  window.dispatchEvent(new Event('resize'))
+})
 scene.background = new T.Color(0x030509)
 scene.fog = new T.FogExp2(0x192233, 0.0053)
 scene.add(new T.HemisphereLight(0xe5edff, 0x867968, 0.53))
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
-export const lights = [
+const lightOffsets: readonly [number, number][] = [
   [-49, 38],
   [49, -38],
   [49, 38],
   [-49, -38],
-].map(([x, z], i) => {
+]
+export const lights = lightOffsets.map(([x, z], i) => {
   const light = new T.DirectionalLight(i % 2 ? 0xfffaf3 : 0xf1f5ff, [2.47, 1.74, 0.33, 0.46][i])
   light.position.set(x + 52.5, 54, z)
   light.target.position.x = 52.5
@@ -36,10 +59,15 @@ export const lights = [
   return light
 })
 export function moveLights(p: T.Vector3) {
-  for (const [i, l] of lights.entries()) {
-    const x = i % 2 ? 49 : -49,
-      z = i === 0 || i === 2 ? 38 : -38
-    l.target.position.set(Math.round(p.x), 0, Math.round(p.z))
+  for (let i = 0; i < lights.length; i++) {
+    const l = lights[i]
+    const [x, z] = lightOffsets[i]
+    if (l.castShadow) {
+      const span = l.shadow.camera.right - l.shadow.camera.left
+      snapShadowTarget(p.x, p.z, x, 54, z, span, l.shadow.mapSize.x, l.target.position)
+    } else {
+      l.target.position.set(p.x, 0, p.z)
+    }
     l.position.set(l.target.position.x + x, 54, l.target.position.z + z)
   }
 }
@@ -103,13 +131,14 @@ for (const x of [11, 52.5]) {
 }
 c.fillRect(9.15, -34.33, 0.115, 0.22)
 c.fillRect(-0.33, -24.85, 0.22, 0.115)
+const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy())
 tex.wrapS = tex.wrapT = T.MirroredRepeatWrapping
-tex.anisotropy = 8
+tex.anisotropy = maxAniso
 export const pitchMarkings = tex
 export const loader = new T.TextureLoader()
 const grass = loader.load('./grass.webp')
 grass.wrapS = grass.wrapT = T.RepeatWrapping
-grass.anisotropy = 8
+grass.anisotropy = maxAniso
 export const matchNight = { value: false }
 const turf = new T.MeshStandardMaterial({ map: tex, roughness: 0.91 })
 turf.onBeforeCompile = (shader) => {
@@ -132,7 +161,8 @@ turf.onBeforeCompile = (shader) => {
  vec2 field=uvG-vec2(60.,37.5);
  vec2 bank=(abs(field)-vec2(34.,16.))/vec2(19.,14.);
  float flood=.46+.72*exp(-dot(bank,bank))+.45*exp(-dot(field,field)*.00165);
- flood+=.19*exp(-pow(abs(abs(field.x)-42.)/12.,2.)-field.y*field.y*.003);
+ float endBand=(abs(field.x)-42.)/12.;
+ flood+=.19*exp(-(endBand*endBand+field.y*field.y*.003));
  // Directional nap reverses on either side of the halfway line.
  float lane=smoothstep(-.12,.12,field.x);
  diffuseColor.rgb*=flood*mix(1.,mix(.96,1.04,lane),1.-white);
@@ -143,7 +173,8 @@ turf.onBeforeCompile = (shader) => {
     float nap=detail<.5?m:texture2D(grass,uvG*vec2(.086,.22)).g;
 
     float recess=1.-smoothstep(.22,.32,nap*.6+cut*.4);
-    float wear=exp(-dot((abs(field)-vec2(51.,0.))*vec2(.46,.31),(abs(field)-vec2(51.,0.))*vec2(.46,.31)));
+    vec2 mouth=(abs(field)-vec2(51.,0.))*vec2(.46,.31);
+    float wear=exp(-dot(mouth,mouth));
     vec3 green=vec3(1.18,1.55,.83)*clamp(1.+(cut-.41)*1.54+(nap-.41)*.69,.48,1.48);
     green=mix(green,vec3(1.88,1.16,.68),wear*.7+recess*.29);
     diffuseColor.rgb*=mix(green,vec3(.85+cut*.23),white);

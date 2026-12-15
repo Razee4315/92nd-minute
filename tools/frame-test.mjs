@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+
+// Opt-in benchmark. This probes Chrome's measured rendered frame intervals,
+// including the GPU, without a fixture in the shipped JavaScript.
+const browser = await chromium.launch({
+  channel: 'chrome',
+  args: ['--enable-gpu','--use-angle=d3d11','--enable-precise-memory-info'],
+})
+try {
+  const p = await browser.newPage({
+    viewport: {width: 844, height: 390}, hasTouch: true, deviceScaleFactor: 2,
+    reducedMotion: 'reduce',
+  })
+  const errors = []
+  p.on('pageerror', e => errors.push(e.message))
+  p.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0,400)) })
+  await p.route('**/src/matchGame.ts*', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: (await response.text()) + '\nwindow.getFixture=()=>m;\n' })
+  })
+  await p.addInitScript(() => {
+    localStorage.setItem('92.quality','0')
+    localStorage.setItem('92.sound','off')
+  })
+  await p.goto(process.env.MATCH_URL ?? 'http://localhost:4339/')
+  await p.locator('#playMatch').click()
+  await p.locator('#duration').selectOption('2')
+  await p.locator('#next').click()
+  await p.locator('#start').click()
+  await p.locator('#pause').waitFor({timeout: 60000})
+  await p.evaluate(() => { getFixture().auto = true })
+  await p.waitForFunction(() => getFixture().phase === 'play', null, {timeout:60000})
+  const seconds = Number(process.env.SAMPLE_SECONDS ?? 15)
+  assert.ok(Number.isFinite(seconds) && seconds >= 1)
+  const tiers = (process.env.GRAPHICS_TIERS ?? '0,1,2').split(',')
+  for (const tier of tiers) {
+    assert.ok(['0','1','2','-1'].includes(tier))
+    await p.evaluate(tier => {
+      const select = document.querySelector('#quality')
+      select.value = tier
+      select.dispatchEvent(new Event('change'))
+    }, tier)
+    await p.waitForTimeout(2500)
+    const sample = await p.evaluate(async seconds => {
+      const { renderer } = await import('/src/stage.ts')
+      const info = renderer.info
+      const data = []
+      const start = performance.now()
+      const memory = () => Math.round(performance.memory.usedJSHeapSize / 1048576)
+      let prev = 0, memoryStart = memory(), restarts = 0, lastSummary = false
+      let matches = 0, highWater = 0
+      await new Promise(resolve => {
+        function tick(now) {
+          const m = getFixture()
+          m.auto = true
+          const summary = !document.querySelector('#summary').hidden
+          if (summary && !lastSummary) {
+            if (m.phase === 'full') matches++
+            document.querySelector('#continue').click()
+            restarts++
+          }
+          lastSummary = summary
+          if (prev && !summary) data.push(now-prev)
+          prev = now
+          if (data.length % 120 === 0) highWater = Math.max(highWater, memory())
+          if (now-start >= seconds*1000) resolve()
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      })
+      data.sort((a,b)=>a-b)
+      const percentile = f => +data[Math.floor(f * (data.length - 1))].toFixed(1)
+      return {
+        frames: data.length, fps: +(data.length*1000/(prev-start)).toFixed(1),
+        medianMs: percentile(0.5), p95Ms: percentile(0.95), p99Ms: percentile(0.99),
+        over100ms: data.filter(t=>t>100).length,
+        resolution: [renderer.domElement.width,renderer.domElement.height],
+        memoryStart, memoryEnd: memory(), highWater, restarts, matches,
+        textures:info.memory.textures, geometries:info.memory.geometries,
+        contextLost:renderer.getContext().isContextLost(),
+      }
+    }, seconds)
+    console.log(JSON.stringify({tier,seconds,...sample}))
+    assert.equal(sample.contextLost,false)
+    assert.ok(sample.frames > 1)
+    assert.deepEqual(errors, [])
+  }
+} finally {
+  await browser.close()
+}

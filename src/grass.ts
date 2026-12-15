@@ -1,6 +1,8 @@
 import * as T from 'three'
-import { scene, mesh, camera, detail, pitchMarkings } from './stage'
+import { scene, mesh, camera, detail, pitchMarkings, matchNight } from './stage'
 import { football } from './equipment'
+import { clamp } from './play'
+import { stadiumUniforms } from './stadiumAtmosphere'
 import type { Shot } from './freekick'
 
 let seed = 902
@@ -16,6 +18,7 @@ export function cutGrass() {
   geo.setAttribute('position', new T.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 0, 1, 0], 3))
   geo.setAttribute('seed', new T.InstancedBufferAttribute(roots, 4, true))
   const center = new T.Vector3()
+  const heightFade = { value: 1 }
   const strip = mesh(
     geo,
     new T.ShaderMaterial({
@@ -24,36 +27,83 @@ export function cutGrass() {
         center: { value: center },
         ball: { value: football.position },
         markings: { value: pitchMarkings },
+        time: stadiumUniforms.time,
+        motion: stadiumUniforms.motion,
+        windDir: stadiumUniforms.windDir,
+        windStrength: stadiumUniforms.windStrength,
+        matchNight,
+        heightFade,
       },
       vertexShader: `
         uniform vec3 center, ball;
         uniform sampler2D markings;
+        uniform float time, motion, windStrength, heightFade;
+        uniform vec2 windDir;
+        uniform bool matchNight;
         attribute vec4 seed;
         varying vec3 tint;
         void main() {
-          float size = seed.w < .55 ? 2.1 : 6.8;
-          vec2 local = fract(seed.xy - center.xz / size + .5) - .5;
-          float fade = 1. - smoothstep(.33, .5, length(local));
+          float size = seed.w < 0.55 ? 2.1 : 6.8;
+          vec2 local = fract(seed.xy - center.xz / size + 0.5) - 0.5;
+          float fade = (1.0 - smoothstep(0.33, 0.5, length(local))) * heightFade;
           vec2 root = center.xz + local * size;
-          vec2 slope = fract(seed.zw * vec2(73., 161.)) * 2. - 1.;
-          float height = (.012 + .021 * seed.z) * fade;
-          float width = (.0011 + .0019 * fract(seed.w * 15.)) * position.x;
-          vec2 xz = root + vec2(-slope.y, slope.x) * width + slope * position.y * .011;
+          // Clip blades cleanly to the turf rectangle so they never poke through the perimeter apron.
+          float inTurf = step(-7.35, root.x) * step(root.x, 112.35) * step(abs(root.y), 37.35);
+          fade *= inTurf;
+
+          // Match stage.ts mowing lanes (52.5 / 9.5) and cross-cut (4.25m) plus goalmouth wear.
+          float laneIdx = floor(abs(root.x - 52.5) / 5.5263);
+          float stripeParity = mod(laneIdx, 2.0);
+          float crossParity = mod(floor((root.y + 34.0) / 4.25), 2.0);
+          float napDir = mix(-1.0, 1.0, stripeParity);
+          vec2 field = root - vec2(52.5, 0.0);
+          vec2 mouth = (abs(field) - vec2(51.0, 0.0)) * vec2(0.46, 0.31);
+          float wear = exp(-dot(mouth, mouth));
+
+          vec2 slope = fract(seed.zw * vec2(73.0, 161.0)) * 2.0 - 1.0;
+          slope.x = mix(slope.x, napDir * 0.85, 0.38);
+
+          // Coherent stadium night breeze wave across the pitch turf.
+          float gustPhase = dot(root, windDir) * 0.34 + seed.x * 6.2831;
+          float gust = (sin(time * 1.7 + gustPhase) * 0.72 + sin(time * 3.1 - gustPhase * 1.35) * 0.28)
+                     * 0.0072 * windStrength * motion;
+          vec2 windOffset = windDir * gust * position.y;
+
+          // Ball footprint interaction: blades radially part & press flat under a grounded/low ball.
+          vec2 fromBall = root - ball.xz;
+          float ballDist = length(fromBall);
+          float ballLow = 1.0 - smoothstep(0.12, 0.36, ball.y);
+          float press = (1.0 - smoothstep(0.06, 0.25, ballDist)) * ballLow;
+          vec2 pushDir = fromBall / max(0.015, ballDist);
+          vec2 ballBend = pushDir * press * 0.022 * position.y;
+          float crushHeight = mix(1.0, 0.22, (1.0 - smoothstep(0.05, 0.145, ballDist)) * ballLow);
+
+          float height = (0.012 + 0.022 * seed.z) * fade * crushHeight * (1.0 - 0.34 * wear);
+          float width = (0.0011 + 0.0019 * fract(seed.w * 15.0)) * position.x;
+          vec2 xz = root + vec2(-slope.y, slope.x) * width + slope * position.y * 0.011 + windOffset + ballBend;
           vec3 world = vec3(xz.x, height * position.y, xz.y);
-          float chalk = textureLod(markings, vec2((root.x + 7.5)/60., root.y/37.5), 0.).r;
-          float shade = smoothstep(.075, .22, length(vec3(root - ball.xz, ball.y - .11)));
-          float sun = fract(seed.x * 7. + seed.y * 79.);
-          vec3 tip = mix(vec3(.036,.116,.021), vec3(.155,.31,.046), sun);
-          tip += vec3(.37,.51,.68) * smoothstep(.966,1.,sun);
-          tint = mix(vec3(.006,.023,.003), tip, position.y);
-          tint = mix(tint, vec3(.28 + .49 * position.y), smoothstep(.16,.69,chalk));
-          tint *= .21 + .79 * shade;
-          gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
+
+          float chalk = textureLod(markings, vec2((root.x + 7.5) / 60.0, root.y / 37.5), 0.0).r;
+          float shade = smoothstep(0.075, 0.23, length(vec3(fromBall, ball.y - 0.11)));
+          float sun = fract(seed.x * 7.0 + seed.y * 79.0);
+          vec3 tip = mix(vec3(0.036, 0.116, 0.021), vec3(0.155, 0.31, 0.046), sun);
+          // Blend mowing-stripe nap luminance & goalmouth earthy wear.
+          float mowTone = mix(0.92, 1.08, stripeParity) * mix(0.97, 1.03, crossParity);
+          tip *= mowTone;
+          tip = mix(tip, vec3(0.135, 0.095, 0.046), wear * 0.62);
+          // Crisp night-dew floodlight glints on grazing blade tips.
+          float viewGrazing = 1.0 - clamp(normalize(cameraPosition - world).y, 0.0, 1.0);
+          float dewGlint = smoothstep(0.958, 1.0, sun) * (0.75 + 0.55 * viewGrazing);
+          tip += vec3(0.36, 0.5, 0.68) * dewGlint;
+          tint = mix(vec3(0.006, 0.023, 0.003), tip, position.y);
+          tint = mix(tint, vec3(0.28 + 0.49 * position.y), smoothstep(0.16, 0.69, chalk));
+          tint *= 0.21 + 0.79 * shade;
+          gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
         }`,
       fragmentShader: `
         varying vec3 tint;
         void main() {
-          gl_FragColor = vec4(tint, 1.);
+          gl_FragColor = vec4(tint, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -63,38 +113,79 @@ export function cutGrass() {
   strip.frustumCulled = false
   const forward = new T.Vector3()
   return (spot?: T.Vector3) => {
-    strip.visible = !!spot && camera.position.y < 3.4
+    const q = detail.value
+    const maxY = q === 0 ? 3.2 : 4.4
+    const fade = clamp((maxY - camera.position.y) / 1.1)
+    heightFade.value = fade
+    strip.visible = !!spot && fade > 0.01
     if (!spot || !strip.visible) return
     camera.getWorldDirection(forward)
     if (camera.position.distanceToSquared(spot) < 12) center.copy(spot)
     else center.copy(camera.position).addScaledVector(forward, Math.max(3, camera.position.y * 3.5))
-    geo.instanceCount = [7500, 40000, count][detail.value]
+    geo.instanceCount = [6000, 32000, count][q]
   }
 }
-const flecks = new T.InstancedMesh(new T.TetrahedronGeometry(1), new T.MeshBasicMaterial(), 38)
+
+const flecks = new T.InstancedMesh(new T.TetrahedronGeometry(1), new T.MeshBasicMaterial(), 44)
 flecks.frustumCulled = false
 scene.add(flecks)
 const marker = new T.Object3D()
 const specs = Array.from({ length: flecks.count }, (_, i) => {
-  flecks.setColorAt(i, new T.Color(i % 4 === 0 ? 0x795834 : 0x80a334).multiplyScalar(0.36 + rand()))
+  const isDew = i % 6 === 0
+  const isSoil = i % 4 === 1
+  const hex = isDew ? 0xd2ebff : isSoil ? 0x6f4f2f : i % 2 === 0 ? 0x568127 : 0x80a334
+  const gain = isDew ? 0.85 + 0.3 * rand() : 0.38 + 0.9 * rand()
+  flecks.setColorAt(i, new T.Color(hex).multiplyScalar(gain))
   return {
-    x: 0.4 + rand() * 3.6,
-    z: rand() * 2.4 - 1.2,
-    y: 0.55 + rand() * 2.07,
-    r: 0.006 + rand() * 0.013,
+    along: 0.45 + rand() * 3.8,
+    across: rand() * 2.2 - 1.1,
+    up: 0.62 + rand() * 2.15,
+    r: (isDew ? 0.0045 : 0.006) + rand() * (isDew ? 0.008 : 0.013),
+    isDew,
   }
 })
+
 export function turfSpray(t: number, shot: Shot | null) {
-  flecks.visible = !!shot && t > 0 && t < 0.54
+  flecks.visible = !!shot && t > 0 && t < 0.56
   if (!shot || !flecks.visible) return
   const start = shot.frames[0].p
-  specs.forEach(({ x, y, z, r }, i) => {
-    const altitude = 0.008 + t * (y - 4.905 * t)
-    marker.position.set(start.x - 0.18 + x * t, altitude, start.z + t * z)
-    marker.scale.set(r * 0.57, r * 0.33, r * 1.44)
+  const probe = shot.frames[Math.min(4, shot.frames.length - 1)].p
+  let dirX = probe.x - start.x
+  let dirZ = probe.z - start.z
+  const len = Math.hypot(dirX, dirZ)
+  if (len > 0.001) {
+    dirX /= len
+    dirZ /= len
+  } else {
+    dirX = 1
+    dirZ = 0
+  }
+  const perpX = -dirZ
+  const perpZ = dirX
+  const drag = (1 - Math.exp(-2.1 * t)) / 2.1
+
+  for (let i = 0; i < specs.length; i++) {
+    const { along, across, up, r, isDew } = specs[i]
+    const altitude = 0.01 + t * (up - 4.905 * t)
+    if (altitude <= 0.004) {
+      marker.scale.setScalar(0)
+      marker.updateMatrix()
+      flecks.setMatrixAt(i, marker.matrix)
+      continue
+    }
+    const forwardDist = -0.16 + along * drag
+    const lateralDist = across * drag
+    marker.position.set(
+      start.x + dirX * forwardDist + perpX * lateralDist,
+      altitude,
+      start.z + dirZ * forwardDist + perpZ * lateralDist,
+    )
+    const fade = clamp(1 - (t - 0.34) / 0.22)
+    const s = r * fade
+    marker.scale.set(s * (isDew ? 0.72 : 0.57), s * (isDew ? 0.72 : 0.33), s * (isDew ? 0.95 : 1.44))
     marker.rotation.set(i + 12 * t, i * 4 - t * 5, t * 22 - i)
     marker.updateMatrix()
     flecks.setMatrixAt(i, marker.matrix)
-  })
+  }
   flecks.instanceMatrix.needsUpdate = true
 }

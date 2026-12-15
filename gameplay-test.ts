@@ -1,0 +1,384 @@
+import assert from 'node:assert/strict'
+import { Quaternion, Vector3 as V } from 'three'
+import { Match, neutral } from './src/match'
+import { R } from './src/play'
+import {
+  clearSpin,
+  resolveWoodworkCollision,
+  roleTraits,
+  stepBallPhysics,
+  type SpinState,
+} from './src/matchPhysics'
+import { difficultyProfile } from './src/matchAI'
+
+function step(m: Match, seconds: number, hz = 90, input = neutral) {
+  const n = Math.round(seconds * hz)
+  for (let i = 0; i < n; i++) m.tick(1 / hz, input)
+}
+
+// 1. Close-control vs sprint momentum, agility, and ball tether
+{
+  function cutMetric(sprint: boolean) {
+    const m = new Match()
+    m.phase = 'play'
+    m.owner = 9
+    m.control = 9
+    m.players[9].pos.set(40, 0, 0)
+    m.ball.p.set(40.5, R, 0)
+    step(m, 1.0, 90, { x: 1, z: 0, sprint, press: false })
+    const startSpeed = m.players[9].vel.length()
+    const xAtCut = m.players[9].pos.x
+    let maxGap = 0
+    let maxBank = 0
+    for (let i = 0; i < 32; i++) {
+      m.tick(1 / 90, { x: 0, z: 1, sprint, press: false })
+      maxGap = Math.max(
+        maxGap,
+        Math.hypot(m.ball.p.x - m.players[9].pos.x, m.ball.p.z - m.players[9].pos.z),
+      )
+      maxBank = Math.max(maxBank, Math.abs(m.players[9].bank))
+    }
+    return {
+      startSpeed,
+      overshootX: m.players[9].pos.x - xAtCut,
+      gainZ: m.players[9].pos.z,
+      maxGap,
+      maxBank,
+      energy: m.players[9].energy,
+    }
+  }
+  const close = cutMetric(false)
+  const sprint = cutMetric(true)
+  assert.ok(sprint.startSpeed > close.startSpeed + 1.8, 'Sprint must exceed close-control pace')
+  assert.ok(
+    close.overshootX < sprint.overshootX * 0.65,
+    'Close control should cut with much less forward momentum overshoot than full sprint',
+  )
+  assert.ok(close.gainZ > sprint.gainZ, 'Close control should carve laterally quicker on a 90° cut')
+  assert.ok(close.maxGap < sprint.maxGap - 0.12, 'Close control should keep ball tighter to boots')
+  assert.ok(close.maxBank > 0.15 && sprint.maxBank > 0.2, 'Cuts should produce athletic banking')
+  assert.ok(sprint.energy < close.energy, 'Sprinting must drain stamina relative to close control')
+}
+
+// 2. Organic shielding tucks the carried ball away from a nearby pressing defender
+{
+  function carriedBallZ(defenderZ: number) {
+    const m = new Match()
+    m.phase = 'play'
+    m.owner = 9
+    m.control = 9
+    for (const p of m.players) if (p.i !== 9 && p.i !== 14) p.pos.set(10, 0, p.i - 10)
+    m.players[9].pos.set(55, 0, 0)
+    m.players[9].face.set(1, 0, 0)
+    m.ball.p.set(55.45, R, 0)
+    m.players[14].pos.set(55.2, 0, defenderZ)
+    m.players[14].stun = 1 // Keep defender in place to isolate carry shielding
+    step(m, 0.2, 90, { ...neutral, x: 0.4 })
+    return m.ball.p.z - m.players[9].pos.z
+  }
+  const zOppBelow = carriedBallZ(1.1)
+  const zOppAbove = carriedBallZ(-1.1)
+  assert.ok(
+    zOppBelow < zOppAbove - 0.08,
+    `Expected ball to tuck away from defender: below=${zOppBelow}, above=${zOppAbove}`,
+  )
+}
+
+// 3. Directional first touch opens receiver body into stick input
+{
+  const m = new Match()
+  m.phase = 'play'
+  m.time = 2
+  for (const p of m.players) if (p.i !== 9 && p.i !== 6) p.pos.set(15, 0, p.i - 10)
+  m.owner = 9
+  m.control = 9
+  m.players[9].pos.set(42, 0, 0)
+  m.ball.p.set(42.5, R, 0)
+  m.players[6].pos.set(52, 0, 0)
+  m.players[6].face.set(1, 0, 0)
+  m.press('pass', { ...neutral, x: 1 })
+  assert.equal(m.target, 6)
+  // Step until pass is launched and received while holding stick down (+Z) + sprint
+  step(m, 0.85, 90, { x: 0, z: 1, sprint: true, press: false })
+  assert.equal(m.owner, 6)
+  assert.ok(m.players[6].face.z > 0.5, 'Receiver should open body toward directional first touch')
+  assert.ok(m.ball.p.z > m.players[6].pos.z + 0.15, 'First touch should push ball into new stride')
+}
+
+// 4. Ball aerodynamics: perpendicular Magnus curl, topspin dip, backspin bounce check, turf friction
+{
+  // Backspin lob checks up harder on turf bounce than a shallow topspin drive.
+  const backBall = { p: new V(20, 2.2, 0), v: new V(12, -5.5, 0), q: new Quaternion() }
+  const backSpin: SpinState = { side: 0, top: -1.1, rate: 1 }
+  const topBall = { p: new V(20, 2.2, 0), v: new V(12, -5.5, 0), q: new Quaternion() }
+  const topSpin: SpinState = { side: 0, top: 1.8, rate: 1 }
+  for (let i = 0; i < 120; i++) {
+    stepBallPhysics(backBall, backSpin, 1 / 120)
+    stepBallPhysics(topBall, topSpin, 1 / 120)
+  }
+  assert.ok(
+    backBall.v.x < topBall.v.x - 0.25,
+    `Backspin bounce should check up harder than topspin skid (${backBall.v.x} vs ${topBall.v.x})`,
+  )
+
+  // Rolling ground ball decelerates naturally on grass rather than sliding endlessly.
+  const rollBall = { p: new V(30, R, 0), v: new V(6, 0, 0), q: new Quaternion() }
+  const zeroSpin: SpinState = { side: 0, top: 0, rate: 0 }
+  for (let i = 0; i < 480; i++) stepBallPhysics(rollBall, zeroSpin, 1 / 120)
+  assert.ok(rollBall.v.length() < 0.05, 'Slow ground ball should come to rest on grass')
+
+  // Curled diagonal Star Strike bows significantly and finishes accurately in BOTH halves!
+  for (const half of [1, 2]) {
+    const m = new Match()
+    if (half === 2) {
+      m.phase = 'interval'
+      m.secondHalf()
+    }
+    const d = m.dir(0)
+    m.phase = 'play'
+    m.time = 2
+    for (const p of m.players) p.pos.set(52.5, 0, p.i - 10)
+    m.owner = 9
+    m.control = 9
+    const startX = d > 0 ? 82 : 23
+    m.holder.pos.set(startX, 0, 10)
+    m.ball.p.set(startX + d * 0.5, R, 10)
+    m.spin = -1 // Curl up (-Z on screen in both halves)
+    m.press('shot')
+    m.aim = -2.5
+    m.charge = m.time - 0.92 * 0.72
+    m.release()
+    const goalX = d > 0 ? 105 : 0
+    const sx = startX + d * 0.5
+    const sz = 10
+    const lx = goalX - sx
+    const lz = -2.5 - sz
+    const lLen = Math.hypot(lx, lz)
+    let maxBow = 0
+    let spunYaw = false
+    clearSpin(zeroSpin)
+    const startQ = m.ball.q.clone()
+    for (let i = 0; i < 200 && m.phase === 'play'; i++) {
+      m.tick(1 / 90)
+      if (m.owner < 0) {
+        const bow = Math.abs((m.ball.p.x - sx) * (lz / lLen) - (m.ball.p.z - sz) * (lx / lLen))
+        maxBow = Math.max(maxBow, bow)
+        if (Math.abs(m.ball.q.y - startQ.y) > 0.15) spunYaw = true
+      }
+    }
+    assert.equal(m.phase, 'goal', `Half ${half} diagonal curled Star Strike should score`)
+    assert.equal(m.star, true)
+    assert.ok(maxBow > 0.9, `Expected visible Magnus bend > 0.9m, got ${maxBow}`)
+    assert.ok(Math.abs(m.hit.z + 2.5) < 0.6, `Expected curved shot near -2.5, got ${m.hit.z}`)
+    assert.ok(m.hit.y > 0.95 && m.hit.y < 1.65, `Expected realistic dip height, got ${m.hit.y}`)
+    assert.ok(spunYaw, 'Airborne curled shot should visually spin around vertical yaw axis')
+  }
+}
+
+// 5. Circular woodwork: inside-edge post graze ricochets in for a goal; dead-center rebounds out
+{
+  const centerHit = { p: new V(104.88, 1.1, 3.66), v: new V(24, 0, 0), q: new Quaternion() }
+  assert.equal(resolveWoodworkCollision(centerHit), true)
+  assert.ok(centerHit.v.x < -10, 'Dead-center post hit must rebound back into play')
+
+  const insideGraze = { p: new V(104.92, 1.1, 3.53), v: new V(22, 0, 0.8), q: new Quaternion() }
+  assert.equal(resolveWoodworkCollision(insideGraze), true)
+  assert.ok(
+    insideGraze.v.x > 0 && insideGraze.v.z < 0,
+    'Inside-edge graze should glance inward into the goal',
+  )
+}
+
+// 6. Intelligent through ball leads moving runner, stops short of GK, and curves around blocker
+{
+  const m = new Match()
+  m.phase = 'play'
+  for (const p of m.players) p.pos.set(20, 0, p.i - 10)
+  m.owner = 6
+  m.control = 6
+  m.players[6].pos.set(55, 0, 0)
+  m.ball.p.set(55.5, R, 0)
+  m.players[9].pos.set(70, 0, 2)
+  m.players[9].vel.set(6.5, 0, -2.5)
+  // Place obstructing defender slightly on the +Z side of the corridor
+  m.players[13].pos.set(63, 0, 1.4)
+  m.players[11].pos.set(102, 0, 0)
+  m.press('through', { ...neutral, x: 1 })
+  assert.equal(m.target, 9)
+  assert.ok(Math.abs(m.pending!.curve) > 1.5, 'Through ball should bend around corridor defender')
+  step(m, 0.25)
+  assert.ok(m.ball.v.x > 8)
+}
+
+// 7. Human-queued aerial header on a whipped cross inside the box
+{
+  const m = new Match()
+  m.phase = 'play'
+  m.time = 2
+  for (const p of m.players) p.pos.set(35, 0, p.i - 10)
+  m.owner = 10
+  m.control = 10
+  m.players[10].pos.set(88, 0, 22)
+  m.ball.p.set(88.2, R, 21.5)
+  m.players[9].pos.set(94, 0, 1)
+  m.players[13].pos.set(96.5, 0, -5) // Keeps striker 9 legally onside
+  m.players[11].pos.set(103.5, 0, -1)
+  // Whip a cross from the right wing to striker 9
+  m.press('lob', { ...neutral, x: 0.3, z: -1 })
+  assert.equal(m.target, 9)
+  assert.ok(Math.abs(m.pending!.curve) > 1.5, 'Wide box lob should whip a curled cross')
+  step(m, 0.15)
+  assert.equal(m.receiving, true)
+  // Place ball right on final aerial approach at head height and queue a header shot!
+  m.ball.p.set(m.players[9].pos.x - 0.3, 1.72, m.players[9].pos.z + 1.55)
+  m.ball.v.set(1.5, -0.3, -10)
+  m.press('shot', { ...neutral, z: 1 })
+  m.charge = m.time - 0.5
+  m.release()
+  const shotsBefore = m.stats[0].shots
+  step(m, 0.2)
+  assert.equal(m.stats[0].shots, shotsBefore + 1, 'Queued shot on high cross should trigger header')
+  assert.ok(m.ball.v.x > 6, 'Header should travel toward opponent goal')
+}
+
+// 8. Glancing edge-of-reach deflection on a fierce pass creates a loose ball
+{
+  const m = new Match()
+  m.phase = 'play'
+  m.time = 2
+  for (const p of m.players) p.pos.set(20, 0, p.i - 10)
+  m.owner = 6
+  m.control = 6
+  m.players[6].pos.set(50, 0, 0)
+  m.ball.p.set(50.5, R, 0)
+  m.players[9].pos.set(80, 0, 0)
+  m.press('pass', { ...neutral, x: 1 })
+  step(m, 0.15) // Launch pass cleanly
+  m.players[14].pos.set(60, 0, 0.72)
+  m.ball.p.set(59.6, R, 0)
+  m.ball.v.set(20, 0, 0)
+  step(m, 0.08)
+  assert.equal(m.lastTouch, 14)
+  assert.equal(m.owner, -1, 'Stretched block of fierce pass should ricochet loose, not glue-trap')
+}
+
+// 9. Smart human receiver selection, backpass preservation, and goal-side player switching
+{
+  const m = new Match()
+  m.phase = 'play'
+  for (const p of m.players) p.pos.set(25, 0, -20 + p.i * 1.5)
+  m.owner = 6
+  m.control = 6
+  m.players[6].pos.set(50, 0, 0)
+  m.players[7].pos.set(57, 0, 9) // Closer (~11.4m) but ~52° off pure +X aim
+  m.players[9].pos.set(74, 0, 0.5) // Directly ahead along +X aim (24m)
+  const picked = m.receiver(m.players[6], new V(1, 0, 0), 'pass', false)
+  assert.equal(picked, 9, 'Receiver selection must honor user aim direction over off-axis proximity')
+
+  // Goal-side defensive switching prefers defender between ball and own goal over trailing teammate.
+  m.owner = 18
+  m.possession = 1
+  m.control = 9
+  m.players[9].pos.set(75, 0, 0)
+  m.players[18].pos.set(60, 0, 0)
+  m.ball.p.set(59.5, R, 0)
+  for (const p of m.players) if (p.team === 0 && p.role && p.i !== 9 && p.i !== 2 && p.i !== 8) p.pos.set(20, 0, -25)
+  m.players[8].pos.set(64.5, 0, 0) // 4.5m behind play (wrong side of attacker)
+  m.players[2].pos.set(54.2, 0, 0.5) // 5.8m goal-side (between attacker and own goal!)
+  m.switchPlayer()
+  assert.equal(m.control, 2, 'Defensive switch should prefer goal-side defender over trailing attacker')
+}
+
+// 10. Creative AI off-ball discipline: stays onside, fills crossing slots, role physical variety
+{
+  const m = new Match()
+  m.phase = 'play'
+  m.owner = 10
+  m.control = 10
+  m.possession = 0
+  // Put carrier wide in the final third with defenders forming a back line around x = 85
+  m.players[10].pos.set(79, 0, 24)
+  m.ball.p.set(79.4, R, 24)
+  m.players[12].pos.set(85, 0, -10)
+  m.players[13].pos.set(85, 0, 0)
+  m.players[14].pos.set(85, 0, 9)
+  m.players[15].pos.set(87, 0, 16)
+  m.players[9].pos.set(74, 0, 0)
+  m.players[8].pos.set(73, 0, -14)
+  m.players[7].pos.set(70, 0, 4)
+  step(m, 1.4, 60, { ...neutral, x: 0.25 })
+  assert.equal(m.owner, 10, 'Carrier should still hold the ball wide')
+  // Attackers should push toward the box while respecting the opponent's offside line!
+  assert.ok(m.players[9].pos.x > 80, `Striker should advance into crossing danger zone, got ${m.players[9].pos.x}`)
+  assert.ok(m.players[8].pos.x > 79, `Far winger should attack toward back-post zone, got ${m.players[8].pos.x}`)
+  const offsideLine = Math.max(m.players[12].pos.x, m.players[13].pos.x, m.players[14].pos.x, m.players[15].pos.x)
+  for (const idx of [7, 8, 9]) {
+    assert.ok(
+      m.players[idx].pos.x <= offsideLine + 1.2,
+      `Attacker ${idx} (${m.players[idx].pos.x}) should stay disciplined near the offside line (${offsideLine})`,
+    )
+  }
+
+  // Role physical variety across formations
+  const winger = roleTraits(10, '4-3-3')
+  const cb = roleTraits(2, '4-3-3')
+  assert.ok(winger.pace > cb.pace && winger.agility > cb.agility)
+  assert.ok(cb.strength > winger.strength)
+}
+
+// 11. Intelligent difficulty scaling with fair physical parity (no massive pace cheat)
+{
+  const rookie = difficultyProfile(0, 1, false)
+  const regular = difficultyProfile(1, 1, false)
+  const pro = difficultyProfile(2, 1, false)
+  assert.ok(rookie.thinkInterval > regular.thinkInterval && regular.thinkInterval > pro.thinkInterval)
+  assert.ok(rookie.shotScatter > regular.shotScatter && regular.shotScatter > pro.shotScatter)
+  assert.ok(rookie.throughThreshold > regular.throughThreshold && regular.throughThreshold > pro.throughThreshold)
+  assert.ok(rookie.pressTightness < regular.pressTightness && regular.pressTightness < pro.pressTightness)
+  assert.ok(pro.paceScale <= 1.04, 'Pro should rely on intelligence rather than unfair superhuman speed')
+}
+
+// 12. Full 4-minute AI match quality & tactical variety sanity check (Regular + 90-min discipline)
+{
+  const m = new Match(4, 1, '4-3-3', true, false, 1.23)
+  let throughs = 0
+  let lobs = 0
+  let wideTicks = 0
+  let playTicks = 0
+  let lastPendingAt = -1
+  for (let i = 0; i < 6 * 60 * 60 && m.phase !== 'full'; i++) {
+    if (m.phase === 'interval') m.secondHalf()
+    if (m.phase === 'goal') m.resumeGoal()
+    if (m.pending && m.pending.at !== lastPendingAt) {
+      lastPendingAt = m.pending.at
+      if (m.pending.action === 'through') throughs++
+      if (m.pending.action === 'lob') lobs++
+    }
+    m.tick(1 / 60)
+    assert.ok(Number.isFinite(m.ball.p.length()), 'Ball position must remain finite')
+    if (m.phase === 'play' && !m.incident) {
+      playTicks++
+      if (Math.abs(m.ball.p.z) > 18) wideTicks++
+    }
+  }
+  assert.equal(m.phase, 'full')
+  assert.ok(throughs >= 2, `Expected AI to play incisive through balls, got ${throughs}`)
+  assert.ok(lobs >= 3, `Expected AI to use lobs/crosses/switches, got ${lobs}`)
+  assert.ok(wideTicks / Math.max(1, playTicks) > 0.1, 'Expected meaningful wide flank play')
+  const totalPasses = m.stats[0].passes + m.stats[1].passes
+  const totalComp = m.stats[0].completed + m.stats[1].completed
+  assert.ok(totalComp / Math.max(1, totalPasses) > 0.62, 'Expected coherent team passing completion')
+
+  // 90-min discipline: 3 real minutes should have clean flow and <= 3 fouls (no reckless slide spam)
+  const longMatch = new Match(90, 1, '4-3-3', true, false, 0.7)
+  for (let i = 0; i < 180 * 60; i++) {
+    if (longMatch.phase === 'goal') longMatch.resumeGoal()
+    longMatch.tick(1 / 60)
+  }
+  const longFouls = longMatch.stats[0].fouls + longMatch.stats[1].fouls
+  assert.ok(longFouls <= 4, `Expected disciplined 90-min foul rate (<=4 in 3 min), got ${longFouls}`)
+}
+
+console.log(
+  'Close control, shielding, directional first touch, Magnus spin, circular woodwork, through balls, headers, smart AI runs, difficulty fairness and full match variety passed',
+)

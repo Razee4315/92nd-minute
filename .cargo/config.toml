@@ -1,0 +1,21 @@
+# Kotlin injected into wry's RustWebViewClient when building for Android
+# (wry's build script expands WRY_<CLASS>_CLASS_EXTENSION inside the class).
+# wry does not override onRenderProcessGone, so a crashed or memory-reclaimed
+# WebView renderer would otherwise terminate the whole app without recovery.
+# MainActivity.onRendererGone cleans up the dead WebView, recreates the
+# activity, and guards against crash loops. Desktop builds ignore this entry.
+# Kept at repo root so Cargo reads it whether invoked from root or src-tauri.
+[env]
+WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = '''
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        var ctx: Context? = view.context
+        while (ctx is android.content.ContextWrapper && ctx !is app.minute92.game.MainActivity) {
+            val next = ctx.baseContext
+            if (next == null || next === ctx) break
+            ctx = next
+        }
+        val activity = ctx as? app.minute92.game.MainActivity
+            ?: return super.onRenderProcessGone(view, detail)
+        return activity.onRendererGone(view, detail.didCrash())
+    }
+'''
