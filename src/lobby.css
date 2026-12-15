@@ -10,9 +10,24 @@
     url('/night.webp') center/cover #041024;
 }
 .match[data-scene='menu'][data-page='landing'] {
+  background: #020b19;
+}
+/* Keep the stadium independent of the scrolling menu's raster tiles.
+   Android WebView can discard the top tile on the initial fullscreen resize. */
+.match[data-scene='menu'][data-page='landing']::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  transform: translateZ(0);
   background:
     linear-gradient(90deg, #020b19a6, transparent 62%),
     url('/kickoff.webp') 64% center/cover #020b19;
+}
+.match[data-scene='menu'] :is(#identity, #matchTitle) {
+  transform: translateZ(0);
+  text-shadow: none;
 }
 .match[data-scene='menu'] header {
   top: var(--top);
@@ -369,6 +384,12 @@
   accent-color: var(--gold);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .match[data-scene='menu'][data-page='landing']::before {
+    animation: stadiumReveal 1.7s cubic-bezier(.18,.68,.18,1);
+  }
+  @keyframes stadiumReveal {
+    from { transform: translateZ(0) scale(1.035); }
+  }
   #lobby > section {
     animation: lobbyIn 0.26s ease-out;
   }
@@ -400,6 +421,8 @@
   }
   .match[data-scene='menu'][data-page='landing'] {
     align-items: safe end;
+  }
+  .match[data-scene='menu'][data-page='landing']::before {
     background:
       linear-gradient(#0211278a, transparent 20%, transparent 33%, #041024ed 60%, #041024),
       url('/kickoff.webp') 91% 0 / auto 61dvh no-repeat #041024;
