@@ -5,16 +5,11 @@
   --rule: #aacfff45;
   padding: calc(var(--top) + 50px) var(--edge) max(4dvh, var(--base));
   align-items: safe center;
-  background:
-    linear-gradient(#04102480, #0311274a 35%, #041227cc),
-    url('/night.webp') center/cover #041024;
-}
-.match[data-scene='menu'][data-page='landing'] {
   background: #020b19;
 }
 /* Keep the stadium independent of the scrolling menu's raster tiles.
    Android WebView can discard the top tile on the initial fullscreen resize. */
-.match[data-scene='menu'][data-page='landing']::before {
+.match[data-scene='menu']::before {
   content: '';
   position: fixed;
   inset: 0;
@@ -22,12 +17,26 @@
   pointer-events: none;
   transform: translateZ(0);
   background:
+    linear-gradient(#04102480, #0311274a 35%, #041227cc),
+    url('/night.webp') center/cover #041024;
+}
+.match[data-scene='menu'][data-page='landing']::before {
+  background:
     linear-gradient(90deg, #020b19a6, transparent 62%),
     url('/kickoff.webp') 64% center/cover #020b19;
 }
-.match[data-scene='menu'] :is(#identity, #matchTitle) {
+.match[data-scene='menu'] :is(header, #identity, #lobby h1, #choicesMatch, #matchSettings, #tacticalMenu, #tacticalBoard, #leagueBoard, #leagueBrief) {
   transform: translateZ(0);
   text-shadow: none;
+}
+/* Each shirt can move independently when changing formation. */
+.match[data-scene='menu'] #plan button {
+  transform: translate3d(-50%, -50%, 0);
+}
+@media (pointer: coarse) {
+  .match[data-scene='menu'] :is(.emblem .badge, #plan button svg) {
+    filter: none;
+  }
 }
 .match[data-scene='menu'] header {
   top: var(--top);

@@ -153,7 +153,7 @@ jobs:
         run: |
           mkdir -p evidence
           "$ANDROID_HOME/emulator/emulator" -avd match -no-window -no-audio -no-boot-anim \
-            -no-snapshot -gpu software -memory 3072 -cores 2 > evidence/emulator.log 2>&1 &
+            -no-snapshot -gpu swiftshader -feature -Vulkan -memory 3072 -cores 2 > evidence/emulator.log 2>&1 &
           trap 'adb emu kill || true' EXIT
           python3 tools/android-smoke.py
       - name: Save Android screens and diagnostics
