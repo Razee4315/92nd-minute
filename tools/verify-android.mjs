@@ -643,7 +643,7 @@ export function parseAapt2Badging(output) {
 			? Number.parseInt(versionCodeRaw, 10)
 			: null;
 
-	const minSdkRaw = /^sdkVersion:'([^']+)'/m.exec(text)?.[1] ?? null;
+	const minSdkRaw = /^(?:minSdkVersion|sdkVersion):\s*'([^']+)'/m.exec(text)?.[1] ?? null;
 	const minSdk =
 		minSdkRaw !== null && /^\d+$/.test(minSdkRaw)
 			? Number.parseInt(minSdkRaw, 10)
@@ -1137,6 +1137,22 @@ export function verifyApk(
 			problems.push(`aapt2 dump badging failed: ${detail}`);
 		} else {
 			const badging = parseAapt2Badging(aaptRes.stdout);
+			// Some versions of aapt2 omit the minimum from their summary.
+			// Query the packaged manifest directly. Fail closed if neither
+			// tool can report the version, or if the manifest is malformed.
+			if (badging.minSdkRaw === null) {
+				const analyzer = join(sdkRoot, "cmdline-tools", "latest", "bin",
+					platform === "win32" ? "apkanalyzer.bat" : "apkanalyzer");
+				if (existsSync(analyzer)) {
+					const result = execTool(analyzer, ["manifest", "min-sdk", resolvedApk], {env, platform});
+					const value = result.stdout?.trim();
+					if (result.status === 0 && /^\d+$/.test(value)) {
+						log.info("Read minSdkVersion from apkanalyzer");
+						badging.minSdkRaw = value;
+						badging.minSdk = Number(value);
+					}
+				}
+			}
 			const manifestCheck = validateManifest(badging);
 			for (const note of manifestCheck.notes) log.ok(note);
 			for (const warn of manifestCheck.warnings) {

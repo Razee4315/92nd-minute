@@ -689,6 +689,9 @@ describe("build-tools discovery and parsers", () => {
 	});
 
 	it("validates aapt2 badging rules accurately", () => {
+		const modern = VALID_BADGING.replace("sdkVersion:", "minSdkVersion: ");
+		assert.equal(parseAapt2Badging(modern).minSdk, 26);
+		assert.equal(parseAapt2Badging(modern.replace("minSdkVersion: '26'", "minSdkVersion: '27'")).minSdk, 27);
 		const good = validateManifest(parseAapt2Badging(VALID_BADGING));
 		assert.deepEqual(good.problems, []);
 		assert.deepEqual(good.warnings, []);

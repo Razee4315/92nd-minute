@@ -71,6 +71,11 @@ jobs:
           fi
       - name: Verify the renderer recovery hook reached Wry
         run: grep -rq --include=RustWebViewClient.kt "override fun onRenderProcessGone" src-tauri/gen/android
+      - name: Confirm minimum SDK from the compiled manifest
+        run: |
+          min_sdk=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest min-sdk artifacts/*.apk)
+          echo "Minimum Android API $min_sdk"
+          test "$min_sdk" = 26
       - name: Record the package checksum
         working-directory: artifacts
         run: |
@@ -84,3 +89,42 @@ jobs:
           path: artifacts/
           compression-level: 0
           if-no-files-found: error
+
+  emulator:
+    name: Launch the packaged game on Android
+    needs: android
+    if: inputs.package != 'arm64'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: 92nd-Minute-Android-universal
+          path: artifacts
+      - name: Verify delivered bytes
+        working-directory: artifacts
+        run: sha256sum -c SHA256SUMS
+      - name: Prepare a disposable emulator
+        run: |
+          sudo chown "$USER" /dev/kvm
+          image="system-images;android-35;default;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n match -k "$image" --device pixel_4
+      - name: Check installed app, controls, Back and backgrounding
+        run: |
+          mkdir -p evidence
+          "$ANDROID_HOME/emulator/emulator" -avd match -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu software -memory 3072 -cores 2 > evidence/emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          python3 tools/android-smoke.py
+      - name: Save Android screens and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Android-emulator-evidence
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 7

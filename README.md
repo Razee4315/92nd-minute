@@ -2,11 +2,27 @@
 
 [Play Match Night](https://razee4315.github.io/92nd-minute/) · [Free kicks](https://razee4315.github.io/92nd-minute/?kick) · [Counterattack](https://razee4315.github.io/92nd-minute/?break) · [Watch the film](https://razee4315.github.io/92nd-minute/?film)
 
-A local Three.js football game with 11v11 exhibition matches, three-on-two attacks and three free-kick modes. The original film reconstructs the 23 April 2017 counterattack in Madrid from the supplied event file. The game varies faces, hair and kit details across the squad and keeps each player's look consistent through replays. The film retains its fixed cast. No match video is used.
+A local Three.js football game with 11v11 exhibitions, a five-match Night league, three-on-two attacks and three free-kick modes. The original film reconstructs the 23 April 2017 counterattack in Madrid from the supplied event file. The game varies faces, hair and kit details across the squad and keeps each player's look consistent through replays. The film retains its fixed cast. No match video is used.
+
+**Android** · Get the test APK from [GitHub Actions](https://github.com/Razee4315/92nd-minute/actions?query=branch%3Aandroid%2Fmatch-night) or read [how the Tauri build works](ANDROID.md). The runner handles the Android SDK, signing and verification.
 
 ## Run
 
-Use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve the game at [localhost:4339](http://localhost:4339). Run `npm test` for the physics, animation and gameplay checks and `npm run build` for type checking and production bundling. With the server running and Chrome installed, run `node tools/pose-test.mjs`, `node tools/match-test.mjs`, `node tools/broadcast-test.mjs`, `node tools/attack-test.mjs`, `node tools/play-test.mjs` and `node verify.mjs` one at a time to exercise the match, challenges and film. The match browser test sets up specific restarts and jumps the clock for whistle checks. The broadcast test rotates a touch-enabled mobile viewport, checks controls and exercises the ceremony, referee, corner replay and goalkeeper. The pose test measures the skinned hands and boots throughout falls and slides. All browser tests accept a `MATCH_URL` environment variable for another local Vite address. The simulation tests play a complete AI match without clock jumps.
+For the web game, use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve it at [localhost:4339](http://localhost:4339).
+
+| Command | What it checks |
+| --- | --- |
+| `npm test` | Physics, tactics, player motion, camera tracking, replay interpolation, league results, challenges and graphics pacing |
+| `npm run build` | Type checking and production bundling |
+| `npm run test:browser` | League, match, ceremony, skinned poses, challenges and film in installed Chrome. The command starts and closes its own Vite fixture. |
+| `npm run test:browser -- frames` | Optional Chrome frame timing at each detail level. Set `GRAPHICS_TIERS=-1` to exercise Auto. |
+| `npm run test:endurance -- --minutes=90 --seed=94` | AI against AI through both halves without clock jumps. Add `--realtime` to include real timer jitter and pauses for restarts. |
+
+## Play Night league
+
+Pick a club and face all five rivals once, with two or three games at home. Choose the lineup before each kickoff. Wins earn three points and draws earn one. Goal difference and goals scored break ties. Clubs still level share a position.
+
+Finishing a match saves the table on this device. Leaving mid-match keeps the fixture open. Start a new season to try another club or difficulty. A gold star marks each club you've led to the title and the club selector shows your hardest title win. If storage is blocked, progress lasts for the current session.
 
 ## Play a match
 
@@ -30,15 +46,21 @@ Pass with **S** or tap **Pass** when it's your kick-off. Follow the gold star an
 
 Hold shoot, aim with up or down and release in the green zone for a glowing Star Strike. You can start charging as a pass comes in, or queue a first-time pass or shot in the last 0.45 seconds before receiving it. The ball can hit the frame, be blocked or saved, and rebound into play. Scores trigger a run and a skippable alternate-angle replay. Corner decisions replay the build-up before returning to the corner flag. The results screen includes possession, shots, passes, saves, corners, fouls, cards and offsides.
 
+Release Sprint before cutting inside for a tighter touch. Point into space as a pass arrives to carry the ball straight into your run. From the wing, lob into the box and queue a shot as the ball approaches your striker to go for a header.
+
 Open **Manage team** from pause or half-time to switch formation or replace up to five outfield players. Select a player on the pitch diagram, choose a substitute and press **Replace**. The bars show stamina. Changes queued during play take effect at the next stoppage and can be cancelled before then. At a restart or half-time, a substitution is immediate. Replays keep the lineup from the original goal.
+
+Pause during play and select **Replay last play** to inspect a move. Freeze the replay, drag the timeline or change the speed. Skipping returns to pause. The **Movement stick** option swaps the stick and action buttons for right-thumb movement. Auto graphics lowers detail after sustained slow frames. Pick a fixed level to keep the same detail throughout.
 
 On touchscreens, drag the left stick and use the buttons on the right. They switch to defensive actions when the opponent has possession. Use **Throw** for a short throw-in or **Long** to reach a more distant teammate. Aim a corner with the stick and pass short or lob into the box. Pause to adjust the camera, graphics and stadium volume. The game mixes [recorded stadium sound and effects](public/audio/CREDITS.txt) with local audio cues. The menus and walkout feature [music by Scott Buckley](public/music/CREDITS.txt) under CC BY 4.0.
 
 Keep your body between a defender and the ball to shield it. A standing tackle needs a clear reach. A slide sweeps the extended boot through the ball and nearby players. A well-timed tackle can knock the ball loose. Late slides can cause a fall, a direct free kick or a penalty. Direction, speed and contact order affect discipline. A second yellow or a straight red removes the player for the rest of the match. During free kicks and penalties, hold Shoot, aim, then release.
 
-Keepers track the angle, gather or parry shots and distribute automatically. A deliberate back-pass gives you control at the keeper's feet. The match uses simplified officiating and allows a draw after two halves. It has no leagues or online multiplayer. Physics steps are at most 1/90 second. The visual ball grows up to 46% in wide shots for legibility, with the physical radius unchanged.
+Keepers track the angle, gather or parry shots and distribute automatically. A deliberate back-pass gives you control at the keeper's feet. The match uses simplified officiating and allows a draw after two halves. A side reduced to fewer than seven players forfeits. Physics steps are at most 1/90 second. The visual ball grows up to 46% in wide shots for legibility, with the physical radius unchanged.
 
 ## Challenges
+
+Look for the optional bonus each attempt. Scoring while meeting it earns 75 extra points. The result shows the skills used and progress toward your next tier. Both challenges keep local records and replays leave your totals unchanged.
 
 [Counterattack](http://localhost:4339/?break) gives you five chances to beat two defenders and a keeper. The 14-second clock starts with your first move, pass or shot. Your player has a yellow triangle. Face a teammate to move the white pass marker. On the pitch map, blue dots are teammates. Use the ring to find the intended receiver when they are outside the camera view.
 
