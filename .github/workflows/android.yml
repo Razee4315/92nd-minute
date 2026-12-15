@@ -15,6 +15,30 @@ permissions:
   contents: read
 
 jobs:
+  offline:
+    name: Production web assets and interrupted play
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run android:smoke
+        env:
+          REVIEW: '1'
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Offline-screen-diagnostics
+          path: .capture/offline-*.png
+          include-hidden-files: true
+          retention-days: 7
+
   android:
     name: Optimized Android test APK
     runs-on: ubuntu-latest
@@ -96,6 +120,8 @@ jobs:
     if: inputs.package != 'arm64'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/.avd
     steps:
       - uses: actions/checkout@v7
         with:
@@ -110,9 +136,19 @@ jobs:
       - name: Prepare a disposable emulator
         run: |
           sudo chown "$USER" /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
           image="system-images;android-35;default;x86_64"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "$image"
+          "$ANDROID_HOME/platform-tools/adb" version
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n match -k "$image" --device pixel_4
+          if [ ! -s "$ANDROID_AVD_HOME/match.ini" ]; then
+            ini=$(find "$HOME" -type f -name match.ini -print -quit)
+            test -n "$ini"
+            export ANDROID_AVD_HOME="$(dirname "$ini")"
+            echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x match
       - name: Check installed app, controls, Back and backgrounding
         run: |
           mkdir -p evidence

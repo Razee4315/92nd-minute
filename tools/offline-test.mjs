@@ -14,12 +14,16 @@ const types = {
   '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.txt': 'text/plain',
 }
 const files = new Set(readdirSync('dist', { recursive: true }).map(f => f.replaceAll('\\','/')))
-const browser = await chromium.launch({channel: 'chrome', args: ['--enable-gpu', '--use-angle=d3d11']})
+const browser = await chromium.launch({
+  channel: 'chrome',
+  args: process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=swiftshader'] :
+    ['--enable-gpu', '--use-angle=d3d11'],
+})
 try {
   const p = await browser.newPage({
     hasTouch: true, viewport: {width: 844, height: 390}, reducedMotion: 'reduce',
   })
-  p.setDefaultTimeout(20000)
+  p.setDefaultTimeout(process.env.CI ? 90000 : 20000)
   const errors = []
   p.on('pageerror', e => errors.push(e.message))
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)) })
@@ -101,6 +105,11 @@ try {
   await snapshot('match')
   await checkTaps(['stick','dash','pass','shoot','through','pause'])
   await pause()
+  await p.locator('#options a[href*="music"]').tap()
+  await p.waitForFunction(() => document.querySelector('#offlineCredits pre').textContent.includes('Scott Buckley'))
+  assert.equal(await back(), true)
+  await el('offlineCredits').waitFor({state:'hidden'})
+  assert.equal(await el('menu').isVisible(), true)
   await el('stickSide').selectOption('right')
   await el('angle').selectOption('Wide')
   await el('quality').selectOption('0')

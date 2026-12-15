@@ -46,7 +46,7 @@
       #boot i::before { content: ''; display: block; height: 100%; width: var(--loaded); background: linear-gradient(90deg, #eb2859 8%, #448dff 8% 17%, #ffda48 17%); transition: width .24s }
       #boot small { color: #ceddf3; letter-spacing: .05em }
       #boot button { background: #ffda48; color: #061329; padding: 12px 24px; font: inherit; border: none }
-      #graphicsRecovery {
+      #graphicsRecovery, #offlineCredits {
         font: 600 16px Barlow, sans-serif;
         background: #0b1e38;
         color: white;
@@ -58,6 +58,23 @@
       #graphicsRecovery::backdrop { background: #031020c9; }
       #graphicsRecovery strong { font-size: 1.4em; }
       #graphicsRecovery a { color: #ffda48; display: block; padding-block: 10px; }
+      #offlineCredits { max-height: 88dvh; width: min(84vw, 540px); }
+      #offlineCredits[open] { display: flex; flex-direction: column; }
+      #offlineCredits pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        overflow-y: auto;
+        font: 600 15px/1.4 Barlow, sans-serif;
+        touch-action: pan-y;
+        user-select: text;
+      }
+      #offlineCredits button {
+        background: #ffda48;
+        color: #061329;
+        border: 0;
+        min-height: 44px;
+        font: inherit;
+      }
     </style>
   </head>
   <body>

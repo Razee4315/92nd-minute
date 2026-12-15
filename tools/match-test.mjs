@@ -91,6 +91,17 @@ try {
   await p.waitForTimeout(150)
   assert.equal(await el('scrub').inputValue(), '700')
   await el('scrub').fill('200')
+  await p.keyboard.press('ArrowRight')
+  assert.equal(await el('scrub').inputValue(), '225')
+  await el('scrub').fill('1000')
+  await p.keyboard.press('Space')
+  await p.waitForFunction(() => {
+    const v = document.querySelector('#scrub').valueAsNumber
+    return v > 0 && v < 1000
+  })
+  await el('scrub').fill('200')
+  await p.keyboard.press('p')
+  await el('resume').click()
   await el('reviewRate').click()
   assert.equal(await el('reviewRate').innerText(), '1×')
   await snap('scrub')
@@ -166,6 +177,19 @@ try {
   await p.mouse.down()
   await p.waitForFunction(() => getFixture().active.vel.x > 3)
   await p.mouse.up()
+  await p.evaluate(() => getFixture().begin('Penalty', 0, 94, 0))
+  await el('pass').waitFor({state: 'hidden'})
+  const shoot = await el('shoot').boundingBox()
+  await p.mouse.move(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2)
+  await p.mouse.down()
+  await p.mouse.move(shoot.x + shoot.width / 2, shoot.y - 55)
+  await p.waitForFunction(() => getFixture().spin !== 0)
+  await el('shoot').dispatchEvent('pointercancel', {pointerId: 1})
+  await p.mouse.up()
+  assert.deepEqual(await p.evaluate(() => {
+    const m = getFixture()
+    return [m.charge, m.spin, m.stats[0].shots]
+  }), [-1, 0, 0])
   await el('pause').tap()
   await el('manage').tap()
   await snap('phone-team')

@@ -146,6 +146,7 @@ let frames: Frame[] = [],
   reviewPaused = false,
   reviewRate = 0.55,
   reviewDirty = false,
+  reviewSide = 1,
   returnToPause = false,
   clip: Frame[] = [],
   intro = -1
@@ -164,6 +165,7 @@ function graphicsSetting() {
   const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
   pitch?.graphics(mode < 0 ? (limited ? 0 : phone ? 1 : 2) : mode)
+  reviewDirty = true
   budget.reset()
   conserve = false
   try { localStorage.setItem('92.quality', String(mode)) } catch { /* Session setting only. */ }
@@ -218,6 +220,8 @@ function clear() {
   sprint = padRun = false
   sx = sz = axisX = axisY = 0
   stickId = -1
+  contacts.clear()
+  if (m.charge >= 0) m.spin = 0
   m.cancelInput()
   $('stick').firstElementChild!.removeAttribute('style')
   $('stick').classList.remove('steering')
@@ -433,6 +437,7 @@ $('resume').onclick = $('close').onclick = closeMenu
 menu.oncancel = () => audio.quiet(document.hidden)
 menu.onclose = () => {
   prev = performance.now()
+  reviewDirty = true
   audio.quiet(document.hidden)
 }
 function report() {
@@ -510,6 +515,12 @@ const scrub = $('scrub') as HTMLInputElement
 const iconPause = icon('M8 6v12m8-12v12')
 const iconPlay = icon('M7 4l12 8-12 8Z')
 function freeze(value: boolean) {
+  if (!value && reviewPaused && review >= 0 && review >= clip.at(-1)!.time - 0.001) {
+    review = clip[0].time
+    reviewIndex = 0
+    scrub.value = '0'
+    reviewDirty = true
+  }
   reviewPaused = value
   $('freeze').innerHTML = value ? iconPlay : iconPause
   $('freeze').setAttribute('aria-label', value ? 'Play replay' : 'Pause replay')
@@ -519,14 +530,16 @@ $('reviewRate').onclick = () => {
   reviewRate = reviewRate === 1 ? 0.25 : reviewRate === 0.25 ? 0.55 : 1
   $('reviewRate').textContent = reviewRate + '×'
 }
-scrub.oninput = () => {
+function seekReplay(value: number) {
   if (review < 0) return
+  scrub.valueAsNumber = Math.min(1000, Math.max(0, value))
   freeze(true)
   review = clip[0].time + (clip.at(-1)!.time - clip[0].time) * scrub.valueAsNumber / 1000
   reviewIndex = 0
   while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) reviewIndex++
   reviewDirty = true
 }
+scrub.oninput = () => seekReplay(scrub.valueAsNumber)
 $('recent').onclick = () => {
   closeMenu()
   replay(false, undefined, true)
@@ -536,6 +549,7 @@ function replay(fromGoal = false, corner?: Frame[], recent = false) {
   clip = recent ? frames : corner ?? lastGoal
   if (clip.length < 2) return
   clear()
+  reviewSide = recent || corner ? m.dir(m.possession) : clip.at(-1)!.side
   returnToPause = recent
   reviewRate = corner ? 0.76 : 0.55
   freeze(false)
@@ -629,9 +643,19 @@ function action(k: string) {
 }
 window.onkeydown = (e) => {
   if (menu.open || e.ctrlKey || e.metaKey || e.altKey) return
-  if (review >= 0 && (e.target === scrub ||
-    (e.target instanceof HTMLButtonElement && ['Enter', 'Space'].includes(e.code)))) {
-    if (e.code !== 'Escape') return
+  if (review >= 0) {
+    if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault()
+      if (!e.repeat) freeze(!reviewPaused)
+      return
+    }
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      e.preventDefault()
+      seekReplay(scrub.valueAsNumber + (e.code === 'ArrowLeft' ? -25 : 25))
+      return
+    }
+    if (e.target instanceof HTMLButtonElement && ['Enter', 'Space'].includes(e.code)) return
+    if (e.target === scrub && ['Home', 'End'].includes(e.code)) return
   }
   if ((home || summary) && e.target instanceof HTMLSelectElement) return
   if (
@@ -651,27 +675,25 @@ window.onkeyup = (e) => {
   if (live() && (e.code === 'KeyD' || e.code === 'Space')) m.release()
 }
 window.onblur = clear
-Object.assign(window, {
-  minuteBack() {
-    if (starting) return true
-    if (menu.open) {
-      if (!$('teamSheet').hidden && !summary) teamScreen(false)
-      else closeMenu()
-    } else if (home) {
-      if (!flow.page) return false
-      flow.back()
-    } else if (summary) {
-      if (m.phase === 'full') toMenu(flow.league.current ? 3 : 0)
-      else pause()
-    } else if (intro >= 0 || review >= 0) skip()
+function minuteBack() {
+  if (starting || document.getElementById('graphicsRecovery')) return true
+  if (menu.open) {
+    if (!$('teamSheet').hidden && !summary) teamScreen(false)
+    else closeMenu()
+  } else if (home) {
+    if (!flow.page) return false
+    flow.back()
+  } else if (summary) {
+    if (m.phase === 'full') toMenu(flow.league.current ? 3 : 0)
     else pause()
-    return true
-  },
-})
+  } else if (intro >= 0 || review >= 0) skip()
+  else pause()
+  return true
+}
+Object.assign(window, { minuteBack })
 window.addEventListener('minute-pause', () => {
   clear()
   if (!home && !summary) pause()
-  audio.quiet(true)
 })
 window.addEventListener('focus', () => audio.quiet(document.hidden || menu.open))
 document.onvisibilitychange = () => {
@@ -709,6 +731,7 @@ stick.onlostpointercapture = (e) => {
   stick.classList.remove('steering')
   stick.firstElementChild!.removeAttribute('style')
 }
+const contacts = new Map<string, number>()
 for (const [id, key] of [
   ['shoot', 'KeyD'],
   ['pass', 'KeyS'],
@@ -720,25 +743,37 @@ for (const [id, key] of [
   let pressY = 0
   el.onpointerdown = (e) => {
     e.preventDefault()
-    if (!live()) return
+    if (!live() || contacts.has(id)) return
+    contacts.set(id, e.pointerId)
     el.setPointerCapture(e.pointerId)
     pressY = e.clientY
     if (id === 'dash') sprint = true
-    else action(key)
+    else {
+      if (id === 'shoot') m.spin = 0
+      action(key)
+    }
   }
   if (id === 'shoot') {
     el.onpointermove = (e) => {
-      if (m.charge < 0 || !el.hasPointerCapture(e.pointerId)) return
+      if (m.charge < 0 || contacts.get(id) !== e.pointerId) return
       const dy = e.clientY - pressY
       m.spin = Math.abs(dy) > 25 ? Math.sign(dy) : 0
     }
   }
-  el.onpointerup = () => {
-    if (id === 'shoot') m.release()
-  }
-  el.onlostpointercapture = () => {
+  el.onpointerup = (e) => {
+    if (contacts.get(id) !== e.pointerId) return
+    contacts.delete(id)
     if (id === 'dash') sprint = false
-    if (id === 'shoot') m.charge = -1
+    if (id === 'shoot' && live()) m.release()
+  }
+  el.onpointercancel = el.onlostpointercapture = (e) => {
+    if (contacts.get(id) !== e.pointerId) return
+    contacts.delete(id)
+    if (id === 'dash') sprint = false
+    if (id === 'shoot') {
+      m.cancelInput()
+      m.spin = 0
+    }
   }
 }
 
@@ -766,7 +801,8 @@ function hud(point: { x: number; y: number }) {
   $('who').querySelector('i')!.style.width = p.energy * 100 + '%'
   const offence = m.possession === 0
   const throwing = m.phase === 'restart' && m.restart === 'Throw-in' && offence
-  const tip = throwing
+  const penalty = m.phase === 'restart' && m.restart === 'Penalty' && offence
+  const tip = penalty ? 'D Hold to shoot' : throwing
     ? 'S Throw|A Long throw'
     : offence
       ? 'W Sprint|S Pass|A Lob|E Through|D Shoot'
@@ -777,8 +813,9 @@ function hud(point: { x: number; y: number }) {
       .split('|')
       .map((t) => '<span><kbd>' + t[0] + '</kbd>' + t.slice(1) + '</span>')
       .join('')
-    $('through').hidden = !offence || throwing
-    $('lob').hidden = $('dash').hidden = throwing
+    $('through').hidden = !offence || throwing || penalty
+    $('lob').hidden = $('dash').hidden = throwing || penalty
+    $('pass').hidden = penalty
     $('pass').textContent = throwing ? 'Throw' : offence ? 'Pass' : 'Switch'
     $('shoot').textContent = throwing ? 'Long' : offence ? 'Shoot' : 'Tackle'
     $('dash').textContent = offence ? 'Sprint' : 'Press'
@@ -891,7 +928,6 @@ function play(dt: number) {
     ) {
       const corner = frames.filter((f) => f.time > m.time - 2.6)
       if (corner.length > 1) {
-        for (const frame of corner) frame.side = m.dir(m.possession)
         replay(false, corner)
         frames = []
         return
@@ -927,9 +963,7 @@ function play(dt: number) {
 function menuPad(pad: ReturnType<typeof controller>) {
   const panel = menu.open ? menu : summary ? $('summary') : $('lobby')
   if (pad.press(1)) {
-    if (menu.open) closeMenu()
-    else if (home && flow.page) flow.back()
-    else if (summary && m.phase === 'full') toMenu()
+    minuteBack()
     return
   }
   const focused = document.activeElement
@@ -964,6 +998,10 @@ function tick(now: number) {
   const dt = Math.min(0.095, elapsed)
   prev = now
   const pad = controller()
+  if (document.getElementById('graphicsRecovery')) {
+    requestAnimationFrame(tick)
+    return
+  }
   const usingMenu = home || menu.open || summary
   if (pad.connected && usingMenu && !document.hidden && !starting) menuPad(pad)
   if (pad.press(9)) menu.open ? closeMenu() : !summary && pause()
@@ -972,18 +1010,29 @@ function tick(now: number) {
     axisX = pad.right
     axisY = -pad.forward
     padRun = pad.sprint
-    if (!usingMenu && pad.press(0))
-      action(home || intro >= 0 || summary || m.phase === 'goal' || review >= 0 ? 'Enter' : 'KeyD')
-    if (pad.release(0) && live()) m.release()
-    if (pad.press(2)) action('KeyS')
-    if (pad.press(3)) action('KeyA')
-    if (!usingMenu && pad.press(1)) {
-      held.add('KeyE')
-      action('KeyE')
+    if (!usingMenu && review >= 0) {
+      if (pad.press(0) || pad.press(1)) skip()
+      else if (pad.press(2)) freeze(!reviewPaused)
+      else if (pad.press(3)) $('reviewRate').click()
+      else if (pad.press(14) || pad.press(15))
+        seekReplay(scrub.valueAsNumber + (pad.press(14) ? -50 : 50))
+    } else if (!usingMenu) {
+      if (pad.press(0)) action(intro >= 0 || m.phase === 'goal' ? 'Enter' : 'KeyD')
+      if (pad.release(0) && live()) m.release()
+      if (pad.press(2)) action('KeyS')
+      if (pad.press(3)) action('KeyA')
+      if (pad.press(1) && live()) {
+        held.add('KeyE')
+        action('KeyE')
+      }
+      if (pad.release(1)) held.delete('KeyE')
+      if (pad.press(4)) action('KeyZ')
+      if (pad.press(5)) action('KeyC')
     }
-    if (pad.release(1)) held.delete('KeyE')
-    if (pad.press(4)) action('KeyZ')
-    if (pad.press(5)) action('KeyC')
+    if (menu.open) {
+      requestAnimationFrame(tick)
+      return
+    }
     if (intro >= 0) {
       intro += elapsed
       audio.syncEntrance(intro)
@@ -1014,6 +1063,7 @@ function tick(now: number) {
         reviewDirty = false
         if (!reviewPaused) scrub.valueAsNumber = Math.round(1000 * (review - clip[0].time) / (end - clip[0].time))
         replayFrame = pitch.interpolate(clip[reviewIndex], clip[reviewIndex + 1], review, replayFrame)
+        replayFrame.side = reviewSide
         pitch.drawMatch(m, replayFrame, angle, neutral, true)
       }
     } else if (!summary) {

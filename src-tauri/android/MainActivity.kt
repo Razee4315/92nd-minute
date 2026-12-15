@@ -274,9 +274,10 @@ class MainActivity : TauriActivity() {
     val now = System.currentTimeMillis()
     val lastRestart = prefs.getLong(KEY_RENDERER_RESTARTED_AT, 0L)
     val elapsed = now - lastRestart
-    val inCrashLoop = lastRestart > 0L && elapsed in 0L until RESTART_WINDOW_MS
+    val inCrashLoop = crashed && lastRestart > 0L && elapsed in 0L until RESTART_WINDOW_MS
 
-    prefs.edit().putLong(KEY_RENDERER_RESTARTED_AT, now).commit()
+    // Repeated background memory reclamation is normal on smaller phones.
+    if (crashed) prefs.edit().putLong(KEY_RENDERER_RESTARTED_AT, now).commit()
 
     if (inCrashLoop) {
       Log.w(LOG_TAG, "WebView renderer $reason twice within ${RESTART_WINDOW_MS / 1000}s; stopping")
@@ -489,7 +490,8 @@ class MainActivity : TauriActivity() {
     if (destroyed || rendererDead) return
     if (!isAppOrigin(view.url)) return
     val script =
-      "(function(){var r=document.documentElement;if(!r)return;" +
+      "(function apply(){var r=document.documentElement;" +
+        "if(!r){document.addEventListener('DOMContentLoaded',apply,{once:true});return;}" +
         "var s=r.style;" +
         "s.setProperty('--safe-top','${insets.top}px');" +
         "s.setProperty('--safe-right','${insets.right}px');" +
@@ -591,7 +593,7 @@ class MainActivity : TauriActivity() {
     private const val CRASH_EXIT_DELAY_MS = 2_500L
     private const val BAR_REHIDE_MS = 4_000L
     private const val BAR_REHIDE_TRANSITION_MS = 300L
-    private const val BACK_TIMEOUT_MS = 350L
+    private const val BACK_TIMEOUT_MS = 1800L
 
     private const val JS_BACK =
       "(function(){try{return typeof window.minuteBack==='function'&&window.minuteBack()===true;}catch(_){return false;}})()"

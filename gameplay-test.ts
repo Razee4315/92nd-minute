@@ -10,6 +10,28 @@ import {
   type SpinState,
 } from './src/matchPhysics'
 import { difficultyProfile } from './src/matchAI'
+import { fullLengthHoldDelay } from './src/fullLength'
+
+// A direct sprint calls for a quick outlet. A runner tracking across the
+// defensive line at the same speed should leave time to build from the back.
+{
+  const m = new Match(90)
+  const defender = m.players[13]
+  const runner = m.players[9]
+  defender.pos.set(80, 0, 0)
+  runner.pos.set(77, 0, 0)
+  const speed = (level: number) => fullLengthHoldDelay(defender, [defender, runner],
+    80, 0, 0, 94, difficultyProfile(level, 1, false).thinkInterval)
+  runner.vel.set(0, 0, 8)
+  assert.ok(speed(2) > 2)
+  runner.vel.set(8, 0, 0)
+  assert.ok(speed(2) < 0.55 && speed(2) < speed(1) && speed(1) < speed(0))
+  const gk = m.players[11]
+  gk.pos.set(83, 0, 0)
+  assert.ok(fullLengthHoldDelay(gk, [runner, gk], 83, 0, 0, 94) < 0.6)
+  runner.vel.x = -8
+  assert.ok(fullLengthHoldDelay(gk, [runner, gk], 83, 0, 0, 94) > 1)
+}
 
 function step(m: Match, seconds: number, hz = 90, input = neutral) {
   const n = Math.round(seconds * hz)

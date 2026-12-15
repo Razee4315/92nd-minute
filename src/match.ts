@@ -581,6 +581,9 @@ export class Match {
   }
   press(action: Action, input = this.lastInput) {
     if (!this.live || this.pending || this.keeperAI) return
+    // All other players start behind the spot. A targeted pass would
+    // send the penalty backwards, so only offer a strike here.
+    if (this.phase === 'restart' && this.restart === 'Penalty' && action !== 'shot') return
     if (this.receiving && action !== 'shot') {
       this.charge = -1
       this.firstTouch = {
@@ -1983,7 +1986,14 @@ export class Match {
     if (this.charge >= 0) this.aim = cap(this.aim + input.z * h * 5.6, -3.24, 3.24)
     if (this.phase === 'restart') {
       if (cpu && this.timer > 1.14) this.think(this.holder)
-      else if (!cpu && this.timer > 9) this.kick('pass', this.holder.face, 0.65)
+      else if (!cpu && this.timer > 9 && !this.pending) {
+        if (this.charge >= 0) {
+          if (this.power >= 1) this.release()
+        } else if (this.restart === 'Penalty') {
+          this.aim = 0
+          this.kick('shot', this.holder.face, 0.65)
+        } else this.kick('pass', this.holder.face, 0.65)
+      }
       return
     }
     this.elapsed += h
@@ -2033,6 +2043,7 @@ export class Match {
               this.time,
               this.clock,
               this.variation,
+              difficultyProfile(this.difficulty, this.holder.team, this.auto).thinkInterval,
             )
           : this.difficulty === 0 && (this.holder.team === 1 || this.auto)
             ? 0.62

@@ -36,4 +36,42 @@ if (['film', 'real', 't', 'view'].some((k) => params.has(k))) {
     progress?.disconnect()
   }
 }
+// The offline Android app has one WebView. Keep attribution readable
+// without navigating away from a paused game or losing the current fixture.
+if (location.hostname === 'tauri.localhost') {
+  const host = window as Window & { minuteBack?: () => boolean }
+  const gameBack = host.minuteBack
+  const credits = document.createElement('dialog')
+  credits.id = 'offlineCredits'
+  credits.innerHTML = '<strong>Credits</strong><pre></pre><button>Close</button>'
+  const body = credits.querySelector('pre')!
+  credits.querySelector('button')!.onclick = () => credits.close()
+  document.body.append(credits)
+  host.minuteBack = () => {
+    if (credits.open) {
+      credits.close()
+      return true
+    }
+    if (document.getElementById('graphicsRecovery')) return true
+    return gameBack?.() ?? false
+  }
+  document.addEventListener('click', async event => {
+    const link = event.target instanceof Element && event.target.closest('a[target="_blank"]')
+    if (!(link instanceof HTMLAnchorElement)) return
+    event.preventDefault()
+    credits.showModal()
+    body.textContent = 'Match data provided by StatsBomb\n' + link.href
+    if (link.origin === location.origin) {
+      body.textContent = 'Loading credits…'
+      try {
+        const response = await fetch(link.href)
+        if (!response.ok) throw new Error()
+        body.textContent = await response.text()
+      } catch {
+        body.textContent = link.innerText
+      }
+    }
+    body.scrollTop = 0
+  })
+}
 export {}

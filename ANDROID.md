@@ -26,6 +26,6 @@ Pushing to `android/match-night` starts a universal test build. Once the workflo
 - Hold Sprint or Shoot and switch apps. Audio should stop and play should stay paused after returning. Resume and confirm no action is still held.
 - In Settings, swap the movement stick, change camera and adjust stadium volume. Reopen the app and check the saved preferences.
 - Finish a league match, close the game, then reopen Night league. Verify that points were counted once. A completed fixture survives a restart. An unfinished fixture starts over.
-- Test **Free kicks**, **Counterattack** and **Match film** in airplane mode. External attribution links require a connection outside the game.
+- Test **Free kicks**, **Counterattack** and **Match film** in airplane mode. Music and sound credits open inside the app. The data credit includes the project address.
 
-The production web smoke test emulates app-origin asset requests, safe areas, blocked storage, Back, pause and a lost WebGL context in Chrome. A physical device is still needed to evaluate Android WebView performance, gestures and audio interruptions.
+The production web smoke test emulates app-origin asset requests, safe areas, blocked storage, Back, pause and a lost WebGL context in Chrome. The universal build also runs a separate Android 15 emulator job on GitHub. It installs the exact artifact, checks the menus, starts a match, passes the ball and switches away and back. Screenshots and a log are attached to the run for seven days. A physical device is still needed to evaluate Android WebView performance, gestures and audio interruptions.

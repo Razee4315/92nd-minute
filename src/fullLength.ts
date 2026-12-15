@@ -243,8 +243,11 @@ export function fullLengthHoldDelay(
   time: number,
   clock: number,
   variation: number,
+  thinkInterval = 0.27,
 ): number {
-  if (!p.role) return p.holding ? 2.5 : 1.85
+  if (p.holding) return 2.5
+  if (underPress(p, players)) return 0.26 + thinkInterval
+  if (!p.role) return 1.85
   const style = teamStyle(p.team, variation, clock)
   let nearest = Infinity
   for (const opp of players) {
@@ -262,6 +265,25 @@ export function fullLengthHoldDelay(
   const spaceBonus = smooth((nearest - 1.8) / 4.4) * 1.55
   const jitter = (hash01(Math.floor(time * 0.25), p.i, variation) - 0.5) * 0.6
   return cap(3.1 + deepBonus + spaceBonus + jitter, 1.95, 6.1)
+}
+
+// Distinguish a sprint directly at the carrier from a nearby runner
+// tracking a passing lane. A keeper at feet needs more clearance time.
+function underPress(p: AIPlayer, players: AIPlayer[]) {
+  const trigger = p.role ? 3.2 : 7.5
+  for (const opp of players) {
+    if (opp.team === p.team || !opp.role || opp.sentOff || opp.stun > 0) continue
+    const dx = p.pos.x - opp.pos.x
+    const dz = p.pos.z - opp.pos.z
+    const rr = dx * dx + dz * dz
+    if (rr > trigger * trigger) continue
+    if (!p.role && rr < 9) return true
+    // A routine jockey should not turn a patient build-up into a
+    // constant stream of first-time clearances.
+    const closeSpeed = !p.role ? 4.6 : rr < 1.44 ? 5.1 : 7.3
+    if (dx * opp.vel.x + dz * opp.vel.z > closeSpeed * Math.sqrt(rr)) return true
+  }
+  return false
 }
 
 /**
@@ -284,9 +306,9 @@ export function fullLengthThinkDelay(
     const dd = gap(opp.pos, p.pos)
     if (dd < nearest) nearest = dd
   }
-  if (distToGoal < 20) return Math.max(profile.thinkInterval, 0.3)
-  if (distToGoal < 27.5) return Math.max(profile.thinkInterval, 0.4)
-  if (nearest < 1.8) return Math.max(profile.thinkInterval, 0.45)
+  if (distToGoal < 20 || underPress(p, players)) return profile.thinkInterval
+  if (distToGoal < 27.5) return profile.thinkInterval + 0.13
+  if (nearest < 1.8) return profile.thinkInterval + 0.18
   const style = teamStyle(p.team, variation, clock)
   const rhythm = 0.96 + 0.45 * style.patience + (hash01(Math.floor(time * 0.3), p.i, variation) - 0.5) * 0.22
   return cap(Math.max(profile.thinkInterval * 2.4, rhythm), 0.68, 1.55)
@@ -434,7 +456,7 @@ export function fullLengthDecision(
   if (set === 'Penalty') {
     const keeperOffset = oppGK ? oppGK.pos.z : 0
     const preferSide = Math.abs(keeperOffset) > 0.25 ? -Math.sign(keeperOffset) : r1 > 0.5 ? 1 : -1
-    const penNoise = bellNoise(time, p.i, variation, 4.4)
+    const penNoise = bellNoise(time, p.i, variation, 4.4) * profile.shotScatter / 1.28
     const aim = cap(preferSide * (2.35 + 0.6 * r2) + penNoise * 0.68, -4.4, 4.4)
     const power = cap(0.65 + 0.16 * r1 + Math.max(0, penNoise - 1.15) * 0.25, 0.46, 0.96)
     return { type: 'kick', action: 'shot', dir: goalDir, power, aim, spin: 0 }
@@ -698,7 +720,7 @@ export function fullLengthDecision(
         bestThroughId = r.i
       }
     }
-    const baseGate = profile.throughThreshold > 18 ? 16.5 : profile.throughThreshold
+    const baseGate = profile.throughThreshold
     const throughGate = baseGate + (transition ? 1.2 : 4.2)
     if (bestThroughId >= 0 && bestThroughScore >= throughGate) {
       const r = players[bestThroughId]
@@ -751,7 +773,9 @@ export function fullLengthDecision(
   }
 
   // --- OPEN PLAY: 5. DEFENSIVE CLEARANCE UNDER HEAVY PRESSURE ---
-  if (distToGoal > 82 && pressure < 1.95 && metrics.frontBlocked && r1 < 0.24) {
+  const rushed = underPress(p, players)
+  if (distToGoal > 82 && ((rushed && pressure < 2.6) ||
+      (pressure < 1.95 && metrics.frontBlocked && r1 < 0.24))) {
     const clearZ = p.pos.z >= 0 ? 1 : -1
     const clearDir = v(d * 0.68, clearZ * 0.73).normalize()
     const targetId = selectFullLengthReceiver(
@@ -784,6 +808,7 @@ export function fullLengthDecision(
   const blockedHoldLimit = transition ? 1.5 : 3.7 + 1.2 * style.patience
 
   const mustPass =
+    rushed ||
     (pressure < pressTrigger && held > 2.05) ||
     held > maxCarry ||
     (metrics.frontBlocked && held > blockedHoldLimit) ||
@@ -974,10 +999,12 @@ export function fullLengthOffBallTarget(
       // In opponent's deep half (>55m from our goal), contain & screen from 4-6m unless high-press active.
       const deepOpponentBuildUp = fromGoal > 55 && Math.abs(holder.pos.z) < 23
       const highPressActive = style.pressWave > 0.72
-      if (deepOpponentBuildUp && !highPressActive) {
-        const shadowGap = 3.9 + (1 - style.pressWave) * 2.6
+      const drive = smooth((holder.vel.length() - 4.7) / 1.55)
+      const closeDown = 1.04 + 0.08 * profile.pressTightness
+      if (deepOpponentBuildUp && !highPressActive && drive < 1) {
+        const shadowGap = (3.9 + (1 - style.pressWave) * 2.6) * (1 - drive)
         const dest = holder.pos.clone().addScaledVector(toGoal, shadowGap)
-        return { dest, urgency: 0.7 + 0.1 * style.pressWave }
+        return { dest, urgency: (0.7 + 0.1 * style.pressWave) * (1 - drive) + drive * closeDown }
       }
 
       const dangerTight = fromGoal < 31 ? 0.39 : fromGoal < 46 ? 0.85 : 1.12
@@ -994,7 +1021,7 @@ export function fullLengthOffBallTarget(
         fromGoal < 31
           ? 1.0 + 0.08 * profile.pressTightness
           : 0.81 + 0.13 * style.pressWave
-      return { dest, urgency: pressUrgency }
+      return { dest, urgency: pressUrgency * (1 - drive) + drive * closeDown }
     }
     return {
       dest: ballPos.clone().setY(0).addScaledVector(ballVel, 0.18).setY(0),
@@ -1212,8 +1239,8 @@ export function fullLengthTackleCheck(
   const standBucket = Math.floor(time * 4)
   const standRoll = hash01(standBucket, p.i * 5.7, variation + clock * 0.001, 17.3)
   const inDefThird = ballFromOwnGoal < 32
-  const standReach = cap(profile.tackleReach + (inDefThird ? 0.11 : 0.03), 0.85, 1.12)
-  const standChance = inDefThird ? 0.8 : 0.62
+  const standReach = profile.tackleReach + (inDefThird ? 0.11 : 0.03)
+  const standChance = (inDefThird ? 0.8 : 0.62) + 0.4 * (profile.pressTightness - 0.68)
   if (range < standReach && standRoll < standChance) {
     return { challenge: true, slide: false, dir: towardBall }
   }

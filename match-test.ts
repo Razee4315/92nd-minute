@@ -221,6 +221,23 @@ assert.equal(penalty.stats[0].fouls, 0)
 tick(penalty, 0.4)
 assert.equal(penalty.restart, 'Penalty')
 assert.equal(penalty.stats[0].fouls, 1)
+for (const charging of [true, false]) {
+  const spot = new Match()
+  spot.restart = 'Penalty'
+  spot.ball.p.set(94, R, 0)
+  spot.timer = 8.95
+  spot.press('pass')
+  spot.press('through')
+  spot.press('lob')
+  if (charging) spot.press('shot')
+  tick(spot, 0.1)
+  assert.equal(spot.stats[0].passes, 0)
+  assert.equal(spot.stats[0].shots, charging ? 0 : 1)
+  if (charging) spot.release()
+  tick(spot, 0.2)
+  assert.equal(spot.stats[0].shots, 1)
+  assert.ok(spot.ball.v.x > 0, 'a penalty travels toward goal')
+}
 const offside = new Match()
 offside.phase = 'play'
 offside.players[8].pos.set(98, 0, 0)
