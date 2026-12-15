@@ -375,18 +375,16 @@ export function drawMatch(m: Match, s: Frame, angle: Angle, input: Input, replay
   const show = m.live && !replay
   const ours = m.holder?.team === 0 && !m.keeperAI
   const direction = m.aimDirection(input)
-  if (ours && m.phase === 'restart' && m.restart === 'Kick-off' && !m.players[6].sentOff)
-    direction.copy(m.players[6].pos).sub(ball).setY(0).normalize()
+  const kickoffId =
+    ours && m.phase === 'restart' && m.restart === 'Kick-off' ? m.kickoffTarget(m.active) : -1
+  if (kickoffId >= 0) direction.copy(m.players[kickoffId].pos).sub(ball).setY(0).normalize()
   if (m.charge >= 0)
     direction.set((m.dir(0) > 0 ? 105 : 0) - m.active.pos.x, 0, m.aim - m.active.pos.z).normalize()
   indicators(ours ? ball : m.active.pos, direction, -1, null, time, m.active.pos, !show)
   liveTrail(ball, s.velocity, s.trailAge)
   spot.visible = show && ours && !m.pending && m.charge < 0
   if (spot.visible) {
-    const id =
-      m.phase === 'restart' && m.restart === 'Kick-off' && !m.players[6].sentOff
-        ? 6
-        : m.receiver(m.active, direction)
+    const id = kickoffId >= 0 ? kickoffId : m.receiver(m.active, direction)
     if (id !== -1) spot.position.copy(m.players[id].pos).y = 0.053
     else spot.visible = false
   }

@@ -123,6 +123,7 @@ try {
   await el('playMatch').tap()
   await el('side0').tap()
   await el('next').tap()
+  assert.equal(await shirts.nth(1).locator('span').innerText(), 'Valle')
   await el('resetXI').tap()
   await page.locator('[data-shape="4-3-3"]').tap()
   await el('start').tap()

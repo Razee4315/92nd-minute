@@ -293,6 +293,19 @@ export class Match {
       const index = this.bench.findIndex((r) => r.number === number)
       const sub = this.bench.splice(index, 1)[0]
       Object.assign(this.players[slot], sub, { energy: 1, yellows: 0 })
+      if (
+        this.phase === 'restart' &&
+        this.restart === 'Throw-in' &&
+        slot === this.owner &&
+        !this.pending
+      )
+        throwCenter(
+          this.ball.p,
+          this.holder.pos,
+          this.holder.face,
+          playerHeight(this.holder.number) / 1.821,
+          -0.3,
+        )
     }
     this.changes.clear()
   }
@@ -480,6 +493,11 @@ export class Match {
     const { x, z } = input
     return Math.hypot(x, z) > 0.15 ? unit(x, z) : this.active.face.clone()
   }
+  kickoffTarget(p: Footballer) {
+    const partner = 11 * p.team + 6
+    if (p.i !== partner && !this.players[partner].sentOff) return partner
+    return this.nearest(p.team, p.pos, p.i)
+  }
   receiver(p: Footballer, dir: V, action: Action = 'pass', cpu = false) {
     let best = -Infinity,
       id = -1
@@ -611,10 +629,8 @@ export class Match {
       this.stats[p.team].shots++
     } else {
       if (set === 'Corner' && action === 'lob') dir = unit(-d * 0.36, -Math.sign(spot.z))
-      this.target =
-        set === 'Kick-off' && action === 'pass' && !this.players[11 * p.team + 6].sentOff
-          ? 11 * p.team + 6
-          : this.receiver(p, dir, action, cpu)
+      const kickoff = set === 'Kick-off' && action === 'pass' ? this.kickoffTarget(p) : -1
+      this.target = kickoff >= 0 ? kickoff : this.receiver(p, dir, action, cpu)
       const r = this.players[this.target]
       if (!r) return
       const dist = gap(spot, r.pos)

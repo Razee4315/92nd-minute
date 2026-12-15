@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { Vector3 as V } from 'three'
 import { Match, neutral } from './src/match'
-import { R } from './src/play'
+import { R, playerHeight, throwCenter } from './src/play'
 
 function advance(m: Match, seconds: number, hz = 90) {
   for (let frame = 0; frame < Math.round(seconds * hz); frame++) m.tick(1 / hz)
@@ -206,4 +207,44 @@ advance(block, 0.18)
 assert.equal(block.lastTouch, 17)
 assert.equal(block.owner, -1)
 assert.ok(block.ball.v.x < 0)
+
+// Kick-off after the usual striker is sent off must pass to another teammate, never self-pass.
+const tenMan = new Match()
+tenMan.players[9].sentOff = true
+tenMan.resetKick(0)
+assert.equal(tenMan.owner, 6)
+assert.notEqual(tenMan.kickoffTarget(tenMan.holder), 6)
+assert.ok(tenMan.kickoffTarget(tenMan.holder) >= 0)
+tenMan.press('pass')
+assert.notEqual(tenMan.target, tenMan.owner)
+advance(tenMan, 0.25)
+assert.ok(tenMan.ball.v.length() > 1)
+
+// Substituting the current throw-in taker immediately realigns the stationary ball to the sub's height.
+const throwSub = new Match()
+throwSub.phase = 'play'
+throwSub.time = 1
+throwSub.lastTouch = 11
+throwSub.owner = -1
+throwSub.ball.p.set(52, R, 34.4)
+throwSub.ball.v.set(0, 0, 5)
+throwSub.tick(1 / 60)
+assert.equal(throwSub.restart, 'Throw-in')
+const taker = throwSub.owner
+const sub = throwSub.bench.find(
+  (r) => Math.abs(playerHeight(r.number) - playerHeight(throwSub.players[taker].number)) > 0.02,
+)!
+assert.ok(sub)
+const beforeY = throwSub.ball.p.y
+throwSub.substitute(taker, sub.number)
+const expected = throwCenter(
+  new V(),
+  throwSub.holder.pos,
+  throwSub.holder.face,
+  playerHeight(sub.number) / 1.821,
+  -0.3,
+)
+assert.notEqual(throwSub.ball.p.y, beforeY)
+assert.ok(throwSub.ball.p.distanceTo(expected) < 1e-6)
+
 console.log('Slide contact, shielding, discipline, restarts, blocks and goalkeeper simulation passed')

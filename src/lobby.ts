@@ -80,7 +80,17 @@ export function lobbyControls(
   prepare: () => void,
 ) {
   const el = (id: string) => root.querySelector<HTMLElement>('#' + id)!
-  const order = numbers[0].map((_, i) => i)
+  const defaultOrder = () => numbers[0].map((_, i) => i)
+  const orders = new Map<number, number[]>()
+  const currentOrder = () => {
+    const club = setup.kits[0]
+    let list = orders.get(club)
+    if (!list) {
+      list = defaultOrder()
+      orders.set(club, list)
+    }
+    return list
+  }
   const plan = el('plan')
   let shape: Shape = '4-3-3',
     pick = -1
@@ -88,13 +98,14 @@ export function lobbyControls(
   const pages = ['landing', 'teams', 'tactics']
   const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('#formations button'))
   const hint = el('tacticsHint').querySelector('span')!
-  const shirts = order.map((_, slot) => {
+  const shirts = defaultOrder().map((_, slot) => {
     const b = document.createElement('button')
     b.type = 'button'
     b.disabled = slot === 0
     b.innerHTML =
       '<svg viewBox="0 0 56 50" aria-hidden="true"><path d="M19 2Q28 12 37 2L46 5 55 17 45 24 42 20v28H14V20l-3 4L1 17 10 5Z"/><path d="M19 2q9 13 18 0M3 18l9-6m41 6-9-6"/></svg><b></b><span></span>'
     b.onclick = () => {
+      const order = currentOrder()
       if (pick === -1) pick = slot
       else {
         ;[order[pick], order[slot]] = [order[slot], order[pick]]
@@ -107,6 +118,7 @@ export function lobbyControls(
   })
   function update() {
     const team = setup.team
+    const order = currentOrder()
     plan.style.setProperty('--kit', team.primary)
     plan.style.setProperty('--stripe', team.secondary)
     plan.style.setProperty('--number', setup.ink)
@@ -139,6 +151,7 @@ export function lobbyControls(
       }),
   )
   el('resetXI').onclick = () => {
+    const order = currentOrder()
     order.forEach((_, i) => (order[i] = i))
     pick = -1
     update()
@@ -177,7 +190,9 @@ export function lobbyControls(
   open(0)
   return {
     open,
-    order,
+    get order() {
+      return currentOrder()
+    },
     get shape() {
       return shape
     },
