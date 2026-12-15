@@ -44,7 +44,16 @@ def find(label, seconds=90):
                 continue
             xml = adb("exec-out", "cat", "/sdcard/screen.xml")
             (out / "last-screen.xml").write_bytes(xml)
-            nodes = ET.fromstring(xml).iter("node")
+            nodes = list(ET.fromstring(xml).iter("node"))
+            # Android shows a tutorial above the first immersive activity.
+            # Only dismiss that tutorial, never a permission or system alert.
+            if any(n.get("text") == "Viewing full screen" for n in nodes):
+                button = next((n for n in nodes if n.get("text") == "Got it"), None)
+                if button is not None:
+                    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", button.get("bounds")))
+                    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                    time.sleep(1)
+                    continue
             for node in nodes:
                 labels = [node.get(attr, "").strip().lower() for attr in ("text", "content-desc")]
                 if not any(value == label or value.startswith(label + " ") for value in labels):
