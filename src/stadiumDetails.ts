@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { canvas, detail, matchNight, renderer, scene } from './stage'
-import { stadiumUniforms } from './stadiumAtmosphere'
+import { canvas, detail, matchNight, mobileGpu, renderer, scene } from './stage'
+import { teams } from './clubs'
+import { stadiumMood, stadiumUniforms } from './stadiumAtmosphere'
 
 type RimFn = (i: number, d: number, y: number) => T.Vector3
 
@@ -118,10 +119,12 @@ function createApronAndTechAreas(rim: RimFn, N: number) {
   apronGeo.computeVertexNormals()
 
   const apronMat = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })
-  apronMat.customProgramCacheKey = () => 'stadium-apron-v1'
+  apronMat.customProgramCacheKey = () => 'stadium-apron-v2'
   apronMat.onBeforeCompile = (shader) => {
     shader.uniforms.uHomePrimary = stadiumUniforms.homePrimary
     shader.uniforms.uAwayPrimary = stadiumUniforms.awayPrimary
+    shader.uniforms.uScoringPrimary = stadiumUniforms.scoringPrimary
+    shader.uniforms.uScoringSecondary = stadiumUniforms.scoringSecondary
     shader.uniforms.uLedGoal = stadiumUniforms.ledGoal
     shader.uniforms.uTime = stadiumUniforms.time
     shader.vertexShader =
@@ -131,7 +134,7 @@ function createApronAndTechAreas(rim: RimFn, N: number) {
         '#include <begin_vertex>\nvLedProx = aLedProx;\nvApronPos = position;',
       )
     shader.fragmentShader =
-      'uniform vec3 uHomePrimary, uAwayPrimary; uniform float uLedGoal, uTime; varying float vLedProx; varying vec3 vApronPos;\n' +
+      'uniform vec3 uHomePrimary, uAwayPrimary, uScoringPrimary, uScoringSecondary; uniform float uLedGoal, uTime; varying float vLedProx; varying vec3 vApronPos;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `
@@ -141,7 +144,7 @@ function createApronAndTechAreas(rim: RimFn, N: number) {
         vec3 clubGlow = mix(uAwayPrimary, uHomePrimary, homeSide);
         vec3 baseLed = mix(vec3(0.11, 0.27, 0.62), clubGlow, 0.45);
         float goalSweep = 0.5 + 0.5 * sin(ang * 8.0 - uTime * 9.0);
-        vec3 goalCol = mix(clubGlow, vec3(1.0, 0.84, 0.42), 0.55 * goalSweep);
+        vec3 goalCol = mix(uScoringPrimary, mix(uScoringSecondary, vec3(1.0, 0.84, 0.42), 0.45), goalSweep);
         vec3 spill = mix(baseLed, goalCol, uLedGoal) * pow(vLedProx, 2.2) * (0.24 + 0.32 * uLedGoal);
         float grit = 0.94 + 0.06 * sin(vApronPos.x * 3.1) * cos(vApronPos.z * 3.7);
         diffuseColor.rgb = diffuseColor.rgb * grit + spill;
@@ -447,93 +450,384 @@ function createBatchedArchitecture(rim: RimFn, N: number) {
   return { archMesh, glassMesh, screenMeta }
 }
 
+// Dedicated small Jumbotron canvas state (redrawn ONLY on displayed minute, score, club or goal banner change).
+let jumbotronCtx: CanvasRenderingContext2D | null = null
+let jumbotronTex: T.CanvasTexture | null = null
+let jtHasLiveState = false
+let jtHomeCode = ''
+let jtAwayCode = ''
+let jtHomeScore = -1
+let jtAwayScore = -1
+let jtRawClock = ''
+let jtDisplayClock = ''
+let jtGoalBanner = ''
+let jtClubVersion = -1
+let jtScoringSide = 1
+
+function normalizeJumbotronClock(clockText: string): string {
+  const colon = clockText.indexOf(':')
+  if (colon > 0) {
+    const mins = parseInt(clockText.slice(0, colon), 10)
+    if (!Number.isNaN(mins)) return `${Math.max(0, mins)}′`
+  }
+  return clockText
+}
+
+function drawDefaultJumbotron(ctx: CanvasRenderingContext2D) {
+  const w = 512
+  const h = 192
+  const bg = ctx.createLinearGradient(0, 0, w, h)
+  bg.addColorStop(0, '#071128')
+  bg.addColorStop(0.5, '#112554')
+  bg.addColorStop(1, '#071128')
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, w, h)
+
+  ctx.fillStyle = '#2558c4'
+  ctx.fillRect(0, 0, w, 9)
+  ctx.fillRect(0, h - 9, w, 9)
+
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i % 2 ? '#e8295b' : '#327aff'
+    ctx.beginPath()
+    ctx.moveTo(24 + i * 16, 16)
+    ctx.lineTo(33 + i * 16, 16)
+    ctx.lineTo(18 + i * 16, h - 16)
+    ctx.lineTo(9 + i * 16, h - 16)
+    ctx.fill()
+
+    ctx.beginPath()
+    ctx.moveTo(w - 24 - i * 16, 16)
+    ctx.lineTo(w - 33 - i * 16, 16)
+    ctx.lineTo(w - 18 - i * 16, h - 16)
+    ctx.lineTo(w - 9 - i * 16, h - 16)
+    ctx.fill()
+  }
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = '#f2f7ff'
+  ctx.font = 'italic 900 48px Arial'
+  ctx.fillText('92ND MINUTE', w * 0.5, 102)
+  ctx.fillStyle = '#ffd159'
+  ctx.font = '700 21px Arial'
+  ctx.fillText('MATCH NIGHT  ·  LIVE', w * 0.5, 144)
+}
+
+function drawLiveJumbotron(
+  ctx: CanvasRenderingContext2D,
+  homeCode: string,
+  awayCode: string,
+  homeScore: number,
+  awayScore: number,
+  displayClock: string,
+  goalBanner: string,
+) {
+  const w = 512
+  const h = 192
+  const home = teams[((stadiumMood.homeClub % teams.length) + teams.length) % teams.length]
+  const away = teams[((stadiumMood.awayClub % teams.length) + teams.length) % teams.length]
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+
+  if (goalBanner) {
+    // High-energy gold GOAL! celebration flash with scoring club accent beams.
+    const scoring = stadiumMood.scoringClubSide > 0 ? home : away
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.44, 16, w * 0.5, h * 0.5, 290)
+    grad.addColorStop(0, '#3a2b08')
+    grad.addColorStop(0.52, '#131d3b')
+    grad.addColorStop(1, '#060c1d')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+
+    // Diagonal celebration chevrons in gold & scoring club color.
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#ffd452' : scoring.primary
+      ctx.globalAlpha = 0.85
+      ctx.beginPath()
+      ctx.moveTo(16 + i * 18, 10)
+      ctx.lineTo(27 + i * 18, 10)
+      ctx.lineTo(8 + i * 18, 132)
+      ctx.lineTo(-3 + i * 18, 132)
+      ctx.fill()
+
+      ctx.beginPath()
+      ctx.moveTo(w - 16 - i * 18, 10)
+      ctx.lineTo(w - 27 - i * 18, 10)
+      ctx.lineTo(w - 8 - i * 18, 132)
+      ctx.lineTo(w + 3 - i * 18, 132)
+      ctx.fill()
+    }
+    ctx.globalAlpha = 1
+
+    // Top & bottom glowing gold borders.
+    ctx.fillStyle = '#ffd452'
+    ctx.fillRect(0, 0, w, 8)
+    ctx.fillRect(0, h - 7, w, 7)
+
+    // Main bold gold GOAL! banner.
+    const subtitle = goalBanner
+      .trim()
+      .replace(/^GOAL[!\s·:\-]*/i, '')
+      .trim()
+
+    // Centered match minute pill above GOAL! so it never crowds team codes in the bottom strip.
+    if (displayClock) {
+      ctx.fillStyle = '#091533'
+      ctx.fillRect(w * 0.5 - 38, 12, 76, 22)
+      ctx.strokeStyle = '#ffd159'
+      ctx.lineWidth = 1.5
+      ctx.strokeRect(w * 0.5 - 38, 12, 76, 22)
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#ffd65e'
+      ctx.font = '800 15px Arial'
+      ctx.fillText(displayClock, w * 0.5, 28)
+    }
+
+    const goalY = subtitle ? (displayClock ? 90 : 86) : displayClock ? 106 : 102
+    ctx.textAlign = 'center'
+    ctx.font = displayClock && subtitle ? 'italic 900 66px Arial' : 'italic 900 72px Arial'
+    ctx.lineWidth = 6
+    ctx.strokeStyle = '#5c3b00'
+    ctx.strokeText('GOAL!', w * 0.5, goalY)
+    ctx.fillStyle = '#ffe36e'
+    ctx.fillText('GOAL!', w * 0.5, goalY)
+
+    if (subtitle) {
+      ctx.fillStyle = '#f5f8ff'
+      ctx.font = '800 22px Arial'
+      ctx.fillText(subtitle.slice(0, 24).toUpperCase(), w * 0.5, 119)
+    }
+
+    // Compact live scoreline strip along the bottom.
+    ctx.fillStyle = '#09142c'
+    ctx.fillRect(24, 134, w - 48, 44)
+    ctx.strokeStyle = '#335ea8'
+    ctx.lineWidth = 2
+    ctx.strokeRect(24, 134, w - 48, 44)
+
+    ctx.fillStyle = home.primary
+    ctx.fillRect(26, 136, 12, 40)
+    ctx.fillStyle = home.secondary
+    ctx.fillRect(38, 136, 4, 40)
+
+    ctx.fillStyle = away.primary
+    ctx.fillRect(w - 38, 136, 12, 40)
+    ctx.fillStyle = away.secondary
+    ctx.fillRect(w - 42, 136, 4, 40)
+
+    ctx.fillStyle = '#edf4ff'
+    ctx.font = '800 25px Arial'
+    ctx.textAlign = 'left'
+    ctx.fillText(homeCode, 54, 165)
+    ctx.textAlign = 'right'
+    ctx.fillText(awayCode, w - 54, 165)
+
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#ffd85c'
+    ctx.font = '900 28px Arial'
+    ctx.fillText(`${homeScore}  –  ${awayScore}`, w * 0.5, 166)
+    return
+  }
+
+  // Standard Live Match Night broadcast Jumbotron scoreboard.
+  const bg = ctx.createLinearGradient(0, 0, w, h)
+  bg.addColorStop(0, '#071026')
+  bg.addColorStop(0.5, '#0f214a')
+  bg.addColorStop(1, '#071026')
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, w, h)
+
+  // Top & bottom stadium broadcast trim rails with subtle club accents.
+  ctx.fillStyle = home.primary
+  ctx.fillRect(0, 0, w * 0.5, 8)
+  ctx.fillStyle = away.primary
+  ctx.fillRect(w * 0.5, 0, w * 0.5, 8)
+  ctx.fillStyle = '#1f4fb0'
+  ctx.fillRect(0, h - 8, w, 8)
+
+  // Header strip: brand title + live match minute pill.
+  ctx.fillStyle = '#8db4f5'
+  ctx.font = 'italic 800 17px Arial'
+  ctx.textAlign = 'left'
+  ctx.fillText('92ND MINUTE', 24, 34)
+
+  ctx.textAlign = 'right'
+  ctx.fillStyle = '#9bb8e8'
+  ctx.font = '700 16px Arial'
+  ctx.fillText('MATCH NIGHT', w - 24, 34)
+
+  // Match minute badge centered at top.
+  const clockLabel = displayClock || 'LIVE'
+  ctx.fillStyle = '#091533'
+  ctx.fillRect(w * 0.5 - 48, 14, 96, 28)
+  ctx.strokeStyle = '#ffd159'
+  ctx.lineWidth = 2
+  ctx.strokeRect(w * 0.5 - 48, 14, 96, 28)
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#ffd65e'
+  ctx.font = '800 20px Arial'
+  ctx.fillText(clockLabel, w * 0.5, 35)
+
+  // Main central scoreboard panel.
+  ctx.fillStyle = '#08132b'
+  ctx.fillRect(20, 52, w - 40, 102)
+  ctx.strokeStyle = '#2c549c'
+  ctx.lineWidth = 2
+  ctx.strokeRect(20, 52, w - 40, 102)
+
+  // Home club color bars (left).
+  ctx.fillStyle = home.primary
+  ctx.fillRect(22, 54, 18, 98)
+  ctx.fillStyle = home.secondary
+  ctx.fillRect(40, 54, 6, 98)
+
+  // Away club color bars (right).
+  ctx.fillStyle = away.primary
+  ctx.fillRect(w - 40, 54, 18, 98)
+  ctx.fillStyle = away.secondary
+  ctx.fillRect(w - 46, 54, 6, 98)
+
+  // Home & Away 3-letter codes.
+  ctx.fillStyle = '#f4f8ff'
+  ctx.font = '900 44px Arial'
+  ctx.textAlign = 'left'
+  ctx.fillText(homeCode, 60, 118)
+  ctx.textAlign = 'right'
+  ctx.fillText(awayCode, w - 60, 118)
+
+  // Center illuminated scoreplate.
+  ctx.fillStyle = '#10244d'
+  ctx.fillRect(w * 0.5 - 72, 62, 144, 82)
+  ctx.strokeStyle = '#477be0'
+  ctx.lineWidth = 2
+  ctx.strokeRect(w * 0.5 - 72, 62, 144, 82)
+
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#ffffff'
+  ctx.font = '900 54px Arial'
+  ctx.fillText(`${homeScore} - ${awayScore}`, w * 0.5, 122)
+
+  // Subtle footer accent bar.
+  ctx.fillStyle = '#ffd159'
+  ctx.fillRect(w * 0.5 - 42, 166, 84, 4)
+}
+
+/**
+ * Updates the live stadium Jumbotron texture ONLY when the score, displayed match minute,
+ * club identities/codes, or goal banner actually change (zero per-frame allocations or uploads).
+ */
+export function updateJumbotron(
+  homeCode: string,
+  awayCode: string,
+  homeScore: number,
+  awayScore: number,
+  clockText: string,
+  goalBanner?: string,
+) {
+  const banner = goalBanner ?? ''
+  const clubVersion = stadiumMood.clubVersion
+  const scoringSide = stadiumMood.scoringClubSide
+  const clockSame = clockText === jtRawClock
+  if (
+    jtHasLiveState &&
+    clockSame &&
+    homeCode === jtHomeCode &&
+    awayCode === jtAwayCode &&
+    homeScore === jtHomeScore &&
+    awayScore === jtAwayScore &&
+    banner === jtGoalBanner &&
+    clubVersion === jtClubVersion &&
+    (!banner || scoringSide === jtScoringSide)
+  ) {
+    return
+  }
+
+  const displayClock = clockSame ? jtDisplayClock : normalizeJumbotronClock(clockText)
+  jtRawClock = clockText
+  if (
+    jtHasLiveState &&
+    displayClock === jtDisplayClock &&
+    homeCode === jtHomeCode &&
+    awayCode === jtAwayCode &&
+    homeScore === jtHomeScore &&
+    awayScore === jtAwayScore &&
+    banner === jtGoalBanner &&
+    clubVersion === jtClubVersion &&
+    (!banner || scoringSide === jtScoringSide)
+  ) {
+    return
+  }
+
+  jtHasLiveState = true
+  jtHomeCode = homeCode
+  jtAwayCode = awayCode
+  jtHomeScore = homeScore
+  jtAwayScore = awayScore
+  jtDisplayClock = displayClock
+  jtGoalBanner = banner
+  jtClubVersion = clubVersion
+  jtScoringSide = scoringSide
+
+  if (jumbotronCtx && jumbotronTex) {
+    drawLiveJumbotron(jumbotronCtx, homeCode, awayCode, homeScore, awayScore, displayClock, banner)
+    jumbotronTex.needsUpdate = true
+  }
+}
+
 function createScreensAndBanners(
   rim: RimFn,
   N: number,
   screenMeta: { pos: T.Vector3; yaw: number }[],
 ) {
-  // Single 1024x256 canvas atlas: top half = Jumbotron display, bottom half = club parapet banners.
-  const { ctx, tex } = canvas(1024, 256)
-  // Top half (y: 0..128 -> UV v: 0.5..1.0): Jumbotron screen
-  const bg = ctx.createLinearGradient(0, 0, 1024, 128)
-  bg.addColorStop(0, '#091533')
-  bg.addColorStop(0.5, '#132756')
-  bg.addColorStop(1, '#091533')
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, 1024, 128)
-  ctx.fillStyle = '#2558c4'
-  ctx.fillRect(0, 0, 1024, 8)
-  ctx.fillRect(0, 120, 1024, 8)
-  for (let i = 0; i < 6; i++) {
-    ctx.fillStyle = i % 2 ? '#e8295b' : '#327aff'
-    ctx.beginPath()
-    ctx.moveTo(42 + i * 24, 14)
-    ctx.lineTo(56 + i * 24, 14)
-    ctx.lineTo(36 + i * 24, 114)
-    ctx.lineTo(22 + i * 24, 114)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.moveTo(980 - i * 24, 14)
-    ctx.lineTo(966 - i * 24, 14)
-    ctx.lineTo(946 - i * 24, 114)
-    ctx.lineTo(960 - i * 24, 114)
-    ctx.fill()
+  // 1. Small dedicated 512x192 Jumbotron canvas texture (2.67:1 matches the 14.4x5.2m screens with zero squash).
+  const jumbo = canvas(512, 192)
+  jumbotronCtx = jumbo.ctx
+  jumbotronTex = jumbo.tex
+  if (jtHasLiveState) {
+    drawLiveJumbotron(
+      jumbo.ctx,
+      jtHomeCode,
+      jtAwayCode,
+      jtHomeScore,
+      jtAwayScore,
+      jtDisplayClock,
+      jtGoalBanner,
+    )
+  } else {
+    drawDefaultJumbotron(jumbo.ctx)
   }
-  ctx.fillStyle = '#f2f7ff'
-  ctx.font = 'italic 900 54px Arial'
-  ctx.textAlign = 'center'
-  ctx.fillText('92ND MINUTE', 512, 66)
-  ctx.fillStyle = '#ffd159'
-  ctx.font = '700 22px Arial'
-  ctx.fillText('MATCH NIGHT  ·  LIVE', 512, 102)
+  jumbo.tex.anisotropy = Math.min(mobileGpu ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
+  jumbo.tex.needsUpdate = true
 
-  // Bottom half (y: 128..256 -> UV v: 0.0..0.5): Supporter parapet banners (monochrome luminance for club tinting)
-  ctx.fillStyle = '#1b202d'
-  ctx.fillRect(0, 128, 1024, 128)
-  for (let b = 0; b < 4; b++) {
+  // 2. Static 512x128 supporter parapet banner atlas (never needs re-uploading).
+  const banner = canvas(512, 128)
+  const bCtx = banner.ctx
+  bCtx.fillStyle = '#1b202d'
+  bCtx.fillRect(0, 0, 512, 128)
+  bCtx.textAlign = 'center'
+  for (let b = 0; b < 2; b++) {
     const x0 = b * 256
-    ctx.fillStyle = b % 2 ? '#d8dde8' : '#8592ad'
-    ctx.fillRect(x0 + 8, 138, 240, 108)
-    ctx.fillStyle = '#1f293d'
-    ctx.fillRect(x0 + 8, 178, 240, 28)
-    ctx.fillStyle = '#f4f7ff'
-    ctx.font = 'italic 900 24px Arial'
-    ctx.fillText(b % 2 ? '92ND MINUTE' : 'MATCH NIGHT', x0 + 128, 200)
-    // Diagonal trim accents
-    ctx.fillStyle = '#ffffff'
+    bCtx.fillStyle = b % 2 ? '#d8dde8' : '#8592ad'
+    bCtx.fillRect(x0 + 8, 10, 240, 108)
+    bCtx.fillStyle = '#1f293d'
+    bCtx.fillRect(x0 + 8, 50, 240, 28)
+    bCtx.fillStyle = '#f4f7ff'
+    bCtx.font = 'italic 900 24px Arial'
+    bCtx.fillText(b % 2 ? '92ND MINUTE' : 'MATCH NIGHT', x0 + 128, 72)
+    bCtx.fillStyle = '#ffffff'
     for (let s = 0; s < 3; s++) {
-      ctx.fillRect(x0 + 16 + s * 10, 144, 5, 28)
-      ctx.fillRect(x0 + 214 + s * 10, 212, 5, 28)
+      bCtx.fillRect(x0 + 16 + s * 10, 16, 5, 28)
+      bCtx.fillRect(x0 + 214 + s * 10, 84, 5, 28)
     }
   }
-  tex.wrapS = T.RepeatWrapping
-  tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy())
+  banner.tex.wrapS = T.RepeatWrapping
+  banner.tex.anisotropy = Math.min(mobileGpu ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
 
-  const pts: number[] = []
-  const uvs: number[] = []
-  const kinds: number[] = [] // x: 0=jumbotron, 1=home banner, 2=away banner; y: phase/angle
-  const ids: number[] = []
-
-  const addQuad = (
-    bl: T.Vector3,
-    br: T.Vector3,
-    tr: T.Vector3,
-    tl: T.Vector3,
-    u0: number,
-    u1: number,
-    v0: number,
-    v1: number,
-    kind: number,
-    ang: number,
-  ) => {
-    const base = pts.length / 3
-    pts.push(bl.x, bl.y, bl.z, br.x, br.y, br.z, tr.x, tr.y, tr.z, tl.x, tl.y, tl.z)
-    uvs.push(u0, v0, u1, v0, u1, v1, u0, v1)
-    kinds.push(kind, ang, kind, ang, kind, ang, kind, ang)
-    ids.push(base, base + 1, base + 2, base, base + 2, base + 3)
-  }
-
-  // Two Jumbotron screen quads offset slightly inward from their frames (viewer-aligned left-to-right).
+  const jPts: number[] = []
+  const jUvs: number[] = []
+  const jIds: number[] = []
   for (const { pos, yaw } of screenMeta) {
     const fwd = new T.Vector3(Math.sin(yaw), 0, Math.cos(yaw))
     const viewerRight = new T.Vector3(-Math.cos(yaw), 0, Math.sin(yaw))
@@ -544,10 +838,48 @@ function createScreensAndBanners(
     const br = c.clone().addScaledVector(viewerRight, hw).add(new T.Vector3(0, -hh, 0))
     const tr = c.clone().addScaledVector(viewerRight, hw).add(new T.Vector3(0, hh, 0))
     const tl = c.clone().addScaledVector(viewerRight, -hw).add(new T.Vector3(0, hh, 0))
-    addQuad(bl, br, tr, tl, 0, 1, 0.51, 0.99, 0, Math.atan2(pos.z, pos.x - 52.5))
+    const base = jPts.length / 3
+    jPts.push(bl.x, bl.y, bl.z, br.x, br.y, br.z, tr.x, tr.y, tr.z, tl.x, tl.y, tl.z)
+    jUvs.push(0, 0, 1, 0, 1, 1, 0, 1)
+    jIds.push(base, base + 1, base + 2, base, base + 2, base + 3)
   }
+  const jGeo = new T.BufferGeometry()
+  jGeo.setAttribute('position', new T.Float32BufferAttribute(jPts, 3))
+  jGeo.setAttribute('uv', new T.Float32BufferAttribute(jUvs, 2))
+  jGeo.setIndex(jIds)
+
+  const jMat = new T.MeshBasicMaterial({ map: jumbo.tex, side: T.DoubleSide })
+  jMat.customProgramCacheKey = () => 'stadium-jumbotron-v2'
+  jMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = stadiumUniforms.time
+    shader.uniforms.uLedGoal = stadiumUniforms.ledGoal
+    shader.uniforms.uScoringPrimary = stadiumUniforms.scoringPrimary
+    shader.uniforms.uScoringSecondary = stadiumUniforms.scoringSecondary
+    shader.fragmentShader =
+      `uniform float uTime, uLedGoal;
+       uniform vec3 uScoringPrimary, uScoringSecondary;\n` +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+        #include <map_fragment>
+        // Crisp broadcast LED scanlines + edge-weighted goal celebration aura so live text stays sharp.
+        float scan = 0.93 + 0.07 * sin(vMapUv.y * 160.0);
+        vec2 edge = abs(vMapUv - 0.5) * 2.0;
+        float bezel = smoothstep(0.66, 1.0, max(edge.x, edge.y));
+        float pulse = 0.5 + 0.5 * sin(uTime * 11.0 + vMapUv.x * 8.0);
+        vec3 goalRim = mix(uScoringPrimary, mix(uScoringSecondary, vec3(1.0, 0.85, 0.36), 0.5), pulse);
+        vec3 lit = diffuseColor.rgb * scan * (1.0 + 0.14 * uLedGoal * (0.65 + 0.35 * pulse));
+        diffuseColor.rgb = mix(lit, goalRim * (1.2 + 0.35 * pulse), uLedGoal * bezel * 0.72);
+        `,
+      )
+  }
+  const jumbotronMesh = new T.Mesh(jGeo, jMat)
 
   // Parapet supporter banners draped cleanly along the front wall behind both goals & Tier-2 front slope.
+  const pts: number[] = []
+  const uvs: number[] = []
+  const kinds: number[] = [] // x: 1=home banner, 2=away banner; y: angle
+  const ids: number[] = []
   const addBannerArc = (
     iStart: number,
     iEnd: number,
@@ -559,15 +891,19 @@ function createScreensAndBanners(
   ) => {
     for (let i = iStart; i < iEnd; i += 2) {
       const i0 = ((i % N) + N) % N
-      const i1 = ((i + 2) % N + N) % N
+      const i1 = (((i + 2) % N) + N) % N
       const bl = rim(i0, d0, y0)
       const br = rim(i1, d0, y0)
       const tr = rim(i1, d1, y1)
       const tl = rim(i0, d1, y1)
-      const u0 = (iEnd - i) * 0.25
-      const u1 = u0 - 0.5
+      const u0 = (iEnd - i) * 0.5
+      const u1 = u0 - 1.0
       const ang = Math.atan2(bl.z, bl.x - 52.5)
-      addQuad(bl, br, tr, tl, u0, u1, 0.02, 0.48, teamKind, ang)
+      const base = pts.length / 3
+      pts.push(bl.x, bl.y, bl.z, br.x, br.y, br.z, tr.x, tr.y, tr.z, tl.x, tl.y, tl.z)
+      uvs.push(u0, 0.04, u1, 0.04, u1, 0.96, u0, 0.96)
+      kinds.push(teamKind, ang, teamKind, ang, teamKind, ang, teamKind, ang)
+      ids.push(base, base + 1, base + 2, base, base + 2, base + 3)
     }
   }
   // Right goal Home Ultras lower parapet + Tier-2 front balcony slope (around i=60 where dx=+1, dz=0).
@@ -583,48 +919,35 @@ function createScreensAndBanners(
   geo.setAttribute('aKind', new T.Float32BufferAttribute(kinds, 2))
   geo.setIndex(ids)
 
-  const mat = new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide })
-  mat.customProgramCacheKey = () => 'stadium-screens-banners-v1'
+  const mat = new T.MeshBasicMaterial({ map: banner.tex, side: T.DoubleSide })
+  mat.customProgramCacheKey = () => 'stadium-banners-v2'
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = stadiumUniforms.time
-    shader.uniforms.uLedGoal = stadiumUniforms.ledGoal
     shader.uniforms.uHomePrimary = stadiumUniforms.homePrimary
     shader.uniforms.uHomeSecondary = stadiumUniforms.homeSecondary
     shader.uniforms.uAwayPrimary = stadiumUniforms.awayPrimary
     shader.uniforms.uAwaySecondary = stadiumUniforms.awaySecondary
-    shader.uniforms.uCelebrationEnd = stadiumUniforms.celebrationEnd
     shader.vertexShader =
       'attribute vec2 aKind; varying vec2 vKind;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;')
     shader.fragmentShader =
-      `uniform float uTime, uLedGoal, uCelebrationEnd;
-       uniform vec3 uHomePrimary, uHomeSecondary, uAwayPrimary, uAwaySecondary;
+      `uniform vec3 uHomePrimary, uHomeSecondary, uAwayPrimary, uAwaySecondary;
        varying vec2 vKind;\n` +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
         #include <map_fragment>
-        if (vKind.x < 0.5) {
-          // Jumbotron screen: subtle scanlines + synchronized goal celebration glow.
-          float scan = 0.92 + 0.08 * sin(vMapUv.y * 180.0);
-          vec3 scoringCol = uCelebrationEnd > 0.0 ? uHomePrimary : uAwayPrimary;
-          float pulse = 0.5 + 0.5 * sin(uTime * 11.0 + vMapUv.x * 8.0);
-          vec3 goalGlow = mix(scoringCol, vec3(1.0, 0.85, 0.36), 0.55 * pulse);
-          diffuseColor.rgb = mix(diffuseColor.rgb * scan, goalGlow * (1.15 + 0.45 * pulse), uLedGoal * 0.68);
-        } else {
-          // Supporter parapet banners tinted by Home or Away club palette, seated naturally in night floodlights.
-          vec3 pCol = vKind.x < 1.5 ? uHomePrimary : uAwayPrimary;
-          vec3 sCol = vKind.x < 1.5 ? uHomeSecondary : uAwaySecondary;
-          float band = smoothstep(0.18, 0.82, diffuseColor.r);
-          vec3 fabric = mix(pCol * 0.65, mix(pCol, sCol, 0.55) * 1.05, band);
-          float fold = 0.88 + 0.12 * sin(vMapUv.x * 18.0 + vKind.y * 5.0);
-          diffuseColor.rgb = fabric * fold * 0.58;
-        }
+        // Supporter parapet banners tinted by Home or Away club palette, seated naturally in night floodlights.
+        vec3 pCol = vKind.x < 1.5 ? uHomePrimary : uAwayPrimary;
+        vec3 sCol = vKind.x < 1.5 ? uHomeSecondary : uAwaySecondary;
+        float band = smoothstep(0.18, 0.82, diffuseColor.r);
+        vec3 fabric = mix(pCol * 0.65, mix(pCol, sCol, 0.55) * 1.05, band);
+        float fold = 0.88 + 0.12 * sin(vMapUv.x * 18.0 + vKind.y * 5.0);
+        diffuseColor.rgb = fabric * fold * 0.58;
         `,
       )
   }
 
-  return new T.Mesh(geo, mat)
+  return { jumbotronMesh, bannersMesh: new T.Mesh(geo, mat) }
 }
 
 function createCornerFlags() {
@@ -760,6 +1083,7 @@ function createSkyDomeAndMistBeams(rim: RimFn, N: number) {
     uniforms: {
       uTime: stadiumUniforms.time,
       uRoar: stadiumUniforms.roar,
+      uWalkoutFlare: stadiumUniforms.walkoutFlare,
     },
     vertexShader: `
       varying vec3 vDir;
@@ -769,19 +1093,19 @@ function createSkyDomeAndMistBeams(rim: RimFn, N: number) {
       }
     `,
     fragmentShader: `
-      uniform float uTime, uRoar;
+      uniform float uTime, uRoar, uWalkoutFlare;
       varying vec3 vDir;
       void main() {
         float h = clamp(vDir.y, 0.0, 1.0);
         // Deep stadium floodlight horizon glow rising into velvet midnight sky.
-        vec3 horizon = vec3(0.048, 0.088, 0.175) * (1.0 + 0.16 * uRoar);
+        vec3 horizon = vec3(0.048, 0.088, 0.175) * (1.0 + 0.16 * uRoar + 0.28 * uWalkoutFlare);
         vec3 mid = vec3(0.015, 0.028, 0.068);
         vec3 zenith = vec3(0.004, 0.007, 0.018);
         vec3 col = mix(horizon, mid, smoothstep(0.0, 0.38, h));
         col = mix(col, zenith, smoothstep(0.28, 0.88, h));
         // Soft radial floodlight scatter near the roof rim.
         float rimGlow = exp(-h * 6.5) * (0.85 + 0.15 * cos(atan(vDir.z, vDir.x) * 4.0 + 0.5));
-        col += vec3(0.032, 0.055, 0.105) * rimGlow;
+        col += vec3(0.032, 0.055, 0.105) * rimGlow * (1.0 + 0.45 * uWalkoutFlare);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -829,6 +1153,8 @@ function createSkyDomeAndMistBeams(rim: RimFn, N: number) {
       uMotion: stadiumUniforms.motion,
       uRoar: stadiumUniforms.roar,
       uTension: stadiumUniforms.tension,
+      uLateDrama: stadiumUniforms.lateDrama,
+      uWalkoutFlare: stadiumUniforms.walkoutFlare,
     },
     vertexShader: `
       varying vec2 vUv;
@@ -841,7 +1167,7 @@ function createSkyDomeAndMistBeams(rim: RimFn, N: number) {
       }
     `,
     fragmentShader: `
-      uniform float uTime, uMotion, uRoar, uTension;
+      uniform float uTime, uMotion, uRoar, uTension, uLateDrama, uWalkoutFlare;
       varying vec2 vUv;
       varying float vViewFade;
       void main() {
@@ -849,8 +1175,9 @@ function createSkyDomeAndMistBeams(rim: RimFn, N: number) {
         across = pow(max(0.0, across), 2.3);
         float along = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.85);
         float mist = 0.86 + 0.14 * sin(vUv.y * 7.0 - uTime * 0.45 * uMotion + vUv.x * 4.0);
-        float intensity = across * along * mist * vViewFade * (0.048 + 0.018 * uTension + 0.028 * uRoar);
+        float intensity = across * along * mist * vViewFade * (0.048 + 0.018 * uTension + 0.012 * uLateDrama + 0.028 * uRoar + 0.034 * uWalkoutFlare);
         vec3 col = mix(vec3(0.46, 0.69, 1.0), vec3(0.75, 0.88, 1.0), 1.0 - vUv.y);
+        col = mix(col, vec3(0.86, 0.93, 1.0), 0.35 * uWalkoutFlare);
         gl_FragColor = vec4(col * intensity, intensity);
       }
     `,
@@ -927,7 +1254,9 @@ function createInstancedSupporterFlags(rim: RimFn, N: number) {
       uSurge: stadiumUniforms.surge,
       uFocusAngle: stadiumUniforms.focusAngle,
       uGoalWave: stadiumUniforms.goalWave,
-      uCelebrationEnd: stadiumUniforms.celebrationEnd,
+      uScoringClubSide: stadiumUniforms.scoringClubSide,
+      uLateDrama: stadiumUniforms.lateDrama,
+      uWalkoutScarf: stadiumUniforms.walkoutScarf,
       uWindStrength: stadiumUniforms.windStrength,
       uHomePrimary: stadiumUniforms.homePrimary,
       uHomeSecondary: stadiumUniforms.homeSecondary,
@@ -935,7 +1264,7 @@ function createInstancedSupporterFlags(rim: RimFn, N: number) {
       uAwaySecondary: stadiumUniforms.awaySecondary,
     },
     vertexShader: `
-      uniform float uTime, uMotion, uRoar, uTension, uSurge, uFocusAngle, uGoalWave, uCelebrationEnd, uWindStrength;
+      uniform float uTime, uMotion, uRoar, uTension, uSurge, uFocusAngle, uGoalWave, uScoringClubSide, uLateDrama, uWalkoutScarf, uWindStrength;
       attribute float aCloth;
       attribute vec4 aFlagMeta;
       varying vec2 vUv;
@@ -951,9 +1280,9 @@ function createInstancedSupporterFlags(rim: RimFn, N: number) {
         float angDiff = abs(atan(sin(ang - uFocusAngle), cos(ang - uFocusAngle)));
         float localFocus = smoothstep(1.9, 0.1, angDiff);
         float goalWave = smoothstep(0.0, 0.45, uGoalWave - angDiff * 0.42);
-        float teamMatch = (uCelebrationEnd > 0.0) ? (1.0 - vTeam) : vTeam;
+        float teamMatch = (uScoringClubSide > 0.0) ? (1.0 - vTeam) : vTeam;
         float celebrate = uRoar * goalWave * mix(0.22, 1.0, teamMatch);
-        float excitement = clamp(0.28 + 0.42 * uTension * localFocus + 0.45 * uSurge * localFocus + 0.95 * celebrate, 0.18, 1.6);
+        float excitement = clamp(0.28 + 0.42 * uTension * localFocus + 0.45 * uSurge * localFocus + 0.28 * uLateDrama + 0.45 * uWalkoutScarf + 0.95 * celebrate, 0.18, 1.6);
 
         vec3 p = position;
         float waveRate = 2.6 + 2.4 * excitement;
@@ -1105,17 +1434,19 @@ function createInstancedRaisedScarves(rim: RimFn, N: number) {
       uSurge: stadiumUniforms.surge,
       uFocusAngle: stadiumUniforms.focusAngle,
       uGoalWave: stadiumUniforms.goalWave,
-      uCelebrationEnd: stadiumUniforms.celebrationEnd,
+      uScoringClubSide: stadiumUniforms.scoringClubSide,
+      uLateDrama: stadiumUniforms.lateDrama,
+      uWalkoutScarf: stadiumUniforms.walkoutScarf,
       uHomePrimary: stadiumUniforms.homePrimary,
       uHomeSecondary: stadiumUniforms.homeSecondary,
       uAwayPrimary: stadiumUniforms.awayPrimary,
       uAwaySecondary: stadiumUniforms.awaySecondary,
     },
     vertexShader: `
-      uniform float uTime, uMotion, uRoar, uTension, uSurge, uFocusAngle, uGoalWave, uCelebrationEnd;
+      uniform float uTime, uMotion, uRoar, uTension, uSurge, uFocusAngle, uGoalWave, uScoringClubSide, uLateDrama, uWalkoutScarf;
       attribute vec4 aScarfMeta;
       varying vec2 vUv;
-      varying float vTeam, vLift, vDist;
+      varying float vTeam, vDist;
       void main() {
         vUv = uv;
         float phase = aScarfMeta.x;
@@ -1126,32 +1457,32 @@ function createInstancedRaisedScarves(rim: RimFn, N: number) {
         float angDiff = abs(atan(sin(ang - uFocusAngle), cos(ang - uFocusAngle)));
         float localFocus = smoothstep(2.1, 0.15, angDiff);
         float goalWave = smoothstep(0.0, 0.4, uGoalWave - angDiff * 0.42);
-        float teamMatch = (uCelebrationEnd > 0.0) ? (1.0 - vTeam) : vTeam;
+        float teamMatch = (uScoringClubSide > 0.0) ? (1.0 - vTeam) : vTeam;
         float celebrate = uRoar * goalWave * mix(0.16, 1.0, teamMatch);
 
-        // Fans lift scarves progressively as tension/surge rises and erupt together on goals.
-        float energy = 0.18 + 0.48 * uTension * localFocus + 0.36 * uSurge * localFocus + 1.05 * celebrate;
+        // Fans lift scarves progressively as tension/surge/lateDrama rises, during walkout anthem, and erupt on goals.
+        float energy = 0.18 + 0.48 * uTension * localFocus + 0.36 * uSurge * localFocus + 0.34 * uLateDrama + 0.62 * uWalkoutScarf + 1.05 * celebrate;
         float lift = smoothstep(threshold - 0.14, threshold + 0.18, energy);
-        vLift = lift;
+        float visible = step(0.04, lift);
 
-        vec3 p = position * lift;
-        float bounceFreq = 3.2 + 5.8 * celebrate + 1.8 * uTension;
-        float bounce = (0.065 + 0.16 * celebrate) * sin(uTime * bounceFreq + phase) * uMotion;
+        vec3 p = position * (lift * visible);
+        float bounceFreq = 3.2 + 5.8 * celebrate + 1.8 * uTension + 1.6 * uLateDrama;
+        float bounce = (0.065 + 0.16 * celebrate + 0.045 * uWalkoutScarf + 0.035 * uLateDrama) * sin(uTime * bounceFreq + phase) * uMotion;
         float flutter = 0.045 * sin(uv.x * 6.28 - uTime * 7.5 + phase) * uMotion;
-        p.y += bounce * lift + (lift - 1.0) * 0.35;
-        p.z += flutter * lift;
+        p.y += (bounce * lift + (lift - 1.0) * 0.35) * visible;
+        p.z += flutter * lift * visible;
 
         vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
         vDist = -mv.z;
-        gl_Position = projectionMatrix * mv;
+        // Collapse & clip unraised scarves in vertex stage so TBDR Early-Z stays enabled (no fragment discard).
+        gl_Position = visible > 0.5 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
       }
     `,
     fragmentShader: `
       uniform vec3 uHomePrimary, uHomeSecondary, uAwayPrimary, uAwaySecondary;
       varying vec2 vUv;
-      varying float vTeam, vLift, vDist;
+      varying float vTeam, vDist;
       void main() {
-        if (vLift < 0.04) discard;
         vec3 pCol = vTeam < 0.5 ? uHomePrimary : uAwayPrimary;
         vec3 sCol = vTeam < 0.5 ? uHomeSecondary : uAwaySecondary;
         float stripe = step(0.5, fract(vUv.x * 5.0));
@@ -1216,7 +1547,7 @@ export function buildStadiumDetails(rim: RimFn, N: number): StadiumDetailLayer {
 
   const { apronMesh, techMesh } = createApronAndTechAreas(rim, N)
   const { archMesh, glassMesh, screenMeta } = createBatchedArchitecture(rim, N)
-  const screensMesh = createScreensAndBanners(rim, N, screenMeta)
+  const { jumbotronMesh, bannersMesh } = createScreensAndBanners(rim, N, screenMeta)
   const { poleMesh, clothMesh } = createCornerFlags()
   const { skyMesh, mistMesh } = createSkyDomeAndMistBeams(rim, N)
   const { flags, maxFlags } = createInstancedSupporterFlags(rim, N)
@@ -1226,7 +1557,18 @@ export function buildStadiumDetails(rim: RimFn, N: number): StadiumDetailLayer {
   scene.add(poleMesh, clothMesh)
 
   // All Match Night architectural, atmosphere & living crowd layers live under matchNightGroup.
-  matchNightGroup.add(apronMesh, techMesh, archMesh, glassMesh, screensMesh, skyMesh, mistMesh, flags, scarves)
+  matchNightGroup.add(
+    apronMesh,
+    techMesh,
+    archMesh,
+    glassMesh,
+    jumbotronMesh,
+    bannersMesh,
+    skyMesh,
+    mistMesh,
+    flags,
+    scarves,
+  )
 
   return {
     update() {
@@ -1234,7 +1576,7 @@ export function buildStadiumDetails(rim: RimFn, N: number): StadiumDetailLayer {
       matchNightGroup.visible = night
       if (!night) return
       const q = detail.value
-      mistMesh.visible = q >= 1
+      mistMesh.visible = mobileGpu ? q >= 2 : q >= 1
       flags.count = q === 0 ? Math.min(14, maxFlags) : q === 1 ? Math.min(28, maxFlags) : maxFlags
       scarves.count =
         q === 0 ? Math.min(64, maxScarves) : q === 1 ? Math.min(140, maxScarves) : maxScarves

@@ -1,9 +1,10 @@
 import * as T from 'three'
-import { scene, mesh, camera, detail, pitchMarkings, matchNight } from './stage'
+import { scene, mesh, camera, detail, pitchMarkings, matchNight, mobileGpu } from './stage'
 import { football } from './equipment'
 import { clamp } from './play'
 import { stadiumUniforms } from './stadiumAtmosphere'
 import type { Shot } from './freekick'
+export { emitTurfBurst, clearTurfBursts, type TurfBurstKind } from './slideSpray'
 
 let seed = 902
 const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -11,7 +12,7 @@ const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294
 // A single instanced triangle per blade, eight bytes of placement data.
 // Wrap two patches in world space to keep the roots still as the camera moves.
 export function cutGrass() {
-  const count = 68000
+  const count = mobileGpu ? 32000 : 68000
   const roots = new Uint16Array(count * 4)
   for (let i = 0; i < roots.length; i++) roots[i] = rand() * 65536
   const geo = new T.InstancedBufferGeometry()
@@ -114,15 +115,20 @@ export function cutGrass() {
   const forward = new T.Vector3()
   return (spot?: T.Vector3) => {
     const q = detail.value
+    const blades = mobileGpu ? [0, 12000, count][q] : [6000, 32000, count][q]
+    if (!spot || blades <= 0) {
+      strip.visible = false
+      return
+    }
     const maxY = q === 0 ? 3.2 : 4.4
     const fade = clamp((maxY - camera.position.y) / 1.1)
     heightFade.value = fade
-    strip.visible = !!spot && fade > 0.01
-    if (!spot || !strip.visible) return
+    strip.visible = fade > 0.01
+    if (!strip.visible) return
     camera.getWorldDirection(forward)
     if (camera.position.distanceToSquared(spot) < 12) center.copy(spot)
     else center.copy(camera.position).addScaledVector(forward, Math.max(3, camera.position.y * 3.5))
-    geo.instanceCount = [6000, 32000, count][q]
+    geo.instanceCount = blades
   }
 }
 

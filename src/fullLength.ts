@@ -8,11 +8,20 @@ import type {
   ContextHelpers,
   DifficultyProfile,
   TacticalContext,
+  TacticalMentality,
 } from './matchAI'
 
 const cap = MathUtils.clamp
 const v = (x: number, z: number) => new V(x, 0, z)
 const gap = (a: V, b: V) => Math.hypot(a.x - b.x, a.z - b.z)
+
+const _flPerp = new V()
+const _flToBall = new V()
+const _flTowardBall = new V()
+const _flToHolder = new V()
+const _flTowardHolder = new V()
+const _flSlideDir = new V()
+const _flTackleResult = { challenge: false, slide: false, dir: new V() }
 
 /**
  * Deterministic uniform pseudo-random number in [0, 1).
@@ -51,29 +60,72 @@ type TeamStyle = {
   verticality: number
 }
 
+const _teamStyleCache: [
+  { bucket: number; variation: number; style: TeamStyle },
+  { bucket: number; variation: number; style: TeamStyle },
+] = [
+  {
+    bucket: -1,
+    variation: NaN,
+    style: {
+      patience: 0,
+      blockHeight: 0,
+      pressWave: 0,
+      widthPref: 0,
+      rangeBoldness: 0,
+      verticality: 0,
+    },
+  },
+  {
+    bucket: -1,
+    variation: NaN,
+    style: {
+      patience: 0,
+      blockHeight: 0,
+      pressWave: 0,
+      widthPref: 0,
+      rangeBoldness: 0,
+      verticality: 0,
+    },
+  },
+]
+
 /**
  * Score-agnostic, seed- and clock-derived tactical identity + natural match tempo waves.
  * Gives different seeds and teams distinct football rhythms (patient vs counter, mid-block
  * vs high-press spells) without any score forcing or score caps.
  */
 function teamStyle(team: number, variation: number, clock: number): TeamStyle {
+  const idx = team ? 1 : 0
+  const bucket = Math.floor(clock * 2)
+  const entry = _teamStyleCache[idx]
+  if (entry.bucket === bucket && entry.variation === variation) {
+    return entry.style
+  }
+  entry.bucket = bucket
+  entry.variation = variation
+  const tClock = bucket * 0.5
   const baseA = hash01(variation + 1.37, team * 17.3 + 3.1, 11.7)
   const baseB = hash01(variation + 4.91, team * 23.9 + 7.4, 29.3)
   const baseC = hash01(variation + 8.23, team * 31.1 + 13.7, 47.1)
   const baseD = hash01(variation + 11.9, team * 19.7 + 5.2, 61.3)
   // Slow 9-15 minute momentum/tactical spells across the 90 minutes.
-  const wave1 = Math.sin(clock * 0.0072 + variation * 1.7 + team * 2.1)
-  const wave2 = Math.cos(clock * 0.0046 + variation * 0.9 - team * 1.6)
+  const wave1 = Math.sin(tClock * 0.0072 + variation * 1.7 + team * 2.1)
+  const wave2 = Math.cos(tClock * 0.0046 + variation * 0.9 - team * 1.6)
   // Natural late-match fatigue slightly opens spaces and lowers pressing tightness after 68'.
-  const lateFatigue = smooth((clock - 4050) / 1350)
-  return {
-    patience: cap(0.45 + baseA * 0.35 - wave1 * 0.14, 0.2, 0.88),
-    blockHeight: (baseB - 0.5) * 7.5 + wave2 * 3.2 - lateFatigue * 2.0,
-    pressWave: cap(0.46 + baseC * 0.34 + wave1 * 0.22 - lateFatigue * 0.15, 0.18, 0.88),
-    widthPref: cap(0.35 + hash01(variation + 2.1, team * 9.7, 5.3) * 0.45, 0.25, 0.85),
-    rangeBoldness: cap(0.36 + hash01(variation + 6.4, team * 13.1, 19.7) * 0.46 + wave2 * 0.12, 0.2, 0.88),
-    verticality: cap(0.38 + baseD * 0.38 + wave1 * 0.15 + lateFatigue * 0.08, 0.2, 0.88),
-  }
+  const lateFatigue = smooth((tClock - 4050) / 1350)
+  const s = entry.style
+  s.patience = cap(0.45 + baseA * 0.35 - wave1 * 0.14, 0.2, 0.88)
+  s.blockHeight = (baseB - 0.5) * 7.5 + wave2 * 3.2 - lateFatigue * 2.0
+  s.pressWave = cap(0.46 + baseC * 0.34 + wave1 * 0.22 - lateFatigue * 0.15, 0.18, 0.88)
+  s.widthPref = cap(0.35 + hash01(variation + 2.1, team * 9.7, 5.3) * 0.45, 0.25, 0.85)
+  s.rangeBoldness = cap(
+    0.36 + hash01(variation + 6.4, team * 13.1, 19.7) * 0.46 + wave2 * 0.12,
+    0.2,
+    0.88,
+  )
+  s.verticality = cap(0.38 + baseD * 0.38 + wave1 * 0.15 + lateFatigue * 0.08, 0.2, 0.88)
+  return s
 }
 
 type PressureMetrics = {
@@ -116,7 +168,7 @@ function laneMetrics(
   const dz = to.z - from.z
   const dist = Math.hypot(dx, dz)
   if (dist < 0.25) return { laneBlock: 0, receiverPressure: 0 }
-  const perp = lateralPerp(dx, dz)
+  const perp = lateralPerp(dx, dz, _flPerp)
   let laneBlock = 0
   let receiverPressure = 0
   for (const opp of players) {
@@ -198,7 +250,9 @@ function selectFullLengthReceiver(
     const forward = dx * d
     const { laneBlock, receiverPressure } = laneMetrics(p.pos, r.pos, p.team, players)
     const offsidePenalty = !helpers.exempt && helpers.isOffside(r, p.pos) ? 70 : 0
-    const pingPongPenalty = r.i === prevPasser && timeSincePass < 5.0 ? 8.0 : 0
+    const wallRun = (r.passRun ?? 0) > 0
+    const pingPongPenalty = r.i === prevPasser && timeSincePass < 5.0 && !wallRun ? 8.0 : 0
+    const wallPassBonus = wallRun && forward > 1.5 && laneBlock < 2.0 ? 4.0 : 0
     const gkPenalty = !r.role ? (distToGoal > 72 && recycleMode ? 3.2 : 12.0) : 0
 
     const idealDist = action === 'lob' ? 29 : action === 'through' ? 22 : patientMode ? 18.5 : 16.5
@@ -212,7 +266,8 @@ function selectFullLengthReceiver(
 
     let score =
       align * 13.5 +
-      progBonus -
+      progBonus +
+      wallPassBonus -
       distPenalty -
       laneBlock * 1.55 -
       receiverPressure * 1.05 -
@@ -280,7 +335,7 @@ function underPress(p: AIPlayer, players: AIPlayer[]) {
     if (!p.role && rr < 9) return true
     // A routine jockey should not turn a patient build-up into a
     // constant stream of first-time clearances.
-    const closeSpeed = !p.role ? 4.6 : rr < 1.44 ? 5.1 : 7.3
+    const closeSpeed = !p.role ? 4.1 : rr < 1.44 ? 4.5 : 6.3
     if (dx * opp.vel.x + dz * opp.vel.z > closeSpeed * Math.sqrt(rr)) return true
   }
   return false
@@ -332,6 +387,8 @@ function buildFullLengthShot(
   setPiece: boolean,
 ): AIDecision {
   const gkZ = oppGK ? oppGK.pos.z : 0
+  const d = goalDir.x >= 0 ? 1 : -1
+  const gkOffLine = oppGK ? (d > 0 ? 105 - oppGK.pos.x : oppGK.pos.x) : 1.5
   const seedA = p.pos.x * 0.83 + p.i * 3.7
   const seedB = p.pos.z * 1.13 + time * 5.9
   const seedC = variation * 7.31 + distToGoal * 0.67
@@ -345,79 +402,113 @@ function buildFullLengthShot(
     targetSide = hash01(seedA, seedB, seedC, 9.1) > 0.5 ? 1 : -1
   }
 
-  const cleanBox = !setPiece && distToGoal < 15.8 && pressure > 2.15 && Math.abs(p.pos.z) < 8.5
+  const cleanBox = !setPiece && distToGoal < 15.8 && pressure > 2.2 && Math.abs(p.pos.z) < 8.5
 
   // Real angular inaccuracy in radians: scales with pressure, off-balance, angle, distance, fatigue.
   const baseRad = cleanBox
-    ? profile.shotScatter > 1.5 ? 0.16 : profile.shotScatter > 1.0 ? 0.138 : 0.12
-    : profile.shotScatter > 1.5 ? 0.23 : profile.shotScatter > 1.0 ? 0.2 : 0.178
+    ? profile.shotScatter > 1.5 ? 0.195 : profile.shotScatter > 1.0 ? 0.172 : 0.155
+    : profile.shotScatter > 1.5 ? 0.255 : profile.shotScatter > 1.0 ? 0.225 : 0.205
   const pressRad = setPiece
-    ? 0.025
-    : cap((4.3 - pressure) / 2.5, 0, 1.45) * 0.115 + Math.max(0, closeCount - 1) * 0.036
+    ? 0.03
+    : cap((4.5 - pressure) / 2.4, 0, 1.5) * 0.125 + Math.max(0, closeCount - 1) * 0.04
   const bodyAlign = setPiece ? 1 : cap(p.face.x * goalDir.x + p.face.z * goalDir.z, -1, 1)
-  const offBalanceRad = setPiece ? 0 : Math.max(0, 0.92 - bodyAlign) * 0.125
-  const speedLoadRad = setPiece ? 0 : smooth((p.vel.length() - 4.0) / 3.4) * 0.048
+  const offBalanceRad = setPiece ? 0 : Math.max(0, 0.92 - bodyAlign) * 0.135
+  const speedLoadRad = setPiece ? 0 : smooth((p.vel.length() - 3.8) / 3.4) * 0.052
   const angleRatio = Math.abs(p.pos.z) / Math.max(6, distToGoal)
-  const tightAngleRad = Math.max(0, angleRatio - 0.28) * 0.095
-  const roleRad = p.role >= 8 ? -0.015 : p.role <= 4 ? 0.045 : 0.014
-  const fatigueRad = (1 - smooth(p.energy / 0.55)) * 0.034
+  const tightAngleRad = Math.max(0, angleRatio - 0.26) * 0.105
+  const roleRad = p.role >= 8 ? -0.012 : p.role <= 4 ? 0.048 : 0.016
+  const fatigueRad = (1 - smooth(p.energy / 0.55)) * 0.038
 
   const angularSigma = cap(
     baseRad + pressRad + offBalanceRad + speedLoadRad + tightAngleRad + roleRad + fatigueRad,
-    0.1,
-    0.46,
+    0.12,
+    0.48,
   )
 
-  const lateralSigma = Math.max(cleanBox ? 1.55 : 2.1, distToGoal * Math.tan(angularSigma))
+  const lateralSigma = Math.max(cleanBox ? 1.72 : 2.25, distToGoal * Math.tan(angularSigma))
   const aimNoise = bellNoise(seedA, seedB, seedC, 12.4)
 
-  const composure = setPiece ? 0.86 : cleanBox ? 1.0 : cap(1 - (pressRad + offBalanceRad) * 3.2, 0.2, 0.96)
+  const composure = setPiece ? 0.84 : cleanBox ? 0.95 : cap(1 - (pressRad + offBalanceRad) * 3.2, 0.2, 0.92)
   const baseCorner =
     (cleanBox
-      ? profile.shotScatter > 1.5 ? 2.48 : profile.shotScatter > 1.0 ? 2.84 : 2.98
-      : profile.shotScatter > 1.5 ? 1.94 : profile.shotScatter > 1.0 ? 2.4 : 2.62) *
-    (0.76 + 0.24 * composure)
+      ? profile.shotScatter > 1.5 ? 2.16 : profile.shotScatter > 1.0 ? 2.42 : 2.58
+      : profile.shotScatter > 1.5 ? 1.76 : profile.shotScatter > 1.0 ? 2.12 : 2.34) *
+    (0.75 + 0.25 * composure)
 
   const aim = cap(targetSide * baseCorner + aimNoise * lateralSigma, -7.8, 7.8)
 
   // Realistic vertical strike elevation (power >= 0.94 clears the 2.44m crossbar!).
   const elevNoise = bellNoise(seedA, seedB, seedC, 31.7)
   const elevRoll = hash01(seedA, seedB, seedC, 43.9)
-  const rushFactor = setPiece ? 0.24 : cap((4.0 - pressure) / 2.5, 0, 1.35) + offBalanceRad * 3.1
+  const rushFactor = setPiece ? 0.24 : cap((4.1 - pressure) / 2.4, 0, 1.4) + offBalanceRad * 3.1
   const rangeFactor = smooth((distToGoal - 12.5) / 11.5)
 
   const skyProb = cleanBox
-    ? 0.085
-    : cap(0.11 + 0.2 * rangeFactor + 0.16 * Math.min(1.2, rushFactor), 0.1, 0.46)
+    ? 0.12
+    : cap(0.15 + 0.22 * rangeFactor + 0.18 * Math.min(1.2, rushFactor), 0.12, 0.52)
   let power: number
   if (elevRoll < skyProb) {
     power = cap(0.94 + hash01(seedA, seedB, seedC, 59.3) * 0.115, 0.94, 1.055)
   } else if (cleanBox) {
-    // Clean box chance: crisp finishing pace so placed corner strikes beat the keeper naturally.
-    const meanPow = profile.shotScatter > 1.5 ? 0.72 : profile.shotScatter > 1.0 ? 0.79 : 0.84
-    power = cap(meanPow + elevNoise * 0.105, 0.52, 0.895)
+    // Clean box chance: crisp finishing pace that tests keepers without making every strike unsaveable.
+    const meanPow = profile.shotScatter > 1.5 ? 0.64 : profile.shotScatter > 1.0 ? 0.7 : 0.74
+    power = cap(meanPow + elevNoise * 0.125, 0.46, 0.87)
   } else {
-    const boxCrisp = distToGoal < 17 ? 0.05 : 0
+    const boxCrisp = distToGoal < 17 ? 0.04 : 0
     const meanPow =
-      (profile.shotScatter > 1.5 ? 0.59 : profile.shotScatter > 1.0 ? 0.68 : 0.74) +
+      (profile.shotScatter > 1.5 ? 0.55 : profile.shotScatter > 1.0 ? 0.62 : 0.67) +
       boxCrisp +
-      rangeFactor * 0.13
+      rangeFactor * 0.12
     const powSpread = 0.14 + 0.08 * Math.min(1, rushFactor)
-    power = cap(meanPow + elevNoise * powSpread, 0.3, 0.91)
-    if (!setPiece && rushFactor > 0.48 && hash01(seedA, seedB, seedC, 67.1) < 0.16 * Math.min(1, rushFactor)) {
-      power = cap(0.28 + hash01(seedA, seedB, seedC, 71.3) * 0.22, 0.28, 0.5)
+    power = cap(meanPow + elevNoise * powSpread, 0.28, 0.89)
+    if (!setPiece && rushFactor > 0.48 && hash01(seedA, seedB, seedC, 67.1) < 0.18 * Math.min(1, rushFactor)) {
+      power = cap(0.26 + hash01(seedA, seedB, seedC, 71.3) * 0.22, 0.26, 0.48)
     }
   }
 
+  // Contextual shot style selection for Regular/Pro CPU while preserving natural scatter.
+  let shotStyle: 'normal' | 'finesse' | 'driven' | 'chip' = 'normal'
   let spin = 0
+  const styleRoll = hash01(seedA, seedB, seedC, 83.2)
+  if (!setPiece && profile.shotScatter <= 1.4 && elevRoll >= skyProb) {
+    if (
+      gkOffLine > 2.6 &&
+      distToGoal >= 8 &&
+      distToGoal <= 16.5 &&
+      Math.abs(p.pos.z) < 8.5 &&
+      pressure > 2.0 &&
+      styleRoll < (profile.curlSkill > 0.6 ? 0.42 : 0.24)
+    ) {
+      shotStyle = 'chip'
+      power = cap(0.42 + hash01(seedA, seedB, seedC, 89.7) * 0.34, 0.36, 0.82)
+    } else if (
+      distToGoal >= 14.5 &&
+      distToGoal <= 26.5 &&
+      Math.abs(p.pos.z) >= 4.2 &&
+      styleRoll < profile.curlSkill * 0.72
+    ) {
+      shotStyle = 'finesse'
+      spin = -Math.sign(p.pos.z)
+      power = cap(power, 0.44, 0.82)
+    } else if (
+      cleanBox &&
+      distToGoal >= 8 &&
+      styleRoll < (profile.curlSkill > 0.6 ? 0.48 : 0.32)
+    ) {
+      shotStyle = 'driven'
+      power = cap(power * 0.88, 0.4, 0.74)
+    }
+  }
+
   if (
+    !spin &&
     (Math.abs(p.pos.z) > 4.0 || setPiece) &&
     hash01(seedA, seedB, seedC, 77.4) < profile.curlSkill * 0.85
   ) {
     spin = Math.abs(p.pos.z) > 3.5 ? -Math.sign(p.pos.z) : -targetSide
   }
 
-  return { type: 'kick', action: 'shot', dir: goalDir, power, aim, spin }
+  return { type: 'kick', action: 'shot', dir: goalDir, power, aim, spin, shotStyle }
 }
 
 /**
@@ -572,7 +663,7 @@ export function fullLengthDecision(
   // --- TACTICAL PHASE: TRANSITION VS SETTLED BUILD-UP ---
   const transition = metrics.defendersBehind <= 4 && distToGoal > 16 && distToGoal < 78
   const settled = metrics.defendersBehind >= 6
-  const shotBlocked = isShotLaneBlocked(p, goalDir, distToGoal, players, 1.2)
+  const shotBlocked = isShotLaneBlocked(p, goalDir, distToGoal, players, 1.36)
 
   // Preserve exact 90-min blocked-box recycle contract (tested in match-test.ts!).
   if (distToGoal < 18 && shotBlocked) {
@@ -596,35 +687,35 @@ export function fullLengthDecision(
   }
 
   // --- OPEN PLAY: 1. SHOOTING EVALUATION ---
-  // (A) Box opening (< 17m, unblocked, pressure > 1.7):
+  // (A) Box opening (< 17m, unblocked, pressure > 1.85):
   //     Guaranteed strike on clean central chances (preserves match-test.ts at (92,0)).
-  if (!shotBlocked && distToGoal < 17 && Math.abs(p.pos.z) < 11.2 && pressure > 1.7) {
+  if (!shotBlocked && distToGoal < 17 && Math.abs(p.pos.z) < 10.6 && pressure > 1.85) {
     const clearCentral = distToGoal < 15.5 && Math.abs(p.pos.z) < 6.8 && pressure > 2.5
-    const angleQuality = 1 - Math.abs(p.pos.z) / 12.2
-    if (clearCentral || r1 < 0.3 + 0.36 * angleQuality) {
+    const angleQuality = 1 - Math.abs(p.pos.z) / 11.6
+    if (clearCentral || r1 < 0.2 + 0.28 * angleQuality) {
       return buildFullLengthShot(
         p, goalDir, distToGoal, pressure, metrics.closeCount, oppGK, profile, time, variation, false,
       )
     }
   }
 
-  // (B) Realistic edge-of-box & distance efforts (17-26.5m):
-  const closeBlocker = isShotLaneBlocked(p, goalDir, Math.min(distToGoal, 10), players, 0.74)
+  // (B) Realistic edge-of-box & distance efforts (17-26m):
+  const closeBlocker = isShotLaneBlocked(p, goalDir, Math.min(distToGoal, 13), players, 1.05)
   if (
     !closeBlocker &&
     distToGoal >= 17 &&
-    distToGoal <= 26.5 &&
-    Math.abs(p.pos.z) < 12.5 &&
-    pressure > 1.95 &&
-    held > 0.88 &&
+    distToGoal <= 26 &&
+    Math.abs(p.pos.z) < 11.5 &&
+    pressure > 2.4 &&
+    held > 0.95 &&
     p.role >= 5
   ) {
     const boxCrowded = countBoxDefenders(p, d, players) >= 3
     const longChance =
-      (0.14 + 0.15 * style.rangeBoldness) *
-      (boxCrowded ? 1.25 : 0.8) *
-      cap(1 - (distToGoal - 17) / 11.5, 0.3, 1.0) *
-      (p.role >= 8 ? 1.25 : 0.9)
+      (0.075 + 0.095 * style.rangeBoldness) *
+      (boxCrowded ? 1.2 : 0.78) *
+      cap(1 - (distToGoal - 17) / 11.0, 0.28, 1.0) *
+      (p.role >= 8 ? 1.2 : 0.88)
     if (r1 < longChance) {
       return buildFullLengthShot(
         p, goalDir, distToGoal, pressure, metrics.closeCount, oppGK, profile, time, variation, false,
@@ -632,14 +723,14 @@ export function fullLengthDecision(
     }
   }
 
-  // (C) Contested snap shot inside 14.5m under close pressure (1.15-1.7m)
+  // (C) Contested snap shot inside 14m under close pressure (1.25-1.85m)
   if (
     !shotBlocked &&
-    distToGoal < 14.5 &&
-    Math.abs(p.pos.z) < 8.5 &&
-    pressure >= 1.15 &&
-    pressure <= 1.7 &&
-    r1 < 0.24
+    distToGoal < 14 &&
+    Math.abs(p.pos.z) < 7.2 &&
+    pressure >= 1.25 &&
+    pressure <= 1.85 &&
+    r1 < 0.14
   ) {
     return buildFullLengthShot(
       p, goalDir, distToGoal, pressure, metrics.closeCount, oppGK, profile, time, variation, false,
@@ -972,6 +1063,7 @@ export function fullLengthOffBallTarget(
   players: AIPlayer[],
   profile: DifficultyProfile,
   helpers: ContextHelpers,
+  mentality: TacticalMentality = 'balanced',
 ): { dest: V; urgency: number } {
   const d = helpers.dir(p.team)
   const own = possession === p.team
@@ -997,30 +1089,37 @@ export function fullLengthOffBallTarget(
       const dist = gap(p.pos, holder.pos)
 
       // In opponent's deep half (>55m from our goal), contain & screen from 4-6m unless high-press active.
-      const deepOpponentBuildUp = fromGoal > 55 && Math.abs(holder.pos.z) < 23
-      const highPressActive = style.pressWave > 0.72
-      const drive = smooth((holder.vel.length() - 4.7) / 1.55)
-      const closeDown = 1.04 + 0.08 * profile.pressTightness
+      const pressWaveEff =
+        mentality === 'balanced'
+          ? style.pressWave
+          : cap(style.pressWave + (mentality === 'press' ? 0.22 : -0.22), 0.1, 1.0)
+      const deepThreshold = mentality === 'press' ? 72 : mentality === 'counter' ? 42 : 55
+      const deepOpponentBuildUp = fromGoal > deepThreshold && Math.abs(holder.pos.z) < 23
+      const highPressActive = pressWaveEff > 0.72 || mentality === 'press'
+      const drive = smooth((holder.vel.length() - 4.0) / 1.35)
+      const closeDown = 1.04 + 0.08 * profile.pressTightness + (mentality === 'press' ? 0.05 : 0)
       if (deepOpponentBuildUp && !highPressActive && drive < 1) {
-        const shadowGap = (3.9 + (1 - style.pressWave) * 2.6) * (1 - drive)
+        const shadowGap = (3.9 + (1 - pressWaveEff) * 2.6) * (1 - drive)
         const dest = holder.pos.clone().addScaledVector(toGoal, shadowGap)
-        return { dest, urgency: (0.7 + 0.1 * style.pressWave) * (1 - drive) + drive * closeDown }
+        return { dest, urgency: (0.7 + 0.1 * pressWaveEff) * (1 - drive) + drive * closeDown }
       }
 
-      const dangerTight = fromGoal < 31 ? 0.39 : fromGoal < 46 ? 0.85 : 1.12
+      const dangerTight = fromGoal < 24 ? 0.18 : fromGoal < 31 ? 0.39 : fromGoal < 46 ? 0.85 : 1.12
       const jockeyOffset =
-        dist > 1.22
-          ? (1.28 - 0.37 * profile.pressTightness) * dangerTight * smooth((dist - 1.12) / 2.6)
+        dist > 1.18
+          ? (1.24 - 0.37 * profile.pressTightness) * dangerTight * smooth((dist - 1.08) / 2.6)
           : 0
       const dest = ballPos
         .clone()
         .setY(0)
-        .addScaledVector(holder.vel, 0.12 * profile.pressTightness)
+        .addScaledVector(holder.vel, (fromGoal < 24 ? 0.14 : 0.12) * profile.pressTightness)
         .addScaledVector(toGoal, jockeyOffset)
       const pressUrgency =
-        fromGoal < 31
-          ? 1.0 + 0.08 * profile.pressTightness
-          : 0.81 + 0.13 * style.pressWave
+        fromGoal < 24
+          ? 1.07 + 0.08 * profile.pressTightness
+          : fromGoal < 31
+            ? 1.0 + 0.08 * profile.pressTightness
+            : 0.81 + 0.13 * pressWaveEff
       return { dest, urgency: pressUrgency * (1 - drive) + drive * closeDown }
     }
     return {
@@ -1032,11 +1131,34 @@ export function fullLengthOffBallTarget(
   let [x, z] = helpers.base(p)
   const ownGoalX = d > 0 ? 0 : 105
   const rawOppLine = ctx.defLineX[1 - p.team]
-  const oppLineX = (rawOppLine - 52.5) * d > 0 ? rawOppLine : 52.5
+  const refBallX = holder ? holder.pos.x : ballPos.x
+  const effectiveOppLine = d > 0 ? Math.max(rawOppLine, refBallX) : Math.min(rawOppLine, refBallX)
+  const oppLineX = (effectiveOppLine - 52.5) * d > 0 ? effectiveOppLine : 52.5
 
   if (own) {
+    if ((p.passRun ?? 0) > 0) {
+      const anchorX =
+        holder && (holder.pos.x - p.pos.x) * d > 0 ? holder.pos.x : p.pos.x
+      const desiredX = anchorX + d * 12.5
+      const safeX =
+        (desiredX - 52.5) * d > 0 && (desiredX - oppLineX) * d > -0.7
+          ? oppLineX - d * 0.8
+          : desiredX
+      const refZ = holder ? holder.pos.z : ballPos.z
+      const pocketZ = cap(
+        p.pos.z + (Math.abs(p.pos.z - refZ) < 6 ? (p.pos.z >= refZ ? 4.2 : -4.2) : 0),
+        -25,
+        25,
+      )
+      return { dest: v(cap(safeX, 7, 98.5), pocketZ), urgency: 1.12 }
+    }
+
     const carrierDist = holder ? helpers.distance(p.team, holder.pos.x) : 105 - fromGoal
-    const depth = cap(13.8 + (fromGoal - 52) * 0.7, -10, 44)
+    const depth = cap(
+      13.8 + (mentality === 'press' ? 4 : mentality === 'counter' ? -2 : 0) + (fromGoal - 52) * 0.7,
+      -10,
+      46,
+    )
     x = cap(x + depth, 6, 97.5)
     const widthScale =
       shape === '3-5-2' && (p.role === 4 || p.role === 8) ? 1.06 : 0.98 + 0.1 * style.widthPref
@@ -1063,7 +1185,7 @@ export function fullLengthOffBallTarget(
         (targetX - 52.5) * d > 0 && (targetX - oppLineX) * d > -0.7
           ? oppLineX - d * 0.85
           : targetX
-      return { dest: v(cap(safeX, 7, 98.5), laneZ), urgency: 1.11 }
+      return { dest: v(cap(safeX, 7, 98.5), laneZ), urgency: mentality === 'counter' ? 1.18 : 1.11 }
     }
 
     if (p.i === ctx.overlap[p.team] && holder) {
@@ -1100,11 +1222,23 @@ export function fullLengthOffBallTarget(
       x = Math.min(93.5, x + 5.2)
     }
 
+    if (mentality === 'press' && p.role >= 5 && p.role <= 7) {
+      x = Math.min(94, x + 4)
+    } else if (mentality === 'counter' && p.role >= 8 && fromGoal < 70) {
+      x = Math.min(97.5, x + 6.5)
+    }
+
     let worldX = d > 0 ? x : 105 - x
     if ((worldX - 52.5) * d > 0 && (worldX - oppLineX) * d > -0.85) {
       worldX = oppLineX - d * 0.95
     }
-    return { dest: v(cap(worldX, 6, 98.5), z), urgency: 0.89 }
+    const ownUrgency =
+      mentality === 'counter' && p.role >= 8 && fromGoal < 70
+        ? 1.08
+        : mentality === 'press' && p.role >= 5 && p.role <= 7
+          ? 0.95
+          : 0.89
+    return { dest: v(cap(worldX, 6, 98.5), z), urgency: ownUrgency }
   }
 
   // --- BALANCED COMPACT DEFENSIVE BLOCK ACROSS ALL FORMATIONS ---
@@ -1117,8 +1251,12 @@ export function fullLengthOffBallTarget(
         : p.role >= 5 && p.role <= 7
   const isTrackingWinger = shape === '4-3-3' && (p.role === 8 || p.role === 10)
 
-  const blockDepth = cap(-1.8 + style.blockHeight + (fromGoal - 52) * 0.62, -23, 22)
-  x = cap(x + blockDepth, 6.8, 84)
+  const lineShift = mentality === 'press' ? 7 : mentality === 'counter' ? -7 : 0
+  const blockDepth =
+    mentality === 'balanced'
+      ? cap(-1.8 + style.blockHeight + (fromGoal - 52) * 0.62, -23, 22)
+      : cap(-1.8 + style.blockHeight + lineShift + (fromGoal - 52) * 0.62, -28, 29)
+  x = cap(x + blockDepth, 6.8, mentality === 'press' ? 88 : 84)
 
   const lateralWidth = 0.66 - 0.06 * profile.pressTightness
   z = cap(z * d * lateralWidth + ballPos.z * 0.43 + Math.sin(time * 0.65 + p.i * 1.7) * 0.55, -27.5, 27.5)
@@ -1127,11 +1265,14 @@ export function fullLengthOffBallTarget(
   if (p.i === ctx.cover[p.team]) {
     const presser = players[ctx.pressers[p.team]]
     const anchor = presser ? presser.pos : ballPos
-    const coverGap = fromGoal < 28 ? 3.2 : 4.6
+    const coverGap = fromGoal < 24 ? 2.4 : fromGoal < 28 ? 3.2 : 4.6
     const coverX = anchor.x - d * coverGap
-    const coverZ = fromGoal < 28 ? anchor.z * 0.63 : anchor.z * 0.72
+    const coverZ = fromGoal < 24 ? anchor.z * 0.56 : fromGoal < 28 ? anchor.z * 0.63 : anchor.z * 0.72
     const clampedX = d > 0 ? Math.max(6.5, coverX) : Math.min(98.5, coverX)
-    return { dest: v(clampedX, cap(coverZ, -24, 24)), urgency: fromGoal < 32 ? 1.04 : 0.93 }
+    return {
+      dest: v(clampedX, cap(coverZ, -24, 24)),
+      urgency: fromGoal < 24 ? 1.09 : fromGoal < 32 ? 1.04 : 0.93,
+    }
   }
 
   if (p.i === ctx.screener[p.team] && holder) {
@@ -1166,7 +1307,12 @@ export function fullLengthOffBallTarget(
       }
     }
     const runnerCushion = Math.max(8.5, deepestThreatDepth - 2.45)
-    const ballLineCap = Math.max(8.5, fromGoal - 5.15)
+    const ballLineCap =
+      mentality === 'press'
+        ? Math.max(10.5, fromGoal - 2.0)
+        : mentality === 'counter'
+          ? Math.max(6.5, fromGoal - 9.5)
+          : Math.max(8.5, fromGoal - 5.15)
     x = Math.min(x, ballLineCap, Math.max(runnerCushion, fromGoal - 15))
 
     if (fromGoal < 36) {
@@ -1184,10 +1330,13 @@ export function fullLengthOffBallTarget(
       }
       if (mark) {
         const goalDirX = Math.sign(ownGoalX - mark.pos.x) || -d
-        const tightGap = 1.65 - 0.36 * profile.pressTightness
+        const tightGap =
+          fromGoal < 24
+            ? 1.25 - 0.32 * profile.pressTightness
+            : 1.65 - 0.36 * profile.pressTightness
         const mx = cap(mark.pos.x + goalDirX * tightGap, 5.5, 99.5)
         const mz = cap(mark.pos.z * 0.84 + ballPos.z * 0.16, -22, 22)
-        return { dest: v(mx, mz), urgency: 1.03 }
+        return { dest: v(mx, mz), urgency: fromGoal < 24 ? 1.07 : 1.03 }
       }
     }
     return { dest: v(d > 0 ? x : 105 - x, cap(z, -24, 24)), urgency: fromGoal < 35 ? 1.01 : 0.91 }
@@ -1227,27 +1376,38 @@ export function fullLengthTackleCheck(
   clock: number,
   variation: number,
 ): { challenge: boolean; slide: boolean; dir: V } {
-  const toBall = v(ballPos.x - p.pos.x, ballPos.z - p.pos.z)
+  const toBall = _flToBall.set(ballPos.x - p.pos.x, 0, ballPos.z - p.pos.z)
   const range = toBall.length()
-  const towardBall = range > 1e-4 ? toBall.clone().divideScalar(range) : p.face.clone()
-  const toHolder = v(holder.pos.x - p.pos.x, holder.pos.z - p.pos.z)
+  const towardBall =
+    range > 1e-4 ? _flTowardBall.copy(toBall).divideScalar(range) : _flTowardBall.copy(p.face)
+  const toHolder = _flToHolder.set(holder.pos.x - p.pos.x, 0, holder.pos.z - p.pos.z)
   const holderDist = toHolder.length()
-  const towardHolder = holderDist > 1e-4 ? toHolder.clone().divideScalar(holderDist) : towardBall
+  const towardHolder =
+    holderDist > 1e-4
+      ? _flTowardHolder.copy(toHolder).divideScalar(holderDist)
+      : _flTowardHolder.copy(towardBall)
   const ballExposed = range < holderDist - 0.05
 
-  // 1. Standing tackle: crisp inside defensive third (<32m) to stop walk-ins, measured in midfield.
+  // 1. Standing tackle: crisp inside box (<24m) & defensive third (<32m) to stop walk-ins, measured in midfield.
   const standBucket = Math.floor(time * 4)
   const standRoll = hash01(standBucket, p.i * 5.7, variation + clock * 0.001, 17.3)
+  const inBoxZone = ballFromOwnGoal < 24
   const inDefThird = ballFromOwnGoal < 32
-  const standReach = profile.tackleReach + (inDefThird ? 0.11 : 0.03)
-  const standChance = (inDefThird ? 0.8 : 0.62) + 0.4 * (profile.pressTightness - 0.68)
+  const standReach = profile.tackleReach + (inBoxZone ? 0.16 : inDefThird ? 0.11 : 0.03)
+  const standChance = (inBoxZone ? 0.88 : inDefThird ? 0.8 : 0.62) + 0.4 * (profile.pressTightness - 0.68)
   if (range < standReach && standRoll < standChance) {
-    return { challenge: true, slide: false, dir: towardBall }
+    _flTackleResult.challenge = true
+    _flTackleResult.slide = false
+    _flTackleResult.dir.copy(towardBall)
+    return _flTackleResult
   }
 
   // 2. Controlled slide tackles & tactical midfield challenges.
   if (held < 0.45) {
-    return { challenge: false, slide: false, dir: p.face }
+    _flTackleResult.challenge = false
+    _flTackleResult.slide = false
+    _flTackleResult.dir.copy(p.face)
+    return _flTackleResult
   }
 
   const inOwnBox = ballFromOwnGoal <= 17.5 && Math.abs(ballPos.z) <= 20.5
@@ -1276,11 +1436,14 @@ export function fullLengthTackleCheck(
     const style = teamStyle(p.team, variation, clock)
     const gate = 0.155 + 0.095 * style.pressWave
     if (slideRoll < gate) {
-      const leadSpot = holder.pos.clone().addScaledVector(holder.vel, 0.12)
-      const leadVec = leadSpot.sub(p.pos).setY(0)
-      const slideDir = leadVec.lengthSq() > 1e-4 ? leadVec.normalize() : towardHolder
-      if (holder.face.dot(slideDir) < 0.42 && p.vel.dot(slideDir) < 5.4) {
-        return { challenge: true, slide: true, dir: slideDir }
+      _flSlideDir.copy(holder.pos).addScaledVector(holder.vel, 0.12).sub(p.pos).setY(0)
+      if (_flSlideDir.lengthSq() > 1e-4) _flSlideDir.normalize()
+      else _flSlideDir.copy(towardHolder)
+      if (holder.face.dot(_flSlideDir) < 0.42 && p.vel.dot(_flSlideDir) < 5.4) {
+        _flTackleResult.challenge = true
+        _flTackleResult.slide = true
+        _flTackleResult.dir.copy(_flSlideDir)
+        return _flTackleResult
       }
     }
   }
@@ -1300,13 +1463,20 @@ export function fullLengthTackleCheck(
     speed < 5.9 &&
     alignHolder > 0.55
   ) {
-    const leadSpot = holder.pos.clone().addScaledVector(holder.vel, 0.22)
-    const leadVec = leadSpot.sub(p.pos).setY(0)
-    const slideDir = leadVec.lengthSq() > 1e-4 ? leadVec.normalize() : towardHolder
-    const finalDot = holder.face.dot(slideDir)
+    _flSlideDir.copy(holder.pos).addScaledVector(holder.vel, 0.22).sub(p.pos).setY(0)
+    if (_flSlideDir.lengthSq() > 1e-4) _flSlideDir.normalize()
+    else _flSlideDir.copy(towardHolder)
+    const finalDot = holder.face.dot(_flSlideDir)
     const style = teamStyle(p.team, variation, clock)
-    if (finalDot < 0.42 && p.vel.dot(slideDir) < 5.4 && slideRoll < 0.09 + 0.055 * style.pressWave) {
-      return { challenge: true, slide: true, dir: slideDir }
+    if (
+      finalDot < 0.42 &&
+      p.vel.dot(_flSlideDir) < 5.4 &&
+      slideRoll < 0.09 + 0.055 * style.pressWave
+    ) {
+      _flTackleResult.challenge = true
+      _flTackleResult.slide = true
+      _flTackleResult.dir.copy(_flSlideDir)
+      return _flTackleResult
     }
   }
 
@@ -1322,7 +1492,10 @@ export function fullLengthTackleCheck(
     (!inOwnBox || !p.yellows) &&
     slideRoll < (p.yellows ? 0.015 : inOwnBox ? 0.02 : 0.075)
   ) {
-    return { challenge: true, slide: true, dir: towardBall }
+    _flTackleResult.challenge = true
+    _flTackleResult.slide = true
+    _flTackleResult.dir.copy(towardBall)
+    return _flTackleResult
   }
 
   // (d) Faster close-range challenge outside the box (occasional yellow-card fouls ~2.5-4.0/match).
@@ -1340,9 +1513,13 @@ export function fullLengthTackleCheck(
   ) {
     const style = teamStyle(p.team, variation, clock)
     if (slideRoll < 0.018 + 0.012 * style.pressWave) {
-      const contestTarget = ballPos.clone().lerp(holder.pos, 0.8).sub(p.pos).setY(0)
-      const slideDir = contestTarget.lengthSq() > 1e-4 ? contestTarget.normalize() : towardHolder
-      return { challenge: true, slide: true, dir: slideDir }
+      _flSlideDir.copy(ballPos).lerp(holder.pos, 0.8).sub(p.pos).setY(0)
+      if (_flSlideDir.lengthSq() > 1e-4) _flSlideDir.normalize()
+      else _flSlideDir.copy(towardHolder)
+      _flTackleResult.challenge = true
+      _flTackleResult.slide = true
+      _flTackleResult.dir.copy(_flSlideDir)
+      return _flTackleResult
     }
   }
 
@@ -1360,10 +1537,16 @@ export function fullLengthTackleCheck(
     alignBall > 0.7 &&
     slideRoll < 0.014
   ) {
-    return { challenge: true, slide: true, dir: towardBall }
+    _flTackleResult.challenge = true
+    _flTackleResult.slide = true
+    _flTackleResult.dir.copy(towardBall)
+    return _flTackleResult
   }
 
-  return { challenge: false, slide: false, dir: p.face }
+  _flTackleResult.challenge = false
+  _flTackleResult.slide = false
+  _flTackleResult.dir.copy(p.face)
+  return _flTackleResult
 }
 
 /**

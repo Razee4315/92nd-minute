@@ -68,6 +68,10 @@ export type KickKinematics = {
   plantLat: number
   pelvisDip: number
   alignHeading: number
+  trunkLean: number
+  trunkPitch: number
+  hipWhip: number
+  volleyLift: number
 }
 
 export function createKickKinematics(): KickKinematics {
@@ -86,6 +90,10 @@ export function createKickKinematics(): KickKinematics {
     plantLat: -0.197,
     pelvisDip: 0,
     alignHeading: 0,
+    trunkLean: 0.16,
+    trunkPitch: 0.31,
+    hipWhip: 1,
+    volleyLift: 0,
   }
 }
 
@@ -93,6 +101,7 @@ export function createKickKinematics(): KickKinematics {
  * Biomechanical kick curve with peak instep velocity through impact (k = 0).
  * Starts anticipation smoothly at k = -0.155 so shot (-0.145s) and pass (-0.112s)
  * wind-ups engage without snapping back to standing idle first.
+ * kickStyle: 0=pass (default), 1=lace shot, 2=loft/cross, 3=finesse curl, 4=volley.
  */
 export function evaluateKick(
   k: number,
@@ -100,6 +109,8 @@ export function evaluateKick(
   scale: number,
   kickSign: number,
   out: KickKinematics,
+  kickStyle = 0,
+  strikeHeight?: number,
 ) {
   // Smooth anticipation & recovery envelope across passes (-0.112s), shots (-0.145s) and punts.
   const entry = smooth((k + 0.148) / 0.088)
@@ -126,6 +137,10 @@ export function evaluateKick(
     out.plantLat = -0.197 * kickSign * scale
     out.pelvisDip = 0
     out.alignHeading = 0
+    out.trunkLean = 0.16
+    out.trunkPitch = 0.31
+    out.hipWhip = 1
+    out.volleyLift = 0
     return
   }
 
@@ -138,26 +153,105 @@ export function evaluateKick(
   // Hip-to-chest whip progression: leads hips just before impact, peaks in follow-through.
   const follow = 0.5 + 0.5 * Math.tanh((k + 0.014) / 0.072)
 
-  // Forward arc hits exact 0 offset at k = 0 with maximum foot velocity (~10 m/s).
-  const swingFwd = scale * (k < 0 ? -0.76 * backPhase : 0.45 * fwdPhase)
-  // Foot swings slightly outside on backswing, through -0.045*kickSign at impact, then across.
-  const swingLat = scale * kickSign * (-0.045 + 0.165 * backPhase - 0.155 * fwdPhase)
-  // Heel tucks high on load, sweeps down to 0.143m at k = 0, then lifts gracefully on follow-through.
   const backLift = backPhase * backPhase
   const followLift = Math.pow(fwdPhase, 1.35)
-  const swingY = 0.143 + scale * (0.42 * backLift + 0.43 * followLift)
-
-  // Ankle locks downward for clean instep contact at k = 0, folds on load, opens on follow-through.
-  const swingPitch = -0.11 + 1.16 * backPhase - 0.24 * fwdPhase
-  const swingYaw = kickSign * (0.39 - 0.34 * fwdPhase + 0.08 * backPhase)
-
-  // Plant foot steps cleanly beside the ball and stays anchored through contact.
   const plantStep = smooth((k + 0.155) / 0.085)
-  const plantFwd = scale * T.MathUtils.lerp(0.06, 0.245, plantStep)
-  const plantLat = scale * -kickSign * T.MathUtils.lerp(0.145, 0.205, plantStep)
+
+  let swingFwd: number
+  let swingLat: number
+  let swingY: number
+  let swingPitch: number
+  let swingYaw: number
+  let plantFwd = scale * T.MathUtils.lerp(0.06, 0.245, plantStep)
+  let plantLat = scale * -kickSign * T.MathUtils.lerp(0.145, 0.205, plantStep)
+  let dipScale = 1
+  let trunkLean = 0.16 + 0.04 * (1 - follow)
+  let trunkPitch = 0.31 - 0.1 * release
+  let hipWhip = 1
+  let volleyLift = 0
+
+  if (kickStyle === 1) {
+    // Lace shot: deeper backswing, stronger plant-side lean, explosive follow-through.
+    swingFwd = scale * (k < 0 ? -0.87 * backPhase : 0.56 * fwdPhase)
+    swingLat = scale * kickSign * (-0.038 + 0.15 * backPhase - 0.175 * fwdPhase)
+    swingY = 0.143 + scale * (0.52 * backLift + 0.52 * followLift)
+    swingPitch = -0.21 + 1.24 * backPhase - 0.19 * fwdPhase
+    swingYaw = kickSign * (0.14 - 0.24 * fwdPhase + 0.06 * backPhase)
+    plantFwd = scale * T.MathUtils.lerp(0.08, 0.27, plantStep)
+    plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.228, plantStep)
+    dipScale = 1.16
+    trunkLean = 0.25 + 0.06 * (1 - follow)
+    trunkPitch = 0.36 - 0.16 * release
+    hipWhip = 1.24
+  } else if (kickStyle === 2) {
+    // Loft / cross: slight lean back and sweeping under-ball scoop follow-through.
+    swingFwd = scale * (k < 0 ? -0.78 * backPhase : 0.54 * fwdPhase)
+    swingLat = scale * kickSign * (-0.04 + 0.21 * backPhase - 0.23 * fwdPhase)
+    swingY = 0.132 + scale * (0.44 * backLift + 0.55 * followLift)
+    swingPitch = -0.02 + 1.08 * backPhase - 0.36 * fwdPhase
+    swingYaw = kickSign * (0.36 - 0.38 * fwdPhase + 0.1 * backPhase)
+    plantLat = scale * -kickSign * T.MathUtils.lerp(0.15, 0.22, plantStep)
+    dipScale = 1.06
+    trunkLean = 0.21 + 0.05 * follow
+    trunkPitch = 0.15 - 0.23 * release
+    hipWhip = 1.12
+  } else if (kickStyle === 3) {
+    // Finesse curl: angled whip-around follow-through across the body.
+    swingFwd = scale * (k < 0 ? -0.74 * backPhase : 0.46 * fwdPhase)
+    swingLat = scale * kickSign * (-0.052 + 0.195 * backPhase - 0.295 * fwdPhase)
+    swingY = 0.143 + scale * (0.42 * backLift + 0.47 * followLift)
+    swingPitch = -0.14 + 1.12 * backPhase - 0.22 * fwdPhase
+    swingYaw = kickSign * (0.48 - 0.58 * fwdPhase + 0.12 * backPhase)
+    plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.225, plantStep)
+    dipScale = 1.08
+    trunkLean = 0.28 + 0.06 * follow
+    trunkPitch = 0.26 - 0.13 * release
+    hipWhip = 1.22
+  } else if (kickStyle === 4) {
+    // Volley: height-matched striking-leg scissor lift with proportional torso counter-lean
+    // and opposing arm counterbalance, safely clamped inside natural hip reach.
+    const rawH = strikeHeight !== undefined && Number.isFinite(strikeHeight) ? strikeHeight : 0.45
+    const volleyH = T.MathUtils.clamp(rawH, 0.38, 1.15)
+    const highRatio = clamp((volleyH - 0.38) / (1.15 - 0.38))
+    const contactY = Math.min(volleyH, 1.08 * scale)
+    const backYDelta = T.MathUtils.lerp(0.15, -0.1, highRatio)
+    const followYDelta = T.MathUtils.lerp(0.28, 0.06, highRatio)
+    const backFwd = T.MathUtils.lerp(-0.64, -0.48, highRatio)
+    const fwdFollow = T.MathUtils.lerp(0.48, 0.3, highRatio)
+    swingFwd = scale * (k < 0 ? backFwd * backPhase : fwdFollow * fwdPhase)
+    swingLat =
+      scale *
+      kickSign *
+      (0.045 + 0.13 * highRatio + (0.2 + 0.05 * highRatio) * backPhase - (0.24 - 0.04 * highRatio) * fwdPhase)
+    swingY = T.MathUtils.clamp(
+      contactY + scale * (backYDelta * backLift + followYDelta * followLift),
+      0.14 * scale,
+      1.14 * scale,
+    )
+    swingPitch =
+      T.MathUtils.lerp(-0.24, -0.34, highRatio) +
+      T.MathUtils.lerp(0.92, 0.68, highRatio) * backPhase -
+      0.2 * fwdPhase
+    swingYaw = kickSign * (0.28 + 0.16 * highRatio - 0.32 * fwdPhase + 0.14 * backPhase)
+    plantFwd = scale * T.MathUtils.lerp(0.02, 0.13, plantStep)
+    plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.23 + 0.03 * highRatio, plantStep)
+    dipScale = T.MathUtils.lerp(0.75, 0.58, highRatio)
+    trunkLean = T.MathUtils.lerp(0.28, 0.52, highRatio) + (0.06 + 0.04 * highRatio) * follow
+    trunkPitch = T.MathUtils.lerp(0.1, -0.05, highRatio) - (0.18 + 0.08 * highRatio) * release
+    hipWhip = 1.16 + 0.08 * highRatio
+    volleyLift = 0.6 + 0.4 * highRatio
+  } else {
+    // 0 (default / pass): crisp side-foot open-hip pass (preserves exact contact geometry & speed).
+    swingFwd = scale * (k < 0 ? -0.76 * backPhase : 0.45 * fwdPhase)
+    swingLat = scale * kickSign * (-0.045 + 0.165 * backPhase - 0.155 * fwdPhase)
+    swingY = 0.143 + scale * (0.42 * backLift + 0.43 * followLift)
+    swingPitch = -0.11 + 1.16 * backPhase - 0.24 * fwdPhase
+    swingYaw = kickSign * (0.39 - 0.34 * fwdPhase + 0.08 * backPhase)
+  }
 
   // Athletic knee-absorption dip on plant, rebounding cleanly into follow-through.
-  const pelvisDip = (0.072 * (1 - 0.52 * follow) + 0.018 * Math.sin(Math.PI * plantStep)) * drive
+  const pelvisDip =
+    (0.072 * (1 - 0.52 * follow) + 0.018 * Math.sin(Math.PI * plantStep)) * drive * dipScale
 
   // Ensure facing is 100% aligned with exact kick direction before ball impact (by k = -0.02s).
   const alignHeading = Math.max(smooth((k + 0.12) / 0.095) * exit, puntPrep * 0.7)
@@ -174,6 +268,83 @@ export function evaluateKick(
   out.plantLat = plantLat
   out.pelvisDip = pelvisDip
   out.alignHeading = alignHeading
+  out.trunkLean = trunkLean
+  out.trunkPitch = trunkPitch
+  out.hipWhip = hipWhip
+  out.volleyLift = volleyLift
+}
+
+export type HeaderKinematics = {
+  env: number
+  jumpArc: number
+  crouch: number
+  landAbsorb: number
+  windBack: number
+  snap: number
+  tuck: number
+}
+
+export function createHeaderKinematics(): HeaderKinematics {
+  return {
+    env: 0,
+    jumpArc: 0,
+    crouch: 0,
+    landAbsorb: 0,
+    windBack: 0,
+    snap: 0,
+    tuck: 0,
+  }
+}
+
+/**
+ * Aerial header leap (-0.24..+0.36s, contact at 0): zero-jump entry at -0.24,
+ * counter-movement crouch-to-takeoff bend (-0.24..-0.14), smooth parabolic jump
+ * peaking at h = 0, arched spine winding back (-0.16..0), snapping forward
+ * (0..+0.14), and soft landing knee-absorb through +0.36.
+ */
+export function evaluateHeader(h: number | undefined, out: HeaderKinematics) {
+  if (h === undefined || !Number.isFinite(h) || h <= -0.24 || h >= 0.36) {
+    out.env = 0
+    out.jumpArc = 0
+    out.crouch = 0
+    out.landAbsorb = 0
+    out.windBack = 0
+    out.snap = 0
+    out.tuck = 0
+    return
+  }
+  const entry = smooth((h + 0.24) / 0.06)
+  const exit = 1 - smooth((h - 0.26) / 0.1)
+  const env = entry * exit
+  if (env <= 1e-4) {
+    out.env = 0
+    out.jumpArc = 0
+    out.crouch = 0
+    out.landAbsorb = 0
+    out.windBack = 0
+    out.snap = 0
+    out.tuck = 0
+    return
+  }
+  // Counter-movement crouch-to-takeoff bend (-0.24..-0.13) before liftoff.
+  const crouch = smooth((h + 0.24) / 0.045) * (1 - smooth((h + 0.19) / 0.06))
+  // Asymmetric ballistic parabola peaking cleanly at h = 0 (jumpArc = 1.0 -> +0.46m),
+  // with softened liftoff (-0.175) and touchdown (+0.255) edges.
+  const norm = h < 0 ? clamp(1 + h / 0.175) : clamp(1 - h / 0.255)
+  const softEdge = smooth((h + 0.175) / 0.045) * smooth((0.255 - h) / 0.055)
+  const jumpArc = norm * (2 - norm) * softEdge
+  // Soft landing knee-absorption dip (+0.215..+0.36) as boots settle onto turf.
+  const landAbsorb = smooth((h - 0.215) / 0.05) * (1 - smooth((h - 0.275) / 0.085))
+  const windBack = smooth((h + 0.165) / 0.065) * (1 - smooth((h + 0.025) / 0.05)) * env
+  const snap = smooth((h + 0.02) / 0.048) * (1 - smooth((h - 0.115) / 0.125)) * env
+
+  out.env = env
+  out.jumpArc = jumpArc
+  out.crouch = crouch * env
+  out.landAbsorb = landAbsorb * env
+  out.windBack = windBack
+  out.snap = snap
+  out.tuck = jumpArc * env
 }
 
 /**

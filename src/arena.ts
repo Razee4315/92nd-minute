@@ -5,10 +5,21 @@ import { athlete } from './athlete'
 import { players, position, smooth, clamp, playerHeight } from './play'
 import { strike } from './strike'
 import { matchBall, football } from './equipment'
-import { camera, scene, matchNight, shadow, renderer, moveLights, canvas, lights } from './stage'
+import {
+  camera,
+  scene,
+  matchNight,
+  shadow,
+  renderer,
+  moveLights,
+  canvas,
+  lights,
+  mobileGpu,
+} from './stage'
 import { render, quality, level } from './lens'
 import './stadium'
 import { teams } from './clubs'
+import { readSeason, rounds as totalRounds, seasonKey, userFixture } from './league'
 import {
   notifyCardEvent,
   setStadiumClubs,
@@ -71,10 +82,91 @@ export const squad = await Promise.all(
 )
 export const [striker, keeper, ...line] = squad
 export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
-export function setKits(ours: number, theirs: number) {
-  squad.forEach((actor, i) => actor.setClub(roster[i] > 0 ? ours : theirs))
-  setStadiumClubs(ours, theirs)
+export function setKits(homeKit: number, awayKit: number, isAway = false) {
+  squad.forEach((actor, i) => actor.setClub(roster[i] > 0 ? homeKit : awayKit))
+  setStadiumClubs(isAway ? awayKit : homeKit, isAway ? homeKit : awayKit)
 }
+
+function validClub(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < teams.length
+}
+
+function rivalFor(ours: number, candidate?: unknown): number {
+  if (validClub(candidate) && candidate !== ours) return candidate
+  return teams.length > 1 ? (ours + 1) % teams.length : 0
+}
+
+// Inherit the active unfinished Night League club (92.league.v1) or saved club preference (92.club),
+// falling back cleanly to Marina FC (0) vs Norte CF (1) when nothing is saved.
+export function savedKits(): [number, number] {
+  const fallback: [number, number] = [0, Math.min(1, teams.length - 1)]
+  try {
+    if (typeof localStorage === 'undefined') return fallback
+
+    let leagueKits: [number, number] | null = null
+    let leagueUpdatedAt = 0
+    const season = readSeason(localStorage.getItem(seasonKey))
+    if (season && validClub(season.club) && season.results.length < totalRounds) {
+      const next = userFixture(season)
+      const opponent = next ? (next[0] === season.club ? next[1] : next[0]) : undefined
+      leagueKits = [season.club, rivalFor(season.club, opponent)]
+      const ts = (season as { updatedAt?: unknown }).updatedAt
+      if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) leagueUpdatedAt = ts
+    }
+
+    let clubKits: [number, number] | null = null
+    let clubUpdatedAt = 0
+    const raw = localStorage.getItem('92.club')
+    if (raw && raw.trim() !== '') {
+      try {
+        const trimmed = raw.trim()
+        const direct = Number(trimmed)
+        if (validClub(direct)) {
+          clubKits = [direct, rivalFor(direct)]
+        } else if (trimmed.includes(',') && !trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+          const parts = trimmed.split(',').map((s) => Number(s.trim()))
+          if (validClub(parts[0])) clubKits = [parts[0], rivalFor(parts[0], parts[1])]
+        } else {
+          const parsed = JSON.parse(trimmed) as unknown
+          if (Array.isArray(parsed) && validClub(parsed[0])) {
+            clubKits = [parsed[0], rivalFor(parsed[0], parsed[1])]
+          } else if (parsed && typeof parsed === 'object') {
+            const obj = parsed as Record<string, unknown>
+            const ours = obj.club ?? obj.ours ?? obj.home
+            const theirs = obj.rival ?? obj.theirs ?? obj.away
+            if (validClub(ours)) {
+              clubKits = [ours, rivalFor(ours, theirs)]
+              if (
+                typeof obj.updatedAt === 'number' &&
+                Number.isFinite(obj.updatedAt) &&
+                obj.updatedAt > 0
+              ) {
+                clubUpdatedAt = obj.updatedAt
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed 92.club payload so an active league still loads cleanly.
+      }
+    }
+
+    if (clubKits && (!leagueKits || (clubUpdatedAt > 0 && clubUpdatedAt > leagueUpdatedAt))) {
+      return clubKits
+    }
+    if (leagueKits) return leagueKits
+  } catch {
+    // Ignore storage/parse errors in restricted WebViews.
+  }
+  return fallback
+}
+
+export function applySavedKits(): [number, number] {
+  const [ours, theirs] = savedKits()
+  setKits(ours, theirs)
+  return [ours, theirs]
+}
+
 setStadiumClubs(0, Math.min(1, teams.length - 1))
 
 export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, 'm019', tones.m019)
@@ -225,7 +317,9 @@ function trajectory(s: Setup, a: Aim, power: number) {
 
 let lowResolution = false
 export function resize() {
-  const cap = [lowResolution ? 390000 : 620000, 1250000, 2350000][quality]
+  const cap = mobileGpu
+    ? [lowResolution ? 340000 : 520000, 920000, 1650000][quality]
+    : [lowResolution ? 390000 : 620000, 1250000, 2350000][quality]
   // An old landscape canvas must never enlarge the mobile layout viewport on rotation.
   const { clientWidth: width, clientHeight: height } = document.documentElement
   if (!width || !height) return
@@ -247,6 +341,7 @@ Object.assign(renderer.domElement.style, {
 resize()
 
 const fkStrikeIdle = new V()
+const freeKickRigs = [striker, keeper, ...line]
 function footballers(
   s: Setup,
   clock: number,
@@ -260,7 +355,8 @@ function footballers(
   const idle = 1 - smooth((t + 0.87) / 0.31)
   const phone = clamp((1.27 - camera.aspect) / 0.74)
   const lane = mix(-0.84, -0.48, phone)
-  for (const rig of [striker, keeper, ...line]) {
+  for (let i = 0; i < freeKickRigs.length; i++) {
+    const rig = freeKickRigs[i]
     rig.group.position.setScalar(0)
     rig.group.rotation.set(0, 0, 0)
     rig.group.scale.setScalar(1)
@@ -328,6 +424,9 @@ const fkStrikeRotated = new V()
 const fkOffsetRotated = new V()
 const fkLightTarget = new V()
 const fkFocus = new V()
+const fkIdleState = { p: new V(), q: idleQuat, v: zero }
+const fkHit = { age: -1, y: 0, z: 0, depth: 0 }
+const fkFilm = { bars: 0, fade: 1, aperture: 1.25, hit: fkHit }
 
 export function animateKeeper(
   base: number,
@@ -367,7 +466,13 @@ export function drawGame(
   replay: boolean,
 ) {
   const spot = origin(s)
-  const state = shot ? sampleShot(shot, t) : { p: spot, q: idleQuat, v: zero }
+  let state: { p: V; q: T.Quaternion; v: V }
+  if (shot) {
+    state = sampleShot(shot, t)
+  } else {
+    fkIdleState.p.copy(spot)
+    state = fkIdleState
+  }
   const { p, q } = state
   const angle = Math.atan2(-s.offset, s.distance)
   fkForward.set(Math.cos(angle), 0, Math.sin(angle))
@@ -440,10 +545,10 @@ export function drawGame(
   if (celebrate) fkFocus.copy(fkLook)
   else if (shot) fkFocus.copy(p)
   else fkFocus.copy(spot).addScaledVector(fkForward, 1)
-  render(clock, fkFocus, zero, {
-    bars: 0,
-    fade: 1,
-    aperture: celebrate ? 7 : replay ? 5 : 1.25,
-    hit: { age, y: hit.y, z: hit.z, depth: Math.max(0, p.x - 106.68) },
-  })
+  fkHit.age = age
+  fkHit.y = hit.y
+  fkHit.z = hit.z
+  fkHit.depth = Math.max(0, p.x - 106.68)
+  fkFilm.aperture = celebrate ? 7 : replay ? 5 : 1.25
+  render(clock, fkFocus, zero, fkFilm)
 }

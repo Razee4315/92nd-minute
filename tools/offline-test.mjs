@@ -41,6 +41,8 @@ try {
     })
   })
   await p.addInitScript(() => {
+    // Android can deliver the current temperature before the module loads.
+    if (location.search === '?film') window.__minuteThermal = { status: 3, level: 'severe' }
     // Android's embedded WebView can have storage denied or unavailable.
     if (location.search) Object.defineProperty(window,'localStorage',{
       get() { throw new DOMException('Disabled', 'SecurityError') },

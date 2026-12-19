@@ -82,7 +82,9 @@
 }
 #radar i {
   position: absolute;
-  transform: translate(-50%, -50%);
+  left: 0;
+  top: 0;
+  transform: translate3d(0, 0, 0) translate(-50%, -50%);
   background: #fff;
   width: 6%;
   aspect-ratio: 1;
@@ -530,5 +532,10 @@
   #stick div,
   #spin {
     transition: none !important;
+  }
+}
+@media (pointer: coarse) {
+  .attack #target.sweet svg {
+    filter: none;
   }
 }

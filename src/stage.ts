@@ -2,14 +2,20 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { snapShadowTarget } from './cameraRig'
 export const detail = { value: 2 }
+export const mobileGpu =
+  typeof window !== 'undefined' &&
+  (Boolean(window.matchMedia?.('(any-pointer: coarse)').matches) ||
+    (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)))
+export const preserveBuffer =
+  /[?&](film|real|t|view)(=|&|$)/.test(location.search) || location.pathname.endsWith('realism.html')
+export const throttleShadows = mobileGpu && !preserveBuffer
 export const scene = new T.Scene()
 export const camera = new T.PerspectiveCamera(36, 1, 0.05, 300)
 export const renderer = new T.WebGLRenderer({
   antialias: false,
   // Only the film/export tools read pixels back from the drawing buffer.
-  preserveDrawingBuffer:
-    /[?&](film|real|t|view)(=|&|$)/.test(location.search) || location.pathname.endsWith('realism.html'),
-  powerPreference: 'high-performance',
+  preserveDrawingBuffer: preserveBuffer,
+  powerPreference: mobileGpu ? 'default' : 'high-performance',
 })
 document.body.append(renderer.domElement)
 // A mobile GPU can drop the drawing context while the WebView stays alive.
@@ -31,6 +37,7 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
   recovery?.close()
   recovery?.remove()
   recovery = undefined
+  if (throttleShadows) renderer.shadowMap.needsUpdate = true
   window.dispatchEvent(new Event('resize'))
 })
 scene.background = new T.Color(0x030509)
@@ -38,6 +45,10 @@ scene.fog = new T.FogExp2(0x192233, 0.0053)
 scene.add(new T.HemisphereLight(0xe5edff, 0x867968, 0.53))
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
+if (throttleShadows) {
+  renderer.shadowMap.autoUpdate = false
+  renderer.shadowMap.needsUpdate = true
+}
 const lightOffsets: readonly [number, number][] = [
   [-49, 38],
   [49, -38],
@@ -50,7 +61,8 @@ export const lights = lightOffsets.map(([x, z], i) => {
   light.target.position.x = 52.5
   scene.add(light, light.target)
   light.castShadow = i < 2
-  light.shadow.mapSize.set(1536, 1536)
+  const initialShadowSize = mobileGpu ? 1280 : 1536
+  light.shadow.mapSize.set(initialShadowSize, initialShadowSize)
   Object.assign(light.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 30, far: 140 })
   light.shadow.camera.updateProjectionMatrix()
   light.shadow.bias = -0.00036
@@ -131,7 +143,7 @@ for (const x of [11, 52.5]) {
 }
 c.fillRect(9.15, -34.33, 0.115, 0.22)
 c.fillRect(-0.33, -24.85, 0.22, 0.115)
-const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+const maxAniso = Math.min(mobileGpu ? 2 : 8, renderer.capabilities.getMaxAnisotropy())
 tex.wrapS = tex.wrapT = T.MirroredRepeatWrapping
 tex.anisotropy = maxAniso
 export const pitchMarkings = tex
@@ -143,10 +155,11 @@ export const matchNight = { value: false }
 const turf = new T.MeshStandardMaterial({ map: tex, roughness: 0.91 })
 turf.onBeforeCompile = (shader) => {
   shader.uniforms.detail = detail
+  shader.uniforms.mobile = { value: mobileGpu ? 1 : 0 }
   shader.uniforms.matchNight = matchNight
   shader.uniforms.grass = { value: grass }
   shader.fragmentShader =
-    'uniform float detail; uniform bool matchNight; uniform sampler2D grass;\n' +
+    'uniform float detail, mobile; uniform bool matchNight; uniform sampler2D grass;\n' +
     shader.fragmentShader
       .replace(
         '#include <map_fragment>',
@@ -168,9 +181,13 @@ turf.onBeforeCompile = (shader) => {
  diffuseColor.rgb*=flood*mix(1.,mix(.96,1.04,lane),1.-white);
  if(matchNight){
     // Two cuts of grass, fine scuff marks, and wear in the goalmouth.
-    vec2 fiber=mat2(.8,.6,-.6,.8)*uvG;
-    float cut=detail<.5?g:texture2D(grass,fiber*vec2(.54,.84)).g;
-    float nap=detail<.5?m:texture2D(grass,uvG*vec2(.086,.22)).g;
+    float cut=g;
+    float nap=m;
+    if(!(detail<.5 || (mobile>.5 && detail<1.5))){
+      vec2 fiber=mat2(.8,.6,-.6,.8)*uvG;
+      cut=texture2D(grass,fiber*vec2(.54,.84)).g;
+      nap=texture2D(grass,uvG*vec2(.086,.22)).g;
+    }
 
     float recess=1.-smoothstep(.22,.32,nap*.6+cut*.4);
     vec2 mouth=(abs(field)-vec2(51.,0.))*vec2(.46,.31);

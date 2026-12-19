@@ -7,6 +7,7 @@ import { smooth, R } from './play'
 import { indicators } from './indicators'
 import { resetPitchEffects } from './matchView'
 import { canopy, procession } from './processional'
+import { setWalkoutAtmosphere } from './stadiumAtmosphere'
 
 export const anthemTime = 8
 export const lineupTime = 13
@@ -23,8 +24,15 @@ const row = -18
 const pace = 1.65
 const reverseCut = 4.6
 
+let lastWalkoutMatch: Match | null = null
+let lastWalkoutTime = Infinity
+
 export function walkout(m: Match, time: number) {
-  resetPitchEffects()
+  if (m !== lastWalkoutMatch || time < lastWalkoutTime || time - lastWalkoutTime > 1.5) {
+    resetPitchEffects()
+  }
+  lastWalkoutMatch = m
+  lastWalkoutTime = time
   const narrow = smooth((1.45 - camera.aspect) / 0.95)
   const aerial = time < 2
   const entry = time < anthemTime
@@ -32,6 +40,19 @@ export function walkout(m: Match, time: number) {
   // Advance the procession at the reverse cut so the last pair clears the back wall before we face them.
   const z = -37.35 + pace * (time - 2) + (time >= reverseCut ? 4.35 : 0)
   const eye = camera.position
+  const tunnelFlare = smooth((time - 2.2) / 1.15) * (1 - smooth((time - 4.65) / 1.5))
+  const anthemScarf =
+    time < 5.0
+      ? 0.14 * smooth((time - 0.5) / 2.0)
+      : time < anthemTime
+        ? 0.14 + 0.36 * smooth((time - 5.0) / (anthemTime - 5.0))
+        : time < lineupTime
+          ? 0.5 + 0.5 * smooth((time - anthemTime) / 1.5)
+          : 1.0 - 0.28 * smooth((time - lineupTime) / (introLength - lineupTime))
+  const anticipation =
+    time < anthemTime
+      ? 0.25 + 0.45 * smooth((time - 1.5) / 5.5)
+      : 0.7 + 0.22 * smooth((time - anthemTime) / (introLength - anthemTime))
   let aperture = 1
   if (aerial) {
     eye.set(8 + time * 7, 32 - time * 4, 32 + time * 2)
@@ -46,7 +67,7 @@ export function walkout(m: Match, time: number) {
     )
     target.set(centre, 1.48 + (0.35 - 0.28 * narrow) * t, z + 2)
     camera.fov = 63 + 30 * narrow - 6 * t
-    aperture = 2
+    aperture = 2 + 0.65 * tunnelFlare
   } else if (entry) {
     const t = (time - reverseCut) / (anthemTime - reverseCut)
     eye.set(
@@ -56,7 +77,7 @@ export function walkout(m: Match, time: number) {
     )
     target.set(centre, 1.15 - 0.14 * t, z - 0.38)
     camera.fov = 35 + 14 * narrow - 3 * t
-    aperture = 3.5
+    aperture = 3.5 + 0.35 * tunnelFlare
   } else if (time < 10.3) {
     const t = (time - anthemTime) / 2.3
     eye.set(centre - 9 + 10 * t, 2.7 - 1.6 * t, row + 18 - 5 * t)
@@ -122,6 +143,7 @@ export function walkout(m: Match, time: number) {
       idle: entry ? 0 : 1,
     })
   gameBall(ball, spin, -1)
+  setWalkoutAtmosphere(tunnelFlare, anthemScarf, anticipation)
   indicators(ball, zero, -1, null, time, undefined, true)
   moveLights(target)
   if (!lineup) procession(time)

@@ -1,5 +1,23 @@
 import assert from 'node:assert/strict'
-import { FrameBudget } from './src/frameBudget'
+import { FrameBudget, FramePacer } from './src/frameBudget'
+
+for (const hz of [60, 90, 120, 144]) {
+  for (const fps of [0, 30, 45, 60]) {
+    const pacer = new FramePacer()
+    let rendered = 0
+    for (let i = 0; i < hz * 10; i++) {
+      if (pacer.due(Math.round(i * 10000 / hz) / 10, fps)) rendered++
+    }
+    assert.equal(rendered, (fps || hz) * 10, `${fps} fps at ${hz} Hz`)
+  }
+}
+const pacer = new FramePacer()
+assert.ok(pacer.due(0, 45))
+assert.ok(pacer.due(500, 45))
+assert.ok(!pacer.due(508, 45))
+assert.ok(pacer.due(510, 30))
+pacer.reset()
+assert.ok(pacer.due(515, 30))
 
 function changes(sequence: number[], seconds: number) {
   let count = 0

@@ -356,6 +356,11 @@ kbd {
 .meter i {
   background: var(--gold);
 }
+.kick .meter i {
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
 .meter em {
   left: 61%;
   width: 21%;
@@ -795,6 +800,15 @@ select {
   }
   .bend > div:first-child {
     justify-content: center;
+  }
+  dialog::backdrop {
+    backdrop-filter: none;
+    background: #01091dd9;
+  }
+  #target,
+  #bonus,
+  #bonus svg {
+    filter: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

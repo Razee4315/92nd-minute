@@ -5,10 +5,12 @@ import { type finishPose } from './finish'
 import {
   applyDribbleTouch,
   computeFootRoll,
+  createHeaderKinematics,
   createKickKinematics,
   dampAlpha,
   defaultStrideRate,
   dominantFoot,
+  evaluateHeader,
   evaluateKick,
   evaluateStandingTackle,
   loop01,
@@ -47,6 +49,16 @@ const pHingeY = new V()
 const pHingeQ = new Q()
 const pPrevUpper = new Q()
 const pPrevFore = new Q()
+const pIkParentQ = new Q()
+const pIkHipQ = new Q()
+const pIkCalfQ = new Q()
+const pPelvisW = new V()
+const pPelvisQ = new Q()
+const pThighW = new V()
+const pCalfW = new V()
+const pFootQ = new Q()
+const pToeW = new V()
+const defaultGk: GoalkeepingPose = { dive: 0, height: 1 }
 
 // Layer 1: per-frame kinematic axes & world anchors.
 const vDir = new V()
@@ -90,6 +102,7 @@ const qAux2 = new Q()
 const eAux = new T.Euler(0, 0, 0, 'YXZ')
 
 const kickOut = createKickKinematics()
+const headerOut = createHeaderKinematics()
 const footRollOut: FootRollOut = { pitch: 0, roll: 0, toeFlex: 0 }
 
 export type GoalkeepingPose = {
@@ -127,6 +140,16 @@ export type LivePose = {
   anthem?: number
   light?: boolean
   goalkeeping?: GoalkeepingPose
+  jockey?: number
+  shield?: number
+  shieldSide?: number
+  trap?: number
+  trapHeight?: number
+  kickStyle?: number
+  strikeHeight?: number
+  header?: number
+  frustrated?: number
+  relief?: number
 }
 
 export type LiveFoot = {
@@ -190,6 +213,12 @@ export type LiveState = {
   gkSmoothH: number
   exertion: number
   slideCooldown: number
+  jockeyBlend: number
+  shieldBlend: number
+  shieldSide: number
+  trapBlend: number
+  frustratedBlend: number
+  reliefBlend: number
   feet: [FootLock, FootLock]
 }
 
@@ -218,6 +247,12 @@ export function createLiveState(): LiveState {
     gkSmoothH: 1,
     exertion: 0,
     slideCooldown: 0,
+    jockeyBlend: 0,
+    shieldBlend: 0,
+    shieldSide: 1,
+    trapBlend: 0,
+    frustratedBlend: 0,
+    reliefBlend: 0,
     feet: [
       {
         locked: false,
@@ -244,6 +279,8 @@ export function createLiveState(): LiveState {
 type SideCache = {
   footIdx: number
   toeIdx: number
+  thighLen: number
+  calfLen: number
   clavicle: T.Bone
   clavicleIdx: number
   upper: T.Bone
@@ -260,6 +297,12 @@ type SideCache = {
 type RigCache = {
   sides: [SideCache, SideCache]
   headRestInv: Q
+  spine: T.Bone
+  spine1: T.Bone
+  spine2: T.Bone
+  head: T.Bone
+  lEye: T.Bone
+  rEye: T.Bone
 }
 
 const rigCaches = new WeakMap<LiveRig, RigCache>()
@@ -283,6 +326,8 @@ function getRigCache(rig: LiveRig): RigCache {
     return {
       footIdx: bones.indexOf(f.foot),
       toeIdx: bones.indexOf(f.toe),
+      thighLen: f.calf.position.length(),
+      calfLen: f.foot.position.length(),
       clavicle,
       clavicleIdx: bones.indexOf(clavicle),
       upper,
@@ -299,6 +344,12 @@ function getRigCache(rig: LiveRig): RigCache {
   cached = {
     sides: [makeSide(0), makeSide(1)],
     headRestInv: headRestQ.clone().invert(),
+    spine: lookup._Spine,
+    spine1: lookup._Spine1,
+    spine2: lookup._Spine2,
+    head: lookup._Head,
+    lEye: lookup._LEye,
+    rEye: lookup._REye,
   }
   rigCaches.set(rig, cached)
   return cached
@@ -309,19 +360,70 @@ function getRigCache(rig: LiveRig): RigCache {
 function world(b: T.Object3D, out: V) {
   out.copy(b.position)
   for (let parent = b.parent; parent; parent = parent.parent) {
-    out.multiply(parent.scale).applyQuaternion(parent.quaternion).add(parent.position)
+    const ps = parent.scale
+    if (ps.x !== 1 || ps.y !== 1 || ps.z !== 1) out.multiply(ps)
+    const pq = parent.quaternion
+    if (pq.w !== 1 || pq.x !== 0 || pq.y !== 0 || pq.z !== 0) out.applyQuaternion(pq)
+    const pp = parent.position
+    if (pp.x !== 0 || pp.y !== 0 || pp.z !== 0) out.add(pp)
   }
   return out
 }
 
 function rot(b: T.Object3D, out: Q) {
   out.copy(b.quaternion)
-  for (let parent = b.parent; parent; parent = parent.parent) out.premultiply(parent.quaternion)
+  for (let parent = b.parent; parent; parent = parent.parent) {
+    const pq = parent.quaternion
+    if (pq.w !== 1 || pq.x !== 0 || pq.y !== 0 || pq.z !== 0) out.premultiply(pq)
+  }
   return out
 }
 
+function worldAndRot(b: T.Object3D, outPos: V, outRot: Q) {
+  outPos.copy(b.position)
+  outRot.copy(b.quaternion)
+  for (let parent = b.parent; parent; parent = parent.parent) {
+    const ps = parent.scale
+    if (ps.x !== 1 || ps.y !== 1 || ps.z !== 1) outPos.multiply(ps)
+    const pq = parent.quaternion
+    if (pq.w !== 1 || pq.x !== 0 || pq.y !== 0 || pq.z !== 0) {
+      outPos.applyQuaternion(pq)
+      outRot.premultiply(pq)
+    }
+    const pp = parent.position
+    if (pp.x !== 0 || pp.y !== 0 || pp.z !== 0) outPos.add(pp)
+  }
+}
+
+function worldAndParentRot(b: T.Object3D, outPos: V, outParentQ: Q): number {
+  outPos.copy(b.position)
+  outParentQ.identity()
+  let scale = b.scale.x
+  for (let parent = b.parent; parent; parent = parent.parent) {
+    const ps = parent.scale
+    if (ps.x !== 1 || ps.y !== 1 || ps.z !== 1) outPos.multiply(ps)
+    scale *= ps.x
+    const pq = parent.quaternion
+    if (pq.w !== 1 || pq.x !== 0 || pq.y !== 0 || pq.z !== 0) {
+      outPos.applyQuaternion(pq)
+      outParentQ.premultiply(pq)
+    }
+    const pp = parent.position
+    if (pp.x !== 0 || pp.y !== 0 || pp.z !== 0) outPos.add(pp)
+  }
+  return scale
+}
+
+function setWorldWithParent(b: T.Bone, parentQ: Q, q: Q, w = 1) {
+  pParentQ.copy(parentQ).invert().multiply(q)
+  if (w >= 1) b.quaternion.copy(pParentQ)
+  else b.quaternion.slerp(pParentQ, w)
+}
+
 function setWorld(b: T.Bone, q: Q, w = 1) {
-  b.quaternion.slerp(rot(b.parent!, pParentQ).invert().multiply(q), w)
+  rot(b.parent!, pParentQ).invert().multiply(q)
+  if (w >= 1) b.quaternion.copy(pParentQ)
+  else b.quaternion.slerp(pParentQ, w)
 }
 
 // Aim the fingers along the surface and turn the palm toward it. Share continuous
@@ -345,8 +447,12 @@ function orientPalm(hand: T.Bone, fingers: V, normal: V, weight: number) {
     pPalmY.dot(pForeZ) - pPalmZ.dot(pForeY),
     pPalmY.dot(pForeY) + pPalmZ.dot(pForeZ),
   )
-  fore.rotateX(shareForearmTwist(twist) * weight)
-  setWorld(hand, pPalmQ, weight)
+  const appliedTwist = shareForearmTwist(twist) * weight
+  fore.rotateX(appliedTwist)
+  if (Math.abs(appliedTwist) > 1e-7) {
+    pForeQ.multiply(pDeltaQ.setFromAxisAngle(pFallbackX, appliedTwist))
+  }
+  setWorldWithParent(hand, pForeQ, pPalmQ, weight)
 }
 
 function turn(b: T.Bone, axis: V, amount: number) {
@@ -355,9 +461,30 @@ function turn(b: T.Bone, axis: V, amount: number) {
   b.quaternion.premultiply(pDeltaQ.setFromAxisAngle(pLocalAxis, amount))
 }
 
+function aimWithParent(b: T.Bone, child: T.Bone, target: V, parentQ: Q, w = 1) {
+  if (w <= 0 || target.lengthSq() < 1e-10) return
+  pLocalDir.copy(child.position)
+  const bs = b.scale
+  if (bs.x !== 1 || bs.y !== 1 || bs.z !== 1) pLocalDir.multiply(bs)
+  pLocalDir.normalize().applyQuaternion(b.quaternion)
+  pLocalAxis.copy(target).normalize().applyQuaternion(pParentQ.copy(parentQ).invert())
+  if (pLocalDir.dot(pLocalAxis) < -0.9995) {
+    pVert.set(0, 0, 1).cross(pLocalDir)
+    if (pVert.lengthSq() < 1e-5) pVert.set(0, 1, 0).cross(pLocalDir)
+    pDeltaQ.setFromAxisAngle(pVert.normalize(), Math.PI).multiply(b.quaternion)
+  } else {
+    pDeltaQ.setFromUnitVectors(pLocalDir, pLocalAxis).multiply(b.quaternion)
+  }
+  if (w >= 1) b.quaternion.copy(pDeltaQ)
+  else b.quaternion.slerp(pDeltaQ, w)
+}
+
 function aim(b: T.Bone, child: T.Bone, target: V, w = 1) {
   if (w <= 0 || target.lengthSq() < 1e-10) return
-  pLocalDir.copy(child.position).multiply(b.scale).normalize().applyQuaternion(b.quaternion)
+  pLocalDir.copy(child.position)
+  const bs = b.scale
+  if (bs.x !== 1 || bs.y !== 1 || bs.z !== 1) pLocalDir.multiply(bs)
+  pLocalDir.normalize().applyQuaternion(b.quaternion)
   pLocalAxis.copy(target).normalize().applyQuaternion(rot(b.parent!, pParentQ).invert())
   if (pLocalDir.dot(pLocalAxis) < -0.9995) {
     pVert.set(0, 0, 1).cross(pLocalDir)
@@ -366,27 +493,75 @@ function aim(b: T.Bone, child: T.Bone, target: V, w = 1) {
   } else {
     pDeltaQ.setFromUnitVectors(pLocalDir, pLocalAxis).multiply(b.quaternion)
   }
-  b.quaternion.slerp(pDeltaQ, w)
+  if (w >= 1) b.quaternion.copy(pDeltaQ)
+  else b.quaternion.slerp(pDeltaQ, w)
 }
 
-function solveIK(
+// Keep the elbow outside the ribcage. Aim from an open shoulder so an
+// overhead reach never interpolates through the back of the shoulder.
+function applyGesture(
+  clavicle: T.Bone,
+  upper: T.Bone,
+  fore: T.Bone,
+  hand: T.Bone,
+  finger2: T.Bone,
+  dir: V,
+  left: V,
+  side: number,
+  signal: number,
+  out: number,
+  height: number,
+  forward: number,
+  wristOut: number,
+  wristHeight: number,
+  wristForward: number,
+  amount: number,
+) {
+  turn(clavicle, dir, side * Math.max(0, height + 0.18) * 0.19 * amount)
+  vAux1
+    .copy(left)
+    .multiplyScalar(side * (signal ? 0.35 : 1))
+    .addScaledVector(dir, signal ? 0.8 : 0.24)
+  aim(upper, fore, vAux1, amount * smooth((height + 0.3) / 0.8))
+  vAux1
+    .copy(left)
+    .multiplyScalar(side * out)
+    .addScaledVector(up, height)
+    .addScaledVector(dir, forward)
+  aim(upper, fore, vAux1, amount)
+  vAux2
+    .copy(left)
+    .multiplyScalar(side * wristOut)
+    .addScaledVector(up, wristHeight)
+    .addScaledVector(dir, wristForward)
+  aim(fore, hand, vAux2, amount)
+  aim(hand, finger2, vAux2, amount * 0.88)
+}
+
+function solveIKWithParent(
   hip: T.Bone,
   knee: T.Bone,
   foot: T.Bone,
+  hipWorld: V,
+  parentQ: Q,
+  scale: number,
+  aLocal: number,
+  bLocal: number,
   dest: V,
   poleIn: V,
   plantKnee = 0,
   hinge = false,
   soft = false,
-) {
-  world(hip, pStart)
+  kneeFloor = 0.084,
+  kneeClampOnly = false,
+): boolean {
+  pStart.copy(hipWorld)
+  pIkParentQ.copy(parentQ)
   pAxis.subVectors(dest, pStart)
-  let scale = 1
-  for (let node: T.Object3D | null = hip; node; node = node.parent) scale *= node.scale.x
-  const a = knee.position.length() * scale
-  const b = foot.position.length() * scale
+  const a = aLocal * scale
+  const b = bLocal * scale
   const rawLen = pAxis.length()
-  if (rawLen < 1e-5 || a < 1e-4 || b < 1e-4) return
+  if (rawLen < 1e-5 || a < 1e-4 || b < 1e-4) return false
   const minLen = Math.abs(a - b) + 0.002
   const maxLen = a + b - 0.0005
   const len = soft
@@ -402,33 +577,66 @@ function solveIK(
   const radius = Math.sqrt(Math.max(0, a * a - x * x))
   pPole.normalize()
   if (plantKnee && radius > 0.001 && Math.abs(pAxis.y) < 0.995) {
-    // A bent knee traces a circle around the hip-ankle axis. Move along that
-    // circle to touch the grass without stretching the shin or thigh.
     pVert.copy(up).addScaledVector(pAxis, -pAxis.y).normalize()
     pTang.crossVectors(pAxis, pVert)
-    const v = T.MathUtils.clamp(
-      (0.084 * scale - pStart.y - pAxis.y * x) / (radius * pVert.y),
-      -1,
-      1,
-    )
-    const sign = pPole.dot(pTang) < 0 ? -1 : 1
-    pVert.multiplyScalar(v).addScaledVector(pTang, sign * Math.sqrt(1 - v * v))
-    pPole.lerp(pVert, plantKnee).normalize()
+    const rawV = (kneeFloor * scale - pStart.y - pAxis.y * x) / (radius * pVert.y)
+    if (!kneeClampOnly || rawV > pPole.dot(pVert)) {
+      const v = T.MathUtils.clamp(rawV, -1, 1)
+      const sign = pPole.dot(pTang) < 0 ? -1 : 1
+      pVert.multiplyScalar(v).addScaledVector(pTang, sign * Math.sqrt(1 - v * v))
+      pPole.lerp(pVert, plantKnee).normalize()
+    }
   }
   pBend.copy(pAxis).multiplyScalar(x).addScaledVector(pPole, radius)
   if (hinge) {
-    // Local X follows the segment. Orient local Z perpendicular to the bend
-    // plane, so the elbow/knee can flex around its actual hinge axis.
     pHingeZ.crossVectors(pAxis, pPole).normalize()
     pHingeY.crossVectors(pHingeZ, pBend.normalize())
-    setWorld(hip, pHingeQ.setFromRotationMatrix(pHingeM.makeBasis(pBend, pHingeY, pHingeZ)))
+    setWorldWithParent(
+      hip,
+      pIkParentQ,
+      pHingeQ.setFromRotationMatrix(pHingeM.makeBasis(pBend, pHingeY, pHingeZ)),
+      1,
+    )
+    pIkHipQ.copy(pIkParentQ).multiply(hip.quaternion)
     const half =
       -0.5 * Math.acos(T.MathUtils.clamp((len * len - a * a - b * b) / (2 * a * b), -1, 1))
     knee.quaternion.set(0, 0, Math.sin(half), Math.cos(half))
-    return
+    pIkCalfQ.copy(pIkHipQ).multiply(knee.quaternion)
+    return true
   }
-  aim(hip, knee, pBend)
-  aim(knee, foot, pLower.copy(pAxis).multiplyScalar(len).sub(pBend))
+  aimWithParent(hip, knee, pBend, pIkParentQ, 1)
+  pIkHipQ.copy(pIkParentQ).multiply(hip.quaternion)
+  aimWithParent(knee, foot, pLower.copy(pAxis).multiplyScalar(len).sub(pBend), pIkHipQ, 1)
+  pIkCalfQ.copy(pIkHipQ).multiply(knee.quaternion)
+  return true
+}
+
+function solveIK(
+  hip: T.Bone,
+  knee: T.Bone,
+  foot: T.Bone,
+  dest: V,
+  poleIn: V,
+  plantKnee = 0,
+  hinge = false,
+  soft = false,
+): boolean {
+  const scale = worldAndParentRot(hip, pStart, pIkParentQ)
+  return solveIKWithParent(
+    hip,
+    knee,
+    foot,
+    pStart,
+    pIkParentQ,
+    scale,
+    knee.position.length(),
+    foot.position.length(),
+    dest,
+    poleIn,
+    plantKnee,
+    hinge,
+    soft,
+  )
 }
 
 function solveBlendedArmIK(
@@ -498,7 +706,7 @@ export function animateLive(
   // Plant the tucked boot before lifting the hips out of the slide.
   const pushUp = slide * smooth((0.31 - slideTime) / 0.16)
   const down = Math.max(grounded + rising, slide)
-  const gk = live.goalkeeping ?? (live.holding ? { dive: 0, height: 1 } : undefined)
+  const gk = live.goalkeeping ?? (live.holding ? defaultGk : undefined)
   const diveRaw = gk ? T.MathUtils.clamp(Number.isFinite(gk.dive) ? gk.dive : 0, -1, 1) : 0
   const diveMag = Math.abs(diveRaw)
   const diveSign = diveRaw >= 0 ? 1 : -1
@@ -533,7 +741,7 @@ export function animateLive(
   const k = live.kicking ?? 1
   const kickFootIdx = dominantFoot(p.id)
   const kickSign = kickFootIdx === 0 ? 1 : -1
-  evaluateKick(k, Boolean(gk), scale, kickSign, kickOut)
+  evaluateKick(k, Boolean(gk), scale, kickSign, kickOut, live.kickStyle ?? 0, live.strikeHeight)
   const rawDrive = kickOut.drive
   if (jumped) state.kickDrive = rawDrive
   else if (dt > 1e-5) {
@@ -547,12 +755,27 @@ export function animateLive(
   const puntPrep = kickOut.puntPrep
   const follow = kickOut.follow
 
-  // Goalkeeper distribution throw (wind-up -0.28..0 -> follow-through 0..+0.30).
+  // Aerial header leap & neck-snap kinematics (-0.24..+0.36s, contact at 0).
+  evaluateHeader(live.header, headerOut)
+  const headerEnv = headerOut.env * (1 - down) * (1 - anthem) * (1 - w) * (live.wall || gk ? 0 : 1)
+  const headerJumpLift =
+    headerEnv > 0.001 ? Math.max(0, 0.46 * headerOut.jumpArc - Math.max(0, live.at.y)) * headerEnv : 0
+
+  const rawJockey = clamp(live.jockey ?? 0)
+  const rawShield = clamp(live.shield ?? 0)
+  const rawShieldSide =
+    live.shieldSide && Number.isFinite(live.shieldSide) ? (live.shieldSide > 0 ? 1 : -1) : -kickSign
+  const rawTrap = clamp(live.trap ?? 0)
+  const rawFrustrated = clamp(live.frustrated ?? 0)
+  const rawRelief = clamp(live.relief ?? 0)
+
+  // Goalkeeper distribution throw (continuous wind-up -0.28..0 -> release & follow-through 0..+0.33).
   const send = live.distribute ?? 2
-  const tossing = smooth((send + 0.28) / 0.16) * (1 - smooth((send - 0.09) / 0.24))
-  const tossWindup = tossing * (1 - smooth((send + 0.04) / 0.08))
-  const tossRelease = tossing * smooth((send + 0.02) / 0.11)
-  const grip = state.grip * (1 - drive) * (1 - smooth(send / 0.075) * tossing)
+  const tossing = smooth((send + 0.28) / 0.14) * (1 - smooth((send - 0.11) / 0.22))
+  const tossArc = smooth((send + 0.18) / 0.27)
+  const tossWindup = tossing * (1 - tossArc)
+  const tossRelease = tossing * tossArc
+  const grip = state.grip * (1 - drive) * (1 - tossing * smooth((send + 0.26) / 0.13))
   const recovery = gk?.recovery ?? -1
   const brace = smooth((recovery - 0.18) / 0.22) * (1 - smooth((recovery - 0.49) / 0.34))
   const shift = Math.sin(2.55 * clock + p.id * 1.61) * Math.cos(1.74 * clock + p.id)
@@ -608,6 +831,12 @@ export function animateLive(
     state.bank = live.bank ?? 0
     state.exertion = smooth((speed - 5.2) / 3.5) * 0.35
     state.slideCooldown = slide > 0.01 ? 0.55 : 0
+    state.jockeyBlend = rawJockey
+    state.shieldBlend = rawShield
+    state.shieldSide = rawShieldSide
+    state.trapBlend = rawTrap
+    state.frustratedBlend = rawFrustrated
+    state.reliefBlend = rawRelief
     for (let j = 0; j < 2; j++) {
       state.feet[j].locked = false
       state.feet[j].pivot = 0
@@ -681,6 +910,27 @@ export function animateLive(
     if (slide > 0.01) state.slideCooldown = 0.58
     else if (state.slideCooldown > 0) state.slideCooldown = Math.max(0, state.slideCooldown - dt)
 
+    if (rawJockey > 0 || state.jockeyBlend > 1e-4) {
+      state.jockeyBlend = T.MathUtils.lerp(state.jockeyBlend, rawJockey, dampAlpha(dt, 0.095))
+    } else state.jockeyBlend = 0
+    if (rawShield > 0 || state.shieldBlend > 1e-4) {
+      state.shieldBlend = T.MathUtils.lerp(state.shieldBlend, rawShield, dampAlpha(dt, 0.075))
+    } else state.shieldBlend = 0
+    if (state.shieldBlend < 0.05) {
+      state.shieldSide = rawShieldSide
+    } else {
+      state.shieldSide = T.MathUtils.lerp(state.shieldSide, rawShieldSide, dampAlpha(dt, 0.075))
+    }
+    if (rawTrap > 0 || state.trapBlend > 1e-4) {
+      state.trapBlend = T.MathUtils.lerp(state.trapBlend, rawTrap, dampAlpha(dt, 0.085))
+    } else state.trapBlend = 0
+    if (rawFrustrated > 0 || state.frustratedBlend > 1e-4) {
+      state.frustratedBlend = T.MathUtils.lerp(state.frustratedBlend, rawFrustrated, dampAlpha(dt, 0.1))
+    } else state.frustratedBlend = 0
+    if (rawRelief > 0 || state.reliefBlend > 1e-4) {
+      state.reliefBlend = T.MathUtils.lerp(state.reliefBlend, rawRelief, dampAlpha(dt, 0.11))
+    } else state.reliefBlend = 0
+
     vDir.set(Math.sin(state.visualHeading), 0, Math.cos(state.visualHeading))
     vLeft.set(vDir.z, 0, -vDir.x)
     const groundSpd = Math.hypot(state.smoothVel.x, state.smoothVel.z)
@@ -695,8 +945,9 @@ export function animateLive(
     state.pos.copy(live.at)
     state.heading = rawHeading
     state.clock = clock
-  } else if (live.bank !== undefined) {
-    state.bank = live.bank
+  } else {
+    if (live.bank !== undefined) state.bank = live.bank
+    state.shieldSide = rawShieldSide
   }
 
   const heading = strictHeading ? rawHeading : state.visualHeading
@@ -779,7 +1030,8 @@ export function animateLive(
   for (let i = 0; i < bones.length; i++) bones[i].quaternion.copy(rest[i])
   const run = smooth((effectiveSpeed - 2.2) / 2.35)
   const sprint = smooth((effectiveSpeed - 4.75) / 2.4)
-  if (standWeight < 0.999 && walk < 0.999) {
+  const lightLocomotion = light && !live.wall && !gk && down < 0.01
+  if (standWeight < 0.999 && (lightLocomotion || walk < 0.999)) {
     if (run < 1) clip('run_slow_01', loop01(phase + 0.9))
     if (run && sprint < 1) clip('run_neutral_01', loop01(phase + 0.94), run)
     if (sprint) {
@@ -789,7 +1041,7 @@ export function animateLive(
         sprint,
       )
     }
-    if (effectiveSpeed < 2.25) {
+    if (!light && effectiveSpeed < 2.25) {
       clip(
         'run_start',
         0.06 + 0.042 * Math.sin(clock * 2.4 + p.id),
@@ -808,14 +1060,16 @@ export function animateLive(
   }
   const idleClipWeight = live.wall
     ? 1
-    : clamp(
-        Math.max(
-          walk,
-          standWeight,
-          down,
-          idleRaw * 0.52 * (1 - smooth(effectiveSpeed / 2.2)),
-        ),
-      )
+    : lightLocomotion
+      ? clamp(Math.max(standWeight, 1 - smooth((effectiveSpeed - 0.15) / 1.45)))
+      : clamp(
+          Math.max(
+            walk,
+            standWeight,
+            down,
+            idleRaw * 0.52 * (1 - smooth(effectiveSpeed / 2.2)),
+          ),
+        )
   if (idleClipWeight > 0.001) {
     clip('idle_breathe_01', 0.5 + 0.42 * Math.sin(clock * 1.18 + p.id * 1.37), idleClipWeight)
   }
@@ -824,10 +1078,83 @@ export function animateLive(
   const celebTime = live.celebrate
   const cheer = celebTime !== undefined ? smooth(celebTime / 0.32) : 0
   const cTime = celebTime ?? 0
-  const style = live.celebrationStyle ?? Math.abs(p.id) % 4
-  const listen = hero && style === 1 ? smooth((cTime - 1.32) / 0.46) * cheer : 0
+  const style = live.celebrationStyle ?? Math.abs(p.id) % 5
+  const listen = hero && cheer > 0.001 && style === 1 ? smooth((cTime - 1.32) / 0.46) * cheer : 0
+  const kneeSlide =
+    hero && cheer > 0.001 && style === 3
+      ? smooth((cTime - 0.52) / 0.34) * (1 - smooth((cTime - 1.85) / 0.42)) * cheer
+      : 0
+  let celebJump = 0
+  if (hero && cheer > 0.001 && style === 4) {
+    const celebJump1 =
+      smooth((cTime - 0.36) / 0.16) *
+      (1 - smooth((cTime - 1.18) / 0.2)) *
+      Math.sin(Math.PI * clamp((cTime - 0.36) / 0.84))
+    const celebJump2 =
+      smooth((cTime - 1.52) / 0.16) *
+      (1 - smooth((cTime - 2.18) / 0.2)) *
+      Math.sin(Math.PI * clamp((cTime - 1.52) / 0.68)) *
+      0.68
+    celebJump = (celebJump1 + celebJump2) * cheer
+  }
   const rhythm = 6.5 + 0.85 * Math.sin(p.id * 2.3)
   const pumpCycle = cTime > 0 ? Math.sin(cTime * rhythm) : 0
+
+  // Semantic posture envelopes (defensive jockey, ball shield, first-touch trap, near-miss frustration, keeper relief).
+  const jockeyEnv =
+    state.jockeyBlend > 1e-4 && !live.wall && !gk
+      ? state.jockeyBlend * nonSpecial * (1 - cheer) * (1 - stop) * (1 - headerEnv)
+      : 0
+  const shieldEnv =
+    state.shieldBlend > 1e-4 && !live.wall && !gk
+      ? state.shieldBlend * nonSpecial * (1 - cheer) * (1 - stop) * (1 - headerEnv)
+      : 0
+  const shieldSide = state.shieldSide
+  const trapEnv =
+    state.trapBlend > 1e-4 && !live.wall && !gk
+      ? state.trapBlend *
+        (1 - down) *
+        (1 - drive) *
+        (1 - w) *
+        (1 - anthem) *
+        (1 - headerEnv) *
+        (1 - cheer) *
+        (1 - stop)
+      : 0
+  const trapH = trapEnv > 0.001 ? T.MathUtils.clamp(live.trapHeight ?? 0.3, 0, 2) : 0.3
+  const footTrap = trapEnv > 0.001 ? trapEnv * (1 - smooth((trapH - 0.55) / 0.35)) : 0
+  const thighTrap =
+    trapEnv > 0.001 ? trapEnv * smooth((trapH - 0.35) / 0.3) * (1 - smooth((trapH - 1.05) / 0.35)) : 0
+  const chestTrap = trapEnv > 0.001 ? trapEnv * smooth((trapH - 0.95) / 0.35) : 0
+  const frustEnv =
+    state.frustratedBlend > 1e-4 && !live.wall
+      ? state.frustratedBlend *
+        (1 - down) *
+        (1 - drive) *
+        (1 - cheer) *
+        (1 - anthem) *
+        (1 - headerEnv) *
+        (1 - stop)
+      : 0
+  const reliefEnv =
+    state.reliefBlend > 1e-4
+      ? state.reliefBlend * (1 - down) * (1 - drive) * (1 - cheer) * (1 - anthem) * (1 - gkReach)
+      : 0
+  const defeatVariant = gk ? 0 : Math.abs(p.id) % 3
+
+  // Keeper attacking-third alertness for athletic toe-bounce readiness.
+  let gkAlert = 0
+  if (gk && live.watch && !anthem && !stop) {
+    const d = Math.hypot(live.watch.x - live.at.x, live.watch.z - live.at.z)
+    gkAlert = (1 - smooth((d - 10) / 22)) * (1 - gkReach) * (1 - grip)
+  }
+  if (headerJumpLift > 0.001 || celebJump > 0.001) {
+    shade.material.opacity = T.MathUtils.clamp(
+      1 - Math.max(0, live.at.y + headerJumpLift + celebJump * 0.31) * 1.65,
+      0.15,
+      1,
+    )
+  }
 
   // Athletic standing alertness when the ball is nearby vs relaxed when play is far away.
   let alert = 0
@@ -907,10 +1234,17 @@ export function animateLive(
     turn(lookup._Spine1, up, fallSide * (beat - 0.5) * 0.27 * expression)
     turn(lookup._Spine2, dir, -fallSide * (0.16 * pain + 0.04 * expression * beat))
   }
-  // Drop hips naturally during sharp cuts, hard braking, defensive jockeying, and tackles.
-  const turnDrop = Math.abs(bank) * smooth(effectiveSpeed / 2.2) * 0.064
-  const shuffleDrop = shuffle * 0.044
-  pelvis.position.y -= turnDrop + brake * 0.044 + shuffleDrop
+  // Drop hips naturally during sharp cuts, hard braking, defensive jockeying, shielding, traps, and tackles.
+  const turnDrop = Math.abs(bank) * smooth(effectiveSpeed / 2.1) * 0.076
+  const brakeDrop = brake * 0.06
+  const jockeyDrop = jockeyEnv * (0.076 + 0.018 * smooth(effectiveSpeed / 2.5))
+  const shuffleDrop = Math.max(shuffle * 0.044, jockeyDrop)
+  if (!light) pelvis.position.y -= turnDrop + brakeDrop + shuffleDrop
+  else if (jockeyDrop > 0.001) pelvis.position.y -= jockeyDrop
+  if (shieldEnv > 0.001) pelvis.position.y -= shieldEnv * 0.045
+  if (trapEnv > 0.001) pelvis.position.y -= trapEnv * (0.044 + 0.024 * chestTrap)
+  if (stop > 0.001 && defeatVariant === 1) pelvis.position.y -= 0.055 * stop
+  if (reliefEnv > 0.001) pelvis.position.y -= 0.015 * reliefEnv
   if (live.wall && live.load) pelvis.position.y -= live.load * 0.093
   else if (tackleLunge > 0.001) pelvis.position.y -= tackleLunge * 0.105
   if (drive > 0.001) {
@@ -920,9 +1254,19 @@ export function animateLive(
       drive,
     )
   }
-  if (cheer > 0.001 && effectiveSpeed > 1.2) {
+  if (cheer > 0.001 && effectiveSpeed > 1.2 && kneeSlide < 0.01) {
     const surgeBounce = (1 + 0.45 * (1 - smooth((cTime - 0.35) / 1.1))) * 0.02
     pelvis.position.y += surgeBounce * cheer * Math.abs(Math.sin(strideAngle))
+  }
+  if (kneeSlide > 0.001) {
+    pelvis.position.y = T.MathUtils.lerp(pelvis.position.y, 0.505, kneeSlide)
+  }
+  if (celebJump > 0.001) {
+    pelvis.position.y += (0.31 * celebJump) / scale
+  }
+  if (headerEnv > 0.001) {
+    const headerDip = (0.082 * headerOut.crouch + 0.078 * headerOut.landAbsorb) * headerEnv
+    pelvis.position.y += headerJumpLift / scale - headerDip
   }
 
   // Goalkeeper base rest blend & pelvis crouch / dive height.
@@ -930,8 +1274,9 @@ export function animateLive(
     if (gkPoseBlend > 0.001) {
       for (let i = 0; i < bones.length; i++) bones[i].quaternion.slerp(rest[i], gkPoseBlend)
     }
+    const gkBounce = (0.01 + 0.011 * gkAlert) * Math.abs(Math.sin(clock * 4.8 + p.id)) - 0.005
     const readyPelvisY =
-      0.773 - 0.058 * gkLow + 0.03 * gkHigh + 0.013 * Math.sin(clock * 4.6 + p.id) - 0.036 * brace
+      0.773 - 0.058 * gkLow + 0.03 * gkHigh + gkBounce - 0.036 * brace
     const divePelvisY =
       0.63 - 0.35 * gkLow + 0.59 * gkHigh - Math.min(0.32, Math.max(0, live.at.y) * 0.42)
     const targetGkPelvisY = T.MathUtils.lerp(readyPelvisY, Math.max(0.25, divePelvisY), gkReach)
@@ -983,8 +1328,8 @@ export function animateLive(
   // Spine, pelvis, turning & action torso rotations.
   const turnWeight = smooth(effectiveSpeed / 2.0) * nonSpecial
   if (Math.abs(bank) > 0.001 && turnWeight > 0.001) {
-    turn(pelvis, dir, -bank * 0.38 * turnWeight)
-    turn(lookup._Spine1, dir, -bank * 0.62 * turnWeight)
+    turn(pelvis, dir, -bank * 0.42 * turnWeight)
+    turn(lookup._Spine1, dir, -bank * 0.66 * turnWeight)
   }
   // Transfer weight onto the stance leg and counter-rotate the shoulders cleanly.
   const strideTwist = Math.sin(strideAngle) * turnWeight * (1 - cheer) * (1 - gkReady)
@@ -1013,16 +1358,20 @@ export function animateLive(
       (0.145 * accelForward +
         0.055 * burst +
         0.055 * sprint -
-        0.095 * brake -
+        0.135 * brake -
         0.085 * backpedal +
         0.06 * shuffle +
         fast02Fix) *
         (1 - standWeight) +
       breathPitch
-    turn(lookup._Spine1, left, spinePitch * nonSpecial * (1 - gkReady))
+    const liveSpineW = nonSpecial * (1 - gkReady)
+    turn(lookup._Spine1, left, spinePitch * liveSpineW)
+    if (brake > 0.01) {
+      turn(lookup._Spine, left, -0.045 * brake * (1 - standWeight) * liveSpineW)
+    }
     // Subtle athletic ribcage expansion on post-sprint heavy breathing.
     if (state.exertion > 0.08 && !light) {
-      const heave = state.exertion * 0.026 * Math.sin(clock * 4.4 + p.id) * nonSpecial * (1 - gkReady)
+      const heave = state.exertion * 0.026 * Math.sin(clock * 4.4 + p.id) * liveSpineW
       turn(lookup._Spine2, left, -heave)
     }
   }
@@ -1038,6 +1387,37 @@ export function animateLive(
     )
   }
 
+  // Defensive jockey / contain posture: side-angled hips, athletic forward torso readiness.
+  if (jockeyEnv > 0.001) {
+    turn(pelvis, up, fallSide * 0.14 * jockeyEnv)
+    turn(lookup._Spine, left, 0.16 * jockeyEnv)
+    turn(lookup._Spine1, left, 0.12 * jockeyEnv)
+    turn(lookup._Spine2, up, -fallSide * 0.08 * jockeyEnv)
+  }
+
+  // Ball-shielding posture: side-angled torso leaning subtly away from shieldSide challenger.
+  if (shieldEnv > 0.001) {
+    turn(pelvis, up, -shieldSide * 0.22 * shieldEnv)
+    turn(lookup._Spine, left, 0.14 * shieldEnv)
+    turn(lookup._Spine1, up, -shieldSide * 0.18 * shieldEnv)
+    turn(lookup._Spine1, dir, shieldSide * 0.13 * shieldEnv)
+    turn(lookup._Spine2, up, -shieldSide * 0.08 * shieldEnv)
+    turn(lookup._Spine2, dir, shieldSide * 0.06 * shieldEnv)
+  }
+
+  // First-touch trap torso absorption (forward balance on low/thigh traps, open chest cushion on high balls).
+  if (trapEnv > 0.001) {
+    const lowTrap = footTrap + thighTrap
+    if (lowTrap > 0.001) {
+      turn(pelvis, up, kickSign * 0.17 * lowTrap)
+      turn(lookup._Spine1, left, 0.13 * lowTrap)
+    }
+    if (chestTrap > 0.001) {
+      turn(lookup._Spine, left, -0.18 * chestTrap)
+      turn(lookup._Spine1, left, -0.22 * chestTrap)
+    }
+  }
+
   // Standing tackle lunge torso mechanics.
   if (tackleLunge > 0.001) {
     turn(pelvis, up, -kickSign * 0.24 * tackleLunge)
@@ -1045,26 +1425,46 @@ export function animateLive(
     turn(lookup._Spine2, up, kickSign * 0.22 * tackleLunge)
   }
 
-  // Kicking torso mechanics (hip-leads-chest torque whip, mirrored cleanly by kickSign!).
+  // Kicking torso mechanics (hip-leads-chest torque whip, mirrored cleanly by kickSign, styled per kickStyle!).
   if (drive > 0.001) {
-    turn(pelvis, up, drive * kickSign * (-0.38 + 0.78 * follow))
-    turn(lookup._Spine1, up, drive * kickSign * (0.62 - 0.88 * follow))
-    turn(lookup._Spine1, left, (0.31 - 0.1 * kickOut.release) * drive)
-    turn(lookup._Spine, dir, -kickSign * (0.16 + 0.04 * (1 - follow)) * drive)
+    turn(pelvis, up, drive * kickSign * (-0.38 + 0.78 * follow) * kickOut.hipWhip)
+    turn(lookup._Spine1, up, drive * kickSign * (0.62 - 0.88 * follow) * kickOut.hipWhip)
+    turn(lookup._Spine1, left, kickOut.trunkPitch * drive)
+    turn(lookup._Spine, dir, kickSign * kickOut.trunkLean * 0.65 * drive)
+    turn(lookup._Spine1, dir, kickSign * kickOut.trunkLean * 0.35 * drive)
   } else if (puntPrep > 0.001) {
     turn(lookup._Spine1, left, 0.14 * puntPrep)
   }
 
-  // Celebration torso expression (proud open chest, rhythmic pump twist, airplane bank).
+  // Aerial header leap torso crouch -> wind-back -> forward snap -> soft landing absorb!
+  if (headerEnv > 0.001) {
+    const headerPitch =
+      0.15 * (headerOut.crouch + headerOut.landAbsorb) * headerEnv -
+      0.34 * headerOut.windBack +
+      0.38 * headerOut.snap
+    turn(lookup._Spine, left, headerPitch * 0.45)
+    turn(lookup._Spine1, left, headerPitch * 0.55)
+    turn(lookup._Spine2, up, kickSign * (-0.12 * headerOut.windBack + 0.16 * headerOut.snap))
+  }
+
+  // Celebration torso expression (proud open chest, rhythmic pump twist, airplane bank, knee-slide roar, triumph jump).
   if (cheer > 0.001 && !gk) {
     const proudArch = (hero ? -0.15 : -0.1) * cheer
     turn(lookup._Spine1, left, proudArch)
     turn(lookup._Spine2, left, proudArch * 0.55)
     if (hero) {
       const airBank = style === 2 ? 0.16 * Math.sin(cTime * 2.8) : 0
-      const twist = (0.14 * Math.sin(cTime * 3.8) + 0.09 * pumpCycle) * cheer
+      const twist = (0.14 * Math.sin(cTime * 3.8) + 0.09 * pumpCycle) * cheer * (1 - kneeSlide * 0.75)
       turn(lookup._Spine1, up, twist * (1 - (style === 2 ? 0.45 : 0)))
       turn(lookup._Spine2, dir, (-0.06 * Math.sin(cTime * 3.8) + airBank) * cheer)
+      if (kneeSlide > 0.001) {
+        turn(pelvis, left, -0.14 * kneeSlide)
+        turn(lookup._Spine1, left, -0.22 * kneeSlide)
+        turn(lookup._Spine2, left, -0.16 * kneeSlide)
+      }
+      if (celebJump > 0.001) {
+        turn(lookup._Spine1, left, -0.14 * celebJump)
+      }
     } else {
       const mateStyle = Math.abs(p.id) % 4
       const sway = (mateStyle === 2 ? 0.1 : 0.06) * Math.sin(cTime * 5.2 + p.id) * cheer
@@ -1078,11 +1478,28 @@ export function animateLive(
     turn(lookup._Spine1, left, -0.075 * listen)
   }
 
-  // Defeat slouch & heavy breathing.
+  // Defeat slouch & heavy breathing (hands-on-hips / hands-on-knees / head-drop slump variations).
   if (stop > 0.001) {
     const heave = 0.025 * Math.sin(clock * 3.2 + p.id) * stop
-    turn(lookup._Spine, left, 0.2 * stop + heave)
-    turn(lookup._Spine1, left, 0.12 * stop + heave)
+    if (defeatVariant === 1) {
+      turn(lookup._Spine, left, 0.38 * stop + heave)
+      turn(lookup._Spine1, left, 0.3 * stop + heave)
+    } else if (defeatVariant === 2) {
+      turn(lookup._Spine, left, 0.26 * stop + heave)
+      turn(lookup._Spine1, left, 0.22 * stop + heave)
+      turn(lookup._Spine2, left, 0.12 * stop)
+    } else {
+      turn(lookup._Spine, left, 0.22 * stop + heave)
+      turn(lookup._Spine1, left, 0.14 * stop + heave)
+    }
+  }
+
+  // Near-miss / woodwork frustration & keeper big-save relief exhale.
+  if (frustEnv > 0.001) {
+    turn(lookup._Spine1, left, -0.09 * frustEnv)
+  }
+  if (reliefEnv > 0.001) {
+    turn(lookup._Spine1, left, (0.06 + 0.04 * Math.sin(clock * 2.5 + p.id)) * reliefEnv)
   }
 
   // Goalkeeper ready crouch lean, dive chest twist & body roll (apply local lean/twist before pelvis roll).
@@ -1107,8 +1524,8 @@ export function animateLive(
   if (tossing > 0.001) {
     // Wind-up shoulder coil -> athletic release snap on keeper distribution throw.
     const throwSide = -1 // right throwing arm
-    turn(lookup._Spine1, left, (0.1 + 0.18 * tossRelease) * tossing)
-    turn(lookup._Spine1, up, throwSide * (-0.34 * tossWindup + 0.26 * tossRelease))
+    turn(lookup._Spine1, left, (0.08 + 0.18 * tossRelease) * tossing)
+    turn(lookup._Spine1, up, throwSide * (-0.34 * tossWindup + 0.28 * tossRelease))
   }
   // Free kick approach handoff spine.
   if (finish && w > 0) {
@@ -1150,7 +1567,7 @@ export function animateLive(
       targetHeadYaw = T.MathUtils.lerp(dribbleYaw, watchYaw, farBall)
       targetHeadPitch = T.MathUtils.lerp(dribblePitch, watchPitch, farBall)
     } else {
-      targetHeadYaw = watchYaw + 0.035 * Math.sin(clock * 1.15 + p.id) * standWeight
+      targetHeadYaw = watchYaw + 0.035 * Math.sin(clock * 1.15 + p.id) * standWeight * (1 - jockeyEnv)
       targetHeadPitch = watchPitch
     }
   } else {
@@ -1170,12 +1587,24 @@ export function animateLive(
     targetHeadPitch = T.MathUtils.lerp(targetHeadPitch, 0.24, puntPrep)
     targetHeadYaw *= 1 - 0.55 * puntPrep
   }
+  if (trapEnv > 0.001) {
+    const trapPitch = 0.2 * (footTrap + thighTrap) - 0.16 * chestTrap
+    targetHeadPitch = T.MathUtils.lerp(targetHeadPitch, trapPitch, trapEnv * 0.65)
+  }
+  if (headerEnv > 0.001) {
+    targetHeadPitch = T.MathUtils.lerp(
+      targetHeadPitch,
+      -0.22 * headerOut.windBack + 0.34 * headerOut.snap,
+      headerEnv,
+    )
+    targetHeadYaw *= 1 - 0.72 * headerEnv
+  }
   if (cheer > 0.001) {
     const celebYaw = hero
       ? 0.26 * Math.sin(cTime * 2.7) + 0.11 * Math.sin(cTime * 6.2)
       : T.MathUtils.lerp(targetHeadYaw, 0.34 * Math.sin(cTime * 2.4 + p.id * 1.7), 0.55)
     const celebPitch = hero
-      ? -0.17 - 0.09 * Math.sin(cTime * 3.6)
+      ? -0.17 - 0.09 * Math.sin(cTime * 3.6) - 0.14 * kneeSlide
       : -0.12 - 0.06 * Math.sin(cTime * 4.1 + p.id)
     const celebRoll = hero ? 0.08 * Math.sin(cTime * 2.9) : 0.06 * Math.sin(cTime * 3.2 + p.id)
     targetHeadYaw = T.MathUtils.lerp(targetHeadYaw, celebYaw, cheer)
@@ -1185,9 +1614,17 @@ export function animateLive(
   }
   if (stop > 0.001) {
     const shake = 0.15 * Math.sin(clock * 2.2 + p.id)
+    const defeatPitch = defeatVariant === 2 ? 0.64 : defeatVariant === 1 ? 0.58 : 0.52
     targetHeadYaw = T.MathUtils.lerp(targetHeadYaw, shake, stop)
-    targetHeadPitch = T.MathUtils.lerp(targetHeadPitch, 0.52, stop)
+    targetHeadPitch = T.MathUtils.lerp(targetHeadPitch, defeatPitch, stop)
     targetHeadRoll = T.MathUtils.lerp(targetHeadRoll, 0.05 * Math.sin(clock * 1.6 + p.id), stop)
+  }
+  if (frustEnv > 0.001) {
+    targetHeadYaw = T.MathUtils.lerp(targetHeadYaw, 0.16 * Math.sin(clock * 5.2 + p.id), frustEnv * 0.75)
+    targetHeadPitch = T.MathUtils.lerp(targetHeadPitch, -0.14, frustEnv * 0.7)
+  }
+  if (reliefEnv > 0.001) {
+    targetHeadPitch = T.MathUtils.lerp(targetHeadPitch, 0.14, reliefEnv * 0.55)
   }
   if (gk && gkReady > 0.001) {
     // Keep goalkeeper's eyes locked toward the dive catch zone & partially level against body roll.
@@ -1291,17 +1728,54 @@ export function animateLive(
     w < 0.01 &&
     stop < 0.01 &&
     anthem < 0.01 &&
-    !live.load &&
-    walk < 0.01 &&
-    effectiveSpeed > 2.3 &&
-    Math.abs(bank) < 0.19 &&
-    brake < 0.4 &&
-    shuffle < 0.2
+    headerEnv < 0.01 &&
+    trapEnv < 0.01 &&
+    kneeSlide < 0.01 &&
+    celebJump < 0.01 &&
+    !live.load
+
+  // Compute leg parent (_Spine) world transform once and reuse for both legs (eliminates redundant ancestor walks).
+  worldAndRot(feet[0].thigh.parent!, pPelvisW, pPelvisQ)
+
+  if (clipLegs) {
+    // Fast O(1) turf-clearance guard for distant mocap legs: lift pelvis just enough so neither
+    // heel nor toe tip ever penetrates the grass without running 2-leg IK or stud-hull projection.
+    let lift = 0
+    for (let j = 0; j < feet.length; j++) {
+      const f = feet[j]
+      pThighW.copy(f.thigh.position).multiplyScalar(scale).applyQuaternion(pPelvisQ).add(pPelvisW)
+      pIkHipQ.copy(pPelvisQ).multiply(f.thigh.quaternion)
+      pCalfW.copy(f.calf.position).multiplyScalar(scale).applyQuaternion(pIkHipQ).add(pThighW)
+      pIkCalfQ.copy(pIkHipQ).multiply(f.calf.quaternion)
+      vCurr.copy(f.foot.position).multiplyScalar(scale).applyQuaternion(pIkCalfQ).add(pCalfW)
+      pFootQ.copy(pIkCalfQ).multiply(f.foot.quaternion)
+      pToeW.copy(f.toe.position).multiplyScalar(scale).applyQuaternion(pFootQ).add(vCurr)
+      const safeAnkle = (-f.level + 0.024) * scale
+      const safeToe = 0.068 * scale
+      const needAnkle = safeAnkle - vCurr.y
+      const needToe = safeToe - pToeW.y
+      if (needAnkle > lift) lift = needAnkle
+      if (needToe > lift) lift = needToe
+    }
+    if (lift > 0) {
+      pelvis.position.y += lift / scale
+      pPelvisW.y += lift
+    }
+  }
 
   const openRunGaitW =
     gk || live.wall
       ? 0
-      : (1 - down) * (1 - drive) * (1 - w) * (1 - stop) * (1 - standWeight) * (1 - tackleLunge)
+      : (1 - down) *
+        (1 - drive) *
+        (1 - w) *
+        (1 - stop) *
+        (1 - standWeight) *
+        (1 - tackleLunge) *
+        (1 - headerEnv) *
+        (1 - trapEnv) *
+        (1 - kneeSlide) *
+        (1 - celebJump)
 
   // Solve legs (world-space anti-slide foot locking with smooth release) and arms for both sides.
   for (let j = 0; j < feet.length; j++) {
@@ -1330,7 +1804,13 @@ export function animateLive(
         gkPoseBlend * gkReady,
       )
 
-      world(foot, vCurr)
+      // Direct forward kinematics from cached pelvis world transform (zero ancestor walks).
+      pThighW.copy(thigh.position).multiplyScalar(scale).applyQuaternion(pPelvisQ).add(pPelvisW)
+      pIkHipQ.copy(pPelvisQ).multiply(thigh.quaternion)
+      pCalfW.copy(calf.position).multiplyScalar(scale).applyQuaternion(pIkHipQ).add(pThighW)
+      pIkCalfQ.copy(pIkHipQ).multiply(calf.quaternion)
+      vCurr.copy(foot.position).multiplyScalar(scale).applyQuaternion(pIkCalfQ).add(pCalfW)
+      qNorm.copy(pIkCalfQ).multiply(foot.quaternion)
       // Redirect the swing along actual travel during cuts and defensive shuffles.
       // Preserve stance width so the feet do not cross on a sideways step.
       if (shuffle > 0.001) {
@@ -1339,7 +1819,6 @@ export function animateLive(
         const lat = (vCurr.x - live.at.x) * left.x + (vCurr.z - live.at.z) * left.z
         vCurr.addScaledVector(left, side * Math.max(0, 0.075 * scale - side * lat) * shuffle)
       }
-      rot(foot, qNorm)
       // Match the position and velocity of the planted foot at both ends of swing.
       // A bent ankle clears the grass early, then presents the heel for contact.
       if (walking > 0.001) {
@@ -1367,12 +1846,12 @@ export function animateLive(
       const baseWidth =
         0.102 +
         outsideCut * Math.abs(bank) +
-        0.042 * brake +
-        0.068 * shuffle +
+        0.048 * brake +
+        Math.max(0.068 * shuffle, 0.075 * jockeyEnv) +
         0.028 * alert
       const stanceWidth =
         T.MathUtils.lerp(
-          T.MathUtils.lerp(baseWidth, 0.138 + 0.026 * alert, standWeight),
+          T.MathUtils.lerp(baseWidth, 0.138 + 0.026 * alert + 0.065 * jockeyEnv, standWeight),
           0.235,
           gkReady * (1 - gkReach),
         ) * scale
@@ -1387,7 +1866,12 @@ export function animateLive(
             (1 - standWeight) *
             (1 - walk + walk * Math.min(1, (1.62 * scale * rate) / Math.max(0.01, moveSpeed))),
         )
-        .addScaledVector(dir, side * (live.wall ? 0.025 : 0.072 + 0.03 * alert) * scale * standWeight)
+        .addScaledVector(
+          dir,
+          (side * (live.wall ? 0.025 : 0.072 + 0.03 * alert) * standWeight +
+            side * fallSide * 0.055 * jockeyEnv) *
+            scale,
+        )
       vIdeal.y = sole
       if (shuffle > 0.001) {
         const width = (vIdeal.x - live.at.x) * left.x + (vIdeal.z - live.at.z) * left.z
@@ -1402,6 +1886,10 @@ export function animateLive(
         down < 0.01 &&
         drive < 0.08 &&
         tackleLunge < 0.08 &&
+        headerEnv < 0.05 &&
+        trapEnv < 0.08 &&
+        kneeSlide < 0.05 &&
+        celebJump < 0.05 &&
         w < 0.08 &&
         gkReach < 0.06 &&
         planted > 0.64
@@ -1456,6 +1944,10 @@ export function animateLive(
             planted < 0.46 ||
             drive >= 0.08 ||
             tackleLunge >= 0.08 ||
+            headerEnv >= 0.05 ||
+            trapEnv >= 0.08 ||
+            kneeSlide >= 0.05 ||
+            celebJump >= 0.05 ||
             gkReach >= 0.06 ||
             live.wall)
         ) {
@@ -1480,7 +1972,11 @@ export function animateLive(
             (1 - drive) *
             (1 - w) *
             (1 - gkReach) *
-            (1 - tackleLunge)
+            (1 - tackleLunge) *
+            (1 - headerEnv) *
+            (1 - trapEnv) *
+            (1 - kneeSlide) *
+            (1 - celebJump)
           : 0
       if (rb > 0.001) {
         const horizKeep = rb * 0.68 * (1 - planted * 0.5)
@@ -1577,15 +2073,47 @@ export function animateLive(
         qFoot.slerp(qAux1, drive)
       }
 
+      // First-touch trap cushion leg (lifts/withdraws proportionally to trapHeight on receiving leg).
+      if (trapEnv > 0.001 && j === kickFootIdx) {
+        if (footTrap > 0.001) {
+          vGoal
+            .copy(live.at)
+            .addScaledVector(dir, (0.28 - 0.08 * footTrap) * scale)
+            .addScaledVector(left, side * 0.14 * scale)
+          vGoal.y = sole + T.MathUtils.clamp(trapH * 0.62, 0.13, 0.42) * scale
+          vDest.lerp(vGoal, footTrap)
+          qAux1.setFromEuler(eAux.set(-0.14, heading + side * 0.62, 0, 'YXZ')).multiply(q)
+          qFoot.slerp(qAux1, footTrap)
+        }
+        if (thighTrap > 0.001) {
+          vGoal
+            .copy(live.at)
+            .addScaledVector(dir, 0.22 * scale)
+            .addScaledVector(left, side * 0.14 * scale)
+          vGoal.y = sole + 0.37 * scale
+          vDest.lerp(vGoal, thighTrap)
+          qAux1.setFromEuler(eAux.set(0.42, heading + side * 0.18, 0, 'YXZ')).multiply(q)
+          qFoot.slerp(qAux1, thighTrap)
+        }
+      }
+
       // Goalkeeper dive legs.
       vPole
         .set(Math.sin(stanceYaw), 0, Math.cos(stanceYaw))
         .lerp(dir, 1 - planted * 0.65)
-        .addScaledVector(left, (gkReady > 0.5 ? 0.22 : 0.11 + 0.06 * shuffle) * side)
+        .addScaledVector(left, (gkReady > 0.5 ? 0.22 : 0.11 + 0.06 * shuffle + 0.06 * jockeyEnv) * side)
+      if (thighTrap > 0.001 && j === kickFootIdx) {
+        vPole.addScaledVector(up, 0.35 * thighTrap)
+      }
+      if (drive > 0.001 && j === kickFootIdx && kickOut.volleyLift > 0.01) {
+        vPole
+          .addScaledVector(left, kickSign * 0.45 * kickOut.volleyLift * drive)
+          .addScaledVector(up, 0.24 * kickOut.volleyLift * drive)
+      }
       if (gk && gkReach > 0.001) {
         const isLead = side === diveSign
         // Low collapses tuck the lead knee slightly more cleanly; high dives stretch longer.
-        const legReach = isLead ? 0.7 + 0.06 * gkHigh : 0.82 + 0.05 * gkHigh
+        const legReach = isLead ? 0.7 + 0.06 * gkHigh : 0.84 + 0.06 * gkHigh
         vGoal
           .copy(vHipW)
           .addScaledVector(vBodyDown, legReach * scale)
@@ -1603,6 +2131,55 @@ export function animateLive(
         vPole.copy(dir).addScaledVector(vBodyLeft, side * 0.18)
       }
 
+      // Aerial header legs: planted crouch-to-takeoff -> tucked airborne leap -> soft landing absorb.
+      if (headerEnv > 0.001) {
+        const isLeadJump = j === kickFootIdx
+        const tuck = headerOut.tuck
+        const stanceLoad = Math.max(headerOut.crouch, headerOut.landAbsorb) * headerEnv
+        const legBlend = Math.max(tuck, stanceLoad * 0.72)
+        vGoal
+          .copy(live.at)
+          .addScaledVector(dir, (isLeadJump ? 0.12 : -0.22) * tuck * scale)
+          .addScaledVector(left, side * (0.14 + 0.03 * stanceLoad) * scale)
+        vGoal.y = sole + headerJumpLift + (isLeadJump ? 0.18 : 0.12) * tuck * scale
+        vDest.lerp(vGoal, legBlend)
+        vPole.lerp(
+          vAux1.copy(dir).addScaledVector(left, side * 0.18).addScaledVector(up, 0.25 * tuck),
+          legBlend,
+        )
+        qAux1.setFromEuler(eAux.set(0.48 * tuck, heading + side * 0.08, 0, 'YXZ')).multiply(q)
+        qFoot.slerp(qAux1, legBlend)
+      }
+
+      // Celebration style 3: grounded knee-slide legs (glides knees cleanly on grass with boots clearing turf).
+      if (kneeSlide > 0.001) {
+        vGoal
+          .copy(live.at)
+          .addScaledVector(dir, (-0.25 + (side > 0 ? 0.03 : -0.03)) * scale)
+          .addScaledVector(left, side * 0.155 * scale)
+        vGoal.y = 0.145 * scale
+        vDest.lerp(vGoal, kneeSlide)
+        vPole.lerp(
+          vAux1.copy(dir).addScaledVector(left, side * 0.22).addScaledVector(up, -0.18),
+          kneeSlide,
+        )
+        qAux1.setFromEuler(eAux.set(0.98 * kneeSlide, heading + side * 0.14, 0, 'YXZ')).multiply(q)
+        qFoot.slerp(qAux1, kneeSlide)
+      }
+
+      // Celebration style 4: fist-pump triumph jump legs.
+      if (celebJump > 0.001) {
+        const isLeadJump = j === kickFootIdx
+        vGoal
+          .copy(live.at)
+          .addScaledVector(dir, (isLeadJump ? 0.14 : -0.18) * celebJump * scale)
+          .addScaledVector(left, side * 0.14 * scale)
+        vGoal.y = sole + (0.31 + (isLeadJump ? 0.16 : 0.1)) * celebJump * scale
+        vDest.lerp(vGoal, celebJump)
+        qAux1.setFromEuler(eAux.set(0.45 * celebJump, heading + side * 0.1, 0, 'YXZ')).multiply(q)
+        qFoot.slerp(qAux1, celebJump)
+      }
+
       // Free kick approach handoff feet.
       if (finish && w > 0) {
         const f = finish.feet[j]
@@ -1613,6 +2190,13 @@ export function animateLive(
 
       vDest.y = Math.max(vDest.y, 0.091 * scale)
       let plantKnee = 0
+      let kneeFloor = 0.084
+      let kneeClampOnly = false
+      if (kneeSlide > 0.001 && grounded <= 0.001 && rising <= 0.001) {
+        plantKnee = kneeSlide
+        kneeFloor = 0.114
+        kneeClampOnly = true
+      }
       if (grounded > 0.001 || rising > 0.001) {
         const support = side !== fallSide
         vGoal
@@ -1669,7 +2253,9 @@ export function animateLive(
         drive < 0.01 &&
         down < 0.01 &&
         w < 0.01 &&
-        tackleLunge < 0.01
+        tackleLunge < 0.01 &&
+        headerEnv < 0.01 &&
+        trapEnv < 0.01
       ) {
         const touchW = applyDribbleTouch(
           vDest,
@@ -1694,53 +2280,123 @@ export function animateLive(
         }
       }
       if (vDest.y < 0.26 * scale) {
-        vAux1.copy(up).applyQuaternion(qAux1.copy(qFoot).invert())
-        let clearance = 0
-        for (let si = 0; si < studs.length; si++) {
-          clearance = Math.max(clearance, -studs[si].dot(vAux1) * scale)
+        let clearance = sole
+        if (!light || kneeSlide > 0.001) {
+          const qx = qFoot.x,
+            qy = qFoot.y,
+            qz = qFoot.z,
+            qw = qFoot.w
+          const ux = 2 * (qx * qy + qw * qz)
+          const uy = 1 - 2 * (qx * qx + qz * qz)
+          const uz = 2 * (qy * qz - qw * qx)
+          let minDot = 0
+          for (let si = 0; si < studs.length; si++) {
+            const st = studs[si]
+            const d = st.x * ux + st.y * uy + st.z * uz
+            if (d < minDot) minDot = d
+          }
+          clearance = -minDot * scale
         }
         // Lift the sole before translating a planted foot into the next stride (smoothly gated!).
         if (openRunGaitW > 0.001) clearance += scale * 0.036 * (1 - rawPlanted) * openRunGaitW
         if (drive > 0.001 && j !== kickFootIdx && k < 0) {
           clearance += scale * 0.052 * Math.sin(Math.PI * drive)
         }
-        vDest.y = Math.max(vDest.y, clearance)
+        if (vDest.y < clearance) vDest.y = clearance
       }
 
       const useSoftKnee = !fall && !slide && !live.wall && w < 0.01 && plantKnee === 0
-      solveIK(thigh, calf, foot, vDest, vPole, plantKnee, !!fall, useSoftKnee)
+      let solvedLeg = solveIKWithParent(
+        thigh,
+        calf,
+        foot,
+        pThighW,
+        pPelvisQ,
+        scale,
+        sc.thighLen,
+        sc.calfLen,
+        vDest,
+        vPole,
+        plantKnee,
+        !!fall,
+        useSoftKnee,
+        kneeFloor,
+        kneeClampOnly,
+      )
       if (gk && gkReach > 0.01) {
-        rot(calf, qAux1).multiply(rest[sc.footIdx])
+        if (solvedLeg) qAux1.copy(pIkCalfQ).multiply(rest[sc.footIdx])
+        else rot(calf, qAux1).multiply(rest[sc.footIdx])
         const angle = qAux1.angleTo(qFoot)
         if (angle > 0.76) qFoot.slerp(qAux1, (1 - 0.76 / angle) * smooth(gkReach / 0.42))
       }
       if (gk && gkReach > 0.01) {
         // The ankle limit can rotate the toe back into the ground.
-        vAux1.copy(up).applyQuaternion(qAux1.copy(qFoot).invert())
-        let floor = 0
+        const qx = qFoot.x,
+          qy = qFoot.y,
+          qz = qFoot.z,
+          qw = qFoot.w
+        const ux = 2 * (qx * qy + qw * qz)
+        const uy = 1 - 2 * (qx * qx + qz * qz)
+        const uz = 2 * (qy * qz - qw * qx)
+        let minDot = 0
         for (let si = 0; si < studs.length; si++) {
-          floor = Math.max(floor, -studs[si].dot(vAux1) * scale)
+          const st = studs[si]
+          const d = st.x * ux + st.y * uy + st.z * uz
+          if (d < minDot) minDot = d
         }
-        if (world(foot, vAnchor).y < floor - 0.001) {
+        const floor = -minDot * scale
+        if (solvedLeg) {
+          vAnchor.copy(calf.position).multiplyScalar(scale).applyQuaternion(pIkHipQ).add(pStart)
+          vAux1.copy(foot.position).multiplyScalar(scale).applyQuaternion(pIkCalfQ)
+          vAnchor.add(vAux1)
+        } else {
+          world(foot, vAnchor)
+        }
+        if (vAnchor.y < floor - 0.001) {
           vDest.y = Math.max(vDest.y, floor)
-          solveIK(thigh, calf, foot, vDest, vPole, 0, false, false)
+          solvedLeg = solveIKWithParent(
+            thigh,
+            calf,
+            foot,
+            pThighW,
+            pPelvisQ,
+            scale,
+            sc.thighLen,
+            sc.calfLen,
+            vDest,
+            vPole,
+            0,
+            false,
+            false,
+          )
         }
       }
-      setWorld(foot, qFoot)
+      if (solvedLeg) setWorldWithParent(foot, pIkCalfQ, qFoot, 1)
+      else setWorld(foot, qFoot)
       toe.quaternion.slerp(
         rest[sc.toeIdx],
-        gk && gkReach > 0.1 ? 1 : Math.max(planted * (1 - smooth((age - 0.05) / 0.14)), w),
+        gk && gkReach > 0.1 ? 1 : Math.max(planted * (1 - smooth((age - 0.05) / 0.14)), w, kneeSlide),
       )
       // Natural forefoot dorsiflexion as the heel peels off the grass at push-off.
       if (footRollOut.toeFlex > 0.01 && openRunGaitW > 0.01) {
         toe.rotateZ(footRollOut.toeFlex * planted * openRunGaitW)
       }
 
-      world(foot, vAnchor)
-      occlusion.position.copy(vAnchor).addScaledVector(dir, 0.065).y = 0.008
-      occlusion.rotation.z = stanceYaw
-      occlusion.material.opacity = 1 - smooth((vAnchor.y - 0.115) / 0.26)
-      occlusion.visible = occlusion.material.opacity > 0.01
+      if (light) {
+        occlusion.visible = false
+      } else {
+        if (solvedLeg) {
+          vAnchor.copy(calf.position).multiplyScalar(scale).applyQuaternion(pIkHipQ).add(pStart)
+          vAux1.copy(foot.position).multiplyScalar(scale).applyQuaternion(pIkCalfQ)
+          vAnchor.add(vAux1)
+        } else {
+          world(foot, vAnchor)
+        }
+        occlusion.position.copy(vAnchor).addScaledVector(dir, 0.065).y = 0.008
+        occlusion.rotation.z = stanceYaw
+        occlusion.material.opacity = 1 - smooth((vAnchor.y - 0.115) / 0.26)
+        occlusion.visible = occlusion.material.opacity > 0.01
+      }
     }
 
     // --- Arms & Hands ---
@@ -1810,9 +2466,77 @@ export function animateLive(
           .addScaledVector(dir, 0.42 + 0.22 * alert + sway)
         aim(fore, hand, vAux1, standWeight * (0.28 + 0.16 * alert))
       }
+      // Defensive jockey / contain wide balance arms for lateral agility.
+      if (jockeyEnv > 0.01 && !drive && !cheer && !stop && !gk && down < 0.01) {
+        turn(clavicle, dir, side * jockeyEnv * 0.07)
+        vAux1
+          .copy(left)
+          .multiplyScalar(side * 0.68)
+          .addScaledVector(up, -0.58)
+          .addScaledVector(dir, 0.26)
+        aim(upper, fore, vAux1, jockeyEnv * 0.72)
+        vAux2
+          .copy(left)
+          .multiplyScalar(side * 0.34)
+          .addScaledVector(up, -0.14)
+          .addScaledVector(dir, 0.86)
+        aim(fore, hand, vAux2, jockeyEnv * 0.72)
+        handSpread = Math.max(handSpread, jockeyEnv * 0.65)
+      }
+      // Ball-shielding protective arm-bar on shieldSide (toward challenger), compact balance on far side.
+      if (shieldEnv > 0.01 && !drive && !cheer && !stop && !gk && down < 0.01) {
+        const armBarW = clamp(side * shieldSide) * shieldEnv
+        const offArmW = clamp(-side * shieldSide) * shieldEnv
+        if (armBarW > 0.005) {
+          turn(clavicle, dir, side * armBarW * 0.14)
+          vAux1
+            .copy(left)
+            .multiplyScalar(side * 0.94)
+            .addScaledVector(up, -0.05)
+            .addScaledVector(dir, -0.22)
+          aim(upper, fore, vAux1, armBarW * 0.92)
+          vAux2
+            .copy(left)
+            .multiplyScalar(side * 0.56)
+            .addScaledVector(up, -0.04)
+            .addScaledVector(dir, 0.58)
+          aim(fore, hand, vAux2, armBarW * 0.92)
+          handSpread = Math.max(handSpread, armBarW * 0.85)
+        }
+        if (offArmW > 0.005) {
+          vAux1
+            .copy(left)
+            .multiplyScalar(side * 0.38)
+            .addScaledVector(up, -0.72)
+            .addScaledVector(dir, 0.42)
+          aim(upper, fore, vAux1, offArmW * 0.55)
+          vAux2
+            .copy(left)
+            .multiplyScalar(side * 0.18)
+            .addScaledVector(up, -0.18)
+            .addScaledVector(dir, 0.88)
+          aim(fore, hand, vAux2, offArmW * 0.55)
+        }
+      }
+      // First-touch trap open balance arms.
+      if (trapEnv > 0.01 && !drive && !cheer && !stop && !gk && down < 0.01) {
+        vAux1
+          .copy(left)
+          .multiplyScalar(side * (0.68 + 0.18 * chestTrap))
+          .addScaledVector(up, -0.46 + 0.24 * chestTrap)
+          .addScaledVector(dir, 0.24 - 0.18 * chestTrap)
+        aim(upper, fore, vAux1, trapEnv * 0.78)
+        vAux2
+          .copy(left)
+          .multiplyScalar(side * (0.44 + 0.26 * chestTrap))
+          .addScaledVector(up, -0.05 + 0.28 * chestTrap)
+          .addScaledVector(dir, 0.74 - 0.26 * chestTrap)
+        aim(fore, hand, vAux2, trapEnv * 0.78)
+        handSpread = Math.max(handSpread, trapEnv * 0.65)
+      }
     }
 
-    if (walking > 0.001 && !gk) {
+    if (walking > 0.001 && !gk && !clipLegs) {
       const swing = side * Math.sin(strideAngle - 0.14) * Math.min(1, strideLength / 1.5)
       vAux1
         .copy(left)
@@ -1828,21 +2552,23 @@ export function animateLive(
       aim(fore, hand, vAux2, walking)
     }
 
-    // 3. Kicking counter-balance arms (mirrored by kickSign, natural bent elbows & clavicle lift).
+    // 3. Kicking counter-balance arms (mirrored by kickSign, natural bent elbows & clavicle lift, volley lift!).
     if (drive > 0.001) {
       const reach = side * kickSign * (1.38 * follow - 0.94)
-      turn(clavicle, dir, side * drive * (0.06 + 0.08 * (side === -kickSign ? 1 : 0.4)))
+      const isCounterArm = side === -kickSign
+      const vLift = kickOut.volleyLift * (isCounterArm ? 0.56 : 0.22)
+      turn(clavicle, dir, side * drive * (0.06 + 0.08 * (isCounterArm ? 1 : 0.4) + 0.12 * vLift))
       vAux1
         .copy(left)
-        .multiplyScalar(side * (0.74 + 0.12 * (side === -kickSign ? 1 - follow : follow)))
-        .addScaledVector(up, -0.54 + 0.12 * Math.max(0, reach))
-        .addScaledVector(dir, reach)
+        .multiplyScalar(side * (0.74 + 0.12 * (isCounterArm ? 1 - follow : follow) + 0.22 * vLift))
+        .addScaledVector(up, -0.54 + 0.12 * Math.max(0, reach) + 0.82 * vLift)
+        .addScaledVector(dir, reach * (1 - 0.35 * vLift))
       aim(upper, fore, vAux1, drive)
       vAux2
         .copy(left)
-        .multiplyScalar(-side * 0.14)
-        .addScaledVector(up, 0.32 + 0.14 * follow)
-        .addScaledVector(dir, 0.79 + reach * 0.36)
+        .multiplyScalar(-side * (0.14 - 0.54 * vLift))
+        .addScaledVector(up, 0.32 + 0.14 * follow + 0.44 * vLift)
+        .addScaledVector(dir, 0.79 + reach * 0.36 - 0.32 * vLift)
       aim(fore, hand, vAux2, drive)
     } else if (puntPrep > 0.001 && gk) {
       // Keeper gently opens guide hands ahead while dropping the ball onto the boot.
@@ -1859,6 +2585,29 @@ export function animateLive(
         .addScaledVector(dir, 0.94)
       aim(fore, hand, vAux2, puntPrep * 0.65)
       handSpread = Math.max(handSpread, puntPrep * 0.8)
+    }
+
+    // 3b. Aerial header arms: crouch takeoff pump -> wide aerial balance -> snap -> soft landing.
+    if (headerEnv > 0.001 && !gk) {
+      const crouchArm = headerOut.crouch * headerEnv
+      const airArm = headerOut.tuck
+      turn(clavicle, dir, side * airArm * 0.15)
+      vAux1
+        .copy(left)
+        .multiplyScalar(side * (0.52 + 0.4 * airArm))
+        .addScaledVector(
+          up,
+          -0.55 * crouchArm + (0.06 + 0.14 * headerOut.windBack - 0.16 * headerOut.snap) * airArm,
+        )
+        .addScaledVector(dir, -0.34 * crouchArm - 0.26 * headerOut.windBack + 0.34 * headerOut.snap)
+      aim(upper, fore, vAux1, headerEnv * (0.45 + 0.45 * airArm))
+      vAux2
+        .copy(left)
+        .multiplyScalar(side * (0.32 + 0.32 * airArm))
+        .addScaledVector(up, -0.26 * crouchArm + (-0.14 + 0.1 * headerOut.windBack) * airArm)
+        .addScaledVector(dir, 0.42 + 0.32 * headerOut.snap)
+      aim(fore, hand, vAux2, headerEnv * (0.42 + 0.43 * airArm))
+      handSpread = Math.max(handSpread, airArm * 0.72)
     }
 
     // Keep the arms moving through the tracking shot.
@@ -1888,6 +2637,40 @@ export function animateLive(
           .addScaledVector(left, -side * 0.16)
         aim(fore, hand, vAux2, cheer)
         fistAmt = cheer * (1 - 0.74 * lift)
+      } else if (hero && style === 3) {
+        // Style 3: Athletic knee-slide deceleration into wide-open arms roar!
+        const roarWave = 0.16 * Math.sin(cTime * 4.2)
+        vAux1
+          .copy(left)
+          .multiplyScalar(side * (0.82 + 0.16 * kneeSlide))
+          .addScaledVector(up, 0.48 * (1 - kneeSlide) + (0.28 + roarWave) * kneeSlide)
+          .addScaledVector(dir, 0.14 * (1 - kneeSlide) - 0.18 * kneeSlide)
+        aim(upper, fore, vAux1, cheer)
+        vAux2
+          .copy(left)
+          .multiplyScalar(side * (0.58 + 0.36 * kneeSlide))
+          .addScaledVector(up, 0.62 * (1 - kneeSlide) + (0.34 + roarWave) * kneeSlide)
+          .addScaledVector(dir, 0.18 * (1 - kneeSlide) - 0.12 * kneeSlide)
+        aim(fore, hand, vAux2, cheer)
+        fistAmt = cheer * (0.88 * kneeSlide + 0.45 * (1 - kneeSlide))
+      } else if (hero && style === 4) {
+        // Style 4: Fist-pump jump / explosive double-arm triumph!
+        const sky = clamp(0.68 + 0.55 * celebJump + 0.22 * pumpCycle)
+        vAux1.copy(left).multiplyScalar(side).addScaledVector(dir, 0.24)
+        aim(upper, fore, vAux1, cheer * sky * 0.65)
+        vAux1
+          .copy(left)
+          .multiplyScalar(side * (0.44 + 0.14 * celebJump))
+          .addScaledVector(up, -0.35 + 1.55 * sky)
+          .addScaledVector(dir, 0.26)
+        aim(upper, fore, vAux1, cheer)
+        vAux2
+          .copy(left)
+          .multiplyScalar(side * (0.14 * celebJump - 0.1 * (1 - celebJump)))
+          .addScaledVector(up, 1.05 + 0.25 * celebJump)
+          .addScaledVector(dir, 0.44 - 0.36 * sky)
+        aim(fore, hand, vAux2, cheer)
+        fistAmt = cheer * 0.96
       } else if (hero) {
         // Multi-beat hero celebration:
         // Beat 1 & 2 (0..1.65s): energetic fist pumps with the opposite arm extended
@@ -2028,28 +2811,81 @@ export function animateLive(
       handSpread = listen
     }
 
-    // 5. Defeat hands-on-hips with natural heavy breathing.
+    // 5. Defeat slump variations (hands-on-hips, hands-on-knees, head-drop heavy arms).
     if (stop > 0.001) {
-      world(thigh, vGoal)
-        .addScaledVector(left, side * 0.095 * scale)
-        .addScaledVector(up, 0.092 * scale)
-        .addScaledVector(dir, 0.068 * scale)
-      vPole.copy(left).multiplyScalar(side).addScaledVector(dir, -0.68)
-      solveBlendedArmIK(upper, fore, hand, vGoal, vPole, stop)
-      vAux1.copy(up).negate().addScaledVector(dir, 0.34)
-      aim(hand, finger2, vAux1, stop)
+      if (defeatVariant === 1) {
+        world(thigh, vGoal)
+          .lerp(world(calf, vAux1), 0.72)
+          .addScaledVector(left, side * 0.04 * scale)
+          .addScaledVector(up, 0.075 * scale)
+          .addScaledVector(dir, 0.045 * scale)
+        vPole.copy(left).multiplyScalar(side).addScaledVector(dir, -0.52)
+        solveBlendedArmIK(upper, fore, hand, vGoal, vPole, stop)
+        vAux1.copy(up).negate().addScaledVector(dir, 0.45)
+        aim(hand, finger2, vAux1, stop)
+      } else if (defeatVariant === 2) {
+        turn(clavicle, dir, -side * 0.08 * stop)
+        vAux1
+          .copy(left)
+          .multiplyScalar(side * 0.18)
+          .addScaledVector(up, -0.96)
+          .addScaledVector(dir, 0.22)
+        aim(upper, fore, vAux1, stop * 0.85)
+        vAux2
+          .copy(left)
+          .multiplyScalar(-side * 0.08)
+          .addScaledVector(up, -0.92)
+          .addScaledVector(dir, 0.36)
+        aim(fore, hand, vAux2, stop * 0.85)
+      } else {
+        world(thigh, vGoal)
+          .addScaledVector(left, side * 0.095 * scale)
+          .addScaledVector(up, 0.092 * scale)
+          .addScaledVector(dir, 0.068 * scale)
+        vPole.copy(left).multiplyScalar(side).addScaledVector(dir, -0.68)
+        solveBlendedArmIK(upper, fore, hand, vGoal, vPole, stop)
+        vAux1.copy(up).negate().addScaledVector(dir, 0.34)
+        aim(hand, finger2, vAux1, stop)
+      }
+    }
+
+    // 5b. Near-miss / woodwork / big-save frustrated palms-up exasperation.
+    if (frustEnv > 0.001 && !gk && expression < 0.05) {
+      const fPulse = 0.5 + 0.5 * Math.sin(clock * 4.8 + p.id + side * 0.35)
+      applyGesture(
+        clavicle,
+        upper,
+        fore,
+        hand,
+        finger2,
+        dir,
+        left,
+        side,
+        signal,
+        0.72,
+        -0.22 + 0.28 * fPulse,
+        0.34,
+        0.36,
+        0.48 + 0.24 * fPulse,
+        0.62,
+        frustEnv * 0.85,
+      )
+      handSpread = Math.max(handSpread, frustEnv * 0.82)
+      vFingers.subVectors(world(hand, vAux3), world(fore, vAux4))
+      orientPalm(hand, vFingers, up, frustEnv * 0.8)
     }
 
     // 6. Goalkeeper ready stance & diving reach arms (preserves challengeKeeper.ts glove reach!).
     if (gk && gkReady > 0.001) {
-      const breathHand = 0.014 * Math.sin(clock * 5.2 + p.id) * (1 - gkReach)
+      const breathHand = (0.012 + 0.01 * gkAlert) * Math.sin(clock * 5.2 + p.id) * (1 - gkReach)
       vGoal
         .copy(live.at)
         .addScaledVector(left, side * (0.305 + 0.025 * gkLow + side * shift * 0.02) * scale)
-        .addScaledVector(dir, 0.3 * scale)
+        .addScaledVector(dir, (0.3 + 0.02 * gkAlert) * scale)
         .addScaledVector(
           up,
-          (0.97 - 0.14 * gkLow + 0.16 * gkHigh + side * shift * 0.023) * scale + breathHand,
+          (0.97 - 0.14 * gkLow + 0.16 * gkHigh + 0.022 * gkAlert + side * shift * 0.023) * scale +
+            breathHand,
         )
 
       world(upper, vShoulder)
@@ -2061,7 +2897,7 @@ export function animateLive(
       const catchHeight = Math.max(0.16, gkTargetH)
       vGoal2
         .copy(vChestW)
-        .addScaledVector(vDiveAxis, (0.72 - 0.27 * gkHigh + (isLeadArm ? 0.04 : 0)) * scale)
+        .addScaledVector(vDiveAxis, (0.72 - 0.27 * gkHigh + (isLeadArm ? 0.062 : 0.012)) * scale)
         .addScaledVector(dir, (isLeadArm ? 0.26 : 0.33) * scale)
       vGoal2.y =
         T.MathUtils.lerp(vChestW.y, catchHeight, 0.96) + (isLeadArm ? -0.055 : 0.14) * scale
@@ -2088,7 +2924,7 @@ export function animateLive(
       const support = isLeadArm ? brace * (1 - grip) : 0
       if (support > 0.001) {
         vAux2.copy(vShoulder).addScaledVector(dir, 0.16)
-        vAux2.y = Math.max(0.055, vShoulder.y - 0.46 * scale)
+        vAux2.y = Math.max(0.045, vShoulder.y - 0.46 * scale)
         vGoal.lerp(vAux2, support)
       }
       solveBlendedArmIK(upper, fore, hand, vGoal, vPole, gkReady, true)
@@ -2128,37 +2964,59 @@ export function animateLive(
       handSpread = grip
     }
 
-    // Goalkeeper short distribution throw (athletic side-arm wind-up -> release follow-through).
+    // Goalkeeper short distribution throw (continuous right-arm cocking -> sling release -> follow-through).
     if (tossing > 0.001) {
-      if (send <= 0 && side === 1) {
-        // Off-hand opens cleanly forward for balance during the wind-up dip.
-        vAux1
+      const isThrowArm = side === -1
+      const arcLift = Math.sin(Math.PI * tossArc)
+      world(upper, vShoulder)
+      if (isThrowArm) {
+        turn(clavicle, dir, side * tossing * (0.06 + 0.14 * arcLift))
+        const fwd = T.MathUtils.lerp(-0.32, 0.52, tossArc)
+        const liftY = T.MathUtils.lerp(0.05, 0.08, tossArc) + 0.34 * arcLift
+        const lat = T.MathUtils.lerp(0.32, -0.02, tossArc) + 0.12 * arcLift
+        vGoal
+          .copy(vShoulder)
+          .addScaledVector(dir, fwd * scale)
+          .addScaledVector(up, liftY * scale)
+          .addScaledVector(left, side * lat * scale)
+        vPole
           .copy(left)
-          .multiplyScalar(0.55)
-          .addScaledVector(up, -0.32)
-          .addScaledVector(dir, 0.68)
-        aim(upper, fore, vAux1, tossWindup * 0.72)
-        vAux2
+          .multiplyScalar(side * (0.72 - 0.34 * tossArc))
+          .addScaledVector(up, -0.35 + 0.42 * arcLift)
+          .addScaledVector(dir, -0.45 + 0.35 * tossArc)
+        solveBlendedArmIK(upper, fore, hand, vGoal, vPole, tossing, true)
+        vFingers
+          .copy(dir)
+          .multiplyScalar(T.MathUtils.lerp(-0.35, 0.92, tossArc))
+          .addScaledVector(up, T.MathUtils.lerp(0.68, 0.14, tossArc) + 0.2 * arcLift)
+          .addScaledVector(left, side * 0.36 * (1 - tossArc))
+        vInward
           .copy(left)
-          .multiplyScalar(0.2)
-          .addScaledVector(up, 0.12)
-          .addScaledVector(dir, 0.88)
-        aim(fore, hand, vAux2, tossWindup * 0.72)
+          .multiplyScalar(-side * 0.55)
+          .addScaledVector(dir, 0.65 + 0.25 * tossArc)
+          .addScaledVector(up, 0.42 - 0.26 * tossArc)
+        orientPalm(hand, vFingers, vInward, tossing)
+      } else {
+        const fwd = T.MathUtils.lerp(0.42, 0.16, tossArc)
+        const liftY = T.MathUtils.lerp(-0.04, -0.26, tossArc)
+        const lat = T.MathUtils.lerp(0.18, 0.34, tossArc)
+        vGoal
+          .copy(vShoulder)
+          .addScaledVector(dir, fwd * scale)
+          .addScaledVector(up, liftY * scale)
+          .addScaledVector(left, side * lat * scale)
+        vPole
+          .copy(left)
+          .multiplyScalar(side * 0.58)
+          .addScaledVector(up, -0.78)
+          .addScaledVector(dir, -0.24)
+        const offW = tossing * 0.78
+        solveBlendedArmIK(upper, fore, hand, vGoal, vPole, offW, true)
+        vFingers.copy(dir).addScaledVector(up, -0.1)
+        vInward.copy(left).multiplyScalar(-side).addScaledVector(up, 0.22)
+        orientPalm(hand, vFingers, vInward, offW)
       }
-      if (send > 0) {
-        const extend = tossing * smooth(send / 0.09)
-        const isThrowArm = side === -1
-        world(upper, vGoal)
-          .addScaledVector(dir, (isThrowArm ? 0.54 : 0.36) * scale)
-          .addScaledVector(up, (isThrowArm ? 0.12 : -0.1) * scale)
-          .addScaledVector(left, side * (isThrowArm ? 0.04 : 0.26) * scale)
-        vPole.copy(up).negate().addScaledVector(left, side * 0.25)
-        solveBlendedArmIK(upper, fore, hand, vGoal, vPole, extend * (isThrowArm ? 1 : 0.65))
-        vFingers.copy(dir).addScaledVector(up, isThrowArm ? 0.14 : -0.1)
-        vInward.copy(left).multiplyScalar(-side).addScaledVector(up, 0.25)
-        orientPalm(hand, vFingers, vInward, extend * (isThrowArm ? 1 : 0.65))
-        handSpread = Math.max(handSpread, extend)
-      }
+      handSpread = Math.max(handSpread, tossing)
     }
 
     // 7. Free kick approach handoff arms.
@@ -2194,39 +3052,6 @@ export function animateLive(
       handSpread = throwWeight
     }
 
-    // Keep the elbow outside the ribcage. Aim from an open shoulder so an
-    // overhead reach never interpolates through the back of the shoulder.
-    const gesture = (
-      out: number,
-      height: number,
-      forward: number,
-      wristOut: number,
-      wristHeight: number,
-      wristForward: number,
-      amount: number,
-    ) => {
-      turn(clavicle, dir, side * Math.max(0, height + 0.18) * 0.19 * amount)
-      vAux1
-        .copy(left)
-        .multiplyScalar(side * (signal ? 0.35 : 1))
-        .addScaledVector(dir, signal ? 0.8 : 0.24)
-      aim(upper, fore, vAux1, amount * smooth((height + 0.3) / 0.8))
-      vAux1
-        .copy(left)
-        .multiplyScalar(side * out)
-        .addScaledVector(up, height)
-        .addScaledVector(dir, forward)
-      aim(upper, fore, vAux1, amount)
-      vAux2
-        .copy(left)
-        .multiplyScalar(side * wristOut)
-        .addScaledVector(up, wristHeight)
-        .addScaledVector(dir, wristForward)
-      aim(fore, hand, vAux2, amount)
-      aim(hand, finger2, vAux2, amount * 0.88)
-      handSpread = amount
-    }
-
     if (expression > 0.001) {
       const main = side === fallSide
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5.4 + side * 0.48 + p.id * 0.8)
@@ -2236,7 +3061,16 @@ export function animateLive(
           const lift = main
             ? 0.8 + 0.16 * pulse - 0.75 * settle
             : 0.16 + 0.45 * beat + 0.18 * emphasis - 0.98 * settle
-          gesture(
+          applyGesture(
+            clavicle,
+            upper,
+            fore,
+            hand,
+            finger2,
+            dir,
+            left,
+            side,
+            signal,
             0.65,
             lift,
             0.36,
@@ -2245,13 +3079,23 @@ export function animateLive(
             0.28 + 0.55 * settle + 0.2 * pulse,
             expression,
           )
+          handSpread = expression
           vFingers.subVectors(world(hand, vAux3), world(fore, vAux4))
           vInward.copy(left).multiplyScalar(-side).addScaledVector(dir, 0.8)
           orientPalm(hand, vFingers, vInward, expression)
           break
         }
         case 'protest':
-          gesture(
+          applyGesture(
+            clavicle,
+            upper,
+            fore,
+            hand,
+            finger2,
+            dir,
+            left,
+            side,
+            signal,
             0.58 + 0.27 * emphasis,
             -0.74 + 0.35 * pulse,
             0.39,
@@ -2260,26 +3104,100 @@ export function animateLive(
             0.82,
             expression,
           )
+          handSpread = expression
           vFingers.subVectors(world(hand, vAux3), world(fore, vAux4))
           orientPalm(hand, vFingers, up, expression)
           break
         case 'calm':
-          gesture(0.42, -0.65 - 0.12 * pulse, 0.45, 0.15, -0.15 - 0.28 * beat, 0.92, expression)
+          applyGesture(
+            clavicle,
+            upper,
+            fore,
+            hand,
+            finger2,
+            dir,
+            left,
+            side,
+            signal,
+            0.42,
+            -0.65 - 0.12 * pulse,
+            0.45,
+            0.15,
+            -0.15 - 0.28 * beat,
+            0.92,
+            expression,
+          )
+          handSpread = expression
           vFingers.copy(dir).addScaledVector(up, -0.12 * beat)
           vInward.copy(up).negate()
           orientPalm(hand, vFingers, vInward, expression)
           break
         case 'warn':
           if (side === 1) {
-            gesture(0.24, -0.64 + 0.29 * beat, 0.66, -0.05, 0.52 + 0.42 * pulse, 0.63, expression)
+            applyGesture(
+              clavicle,
+              upper,
+              fore,
+              hand,
+              finger2,
+              dir,
+              left,
+              side,
+              signal,
+              0.24,
+              -0.64 + 0.29 * beat,
+              0.66,
+              -0.05,
+              0.52 + 0.42 * pulse,
+              0.63,
+              expression,
+            )
+            handSpread = expression
             fistAmt = 0.6 * expression
           } else {
-            gesture(0.31, -0.97, -0.21, -0.18, -0.72, 0.43, expression * (1 - signal))
+            const warnAmt = expression * (1 - signal)
+            applyGesture(
+              clavicle,
+              upper,
+              fore,
+              hand,
+              finger2,
+              dir,
+              left,
+              side,
+              signal,
+              0.31,
+              -0.97,
+              -0.21,
+              -0.18,
+              -0.72,
+              0.43,
+              warnAmt,
+            )
+            handSpread = warnAmt
           }
           break
         case 'dismiss':
           if (side === 1) {
-            gesture(0.89, 0.13 + 0.09 * emphasis, 0.42, 0.72, 0.18, 0.72, expression)
+            applyGesture(
+              clavicle,
+              upper,
+              fore,
+              hand,
+              finger2,
+              dir,
+              left,
+              side,
+              signal,
+              0.89,
+              0.13 + 0.09 * emphasis,
+              0.42,
+              0.72,
+              0.18,
+              0.72,
+              expression,
+            )
+            handSpread = expression
             fistAmt = 0.88 * expression
           }
           break
@@ -2294,7 +3212,25 @@ export function animateLive(
             vAux2.copy(up).negate()
             aim(hand, finger2, vAux2, expression)
           } else {
-            gesture(0.44, -0.87, -0.33, -0.31, -0.68, 0.61, expression)
+            applyGesture(
+              clavicle,
+              upper,
+              fore,
+              hand,
+              finger2,
+              dir,
+              left,
+              side,
+              signal,
+              0.44,
+              -0.87,
+              -0.33,
+              -0.31,
+              -0.68,
+              0.61,
+              expression,
+            )
+            handSpread = expression
           }
           break
         case 'disbelief': {
@@ -2316,7 +3252,27 @@ export function animateLive(
         }
       }
     }
-    if (stumble > 0.001) gesture(0.86, 0.02, 0.46, 0.31, 0.18, 0.88, stumble)
+    if (stumble > 0.001) {
+      applyGesture(
+        clavicle,
+        upper,
+        fore,
+        hand,
+        finger2,
+        dir,
+        left,
+        side,
+        signal,
+        0.86,
+        0.02,
+        0.46,
+        0.31,
+        0.18,
+        0.88,
+        stumble,
+      )
+      handSpread = stumble
+    }
     const contact =
       smooth((fall - 0.106) / 0.104) *
       (1 - smooth((fall - (side === fallSide ? 0.49 : 0.46)) / 0.14))
@@ -2362,7 +3318,25 @@ export function animateLive(
     } else if (slide > 0.001) {
       const braceArm = side === fallSide
       if (!braceArm) {
-        gesture(0.91, 0.05 + 0.32 * strike, 0.24, 0.61, 0.46, 0.59, slide)
+        applyGesture(
+          clavicle,
+          upper,
+          fore,
+          hand,
+          finger2,
+          dir,
+          left,
+          side,
+          signal,
+          0.91,
+          0.05 + 0.32 * strike,
+          0.24,
+          0.61,
+          0.46,
+          0.59,
+          slide,
+        )
+        handSpread = slide
       } else {
         vGoal
           .copy(live.at)
@@ -2396,7 +3370,25 @@ export function animateLive(
       orientPalm(hand, vFingers, vInward, anthem)
     }
     if (side === -1 && signal > 0.001) {
-      gesture(0.25, 1, 0.18, -0.045, 1, 0.08, signal)
+      applyGesture(
+        clavicle,
+        upper,
+        fore,
+        hand,
+        finger2,
+        dir,
+        left,
+        side,
+        signal,
+        0.25,
+        1,
+        0.18,
+        -0.045,
+        1,
+        0.08,
+        signal,
+      )
+      handSpread = signal
       // Rotate through the forearm so the face of the wrist-mounted card
       // stays visible to the player being cautioned.
       turn(fore, up, -0.54 * signal)
@@ -2405,7 +3397,7 @@ export function animateLive(
     }
     if (light) continue
     // Finger articulation (relaxed curve, clenched fist on celebrations, open catching gloves for keepers).
-    const baseCurl = handSpread > 0.5 ? 0.12 : 0.06
+    const baseCurl = gk && gkReach > 0.35 ? 0.02 : handSpread > 0.5 ? 0.12 : 0.06
     const flat = Math.max(palmDown, side === fallSide ? slide : 0)
     for (let fIdx = 0; fIdx < 4; fIdx++) {
       if (side === 1 && expression > 0.001 && fIdx === 0 && (acting === 'warn' || acting === 'dismiss'))

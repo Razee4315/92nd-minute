@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { expression, sculpt } from './expressions'
 import { Vector3 as V, Quaternion as Q } from 'three'
-import { canvas, scene, shadow } from './stage'
+import { canvas, detail, mobileGpu, scene, shadow } from './stage'
 import { teams } from './clubs'
 import {
   ball,
@@ -62,7 +62,7 @@ function texture(name: string) {
       name,
       new T.TextureLoader().loadAsync(url + name + '.webp').then((tex) => {
         tex.colorSpace = name.includes('normal') ? T.NoColorSpace : T.SRGBColorSpace
-        tex.anisotropy = 4
+        tex.anisotropy = mobileGpu ? 1 : 4
         return tex
       }),
     )
@@ -121,6 +121,8 @@ function kit(p: Player, tint: T.Color) {
     s.uniforms.ink = { value: ink }
     s.uniforms.tint = { value: tint }
     s.uniforms.design = design
+    s.uniforms.uDetail = detail
+    s.uniforms.uMobile = { value: mobileGpu ? 1 : 0 }
     s.uniforms.boot = {
       value: new T.Color([0xe5f252, 0xee401b, 0x1a1d29, 0xf8f5e3, 0xe05123][Math.abs(p.id) % 5]),
     }
@@ -128,7 +130,7 @@ function kit(p: Player, tint: T.Color) {
       'varying vec3 rest;\n' +
       s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n rest=position;')
     s.fragmentShader =
-      'varying vec3 rest;uniform sampler2D digits;uniform vec3 ink,jersey,trimColor,tint,boot;uniform float design;\n' +
+      'varying vec3 rest;uniform sampler2D digits;uniform vec3 ink,jersey,trimColor,tint,boot;uniform float design,uDetail,uMobile;\n' +
       s.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -171,7 +173,7 @@ function kit(p: Player, tint: T.Color) {
          kit=mix(kit,ink,1.-smoothstep(-aa*.5,aa*.5,flag));
        }
      }
-     if(front&&rest.x>0.&&h>1.305&&h<1.37){
+     if(front&&rest.x>0.&&h>1.305&&h<1.37&&(uMobile<.5||uDetail>.5||aa<.012)){
        // Miniature shield with the same motif as the fixture badge.
        vec2 badge=vec2(rest.x-.087,h-1.34);
        float rim=max(max(abs(badge.x)-.023,badge.y-.025),.72*abs(badge.x)-badge.y-.03);
@@ -217,29 +219,38 @@ function kit(p: Player, tint: T.Color) {
    }
    else if(skin)diffuseColor.rgb*=tint;
    else if(shoe){
-     float grain=.016*sin(2400.*rest.x)*cos(2100.*h);
-     // Moulded sole plate, stitched heel counter and fine woven upper.
-     float seam=h-.023-.009*cos(29.*rest.z);
-     float heel=rest.z-.025+h*.44;
-     float thread=smoothstep(-.14,.18,sin(rest.z*1280.));
-     float leather=.37+.35*smoothstep(.02,.096,h)+grain;
-     leather*=.94+.06*sin(700.*rest.z+470.*h)*sin(730.*h-420.*rest.z);
-     leather*=.76+.24*smoothstep(-.001,.001,heel);
-     leather*=1.-.26*exp(-abs(heel)*680.);
-     leather*=.45+.55*smoothstep(-.001,.001,seam);
-     leather+=.25*thread*exp(-abs(seam-.003)*1200.);
-     leather*=1.-.17*pow(.5+.5*cos(285.*rest.z+102.*h),8.)*smoothstep(.04,.16,rest.z);
-     if(h<.018)leather=.135;
-     diffuseColor.rgb=boot*(plain?leather:.1+diffuseColor.g*1.1);
+     if(plain){
+       float leather=.37+.35*smoothstep(.02,.096,h);
+       if(uMobile<.5||uDetail>1.5||aa<.004){
+         float grain=.016*sin(2400.*rest.x)*cos(2100.*h);
+         // Moulded sole plate, stitched heel counter and fine woven upper.
+         float seam=h-.023-.009*cos(29.*rest.z);
+         float heel=rest.z-.025+h*.44;
+         float thread=smoothstep(-.14,.18,sin(rest.z*1280.));
+         leather+=grain;
+         leather*=.94+.06*sin(700.*rest.z+470.*h)*sin(730.*h-420.*rest.z);
+         leather*=.76+.24*smoothstep(-.001,.001,heel);
+         leather*=1.-.26*exp(-abs(heel)*680.);
+         leather*=.45+.55*smoothstep(-.001,.001,seam);
+         leather+=.25*thread*exp(-abs(seam-.003)*1200.);
+         leather*=1.-.17*pow(.5+.5*cos(285.*rest.z+102.*h),8.)*smoothstep(.04,.16,rest.z);
+       }
+       if(h<.018)leather=.135;
+       diffuseColor.rgb=boot*leather;
+     } else {
+       diffuseColor.rgb=boot*(.1+diffuseColor.g*1.1);
+     }
    }
    else {
      // Knitted diagonal ribs and flatlock seams along the raglan panels.
-     float closeUp=1.-smoothstep(.001,.003,aa);
      float bib=(1.-smoothstep(.09,.167,x))*smoothstep(1.09,1.27,h);
      shade=mix(shade,.9,.84*bib);
-     float weave=sin(1950.*(rest.x+h))*sin(1570.*(rest.x-h));
-     shade*=1.+.052*closeUp*weave;
-     if(h>1.25 && x<.217){
+     if(aa<.003 && (uMobile<.5 || uDetail>.5)){
+       float closeUp=1.-smoothstep(.001,.003,aa);
+       float weave=sin(1950.*(rest.x+h))*sin(1570.*(rest.x-h));
+       shade*=1.+.052*closeUp*weave;
+     }
+     if(h>1.25 && x<.217 && (uMobile<.5 || uDetail>1.5 || aa<.008)){
        float panel=abs(x+.62*(h-1.47)-.107);
        float seam=1.-smoothstep(.001,.001+aa,panel);
        float stitch=1.-smoothstep(.0005,.0005+aa,abs(panel-.003));
@@ -435,6 +446,8 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       value: new T.Color([0xc4dfe1, 0xb99265, 0x928272, 0xacc6a4][Math.abs(p.id * 7) % 4]),
     }
     s.uniforms.hairLight = { value: Math.max(0, Math.cos(p.id * 1.47)) * 0.045 }
+    s.uniforms.uDetail = detail
+    s.uniforms.uMobile = { value: mobileGpu ? 1 : 0 }
     s.vertexShader =
       'varying vec3 facePoint;\n' +
       s.vertexShader.replace(
@@ -442,7 +455,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
         '#include <begin_vertex>\n facePoint=position;',
       )
     s.fragmentShader =
-      'varying vec3 facePoint; uniform vec3 iris; uniform float beard,hairLight;\n' +
+      'varying vec3 facePoint; uniform vec3 iris; uniform float beard,hairLight,uDetail,uMobile;\n' +
       s.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -456,13 +469,16 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
         float jawLine=1.593+max(0.,cheek-.022)*.96;
         float stubble=(1.-smoothstep(jawLine-.01,jawLine+.006,facePoint.y))
           *smoothstep(.042,.092,facePoint.z)*smoothstep(1.544,1.568,facePoint.y);
-        // Filter fine detail as the player recedes from camera.
-        float detail=1.-smoothstep(.00065,.0027,fwidth(facePoint.y)+fwidth(facePoint.x));
-        float grain=fract(52.982*fract(dot(floor(atlas*1536.),vec2(.06711,.00584))))-.5;
         float lip=smoothstep(.026,.032,cheek)+smoothstep(.006,.012,abs(facePoint.y-1.611));
         stubble*=min(1.,lip);
-        diffuseColor.rgb*=1.-beard*stubble*(.8+.36*grain*detail);
-        diffuseColor.rgb*=1.+grain*.074*detail;
+        // Filter fine detail as the player recedes from camera (and skip sub-pixel grain on mobile Performance).
+        float microDetail=(uMobile<.5||uDetail>.5)?(1.-smoothstep(.00065,.0027,fwidth(facePoint.y)+fwidth(facePoint.x))):0.;
+        float grain=0.;
+        if(microDetail>.001){
+          grain=fract(52.982*fract(dot(floor(atlas*1536.),vec2(.06711,.00584))))-.5;
+          diffuseColor.rgb*=1.+grain*.074*microDetail;
+        }
+        diffuseColor.rgb*=1.-beard*stubble*(.8+.36*grain*microDetail);
         bool eye=atlas.y<.15 && atlas.x>.18 && atlas.x<.35 && facePoint.y>1.66 && facePoint.y<1.71;
         if(eye){
           // Soft shadow from the upper eyelid and a stadium light reflection.
@@ -475,15 +491,18 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
         float fade=smoothstep(1.716,1.78,facePoint.y);
         float crown=fade*(1.-smoothstep(.02,.125,diffuseColor.r));
         float locks=max(crown,smoothstep(1.762,1.79,facePoint.y));
-        float strand=sin(2140.*facePoint.x+380.*facePoint.y+3.*sin(130.*facePoint.z));
         diffuseColor.rgb+=vec3(1.,.53,.23)*hairLight*crown*(.36+diffuseColor.r*16.);
-        diffuseColor.rgb*=1.+locks*detail*(.19*strand+.32*grain);`,
+        if(microDetail>.001 && locks>.001){
+          float strand=sin(2140.*facePoint.x+380.*facePoint.y+3.*sin(130.*facePoint.z));
+          diffuseColor.rgb*=1.+locks*microDetail*(.19*strand+.32*grain);
+        }`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `
  #include <roughnessmap_fragment>
- roughnessFactor=eye ? .21 : mix(.54,.92,clamp(locks+.5*beard*stubble,0.,1.));`,
+ float skinHairMask=clamp(locks+.5*beard*stubble,0.,1.);
+ roughnessFactor=eye ? .21 : mix(.54,.92,skinHairMask)-(uMobile<.5 ? .055*microDetail*(1.-skinHairMask) : 0.);`,
         )
         .replace(
           '#include <opaque_fragment>',
@@ -509,8 +528,10 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     }
     expression(weights, p.id, t, live, cheer, exertion)
     // Replace the clip's jaw and lid rotations so two expressions never stack.
+    const open = weights[0]
+    const roarBoost = open > 0.55 ? (open - 0.55) * 0.085 : 0
     jaw.quaternion.copy(jawRest)
-    jaw.rotateZ(0.14 * weights[0])
+    jaw.rotateZ(0.145 * open + roarBoost)
     for (const { bone, neutral } of lids) bone.quaternion.copy(neutral)
   }
   if (Math.abs(p.id) === 1) {

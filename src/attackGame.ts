@@ -1,3 +1,4 @@
+import { FramePacer } from './frameBudget'
 import '@fontsource/barlow-condensed/latin-800-italic.css'
 import '@fontsource/barlow-condensed/latin-600.css'
 import '@fontsource/barlow/latin-600.css'
@@ -10,8 +11,17 @@ import { clamp, smooth } from './play'
 import { camera, moveLights } from './stage'
 import { render, quality } from './lens'
 import { Attack } from './attack'
-import { striker, line, gameBall, animateKeeper, screen, graphics, resize } from './arena'
-import { controller } from './pad'
+import {
+  striker,
+  line,
+  gameBall,
+  animateKeeper,
+  screen,
+  graphics,
+  resize,
+  applySavedKits,
+} from './arena'
+import { controller, hasGamepad, onGamepadConnect } from './pad'
 import { indicators } from './indicators'
 import { sampleShot, sweet } from './freekick'
 import * as audio from './gameAudio'
@@ -38,6 +48,9 @@ const actors = [striker, line[2], line[3], line[0], line[1]]
 const main = document.createElement('main')
 main.className = 'attack'
 document.body.append(main)
+const stickSideStyle = document.createElement('style')
+stickSideStyle.textContent = `.attack[data-stick='right'] #stick{left:auto;right:max(6vw,var(--inset-right))}.attack[data-stick='right'] #pads{left:max(5vw,var(--inset-left));right:auto}.attack[data-stick='right'] #spin{left:max(5vw,var(--inset-left));right:auto}`
+document.head.append(stickSideStyle)
 const $ = (id: string) => document.getElementById(id)!
 const logo = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
 main.innerHTML = `
@@ -77,12 +90,60 @@ main.innerHTML = `
  <dt>Pass</dt><dd>Face a teammate. S passes along the ground, A lobs. On a pad use the left or top face button.</dd>
  <dt>Shoot</dt><dd>Hold D, Space or the bottom face button. Steer the crosshair while charging. Release in green for a star strike.</dd>
  <dt>Spin</dt><dd>Z / C, shoulder buttons, or sliding your thumb on Shoot bends left or right.</dd></dl></div>
- <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kick modes ↗</a><a href="./">Main menu ↗</a></div></div>
+ <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kick modes ↗</a><a href="./">Main menu ↗</a></div></div>
  <div class="menuFoot"><button id="resume" class="gold">Resume</button></div></dialog>`
 
 const dots = Array.from(document.querySelectorAll<HTMLElement>('#radar i'))
 const menu = $('menu') as HTMLDialogElement
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const isMobile =
+  matchMedia('(any-pointer: coarse)').matches ||
+  /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+const defaultTargetFps = isMobile ? 60 : 0
+let targetFps = defaultTargetFps
+const pacer = new FramePacer()
+let thermalLevel = 'nominal'
+let thermalDowngraded = false
+const FIXED_DT = 1 / 60
+let accumulator = 0
+let rafId = 0
+const radarEl = $('radar')
+const remainingEl = $('remaining')
+const numberEl = $('number')
+const targetEl = $('target')
+const activeMarkEl = $('activeMark')
+const recipientEl = $('recipient')
+const forceEl = $('force')
+const aimLabelEl = $('aimLabel')
+const forcePctEl = $('forcePct')
+const breakMeterEl = $('breakMeter')
+const powerEl = $('power')
+const needleEl = $('needle')
+const callEl = $('call')
+const cueEl = $('cue')
+const playHudEl = $('playHud')
+const spinEl = $('spin')
+const strikeEl = $('strike')
+const pinnedEl = { activeMark: activeMarkEl, recipient: recipientEl, target: targetEl }
+const lastPin = { activeMark: '', recipient: '', target: '' }
+let radarW = 0,
+  radarH = 0,
+  nextRadar = 0,
+  breakMeterW = 0,
+  lastPowerPct = ''
+const pinTmp = new V()
+const focusTmp = new V()
+const ballGroundTmp = new V()
+const lookTmp = new V()
+const replayEyeTmp = new V()
+const celebOffsetTmp = new V()
+const focusRenderTmp = new V()
+const zeroVel = new V()
+const breakHit = { age: -1, y: 0, z: 0, depth: 0 }
+const breakFilm = { bars: 0, fade: 1, aperture: 1.3, hit: breakHit }
+function setText(el: Element, value: string) {
+  if (el.textContent !== value) el.textContent = value
+}
 let attempt = new Attack(),
   goals: boolean[] = [],
   clock = 0,
@@ -116,13 +177,87 @@ let stickX = 0,
 const setting = $('graphics') as HTMLSelectElement
 let qualitySetting = Number(safeGet('92.quality') ?? -1)
 setting.value = String(qualitySetting)
-graphics(qualitySetting < 0 ? 2 : qualitySetting)
+const controlSide = $('stickSide') as HTMLSelectElement
+if (safeGet('92.stick') === 'right') controlSide.value = 'right'
+main.dataset.stick = controlSide.value
+controlSide.onchange = () => {
+  audio.select()
+  cancel()
+  stickRect = null
+  main.dataset.stick = controlSide.value
+  safeSet('92.stick', controlSide.value)
+}
+function autoQuality() {
+  const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
+  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
+  return limited ? 0 : phone ? 1 : 2
+}
+function applyThermal(level: string) {
+  thermalLevel = level
+  let changed = false
+  if (level === 'light') {
+    targetFps = defaultTargetFps > 0 ? Math.min(defaultTargetFps, 60) : 60
+    if (qualitySetting < 0 && quality > 1) {
+      graphics(1)
+      thermalDowngraded = true
+      changed = true
+    }
+  } else if (level === 'moderate') {
+    targetFps = 45
+    const modQ = Math.max(0, autoQuality() - 1)
+    if (qualitySetting < 0 && quality > modQ) {
+      graphics(modQ)
+      thermalDowngraded = true
+      changed = true
+    }
+  } else if (level === 'severe' || level === 'critical') {
+    targetFps = 30
+    if (qualitySetting < 0 && quality > 0) {
+      graphics(0)
+      thermalDowngraded = true
+      changed = true
+    }
+  } else if (level === 'nominal') {
+    targetFps = defaultTargetFps
+    if (qualitySetting < 0 && thermalDowngraded) {
+      thermalDowngraded = false
+      const targetQ = autoQuality()
+      if (quality !== targetQ) {
+        graphics(targetQ)
+        slow = 0
+        changed = true
+      }
+    }
+  }
+  if (changed) {
+    dirty = true
+    wake()
+  }
+}
+window.addEventListener('minute-thermal', (e: Event) => {
+  const detail = (e as CustomEvent)?.detail
+  const level =
+    typeof detail === 'string'
+      ? detail
+      : detail?.level ?? (e as Event & { level?: string }).level
+  if (typeof level === 'string') applyThermal(level)
+})
+graphics(qualitySetting < 0 ? autoQuality() : qualitySetting)
+{
+  const initialThermal = (window as Window & { __minuteThermal?: { level?: string } })
+    .__minuteThermal?.level
+  if (typeof initialThermal === 'string') applyThermal(initialThermal)
+}
 setting.onchange = () => {
   qualitySetting = Number(setting.value)
   safeSet('92.quality', setting.value)
-  graphics(qualitySetting < 0 ? 2 : qualitySetting)
+  thermalDowngraded = false
+  graphics(qualitySetting < 0 ? autoQuality() : qualitySetting)
+  if (qualitySetting < 0 && thermalLevel !== 'nominal') applyThermal(thermalLevel)
   dirty = true
   slow = 0
+  wake()
 }
 
 function haptic(ms: number) {
@@ -292,14 +427,38 @@ function capture() {
   }
 }
 type Snapshot = ReturnType<typeof capture>
-let tape: Snapshot[] = []
+const TAPE_CAP = 360
+const tapeBuf: (Snapshot | undefined)[] = new Array(TAPE_CAP)
+let tapeHead = 0
+let tapeCount = 0
+let reviewIndex = 0
+function tapeReset() {
+  tapeHead = 0
+  tapeCount = 0
+  reviewIndex = 0
+}
+function tapeAt(index: number): Snapshot {
+  return tapeBuf[(tapeHead + index) % TAPE_CAP]!
+}
+function tapePush(s: Snapshot) {
+  if (tapeCount === TAPE_CAP) {
+    tapeBuf[tapeHead] = s
+    tapeHead = (tapeHead + 1) % TAPE_CAP
+  } else {
+    tapeBuf[(tapeHead + tapeCount) % TAPE_CAP] = s
+    tapeCount++
+  }
+  while (tapeCount > 1 && tapeAt(0).time < s.time - 5) {
+    tapeHead = (tapeHead + 1) % TAPE_CAP
+    tapeCount--
+  }
+}
 let lastReplay: Snapshot | null = null
 // Keep the final approach, strike and save. Re-sample the poses at replay speed.
 function playback(now: number) {
-  let i = 0
-  while (i < tape.length - 2 && tape[i + 1].time < now) i++
-  const a = tape[i],
-    b = tape[i + 1] ?? a
+  while (reviewIndex < tapeCount - 2 && tapeAt(reviewIndex + 1).time < now) reviewIndex++
+  const a = tapeAt(reviewIndex),
+    b = reviewIndex + 1 < tapeCount ? tapeAt(reviewIndex + 1) : a
   const u = clamp((now - a.time) / Math.max(0.00001, b.time - a.time))
   const lerp = (x: number, y: number) => MathUtils.lerp(x, y, u)
   return {
@@ -331,6 +490,10 @@ function kickOff() {
     audio.enable()
     attempt.started = true
     $('intro').hidden = true
+    radarW = radarH = 0
+    nextRadar = 0
+    dirty = true
+    wake()
   }
 }
 function pass(lob: boolean) {
@@ -351,7 +514,10 @@ function release() {
     const hadCharge = attempt.charging !== null && attempt.canAct
     if (hadCharge) shotCurl = attempt.aim.curl
     attempt.shoot()
-    if (hadCharge && attempt.flight) haptic(sweet(attempt.flight.power) ? 20 : 12)
+    if (hadCharge && attempt.flight) {
+      cueUntil = 0
+      haptic(sweet(attempt.flight.power) ? 20 : 12)
+    }
   }
 }
 function syncSpinUi() {
@@ -365,6 +531,7 @@ function syncSpinUi() {
   spinEl.setAttribute('aria-label', 'Shot spin: ' + label + '. Press to change')
 }
 function bend(n: number) {
+  audio.select()
   attempt.aim.curl = attempt.aim.curl === n ? 0 : n
   syncSpinUi()
   updateBreakBrief()
@@ -441,9 +608,9 @@ function end() {
   } else {
     review = -1
     lastReplay = null
-    audio.scene('match')
   }
-  audio.intensity(0.12)
+  audio.scene('match')
+  audio.intensity(0.12, 0, 0)
   const lastAttack = goals.length === 5
   const ev = lastEval!
   const isNewBest = lastAttack && !!runOutcome?.isNewBest
@@ -468,7 +635,9 @@ function end() {
   $('review').hidden = true
   $('result').hidden = false
   $('playHud').hidden = true
+  accumulator = 0
   dirty = true
+  wake()
 }
 
 function reset(all = false) {
@@ -486,6 +655,7 @@ function reset(all = false) {
     runOutcome = null
   }
   cancel()
+  accumulator = 0
   attempt = new Attack(goals.length)
   usedLob = false
   shotCurl = 0
@@ -494,9 +664,12 @@ function reset(all = false) {
   wasSweet = false
   cueUntil = 0
   currentObjective = breakObjectiveFor(goals.length, runIndex)
-  tape = []
+  tapeReset()
   review = -1
   lastReplay = null
+  radarW = radarH = breakMeterW = 0
+  nextRadar = 0
+  lastPowerPct = ''
   score()
   syncSpinUi()
   updateBreakBrief(goals.length > 0)
@@ -508,26 +681,40 @@ function reset(all = false) {
   $('intro').hidden = goals.length > 0
   main.dataset.phase = 'aim'
   main.dataset.final = 'false'
+  wake()
 }
 
 function replay() {
-  if (!attempt.result || review >= 0 || tape.length < 2) return
-  review = tape[0].time
+  if (!attempt.result || review >= 0 || tapeCount < 2) return
+  accumulator = 0
+  reviewIndex = 0
+  review = tapeAt(0).time
   lastReplay = playback(review)
   audio.scene('replay')
   main.dataset.phase = 'replay'
   $('cue').hidden = true
   $('result').hidden = true
   $('review').hidden = false
+  wake()
 }
 $('start').onclick = () => {
+  audio.select(true)
   kickOff()
   keys.add('ArrowUp')
   setTimeout(() => keys.delete('ArrowUp'), 280)
 }
-$('next').onclick = () => reset()
-$('replay').onclick = replay
-$('skip').onclick = end
+$('next').onclick = () => {
+  audio.select(true)
+  reset()
+}
+$('replay').onclick = () => {
+  audio.select()
+  replay()
+}
+$('skip').onclick = () => {
+  audio.select()
+  end()
+}
 
 function cancel() {
   keys.clear()
@@ -546,26 +733,37 @@ function cancel() {
 
 function pause() {
   cancel()
+  accumulator = 0
   renderBreakRecords()
   menu.querySelector('.menuBody')!.scrollTop = 0
   if (!menu.open) menu.showModal()
   audio.quiet(true)
+  suspendIfIdle()
 }
 function closeMenu() {
   audio.quiet(false)
   if (menu.open) menu.close()
 }
-$('pause').onclick = pause
-$('close').onclick = $('resume').onclick = closeMenu
+$('pause').onclick = () => {
+  audio.select()
+  pause()
+}
+$('close').onclick = $('resume').onclick = () => {
+  audio.select()
+  closeMenu()
+}
 $('restart').onclick = () => {
+  audio.select(true)
   closeMenu()
   reset(true)
 }
 menu.oncancel = () => audio.quiet(false)
 menu.onclose = () => {
   last = performance.now()
+  accumulator = 0
   dirty = true
   audio.quiet(document.hidden)
+  wake()
 }
 
 const minuteBack = createChallengeBackHandler({
@@ -588,11 +786,19 @@ window.addEventListener('minute-pause', () => {
 
 window.onresize = () => {
   resize()
+  stickRect = null
+  radarW = radarH = breakMeterW = 0
   dirty = true
+  wake()
 }
 window.onblur = cancel
 document.onvisibilitychange = () => {
-  if (document.hidden && (!attempt.result || review >= 0) && !menu.open) pause()
+  if (document.hidden) {
+    if ((!attempt.result || review >= 0) && !menu.open) pause()
+    suspendIfIdle()
+  } else {
+    wake()
+  }
   audio.quiet(document.hidden || menu.open)
 }
 window.onkeydown = (e) => {
@@ -621,20 +827,22 @@ window.onkeyup = (e) => {
   if (e.code === 'KeyD' || e.code === 'Space') release()
 }
 const stick = $('stick')
+const stickKnob = stick.firstElementChild as HTMLElement
+let stickRect: DOMRect | null = null
 function steer(e: PointerEvent) {
   if (e.pointerId !== stickId) return
-  const rect = stick.getBoundingClientRect()
+  const rect = stickRect ?? (stickRect = stick.getBoundingClientRect())
   const x = e.clientX - rect.left - rect.width / 2,
     y = e.clientY - rect.top - rect.height / 2
   const r = rect.width * 0.33,
     scale = Math.max(r, Math.hypot(x, y))
   stickX = x / scale
   stickY = -y / scale
-  ;(stick.firstElementChild as HTMLElement).style.transform =
-    'translate(' + stickX * r + 'px,' + -stickY * r + 'px)'
+  stickKnob.style.transform = 'translate3d(' + stickX * r + 'px,' + -stickY * r + 'px,0)'
 }
 stick.onpointerdown = (e) => {
   stickId = e.pointerId
+  stickRect = stick.getBoundingClientRect()
   stick.setPointerCapture(stickId)
   stick.classList.add('active')
   kickOff()
@@ -696,8 +904,8 @@ for (const id of ['strike', 'lob', 'pass', 'run']) {
 }
 document.oncontextmenu = (e) => e.preventDefault()
 
-function pin(id: string, pos: V, visible: boolean) {
-  const el = $(id)
+function pin(id: keyof typeof pinnedEl, pos: V, visible: boolean) {
+  const el = pinnedEl[id]
   el.hidden = !visible
   if (visible) {
     const p = screen(pos)
@@ -706,7 +914,13 @@ function pin(id: string, pos: V, visible: boolean) {
       p.x = MathUtils.clamp(p.x, 14, innerWidth - 14)
       p.y = MathUtils.clamp(p.y, 84, innerHeight * 0.82)
     }
-    el.style.transform = 'translate(' + p.x + 'px,' + p.y + 'px) translate(-50%,-50%)'
+    const px = Math.round(p.x * 2) * 0.5
+    const py = Math.round(p.y * 2) * 0.5
+    const tf = 'translate3d(' + px + 'px,' + py + 'px,0) translate(-50%,-50%)'
+    if (lastPin[id] !== tf) {
+      lastPin[id] = tf
+      el.style.transform = tf
+    }
   }
 }
 
@@ -715,11 +929,12 @@ function draw(s: Snapshot) {
   const hero = runners[active]
   const portrait = clamp((1.31 - camera.aspect) / 0.76)
   const eye = camera.position,
-    focus = hero.at.clone(),
-    look = new V()
+    focus = focusTmp.copy(hero.at),
+    look = lookTmp.set(0, 0, 0)
   const follow = shot ? smooth((elapsed + 0.09) / (shot.event + 0.16)) : 0
-  focus.lerp(ball.clone().setY(0), follow * 0.92)
-  if (s.travel) focus.lerp(ball.clone().setY(0), smooth(s.travel * 4))
+  ballGroundTmp.copy(ball).setY(0)
+  focus.lerp(ballGroundTmp, follow * 0.92)
+  if (s.travel) focus.lerp(ballGroundTmp, smooth(s.travel * 4))
   const center = focus.z * (0.65 + portrait * 0.19)
   const diagonal = Math.atan2(center, Math.max(14, 105 - focus.x)) * (0.36 + portrait * 0.6)
   const track = 13.8 + portrait * 7
@@ -737,7 +952,7 @@ function draw(s: Snapshot) {
     // Keep the keeper and posts in frame as the ball enters the box.
     if (shot && elapsed > shot.event * 0.56) {
       const tight = smooth((elapsed / shot.event - 0.56) / 0.41)
-      eye.lerp(new V(96, 2.13, side * (8 + portrait * 6)), tight)
+      eye.lerp(replayEyeTmp.set(96, 2.13, side * (8 + portrait * 6)), tight)
     }
     look.copy(focus).setY(0.82).lerp(ball, f)
     if (shot) {
@@ -747,7 +962,7 @@ function draw(s: Snapshot) {
     camera.fov = 31 + portrait * 19
   } else if (celebration > 0 && !reduced.matches) {
     const side = attempt.setup!.offset > 3 ? -1 : 1
-    eye.copy(hero.at).add(new V(-3.26, 1.19, side * 4.86))
+    eye.copy(hero.at).add(celebOffsetTmp.set(-3.26, 1.19, side * 4.86))
     look.copy(hero.at).setY(1)
     camera.fov = 25 + portrait * 17
   }
@@ -769,63 +984,118 @@ function draw(s: Snapshot) {
   animateKeeper(s.keeper, time, elapsed, shot)
   gameBall(ball, shot ? sampleShot(shot, elapsed).q : s.spin, shot ? elapsed : -1)
   const live = !attempt.result && !shot && review < 0
-  $('radar').hidden = !live || !attempt.started
-  if (!$('radar').hidden) {
-    dots.forEach((dot, i) => {
-      const p = i === 5 ? new V(104, 0, s.keeper) : runners[i].at
-      dot.style.left = 50 + p.z * 2.25 + '%'
-      dot.style.top = (105 - p.x) * 2.26 + 3 + '%'
-      dot.className = i === active ? 'selected' : i === attempt.passTarget ? 'open' : ''
-    })
+  const showRadar = live && attempt.started
+  const wasRadarHidden = radarEl.hidden
+  radarEl.hidden = !showRadar
+  if (showRadar && (wasRadarHidden || clock >= nextRadar)) {
+    nextRadar = clock + 1 / 20
+    if (wasRadarHidden || radarW === 0 || radarH === 0) {
+      const rect = radarEl.getBoundingClientRect()
+      radarW = rect.width
+      radarH = rect.height
+    }
+    if (radarW > 0 && radarH > 0) {
+      for (let i = 0; i < dots.length; i++) {
+        const dot = dots[i]
+        const px = i === 5 ? 104 : runners[i].at.x
+        const pz = i === 5 ? s.keeper : runners[i].at.z
+        const dx = Math.round((0.5 + pz * 0.0225) * radarW * 2) * 0.5
+        const dy = Math.round(((105 - px) * 0.0226 + 0.03) * radarH * 2) * 0.5
+        dot.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0) translate(-50%,-50%)'
+        const cls = i === active ? 'selected' : i === attempt.passTarget ? 'open' : ''
+        if (dot.className !== cls) dot.className = cls
+      }
+    }
   }
-  $('playHud').hidden = !live
-  $('spin').hidden = !attempt.started
+  playHudEl.hidden = !live
+  spinEl.hidden = !attempt.started
   indicators(ball, attempt.direction, elapsed, shot, clock, hero.at, !live || !!attempt.transfer)
   const age = shot?.netTime ? elapsed - shot.netTime : -1
   const hit = shot?.netTime ? sampleShot(shot, shot.netTime).p : ball
   moveLights(focus)
-  render(clock, hero.at.clone().setY(1), new V(), {
-    bars: 0,
-    fade: 1,
-    aperture: celebration ? 8 : 1.3,
-    hit: { age, y: hit.y, z: hit.z, depth: Math.max(0, ball.x - 106.68) },
-  })
-  $('number').textContent = ['10', '20', '21'][active]
-  pin('activeMark', hero.at.clone().setY(2.37), live)
-  pin('recipient', runners[attempt.passTarget].at.clone().setY(2.29), live && !attempt.transfer)
+  breakHit.age = age
+  breakHit.y = hit.y
+  breakHit.z = hit.z
+  breakHit.depth = Math.max(0, ball.x - 106.68)
+  breakFilm.aperture = celebration ? 8 : 1.3
+  render(clock, focusRenderTmp.copy(hero.at).setY(1), zeroVel, breakFilm)
+  setText(numberEl, ['10', '20', '21'][active])
+  pin('activeMark', pinTmp.copy(hero.at).setY(2.37), live)
+  pin('recipient', pinTmp.copy(runners[attempt.passTarget].at).setY(2.29), live && !attempt.transfer)
   const aiming = live && attempt.charging !== null
   const inSweet = aiming && sweet(attempt.power)
-  pin('target', new V(105, attempt.aim.y, attempt.aim.z), aiming)
-  $('target').classList.toggle('sweet', inSweet)
+  pin('target', pinTmp.set(105, attempt.aim.y, attempt.aim.z), aiming)
+  targetEl.classList.toggle('sweet', inSweet)
   syncSpinUi()
-  $('force').hidden = !aiming
-  $('force').classList.toggle('sweet', inSweet)
-  $('breakMeter').classList.toggle('sweet', inSweet)
-  $('strike').classList.toggle('charging', aiming)
-  $('strike').classList.toggle('sweet', inSweet)
+  forceEl.hidden = !aiming
+  forceEl.classList.toggle('sweet', inSweet)
+  breakMeterEl.classList.toggle('sweet', inSweet)
+  strikeEl.classList.toggle('charging', aiming)
+  strikeEl.classList.toggle('sweet', inSweet)
   stick.classList.toggle('aimHint', aiming)
   if (aiming) {
     const pct = Math.round(attempt.power * 100) + '%'
-    $('aimLabel').textContent = $('spin').textContent
-    $('forcePct').textContent = pct
-    $('power').style.width = $('needle').style.left = pct
+    setText(aimLabelEl, spinEl.textContent ?? '')
+    setText(forcePctEl, pct)
+    if (breakMeterW === 0) breakMeterW = breakMeterEl.clientWidth
+    if (pct !== lastPowerPct) {
+      lastPowerPct = pct
+      powerEl.style.width = pct
+      needleEl.style.transform =
+        'translate3d(' + Math.round(attempt.power * breakMeterW * 2) * 0.5 + 'px,0,0)'
+    }
     if (inSweet && !wasSweet) haptic(8)
     wasSweet = inSweet
   } else {
     wasSweet = false
+    lastPowerPct = ''
   }
   const showCall = !!(shot && elapsed > 0 && elapsed < shot.event + 0.3 && review < 0)
-  $('call').hidden = !showCall
-  $('call').textContent =
-    shot && sweet(shot.power) ? '★ Star strike' : shot ? Math.round(shot.speed) + ' km/h' : ''
-  $('cue').hidden = !live || showCall || clock >= cueUntil
-  $('remaining').textContent = s.left.toFixed(1)
-  $('remaining').classList.toggle('late', s.left < 4)
+  callEl.hidden = !showCall
+  setText(
+    callEl,
+    shot && sweet(shot.power) ? '★ Star strike' : shot ? Math.round(shot.speed) + ' km/h' : '',
+  )
+  cueEl.hidden = !!attempt.result || review >= 0 || clock >= cueUntil
+  setText(remainingEl, s.left.toFixed(1))
+  remainingEl.classList.toggle('late', s.left < 4)
 }
+
+function shouldRun() {
+  if (document.hidden) return false
+  if (hasGamepad()) return true
+  if (menu.open) return false
+  if (attempt.result && review < 0 && !dirty) return false
+  return true
+}
+function suspendIfIdle() {
+  if (rafId && !shouldRun()) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+}
+function wake() {
+  if (!rafId && shouldRun()) {
+    last = performance.now()
+    pacer.reset()
+    rafId = requestAnimationFrame(tick)
+  }
+}
+onGamepadConnect(wake)
+document.querySelector('canvas')?.addEventListener('webglcontextrestored', () => {
+  dirty = true
+  wake()
+})
 
 let lastPaint = 0
 function tick(now: number) {
-  const dt = Math.min(0.09, (now - last) / 1000)
+  rafId = 0
+  if (!shouldRun()) return
+  if (!pacer.due(now, targetFps)) {
+    rafId = requestAnimationFrame(tick)
+    return
+  }
+  const dt = last ? Math.min(0.09, Math.max(0, (now - last) / 1000)) : 0
   last = now
   const pad = controller()
   if (pad.press(9)) menu.open ? closeMenu() : pause()
@@ -842,24 +1112,48 @@ function tick(now: number) {
     if (pad.press(5)) bend(1)
     if (review >= 0) {
       review += dt * 0.55
-      if (review >= tape.at(-1)!.time) end()
+      if (review >= tapeAt(tapeCount - 1).time) end()
       else {
         const frame = playback(review)
         const before = lastReplay
         lastReplay = frame
         audio.intensity(0.18, frame.ball.z / 22)
         if (before) {
-          if (before.travel === 0 && frame.travel > 0) audio.pass()
-          if (frame.shot && before.elapsed < 0 && frame.elapsed >= 0) audio.kick()
+          if (before.travel === 0 && frame.travel > 0) {
+            audio.pass(16, MathUtils.clamp(frame.ball.z / 18, -0.7, 0.7))
+          }
+          if (frame.shot && before.elapsed < 0 && frame.elapsed >= 0) {
+            audio.kick(frame.shot.speed / 3.6, MathUtils.clamp(frame.ball.z / 16, -0.7, 0.7))
+          }
           if (
             frame.shot &&
             before.elapsed < frame.shot.event &&
             frame.elapsed >= frame.shot.event
           ) {
+            const evPos = sampleShot(frame.shot, frame.shot.event).p
+            const evPan = MathUtils.clamp(evPos.z / 8, -0.7, 0.7)
             const post = ['Off the post', 'Crossbar'].includes(frame.shot.result)
-            if (frame.shot.result === 'Saved') audio.save()
-            else if (frame.shot.result === 'Blocked') audio.impact()
-            else if (post) audio.outcome(false, true)
+            if (frame.shot.result === 'Saved') {
+              const bigSave =
+                Math.abs(frame.shot.reach) > 1.35 ||
+                frame.shot.height > 1.75 ||
+                frame.shot.speed > 92
+              audio.save(bigSave, evPan)
+            } else if (frame.shot.result === 'Blocked') {
+              audio.impact(evPan)
+            } else if (post) {
+              audio.post(evPan, false)
+            }
+          }
+          if (
+            frame.shot &&
+            frame.shot.scored &&
+            frame.shot.netTime > 0 &&
+            before.elapsed < frame.shot.netTime &&
+            frame.elapsed >= frame.shot.netTime
+          ) {
+            const netFrame = sampleShot(frame.shot, frame.shot.netTime)
+            audio.net(netFrame.v.length(), MathUtils.clamp(netFrame.p.z / 7, -0.7, 0.7))
           }
         }
         draw(frame)
@@ -880,49 +1174,134 @@ function tick(now: number) {
         prior = attempt.time,
         hadTransfer = attempt.transfer,
         passesBefore = attempt.passes
-      for (let h = dt; h > 0; h -= 1 / 120) attempt.tick(Math.min(h, 1 / 120), input)
-      if (attempt.passes > passesBefore) onPassComplete(!!hadTransfer?.loft)
+      let steps = 0
+      if (attempt.started) {
+        accumulator += dt
+        if (accumulator >= FIXED_DT - 0.001 && accumulator < FIXED_DT) accumulator = FIXED_DT
+        while (accumulator >= FIXED_DT && steps < 3) {
+          attempt.tick(FIXED_DT, input)
+          accumulator -= FIXED_DT
+          steps++
+        }
+        if (accumulator > FIXED_DT * 2) accumulator = 0
+      }
+      if (attempt.passes > passesBefore) {
+        onPassComplete(!!hadTransfer?.loft)
+        if (hadTransfer?.loft) audio.bounce(7.5, MathUtils.clamp(attempt.ball.z / 18, -0.7, 0.7))
+      }
       if (
         attempt.ready &&
         owner === attempt.active &&
         Math.floor(attempt.runner.cycle * 2) !== foot &&
         attempt.runner.velocity.length() > 2
-      )
-        audio.touch()
+      ) {
+        audio.touch(MathUtils.clamp(attempt.runner.pos.z / 18, -0.7, 0.7))
+      }
+      if (
+        attempt.ready &&
+        input.sprint &&
+        Math.abs(attempt.runner.bank) > 0.24 &&
+        attempt.runner.velocity.length() > 6.5
+      ) {
+        audio.scuff(MathUtils.clamp(attempt.runner.pos.z / 18, -0.7, 0.7))
+      }
+      const lateDrama = attempt.left < 4.5 ? MathUtils.clamp((4.5 - attempt.left) / 3.5, 0, 1) : 0
       audio.intensity(
         attempt.celebration ? 1 : Math.max(0.05, (attempt.ball.x - 70) / 49),
         attempt.ball.z / 22,
+        lateDrama,
       )
-      if (passTime && prior < passTime && attempt.time >= passTime) audio.pass()
-      if (attempt.flight && before < 0 && attempt.elapsed >= 0) audio.kick()
+      if (passTime && prior < passTime && attempt.time >= passTime) {
+        const tfr = attempt.transfer ?? hadTransfer
+        const passSpeed = tfr ? tfr.from.distanceTo(tfr.to) / Math.max(0.2, tfr.duration) : 16
+        audio.pass(passSpeed, MathUtils.clamp(attempt.ball.z / 18, -0.7, 0.7))
+      }
+      if (attempt.flight && before < 0 && attempt.elapsed >= 0) {
+        audio.kick(attempt.flight.speed / 3.6, MathUtils.clamp(attempt.ball.z / 16, -0.7, 0.7))
+      }
       if (
         attempt.flight &&
         before < attempt.flight.event &&
         attempt.elapsed >= attempt.flight.event
       ) {
-        if (attempt.flight.result === 'Saved') audio.save()
-        else if (attempt.flight.result === 'Blocked') audio.impact()
-        else {
-          audio.outcome(
-            attempt.flight.scored,
-            ['Off the post', 'Crossbar'].includes(attempt.flight.result),
+        const fl = attempt.flight
+        const evPos = sampleShot(fl, fl.event).p
+        const evPan = MathUtils.clamp(evPos.z / 8, -0.7, 0.7)
+        const post = ['Off the post', 'Crossbar'].includes(fl.result)
+        const bigSave = Math.abs(fl.reach) > 1.35 || fl.height > 1.75 || fl.speed > 92
+        if (fl.result === 'Saved') {
+          audio.save(bigSave, evPan)
+          showCue(bigSave ? 'GREAT SAVE' : 'SAVED', 'ice', 1.2)
+        } else if (fl.result === 'Blocked') {
+          audio.impact(evPan)
+          showCue('BLOCKED', 'ice', 1.1)
+        } else if (post) {
+          audio.post(evPan, false)
+          showCue(fl.result === 'Crossbar' ? 'OFF THE BAR' : 'OFF THE POST', 'gold', 1.25)
+        } else if (fl.scored) {
+          audio.scene('goal')
+          haptic(28)
+          const goalTime = Math.max(0.1, Number((14 - attempt.left).toFixed(1)))
+          const preview = evaluateBreakAttempt({
+            scored: true,
+            result: fl.result,
+            passes: attempt.passes,
+            usedLob,
+            curl: shotCurl,
+            left: attempt.left,
+            elapsedToGoal: goalTime,
+            power: fl.power,
+            speed: fl.speed,
+            hasFlight: true,
+            objective: currentObjective,
+            streakBefore: runStreak,
+          })
+          if (fl.result === 'Top bins') showCue('TOP BINS', 'gold', 1.9)
+          else if (shotCurl !== 0 && fl.speed >= 92) showCue('CURLED SCREAMER', 'gold', 1.9)
+          else if (preview.objectiveHit) {
+            showCue('BONUS COMPLETE +' + BREAK_BONUS_POINTS, 'mint', 1.9)
+          } else if (preview.streakAfter >= 3) {
+            showCue(preview.streakAfter + ' IN A ROW', 'mint', 1.9)
+          } else if (sweet(fl.power)) showCue('STAR STRIKE', 'mint', 1.8)
+          else if (fl.speed >= 96) showCue('THUNDERBOLT', 'gold', 1.8)
+        } else {
+          const missDist = Math.hypot(
+            Math.max(0, Math.abs(evPos.z) - 3.66),
+            Math.max(0, evPos.y - 2.44),
           )
-          if (attempt.flight.scored) haptic(28)
+          if (missDist < 1.15) {
+            audio.nearMiss(MathUtils.clamp(1 - missDist / 1.15, 0.25, 1), evPan)
+            showCue('SO CLOSE', 'gold', 1.15)
+          } else {
+            audio.outcome(false, false, evPan)
+          }
         }
       }
-      if (qualitySetting < 0 && quality > 0) {
+      if (
+        attempt.flight &&
+        attempt.flight.scored &&
+        attempt.flight.netTime > 0 &&
+        before < attempt.flight.netTime &&
+        attempt.elapsed >= attempt.flight.netTime
+      ) {
+        const netFrame = sampleShot(attempt.flight, attempt.flight.netTime)
+        audio.net(netFrame.v.length(), MathUtils.clamp(netFrame.p.z / 7, -0.7, 0.7))
+      }
+      if (
+        qualitySetting < 0 &&
+        quality > 0 &&
+        attempt.started &&
+        (targetFps === 0 || targetFps >= 55)
+      ) {
         slow = Math.max(0, slow + (dt > 0.032 ? 1 : -0.45))
         if (slow > 25) {
           graphics(quality - 1)
           slow = 0
         }
       }
-      if (attempt.started || dirty || now - lastPaint > 52) {
+      if (attempt.started || dirty || now - lastPaint > 200) {
         const s = capture()
-        if (attempt.started && s.celebration < 0.05) {
-          tape.push(s)
-          while (tape[0].time < s.time - 5) tape.shift()
-        }
+        if (attempt.started && steps > 0 && s.celebration < 0.05) tapePush(s)
         draw(s)
         dirty = false
         lastPaint = now
@@ -938,9 +1317,10 @@ function tick(now: number) {
       dirty = false
     }
   }
-  requestAnimationFrame(tick)
+  if (shouldRun()) rafId = requestAnimationFrame(tick)
 }
+applySavedKits()
 reset(true)
 await document.fonts.ready
 draw(capture())
-requestAnimationFrame(tick)
+wake()

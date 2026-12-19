@@ -1,22 +1,41 @@
 import * as T from 'three'
-import { matchNight, scene, mesh, canvas, loader, camera, box, detail, renderer } from './stage'
+import {
+  matchNight,
+  scene,
+  mesh,
+  canvas,
+  loader,
+  camera,
+  box,
+  detail,
+  renderer,
+  mobileGpu,
+} from './stage'
 import { clamp } from './play'
-import { stadiumUniforms, stepAtmosphere } from './stadiumAtmosphere'
-import { buildStadiumDetails } from './stadiumDetails'
+import {
+  stadiumUniforms,
+  stepAtmosphere,
+  setLateDrama,
+  setScoringClub,
+  type MoodNetHit,
+} from './stadiumAtmosphere'
+import { buildStadiumDetails, updateJumbotron } from './stadiumDetails'
+
+export { updateJumbotron, setLateDrama, setScoringClub }
 
 let seed = 74731
 const rnd = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
 const TAU = 2 * Math.PI
-const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy())
+const maxAniso = Math.min(mobileGpu ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
 const crowd = loader.load('./crowd.webp')
 crowd.colorSpace = T.SRGBColorSpace
 crowd.wrapS = T.MirroredRepeatWrapping
-crowd.anisotropy = Math.min(2, maxAniso)
+crowd.anisotropy = Math.min(mobileGpu ? 1 : 2, maxAniso)
 const reduced =
   typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false }
 
 function stands(material: T.MeshBasicMaterial) {
-  material.customProgramCacheKey = () => 'stadium-stands-v2'
+  material.customProgramCacheKey = () => 'stadium-stands-v4'
   material.onBeforeCompile = (shader) => {
     shader.uniforms.seconds = stadiumUniforms.time
     shader.uniforms.roar = stadiumUniforms.roar
@@ -25,15 +44,20 @@ function stands(material: T.MeshBasicMaterial) {
     shader.uniforms.surge = stadiumUniforms.surge
     shader.uniforms.focusAngle = stadiumUniforms.focusAngle
     shader.uniforms.goalWave = stadiumUniforms.goalWave
-    shader.uniforms.celebrationEnd = stadiumUniforms.celebrationEnd
+    shader.uniforms.scoringClubSide = stadiumUniforms.scoringClubSide
+    shader.uniforms.lateDrama = stadiumUniforms.lateDrama
     shader.uniforms.ledGoal = stadiumUniforms.ledGoal
     shader.uniforms.homePrimary = stadiumUniforms.homePrimary
     shader.uniforms.homeSecondary = stadiumUniforms.homeSecondary
     shader.uniforms.awayPrimary = stadiumUniforms.awayPrimary
     shader.uniforms.awaySecondary = stadiumUniforms.awaySecondary
+    shader.uniforms.scoringPrimary = stadiumUniforms.scoringPrimary
+    shader.uniforms.scoringSecondary = stadiumUniforms.scoringSecondary
     shader.uniforms.matchNight = matchNight
+    shader.uniforms.uDetail = detail
+    shader.uniforms.uMobile = { value: mobileGpu ? 1 : 0 }
     shader.vertexShader =
-      `uniform float seconds, roar, motion, tension, surge, focusAngle, goalWave, celebrationEnd;
+      `uniform float seconds, roar, motion, tension, surge, focusAngle, goalWave, scoringClubSide, lateDrama;
        uniform bool matchNight;
        attribute vec2 rowData;
        varying vec3 vWorld;
@@ -51,15 +75,15 @@ function stands(material: T.MeshBasicMaterial) {
           float angDiff = abs(atan(sin(ang - focusAngle), cos(ang - focusAngle)));
           float localFocus = smoothstep(2.05, 0.12, angDiff);
           float isAway = step(0.5, step(cos(ang), -0.52) * step(sin(ang), 0.48));
-          float teamCelebrate = (celebrationEnd > 0.0) ? (1.0 - isAway) : isAway;
+          float teamCelebrate = (scoringClubSide > 0.0) ? (1.0 - isAway) : isAway;
           float waveArrive = smoothstep(0.0, 0.42, goalWave - angDiff * 0.42);
 
           float bay = floor(ang * 5.0 + rowData.x * 0.18);
           float energy = 0.65 + 0.35 * sin(bay * 2.13 + rowPhase * 0.35);
-          float wave = sin(seconds * (1.8 + 0.35 * energy + 0.55 * tension) + ang * 4.0 + rowPhase * 0.45);
+          float wave = sin(seconds * (1.8 + 0.35 * energy + 0.55 * tension + 0.35 * lateDrama) + ang * 4.0 + rowPhase * 0.45);
           float swell = smoothstep(0.2, 0.92, sin(seconds * 0.42 + ang * 2.0 + floor(rowData.x / 12.0) * 1.1));
-          float chant = 0.5 + 0.5 * sin(seconds * (4.1 + 1.1 * tension) + rowPhase * 0.8 + ang * 2.0);
-          float ambient = motion * top * energy * (0.028 * wave + 0.026 * chant * swell);
+          float chant = 0.5 + 0.5 * sin(seconds * (4.1 + 1.1 * tension + 0.9 * lateDrama) + rowPhase * 0.8 + ang * 2.0);
+          float ambient = motion * top * energy * (0.028 * wave + (0.026 + 0.016 * lateDrama) * chant * swell);
 
           // Fans lean/rise forward during box danger & shots toward their end.
           float standRise = motion * top * localFocus * (0.078 * tension + 0.095 * surge * (0.65 + 0.35 * sin(seconds * 7.8 + rowPhase)));
@@ -78,8 +102,8 @@ function stands(material: T.MeshBasicMaterial) {
       )
     shader.fragmentShader =
       `uniform bool matchNight;
-       uniform float seconds, roar, motion, tension, surge, focusAngle, goalWave, celebrationEnd, ledGoal;
-       uniform vec3 homePrimary, homeSecondary, awayPrimary, awaySecondary;
+       uniform float seconds, roar, motion, tension, surge, focusAngle, goalWave, scoringClubSide, lateDrama, ledGoal, uDetail, uMobile;
+       uniform vec3 homePrimary, homeSecondary, awayPrimary, awaySecondary, scoringPrimary, scoringSecondary;
        varying vec3 vWorld;
        varying vec2 vRow;\n` +
       shader.fragmentShader.replace(
@@ -95,85 +119,134 @@ function stands(material: T.MeshBasicMaterial) {
         float top = vRow.y;
         float ang = atan(vWorld.z, vWorld.x - 52.5);
 
-        // Architectural radial stair aisles (24 around the bowl) & recessed concourse vomitories.
+        // Architectural radial stair aisles (24 around the bowl).
         float secCoord = fract((ang + 3.14159265) / 6.2831853 * 24.0);
-        float bayIdx = floor((ang + 3.14159265) / 6.2831853 * 24.0);
         float aisleDist = min(secCoord, 1.0 - secCoord);
         float aisleMask = 1.0 - smoothstep(0.022, 0.042, aisleDist);
-        float vomCenter = abs(secCoord - 0.5);
-        float hasVom = step(0.5, fract(bayIdx * 0.5 + tier * 0.5));
-        float vomMask = hasVom * (1.0 - smoothstep(0.055, 0.082, vomCenter)) * smoothstep(0.12, 0.18, inTier) * (1.0 - smoothstep(0.42, 0.49, inTier));
 
-        float uScaled = seat.x * 24.0 + rowId * 3.17;
-        float uCell = floor(uScaled);
-        float uFrac = smoothstep(0.18, 0.82, fract(uScaled));
-        float h0 = fract(sin(uCell * 91.61 + rowId * 17.31) * 1729.69);
-        float h1 = fract(sin((uCell + 1.0) * 91.61 + rowId * 17.31) * 1729.69);
-        float fanId = mix(h0, h1, uFrac);
-        float j0 = fract(sin(uCell * 43.17 + rowId * 29.53) * 2941.3);
-        float j1 = fract(sin((uCell + 1.0) * 43.17 + rowId * 29.53) * 2941.3);
-        float fanId2 = mix(j0, j1, uFrac);
+        if (uDetail < 0.5 || (uMobile > 0.5 && uDetail < 1.5)) {
+          // Streamlined crowd LOD: avoids dFdx/dFdy + exp2 + textureGrad and secondary trig/hash passes.
+          vec2 dir = normalize(vec2(vWorld.x - 52.5, vWorld.z));
+          float isAway = step(0.5, step(dir.x, -0.52) * step(dir.y, 0.48));
+          float teamCelebrate = (scoringClubSide > 0.0) ? (1.0 - isAway) : isAway;
+          float localRoar = roar * mix(0.22, 1.0, teamCelebrate);
+          float uCell = floor(seat.x * 24.0 + rowId * 3.17);
+          float fanId = fract(sin(uCell * 91.61 + rowId * 17.31) * 1729.69);
+          float bobAmp = motion * (0.0024 + 0.0018 * tension + 0.0068 * localRoar);
+          seat.y = clamp(
+            seat.y + sin(seconds * (2.6 + localRoar) + seat.x * 36.0 + rowId * 1.9) * bobAmp * mix(0.25, 1.0, top),
+            rowSlice + 0.004,
+            rowSlice + 0.162
+          );
+          vec4 fans = texture2D(map, seat, 1.35);
+          float lum = dot(fans.rgb, vec3(0.299, 0.587, 0.114));
 
-        float angDiff = abs(atan(sin(ang - focusAngle), cos(ang - focusAngle)));
-        float localFocus = smoothstep(2.0, 0.15, angDiff);
-        float waveArrive = smoothstep(0.0, 0.42, goalWave - angDiff * 0.42);
-        float isAway = step(0.5, step(cos(ang), -0.52) * step(sin(ang), 0.48));
-        float teamCelebrate = (celebrationEnd > 0.0) ? (1.0 - isAway) : isAway;
-        float localRoar = roar * waveArrive * mix(0.22, 1.0, teamCelebrate);
+          vec3 crowdRgb = (fans.rgb * 0.85 + vec3(0.035)) / (1.0 + 0.55 * fans.rgb);
+          crowdRgb *= mix(vec3(0.78, 0.9, 1.15), vec3(1.04, 1.01, 0.96), smoothstep(0.05, 0.34, lum));
 
-        float cluster = 0.5 + 0.5 * sin(seat.x * 3.1 + rowId * 1.7 + sin(ang * 7.0));
-        float lively = smoothstep(0.24, 0.82, fanId * 0.65 + cluster * 0.35);
-        float phase = fanId * 6.2831 + rowId * 1.9 + ang * 3.0;
-        float bobAmp = motion * (0.0028 * lively + 0.0022 * tension * localFocus + 0.0074 * localRoar);
-        float swayAmp = motion * (0.0018 * lively + 0.0026 * localRoar);
-        seat.y = clamp(
-          seat.y + sin(seconds * (2.1 + fanId * 1.9 + 1.2 * localRoar) + phase) * bobAmp * mix(0.25, 1.0, top),
-          rowSlice + 0.004,
-          rowSlice + 0.162
-        );
-        seat.x += cos(seconds * (1.5 + fanId2 * 1.1) + phase) * swayAmp * mix(0.3, 1.0, top);
-        float bias = 1.2 + 0.55 * smoothstep(26.0, 115.0, depth);
-        vec4 fans = textureGrad(map, seat, dFdx(vMapUv) * exp2(bias), dFdy(vMapUv) * exp2(bias));
-        float lum = dot(fans.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 homeTint = mix(homePrimary * 1.45 + vec3(0.22), homeSecondary * 1.25 + vec3(0.25), smoothstep(0.62, 0.92, fanId));
+          vec3 awayTint = mix(awayPrimary * 1.45 + vec3(0.22), awaySecondary * 1.25 + vec3(0.25), smoothstep(0.58, 0.9, fanId));
+          vec3 neutralTint = mix(vec3(0.82, 0.9, 1.12), vec3(1.08, 0.96, 0.86), fanId);
+          float homeUltras = smoothstep(0.35, 0.78, dir.x);
+          vec3 sectionAccent = mix(homeTint, awayTint, isAway);
+          float jerseyDensity = mix(0.46, 0.72, max(homeUltras, isAway));
+          float kitMask = smoothstep(1.0 - jerseyDensity, 0.88, fanId) * (0.34 + 0.38 * smoothstep(0.06, 0.34, lum));
+          crowdRgb *= mix(neutralTint, clamp(sectionAccent, vec3(0.45), vec3(1.52)), kitMask);
 
-        // Lift dark midtones while softly compressing bright coats so pitch players retain focus.
-        vec3 crowdRgb = mix(fans.rgb, sqrt(max(fans.rgb, vec3(0.0004))) * 0.48, 0.3);
-        crowdRgb /= 1.0 + 0.55 * crowdRgb;
-        crowdRgb *= mix(vec3(0.78, 0.9, 1.15), vec3(1.04, 1.01, 0.96), smoothstep(0.05, 0.34, lum));
+          float headLight = mix(0.7, 1.34, top);
+          float floodPool = 0.86 + 0.14 * (dir.x * dir.x - dir.y * dir.y);
+          float tierBalance = mix(0.92, 1.34, step(0.5, tier)) * mix(0.96, 1.12, tier / 3.0);
+          float dim = mix(0.58, 0.38, smoothstep(18.0, 135.0, depth)) * (0.88 + 0.22 * fanId);
+          float bounceMask = 0.22 + 1.35 * lum;
+          float spillFalloff = max(0.0, 1.0 - inTier * 1.35);
+          spillFalloff *= spillFalloff;
+          float ledPulse = 0.5 + 0.5 * sin(ang * 8.0 - seconds * 11.0);
+          vec3 goalBounce = mix(scoringPrimary, mix(scoringSecondary, vec3(0.95, 0.78, 0.32), 0.35), ledPulse) * 0.38;
+          vec3 ledColor = mix(vec3(0.0045, 0.009, 0.019), goalBounce, ledGoal);
+          vec3 spill = ledColor * spillFalloff * (0.45 + 0.55 * top) * bounceMask * (1.0 + 1.45 * ledGoal);
+          vec3 litCrowd = diffuseColor.rgb * crowdRgb * (dim * headLight * floodPool * tierBalance) + spill;
+          vec3 stairRgb = vec3(0.038, 0.052, 0.078) * (0.7 + 0.3 * top) * floodPool;
+          diffuseColor.rgb = mix(litCrowd, stairRgb, aisleMask * 0.88);
+        } else {
+          // Full detail: radial stair aisles, recessed concourse vomitories & dual-hash micro-sway.
+          float bayIdx = floor((ang + 3.14159265) / 6.2831853 * 24.0);
+          float vomCenter = abs(secCoord - 0.5);
+          float hasVom = step(0.5, fract(bayIdx * 0.5 + tier * 0.5));
+          float vomMask = hasVom * (1.0 - smoothstep(0.055, 0.082, vomCenter)) * smoothstep(0.12, 0.18, inTier) * (1.0 - smoothstep(0.42, 0.49, inTier));
 
-        // Authentic club-colored home majority + singing ultras end + dedicated away allocation.
-        vec3 homeTint = mix(homePrimary * 1.45 + vec3(0.22), homeSecondary * 1.25 + vec3(0.25), smoothstep(0.62, 0.92, fanId2));
-        vec3 awayTint = mix(awayPrimary * 1.45 + vec3(0.22), awaySecondary * 1.25 + vec3(0.25), smoothstep(0.58, 0.9, fanId2));
-        vec3 neutralTint = mix(vec3(0.82, 0.9, 1.12), vec3(1.08, 0.96, 0.86), fanId);
-        float homeUltras = smoothstep(0.35, 0.78, cos(ang));
-        vec3 sectionAccent = mix(homeTint, awayTint, isAway);
-        float jerseyDensity = mix(0.46, 0.72, max(homeUltras, isAway));
-        float kitMask = smoothstep(1.0 - jerseyDensity, 0.88, fanId2 * 0.68 + cluster * 0.32) * (0.34 + 0.38 * smoothstep(0.06, 0.34, lum));
-        crowdRgb *= mix(neutralTint, clamp(sectionAccent, vec3(0.45), vec3(1.52)), kitMask);
+          float uScaled = seat.x * 24.0 + rowId * 3.17;
+          float uCell = floor(uScaled);
+          float uFrac = smoothstep(0.18, 0.82, fract(uScaled));
+          float h0 = fract(sin(uCell * 91.61 + rowId * 17.31) * 1729.69);
+          float h1 = fract(sin((uCell + 1.0) * 91.61 + rowId * 17.31) * 1729.69);
+          float fanId = mix(h0, h1, uFrac);
+          float j0 = fract(sin(uCell * 43.17 + rowId * 29.53) * 2941.3);
+          float j1 = fract(sin((uCell + 1.0) * 43.17 + rowId * 29.53) * 2941.3);
+          float fanId2 = mix(j0, j1, uFrac);
 
-        float headLight = mix(0.7, 1.34, top);
-        float floodPool = 0.85 + 0.15 * cos(ang * 4.0 + 0.55) + 0.06 * cos(ang * 12.0);
-        float tierBalance = mix(0.92, 1.34, step(0.5, tier)) * mix(0.96, 1.12, tier / 3.0);
-        float dim = mix(0.58, 0.38, smoothstep(18.0, 135.0, depth)) * (0.88 + 0.22 * fanId);
-        float bounceMask = 0.22 + 1.35 * lum;
+          float angDiff = abs(atan(sin(ang - focusAngle), cos(ang - focusAngle)));
+          float localFocus = smoothstep(2.0, 0.15, angDiff);
+          float waveArrive = smoothstep(0.0, 0.42, goalWave - angDiff * 0.42);
+          float isAway = step(0.5, step(cos(ang), -0.52) * step(sin(ang), 0.48));
+          float teamCelebrate = (scoringClubSide > 0.0) ? (1.0 - isAway) : isAway;
+          float localRoar = roar * waveArrive * mix(0.22, 1.0, teamCelebrate);
 
-        // Dynamic pitchside LED light bounce onto lower rows of each tier (brightens on goals!).
-        vec3 ledColor = mix(vec3(0.0045, 0.009, 0.019), mix(homePrimary, vec3(0.045, 0.036, 0.015), 0.5) * 0.45, ledGoal);
-        vec3 spill = ledColor * exp(-inTier * 3.4) * (0.45 + 0.55 * top) * bounceMask * (1.0 + 1.45 * ledGoal);
-        vec3 rimGlow = vec3(0.0038, 0.0068, 0.0135) * smoothstep(0.55, 1.0, top) * (0.45 + 0.55 * floodPool) * bounceMask;
-        vec3 litCrowd = diffuseColor.rgb * crowdRgb * (dim * headLight * floodPool * tierBalance) + spill + rimGlow;
+          float cluster = 0.5 + 0.5 * sin(seat.x * 3.1 + rowId * 1.7 + sin(ang * 7.0));
+          float lively = smoothstep(0.24, 0.82, fanId * 0.65 + cluster * 0.35);
+          float phase = fanId * 6.2831 + rowId * 1.9 + ang * 3.0;
+          float bobAmp = motion * (0.0028 * lively + 0.0022 * tension * localFocus + 0.0074 * localRoar);
+          float swayAmp = motion * (0.0018 * lively + 0.0026 * localRoar);
+          seat.y = clamp(
+            seat.y + sin(seconds * (2.1 + fanId * 1.9 + 1.2 * localRoar) + phase) * bobAmp * mix(0.25, 1.0, top),
+            rowSlice + 0.004,
+            rowSlice + 0.162
+          );
+          seat.x += cos(seconds * (1.5 + fanId2 * 1.1) + phase) * swayAmp * mix(0.3, 1.0, top);
+          float bias = 1.2 + 0.55 * smoothstep(26.0, 115.0, depth);
+          vec4 fans = textureGrad(map, seat, dFdx(vMapUv) * exp2(bias), dFdy(vMapUv) * exp2(bias));
+          float lum = dot(fans.rgb, vec3(0.299, 0.587, 0.114));
 
-        // Blend radial concrete stair aisles + warm amber step safety lights.
-        vec3 stairRgb = vec3(0.038, 0.052, 0.078) * (0.7 + 0.3 * top) * floodPool;
-        float stepLight = (1.0 - smoothstep(0.005, 0.016, aisleDist)) * step(0.68, fract(rowId / 3.0)) * smoothstep(0.15, 0.42, top) * (1.0 - smoothstep(0.48, 0.72, top));
-        stairRgb += vec3(0.42, 0.24, 0.05) * stepLight * smoothstep(135.0, 22.0, depth);
-        litCrowd = mix(litCrowd, stairRgb, aisleMask * 0.88);
+          // Lift dark midtones while softly compressing bright coats so pitch players retain focus.
+          vec3 crowdRgb = mix(fans.rgb, sqrt(max(fans.rgb, vec3(0.0004))) * 0.48, 0.3);
+          crowdRgb /= 1.0 + 0.55 * crowdRgb;
+          crowdRgb *= mix(vec3(0.78, 0.9, 1.15), vec3(1.04, 1.01, 0.96), smoothstep(0.05, 0.34, lum));
 
-        // Blend recessed concourse vomitories with subtle interior depth light.
-        vec3 vomRgb = mix(vec3(0.018, 0.028, 0.052), vec3(0.005, 0.008, 0.016), smoothstep(0.16, 0.38, inTier));
-        litCrowd = mix(litCrowd, vomRgb, vomMask * 0.94);
+          // Authentic club-colored home majority + singing ultras end + dedicated away allocation.
+          vec3 homeTint = mix(homePrimary * 1.45 + vec3(0.22), homeSecondary * 1.25 + vec3(0.25), smoothstep(0.62, 0.92, fanId2));
+          vec3 awayTint = mix(awayPrimary * 1.45 + vec3(0.22), awaySecondary * 1.25 + vec3(0.25), smoothstep(0.58, 0.9, fanId2));
+          vec3 neutralTint = mix(vec3(0.82, 0.9, 1.12), vec3(1.08, 0.96, 0.86), fanId);
+          float homeUltras = smoothstep(0.35, 0.78, cos(ang));
+          vec3 sectionAccent = mix(homeTint, awayTint, isAway);
+          float jerseyDensity = mix(0.46, 0.72, max(homeUltras, isAway));
+          float kitMask = smoothstep(1.0 - jerseyDensity, 0.88, fanId2 * 0.68 + cluster * 0.32) * (0.34 + 0.38 * smoothstep(0.06, 0.34, lum));
+          crowdRgb *= mix(neutralTint, clamp(sectionAccent, vec3(0.45), vec3(1.52)), kitMask);
 
-        diffuseColor.rgb = litCrowd;
+          float headLight = mix(0.7, 1.34, top);
+          float floodPool = 0.85 + 0.15 * cos(ang * 4.0 + 0.55) + 0.06 * cos(ang * 12.0);
+          float tierBalance = mix(0.92, 1.34, step(0.5, tier)) * mix(0.96, 1.12, tier / 3.0);
+          float dim = mix(0.58, 0.38, smoothstep(18.0, 135.0, depth)) * (0.88 + 0.22 * fanId);
+          float bounceMask = 0.22 + 1.35 * lum;
+
+          // Dynamic pitchside LED light bounce onto lower rows of each tier (flashes scoring club primary & secondary on goals!).
+          float ledPulse = 0.5 + 0.5 * sin(ang * 8.0 - seconds * 11.0);
+          vec3 goalBounce = mix(scoringPrimary, mix(scoringSecondary, vec3(0.95, 0.78, 0.32), 0.35), ledPulse) * 0.38;
+          vec3 ledColor = mix(vec3(0.0045, 0.009, 0.019), goalBounce, ledGoal);
+          vec3 spill = ledColor * exp(-inTier * 3.4) * (0.45 + 0.55 * top) * bounceMask * (1.0 + 1.45 * ledGoal);
+          vec3 rimGlow = vec3(0.0038, 0.0068, 0.0135) * smoothstep(0.55, 1.0, top) * (0.45 + 0.55 * floodPool) * bounceMask;
+          vec3 litCrowd = diffuseColor.rgb * crowdRgb * (dim * headLight * floodPool * tierBalance) + spill + rimGlow;
+
+          // Blend radial concrete stair aisles + warm amber step safety lights.
+          vec3 stairRgb = vec3(0.038, 0.052, 0.078) * (0.7 + 0.3 * top) * floodPool;
+          float stepLight = (1.0 - smoothstep(0.005, 0.016, aisleDist)) * step(0.68, fract(rowId / 3.0)) * smoothstep(0.15, 0.42, top) * (1.0 - smoothstep(0.48, 0.72, top));
+          stairRgb += vec3(0.42, 0.24, 0.05) * stepLight * smoothstep(135.0, 22.0, depth);
+          litCrowd = mix(litCrowd, stairRgb, aisleMask * 0.88);
+
+          // Blend recessed concourse vomitories with subtle interior depth light.
+          vec3 vomRgb = mix(vec3(0.018, 0.028, 0.052), vec3(0.005, 0.008, 0.016), smoothstep(0.16, 0.38, inTier));
+          litCrowd = mix(litCrowd, vomRgb, vomMask * 0.94);
+
+          diffuseColor.rgb = litCrowd;
+        }
       } else {
         float seed = dot(floor(seat * vec2(33.0, 6.0)), vec2(91.61, 11.713));
         float n = fract(sin(seed) * 1729.69);
@@ -208,12 +281,14 @@ for (let i = 0; i < 24; i++) {
 }
 led.tex.wrapS = T.RepeatWrapping
 
-// High-resolution unified 360° Match Night broadcast LED ribbon atlas (with clean club tint masks in G/B channels).
-const nightLed = canvas(2048, 128)
+// High-resolution 2-band 360° Match Night broadcast LED ribbon atlas:
+// Top band (y 0..128): normal 92ND MINUTE · MATCH NIGHT broadcast modules.
+// Bottom band (y 128..256): high-energy GOAL!   GOAL!   GOAL! takeover band switched via UV offset.
+const nightLed = canvas(2048, 256)
 const nl = nightLed.ctx
 nl.fillStyle = '#091532'
 nl.fillRect(0, 0, 2048, 128)
-// Subtle top & bottom architectural trim rails
+// Top band architectural trim rails
 nl.fillStyle = '#1c3e8c'
 nl.fillRect(0, 0, 2048, 7)
 nl.fillRect(0, 121, 2048, 7)
@@ -227,8 +302,9 @@ for (let i = 0; i < 4; i++) {
   // Crisp stadium wordmark
   nl.fillStyle = '#dce8ff'
   nl.font = 'italic 900 58px Arial'
+  nl.textAlign = 'left'
   nl.fillText(i % 2 === 0 ? '92ND MINUTE' : 'MATCH NIGHT', 22, 86)
-  // Diagonal European broadcast light chevrons (pure bright cyan/magenta cues tinted dynamically in shader)
+  // Diagonal European broadcast light chevrons (tinted dynamically in shader)
   for (let j = 0; j < 4; j++) {
     nl.fillStyle = j % 2 === 0 ? '#2b78ff' : '#f02b60'
     nl.beginPath()
@@ -240,11 +316,41 @@ for (let i = 0; i < 4; i++) {
   }
   nl.restore()
 }
+
+// Bottom band (y 128..256): stadium-wide GOAL!   GOAL!   GOAL! takeover strip.
+nl.fillStyle = '#090f20'
+nl.fillRect(0, 128, 2048, 128)
+nl.fillStyle = '#ffcf3d'
+nl.fillRect(0, 128, 2048, 8)
+nl.fillRect(0, 248, 2048, 8)
+for (let i = 0; i < 4; i++) {
+  const x0 = i * 512
+  nl.save()
+  nl.translate(x0, 128)
+  nl.fillStyle = '#040710'
+  nl.fillRect(0, 0, 4, 128)
+  // Bold luminous white GOAL! typography (picked up via letterMask in shader)
+  nl.fillStyle = '#ffffff'
+  nl.font = 'italic 900 82px Arial'
+  nl.textAlign = 'center'
+  nl.fillText('GOAL!', 190, 95)
+  // Dynamic gold acceleration chevrons between repeating GOAL! marks
+  for (let j = 0; j < 3; j++) {
+    nl.fillStyle = '#ffcf3d'
+    nl.beginPath()
+    nl.moveTo(394 + j * 30, 10)
+    nl.lineTo(412 + j * 30, 10)
+    nl.lineTo(372 + j * 30, 118)
+    nl.lineTo(354 + j * 30, 118)
+    nl.fill()
+  }
+  nl.restore()
+}
 nightLed.tex.wrapS = T.RepeatWrapping
 nightLed.tex.anisotropy = maxAniso
 
 function ledRibbon(material: T.MeshBasicMaterial) {
-  material.customProgramCacheKey = () => 'stadium-led-ribbon-v2'
+  material.customProgramCacheKey = () => 'stadium-led-ribbon-v4'
   material.onBeforeCompile = (shader) => {
     shader.uniforms.nightMap = { value: nightLed.tex }
     shader.uniforms.matchNight = matchNight
@@ -252,10 +358,13 @@ function ledRibbon(material: T.MeshBasicMaterial) {
     shader.uniforms.uLedScroll = stadiumUniforms.ledScroll
     shader.uniforms.uLedGoal = stadiumUniforms.ledGoal
     shader.uniforms.uTension = stadiumUniforms.tension
+    shader.uniforms.uLateDrama = stadiumUniforms.lateDrama
+    shader.uniforms.uWalkoutFlare = stadiumUniforms.walkoutFlare
     shader.uniforms.uHomePrimary = stadiumUniforms.homePrimary
     shader.uniforms.uHomeSecondary = stadiumUniforms.homeSecondary
     shader.uniforms.uAwayPrimary = stadiumUniforms.awayPrimary
-    shader.uniforms.uCelebrationEnd = stadiumUniforms.celebrationEnd
+    shader.uniforms.uScoringPrimary = stadiumUniforms.scoringPrimary
+    shader.uniforms.uScoringSecondary = stadiumUniforms.scoringSecondary
     shader.vertexShader =
       'attribute vec2 rowData; varying vec2 vLedTier; varying vec3 vLedPos;\n' +
       shader.vertexShader.replace(
@@ -265,8 +374,8 @@ function ledRibbon(material: T.MeshBasicMaterial) {
     shader.fragmentShader =
       `uniform sampler2D nightMap;
        uniform bool matchNight;
-       uniform float uTime, uLedScroll, uLedGoal, uTension, uCelebrationEnd;
-       uniform vec3 uHomePrimary, uHomeSecondary, uAwayPrimary;
+       uniform float uTime, uLedScroll, uLedGoal, uTension, uLateDrama, uWalkoutFlare;
+       uniform vec3 uHomePrimary, uHomeSecondary, uAwayPrimary, uScoringPrimary, uScoringSecondary;
        varying vec2 vLedTier;
        varying vec3 vLedPos;\n` +
       shader.fragmentShader.replace(
@@ -276,36 +385,53 @@ function ledRibbon(material: T.MeshBasicMaterial) {
           float isPitchBoard = 1.0 - step(0.5, vLedTier.x);
           float ang = atan(vLedPos.z, vLedPos.x - 52.5);
           float scroll = isPitchBoard > 0.5 ? uLedScroll : -uLedScroll * 0.55;
+          float goalBand = step(0.35, uLedGoal);
+          float vLocal = 0.03 + vMapUv.y * 0.94;
+          float vAtlas = mix(0.5 + vLocal * 0.5, vLocal * 0.5, goalBand);
           // Negate U so typography reads left-to-right from inside the stadium bowl.
-          vec2 uvAnim = vec2(-vMapUv.x * mix(0.65, 0.34, isPitchBoard) + scroll, vMapUv.y);
+          vec2 uvAnim = vec2(-vMapUv.x * mix(0.65, 0.34, isPitchBoard) + scroll, vAtlas);
           vec4 ledTex = texture2D(nightMap, uvAnim);
-
-          // Blend club identity smoothly into graphic chevrons & tier ribbons.
-          float homeSide = smoothstep(-0.4, 0.4, cos(ang));
-          vec3 clubA = mix(uAwayPrimary, uHomePrimary, homeSide);
-          vec3 clubB = mix(uHomeSecondary, vec3(0.95, 0.78, 0.34), 0.35);
-          float accentCue = smoothstep(0.28, 0.75, abs(ledTex.b - ledTex.g) + max(0.0, ledTex.r - ledTex.g));
-          vec3 baseCol = mix(ledTex.rgb, mix(clubA, clubB, step(0.45, ledTex.r)) * 1.15, accentCue * 0.58);
-
-          // Upper tier fascias display sleeker rhythmic light bars so they frame the bowl cleanly.
-          if (isPitchBoard < 0.5) {
-            float bar = 0.5 + 0.5 * sin(uvAnim.x * 38.0 + vLedTier.x * 1.9);
-            vec3 fasciaCol = mix(vec3(0.04, 0.08, 0.18), clubA * 0.95 + vec3(0.06, 0.12, 0.24), 0.38 + 0.42 * bar);
-            baseCol = mix(fasciaCol, baseCol * 0.85, 0.28);
-          }
 
           // Subtle near-camera LED pixel pitch scanlines without distance aliasing.
           float dist = gl_FragCoord.z / gl_FragCoord.w;
           float pxFade = 1.0 - smoothstep(14.0, 42.0, dist);
           float scan = mix(1.0, 0.86 + 0.14 * sin(vMapUv.y * 96.0), pxFade * isPitchBoard);
 
-          // Synchronized stadium-wide GOAL celebration pulse & sweeping gold/club wave!
-          vec3 scoreCol = uCelebrationEnd > 0.0 ? uHomePrimary : uAwayPrimary;
+          // Synchronized stadium-wide GOAL celebration wave flashing scoring club's primary & secondary colors.
           float sweep = 0.5 + 0.5 * sin(ang * 10.0 - uTime * 12.5 + vLedTier.x * 1.4);
           float strobe = 0.7 + 0.3 * sin(uTime * 16.0);
-          vec3 goalRgb = mix(scoreCol * 1.35, vec3(1.0, 0.84, 0.36), 0.58 * sweep) * (1.15 + 0.45 * strobe) * mix(2.1, 1.0, isPitchBoard);
+          vec3 secondaryGold = mix(uScoringSecondary * 1.25, vec3(1.0, 0.84, 0.36), 0.45);
 
-          vec3 finalLed = mix(baseCol * (1.0 + 0.12 * uTension), goalRgb, uLedGoal * mix(0.72, 0.86, isPitchBoard));
+          vec3 finalLed;
+          if (goalBand > 0.5) {
+            float letterMask = smoothstep(0.55, 0.88, min(ledTex.r, min(ledTex.g, ledTex.b)));
+            float railMask = smoothstep(0.35, 0.72, ledTex.r - ledTex.b) * (1.0 - letterMask);
+            vec3 goalBg = mix(uScoringPrimary * 0.92, secondaryGold * 0.68, sweep) * (0.95 + 0.32 * strobe);
+            vec3 goalText = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.88, 0.46), 0.22 + 0.22 * strobe) * 1.48;
+            vec3 goalTakeover = mix(goalBg, secondaryGold * 1.38, railMask);
+            goalTakeover = mix(goalTakeover, goalText, letterMask);
+            finalLed = goalTakeover * mix(2.1, 1.05, isPitchBoard);
+          } else {
+            // Blend club identity smoothly into graphic chevrons & tier ribbons.
+            float homeSide = smoothstep(-0.4, 0.4, cos(ang));
+            vec3 clubA = mix(uAwayPrimary, uHomePrimary, homeSide);
+            vec3 clubB = mix(uHomeSecondary, vec3(0.95, 0.78, 0.34), 0.35);
+            float accentCue = smoothstep(0.28, 0.75, abs(ledTex.b - ledTex.g) + max(0.0, ledTex.r - ledTex.g));
+            vec3 baseCol = mix(ledTex.rgb, mix(clubA, clubB, step(0.45, ledTex.r)) * 1.15, accentCue * 0.58);
+
+            // Upper tier fascias display sleeker rhythmic light bars so they frame the bowl cleanly.
+            if (isPitchBoard < 0.5) {
+              float barSpeed = uLateDrama * uTime * 2.6;
+              float bar = 0.5 + 0.5 * sin(uvAnim.x * 38.0 + vLedTier.x * 1.9 + barSpeed);
+              vec3 fasciaCol = mix(vec3(0.04, 0.08, 0.18), clubA * 0.95 + vec3(0.06, 0.12, 0.24), 0.38 + 0.42 * bar);
+              baseCol = mix(fasciaCol, baseCol * 0.85, 0.28);
+            }
+
+            vec3 goalRgb = mix(uScoringPrimary * 1.38, secondaryGold, sweep) * (1.15 + 0.45 * strobe) * mix(2.1, 1.0, isPitchBoard);
+            float latePulse = (0.06 + 0.08 * sin(uTime * 5.2 + ang * 2.0)) * uLateDrama;
+            float walkPulse = 0.12 * uWalkoutFlare;
+            finalLed = mix(baseCol * (1.0 + 0.12 * uTension + latePulse + walkPulse), goalRgb, uLedGoal * mix(0.72, 0.86, isPitchBoard));
+          }
           diffuseColor.rgb *= finalLed * scan;
         } else {
           #include <map_fragment>
@@ -466,17 +592,29 @@ const haloMaterial = new T.MeshBasicMaterial({
   blending: T.AdditiveBlending,
   fog: false,
 })
-haloMaterial.customProgramCacheKey = () => 'stadium-halos-v1'
+haloMaterial.customProgramCacheKey = () => 'stadium-halos-v2'
 // All floodlight halos face the camera in one additive draw.
 haloMaterial.onBeforeCompile = (shader) => {
-  shader.vertexShader = shader.vertexShader.replace(
-    '#include <project_vertex>',
-    `
+  shader.uniforms.uWalkoutFlare = stadiumUniforms.walkoutFlare
+  shader.vertexShader =
+    'uniform float uWalkoutFlare;\n' +
+    shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
     vec4 mvPosition = modelViewMatrix * instanceMatrix[3];
-    mvPosition.xy += position.xy;
+    mvPosition.xy += position.xy * (1.0 + 0.24 * uWalkoutFlare);
     gl_Position = projectionMatrix * mvPosition;
   `,
-  )
+    )
+  shader.fragmentShader =
+    'uniform float uWalkoutFlare;\n' +
+    shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      #include <map_fragment>
+      diffuseColor.rgb *= 1.0 + 0.34 * uWalkoutFlare;
+    `,
+    )
 }
 const halos = new T.InstancedMesh(new T.PlaneGeometry(31, 19), haloMaterial, N / 6)
 scene.add(halos)
@@ -519,16 +657,20 @@ const twinkle = new T.PointsMaterial({
   depthWrite: false,
   blending: T.AdditiveBlending,
 })
-twinkle.customProgramCacheKey = () => 'stadium-flashes-v2'
+twinkle.customProgramCacheKey = () => 'stadium-flashes-v4'
 twinkle.onBeforeCompile = (shader) => {
   shader.uniforms.seconds = stadiumUniforms.time
   shader.uniforms.roar = stadiumUniforms.roar
   shader.uniforms.motion = stadiumUniforms.motion
   shader.uniforms.flashBurst = stadiumUniforms.flashBurst
   shader.uniforms.focusAngle = stadiumUniforms.focusAngle
+  shader.uniforms.goalWave = stadiumUniforms.goalWave
+  shader.uniforms.celebrationEnd = stadiumUniforms.celebrationEnd
+  shader.uniforms.lateDrama = stadiumUniforms.lateDrama
+  shader.uniforms.walkoutFlare = stadiumUniforms.walkoutFlare
   shader.uniforms.matchNight = matchNight
   shader.vertexShader =
-    `uniform float seconds, roar, motion, flashBurst, focusAngle;
+    `uniform float seconds, roar, motion, flashBurst, focusAngle, goalWave, celebrationEnd, lateDrama, walkoutFlare;
      uniform bool matchNight;
      attribute float kind;
      varying float vGlow;\n` +
@@ -538,7 +680,7 @@ twinkle.onBeforeCompile = (shader) => {
         `
     float phase = dot(position, vec3(3.1, 7.3, 2.8));
     if (matchNight) {
-      transformed.y += motion * (0.055 + 0.08 * roar) * sin(seconds * (2.2 + 0.6 * kind) + phase);
+      transformed.y += motion * (0.055 + 0.08 * roar + 0.025 * lateDrama) * sin(seconds * (2.2 + 0.6 * kind + 0.45 * lateDrama) + phase);
     } else {
       transformed.y += 0.085 * sin(seconds * 3.0 + phase);
     }
@@ -553,19 +695,24 @@ twinkle.onBeforeCompile = (shader) => {
       float ang = atan(position.z, position.x - 52.5);
       float angDiff = abs(atan(sin(ang - focusAngle), cos(ang - focusAngle)));
       float localSpark = 0.65 + 0.65 * smoothstep(2.1, 0.2, angDiff);
-      float burst = flashBurst * localSpark;
+      // Camera-flash wave radiating outward around the bowl from the scoring goal end.
+      float goalEndAng = celebrationEnd > 0.0 ? 0.0 : 3.14159265;
+      float goalAngDiff = abs(atan(sin(ang - goalEndAng), cos(ang - goalEndAng)));
+      float waveDist = goalWave - goalAngDiff * 0.85;
+      float flashRipple = step(0.001, goalWave) * roar * exp(-waveDist * waveDist * 4.5) * exp(-goalWave * 0.22);
+      float burst = flashBurst * localSpark + 0.34 * lateDrama + 0.28 * walkoutFlare + 0.85 * flashRipple;
       if (kind < 0.48) {
-        float breath = pow(0.5 + 0.5 * cos(t * (0.75 + 0.45 * sin(phase)) + phase), 3.0);
+        float breath = pow(0.5 + 0.5 * cos(t * (0.75 + 0.45 * sin(phase) + 0.32 * lateDrama) + phase), 3.0);
         gl_PointSize *= 0.82 + 0.58 * breath + 0.34 * burst;
         vGlow = (0.6 + 0.48 * breath + 0.38 * burst) * mix(0.38, 1.0, farFade);
       } else if (kind < 0.85) {
-        float pop = pow(0.5 + 0.5 * cos(t * (1.35 + 0.85 * sin(phase) + 0.45 * burst) + phase), mix(16.0, 9.5, clamp(burst, 0.0, 1.0)));
-        gl_PointSize *= 0.38 + 2.35 * pop * (1.0 + 0.55 * burst);
-        vGlow = (0.1 + 1.75 * pop * (1.0 + 0.5 * burst)) * mix(0.45, 1.0, farFade);
+        float pop = pow(0.5 + 0.5 * cos(t * (1.35 + 0.85 * sin(phase) + 0.45 * burst) + phase), mix(16.0, 8.8, clamp(burst, 0.0, 1.0)));
+        gl_PointSize *= 0.38 + 2.35 * pop * (1.0 + 0.55 * burst) + 0.85 * flashRipple;
+        vGlow = (0.1 + 1.75 * pop * (1.0 + 0.5 * burst) + 0.75 * flashRipple) * mix(0.45, 1.0, farFade);
       } else {
-        float shimmer = pow(0.5 + 0.5 * cos(t * (1.05 + 0.5 * cos(phase)) + phase), 5.0);
-        gl_PointSize *= 0.76 + 0.68 * shimmer + 0.34 * roar;
-        vGlow = (0.48 + 0.52 * shimmer + 0.32 * roar) * mix(0.38, 1.0, farFade);
+        float shimmer = pow(0.5 + 0.5 * cos(t * (1.05 + 0.5 * cos(phase) + 0.45 * lateDrama) + phase), mix(5.0, 3.6, lateDrama));
+        gl_PointSize *= 0.76 + 0.68 * shimmer + 0.34 * roar + 0.28 * lateDrama + 0.35 * flashRipple;
+        vGlow = (0.48 + 0.52 * shimmer + 0.32 * roar + 0.34 * lateDrama + 0.4 * flashRipple) * mix(0.38, 1.0, farFade);
       }
     } else {
       gl_PointSize *= 0.34 + 1.91 * pow(0.5 + 0.5 * cos(seconds * (1.7 + 0.73 * sin(phase)) + phase), 7.0);
@@ -613,7 +760,7 @@ for (const a of [bulbs, flashes]) {
   )
 }
 
-const bladeCount = 42000
+const bladeCount = mobileGpu ? 24000 : 42000
 const blades = new Float32Array(bladeCount * 9)
 const colors = new Uint8Array(bladeCount * 9)
 for (let i = 0; i < bladeCount; i++) {
@@ -694,7 +841,7 @@ const netMat = new T.LineBasicMaterial({
   transparent: true,
   depthWrite: false,
 })
-netMat.customProgramCacheKey = () => 'stadium-net-v2'
+netMat.customProgramCacheKey = () => 'stadium-net-v3'
 netMat.onBeforeCompile = (shader) => {
   shader.uniforms.matchNight = matchNight
   shader.uniforms.uTime = stadiumUniforms.time
@@ -702,9 +849,10 @@ netMat.onBeforeCompile = (shader) => {
   shader.uniforms.uWindDir = stadiumUniforms.windDir
   shader.uniforms.uWindStrength = stadiumUniforms.windStrength
   shader.uniforms.uNetHit = stadiumUniforms.netHit
+  shader.uniforms.uNetHitEnd = stadiumUniforms.netHitEnd
   shader.vertexShader =
     `uniform bool matchNight;
-     uniform float uTime, uMotion, uWindStrength;
+     uniform float uTime, uMotion, uWindStrength, uNetHitEnd;
      uniform vec2 uWindDir;
      uniform vec4 uNetHit;
      varying float vNetSheen;\n` +
@@ -716,6 +864,10 @@ netMat.onBeforeCompile = (shader) => {
       if (matchNight) {
         // Local net coordinates run x in [105, 106.8], y in [0, 2.44], z in [-3.66, 3.66]
         // (automatically mirrors outward on the opposite cloned goal in 11v11!).
+        vec4 netWorld = modelMatrix * vec4(position, 1.0);
+        float thisEnd = netWorld.x >= 52.5 ? 1.0 : -1.0;
+        float hitThisGoal = step(0.0, thisEnd * uNetHitEnd);
+
         float backPin = clamp((position.x - 105.0) / 1.8, 0.0, 1.0);
         float groundPin = clamp(position.y * 2.8, 0.0, 1.0);
         float sideEdge = clamp((3.66 - abs(position.z)) * 2.1, 0.0, 1.0);
@@ -738,9 +890,9 @@ netMat.onBeforeCompile = (shader) => {
         transformed.y += breeze * 0.55 * isRoof;
         transformed.z += breeze * 0.55 * isSide * sign(position.z);
 
-        // Multi-axis elastic ball impact pocket + inward Y/Z cord tension + dual-frequency traveling waves.
+        // Per-goal isolated multi-axis elastic impact pocket + harmonic stanchion wave + realistic damping.
         float strain = 0.0;
-        if (uNetHit.x >= 0.0 && (uNetHit.x < 2.6 || abs(uNetHit.w) > 0.0001)) {
+        if (hitThisGoal > 0.5 && uNetHit.x >= 0.0 && (uNetHit.x < 2.8 || abs(uNetHit.w) > 0.0001)) {
           float age = uNetHit.x;
           float hitY = uNetHit.y;
           float hitZ = uNetHit.z;
@@ -748,22 +900,39 @@ netMat.onBeforeCompile = (shader) => {
           float dx = 106.8 - position.x;
           float dy = position.y - hitY;
           float dz = position.z - hitZ;
-          float r = length(vec2(dy, dz) + vec2(0.0, 0.0)) + dx * 0.72;
-          float pulse = max(0.0, age - 0.072 * r);
-          float fastRipple = 0.145 * sin(pulse * 34.0) * exp(-3.4 * pulse - 0.82 * r);
-          float heavyRecoil = 0.068 * sin(pulse * 14.5) * exp(-1.9 * pulse - 0.55 * r);
-          float pocket = depth * exp(-1.42 * r * r);
+          float r2d = length(vec2(dy, dz));
+          float r = r2d + dx * 0.72;
+
+          // Primary impact pocket + high-frequency cord flutter + heavy low-frequency mesh recoil.
+          float pulse = max(0.0, age - 0.068 * r);
+          float pocket = depth * exp(-1.38 * r * r);
+          float fastRipple = 0.148 * sin(pulse * 34.0) * exp(-3.2 * pulse - 0.78 * r);
+          float heavyRecoil = 0.078 * sin(pulse * 13.5) * exp(-1.75 * pulse - 0.48 * r);
+
+          // Secondary harmonic ripple traveling across the stanchion frame + edge reflection echo.
+          float frameWave = max(0.0, age - 0.105 * r);
+          float stanchionHarmonic =
+            0.044 * sin(frameWave * 21.0 - r * 3.1) * cos(position.z * 0.85 + position.y * 1.15) *
+            exp(-1.55 * frameWave - 0.28 * r) * smoothstep(0.18, 0.95, r);
+          float edgeDist = min(abs(3.66 - abs(position.z)), abs(2.44 - position.y));
+          float echoPulse = max(0.0, age - 0.13 * max(0.0, 2.6 - edgeDist));
+          float frameEcho = 0.026 * sin(echoPulse * 19.0) * exp(-2.1 * echoPulse - 0.45 * edgeDist);
+
           float mask = backPin * clamp(min(position.y, 3.66 - abs(position.z) + 0.35 * isSide) * 3.4, 0.0, 1.0);
-          float pushX = mask * (pocket + fastRipple + heavyRecoil);
+          float pushX = mask * (pocket + fastRipple + heavyRecoil + stanchionHarmonic + frameEcho);
           transformed.x += pushX;
+
           // Inward elastic tension pull on neighboring cords as the pocket stretches backward.
-          float pull = clamp(pocket * 0.22 + abs(fastRipple) * 0.18, 0.0, 0.14) * mask * smoothstep(0.06, 0.45, r) * exp(-0.9 * r);
-          vec2 toHit = vec2(-dy, -dz) / max(0.18, length(vec2(dy, dz)));
+          float pull = clamp(pocket * 0.24 + abs(fastRipple) * 0.18 + abs(stanchionHarmonic) * 0.15, 0.0, 0.15)
+                     * mask * smoothstep(0.06, 0.45, r) * exp(-0.85 * r);
+          vec2 toHit = vec2(-dy, -dz) / max(0.18, r2d);
           transformed.y += toHit.x * pull * groundPin;
           transformed.z += toHit.y * pull * sideEdge;
-          // Roof & side bleed flex.
-          transformed.y -= isRoof * clamp(abs(pushX) * 0.22, 0.0, 0.09);
-          strain = clamp(abs(pushX) * 2.6, 0.0, 1.0);
+
+          // Coupled roof droop & side-panel billow flex during net recoil.
+          transformed.y -= isRoof * clamp(abs(pushX) * 0.24, 0.0, 0.10);
+          transformed.z += isSide * sign(position.z) * clamp(pushX * 0.18, -0.06, 0.08);
+          strain = clamp(abs(pushX) * 2.8 + abs(stanchionHarmonic) * 3.5, 0.0, 1.0);
         }
         vNetSheen = clamp(position.y / 2.44, 0.0, 1.0) * 0.45 + strain * 0.55;
       }
@@ -797,14 +966,27 @@ for (let i = 0; i < response.length; i++) {
     Math.min(1, 1.9 * y, 1.8 * (3.66 + z))
 }
 
-export type NetHit = { age: number; y: number; z: number; depth: number }
-export function stadium(t: number, hit?: NetHit) {
+export type NetHit = MoodNetHit
+export function stadium(t: number, hit?: NetHit, lateDrama?: number) {
   const filmMode = !matchNight.value
-  const roar = stepAtmosphere(t, hit, filmMode, reduced.matches, camera.position)
+  const roar = stepAtmosphere(t, hit, filmMode, reduced.matches, camera.position, lateDrama)
 
   twinkle.size = (filmMode ? 0.51 : 0.56) + roar * 0.34 + (filmMode ? 0 : stadiumUniforms.flashBurst.value * 0.18)
   const q = detail.value
-  flashGeo.setDrawRange(0, q === 0 ? 720 : q === 1 ? 1100 : flashCount)
+  flashGeo.setDrawRange(
+    0,
+    mobileGpu
+      ? q === 0
+        ? 450
+        : q === 1
+          ? 820
+          : flashCount
+      : q === 0
+        ? 720
+        : q === 1
+          ? 1100
+          : flashCount,
+  )
   details.update()
 
   // Preserve exact CPU net deformation for Film Mode; Match Night runs multi-axis net physics on the GPU.
@@ -839,13 +1021,17 @@ export function stadium(t: number, hit?: NetHit) {
     attr.needsUpdate = true
   }
 
-  camera.getWorldDirection(forward)
-  lawn.position.set(
-    Math.round((camera.position.x + forward.x * 7) / 24) * 24,
-    0,
-    Math.round((camera.position.z + forward.z * 7) / 24) * 24,
-  )
-  bg.setDrawRange(0, (q === 2 ? bladeCount : 20000) * 3)
-  lawn.visible = !hit && camera.position.y < 6
-  net.material.opacity = camera.position.x > 105 ? 0.115 : hit ? 0.21 : 0.34
+  const showLawn = !hit && camera.position.y < 6 && (mobileGpu ? q >= 2 : q > 0)
+  lawn.visible = showLawn
+  if (showLawn) {
+    camera.getWorldDirection(forward)
+    lawn.position.set(
+      Math.round((camera.position.x + forward.x * 7) / 24) * 24,
+      0,
+      Math.round((camera.position.z + forward.z * 7) / 24) * 24,
+    )
+    bg.setDrawRange(0, (q === 2 ? bladeCount : 20000) * 3)
+  }
+  const behindNet = camera.position.x > 105 || camera.position.x < 0
+  net.material.opacity = behindNet ? 0.12 : 0.3
 }

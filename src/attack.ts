@@ -18,7 +18,7 @@ function move(r: Runner, wish: V, h: number, celebrating = false) {
   const delta = wish
     .clone()
     .sub(r.velocity)
-    .clampLength(0, h * 24)
+    .clampLength(0, h * 22.5)
   r.velocity.add(delta)
   r.pos.addScaledVector(r.velocity, h)
   r.pos.x = limit(r.pos.x, celebrating ? 40 : 63, 101)
@@ -149,7 +149,7 @@ export class Attack {
     this.started = true
     const target = this.passTarget,
       receiver = this.runners[target]
-    const duration = limit(receiver.pos.distanceTo(this.runner.pos) / (loft ? 15 : 21), 0.32, 1.34)
+    const duration = limit(receiver.pos.distanceTo(this.runner.pos) / (loft ? 15 : 18), 0.32, 1.34)
     const to = receiver.pos.clone()
     to.x = Math.min(99.4, to.x + duration * 4.25)
     to.y = R

@@ -648,3 +648,17 @@ aside p {
 .editions button {
   transition: none;
 }
+@media (pointer: coarse) {
+  .tools button {
+    backdrop-filter: none;
+    background: #0b1420e6;
+  }
+  aside {
+    backdrop-filter: none;
+    background: #0b1423fa;
+  }
+  .editions {
+    backdrop-filter: none;
+    background: rgba(15, 22, 34, 0.94);
+  }
+}

@@ -6,15 +6,29 @@ import './game.css'
 import './match.css'
 import './broadcast.css'
 import { sweet } from './freekick'
+import { teams } from './clubs'
+import { crest } from './crests'
 import { fixture } from './fixture'
 import { lobby, backButton, menuTools, lobbyControls } from './lobby'
 import './lobby.css'
 import './league.css'
 import { Vector3 as V } from 'three'
-import { Match, neutral, booking, formations, type Shape } from './match'
+import {
+  Match,
+  neutral,
+  booking,
+  formations,
+  type Shape,
+  type Input,
+  type TacticalMentality,
+  type ShotStyle,
+  type GoalMeta,
+} from './match'
 import type { Frame, Angle } from './matchView'
-import { controller } from './pad'
-import { FrameBudget } from './frameBudget'
+import type { ReplayAngle } from './cameraRig'
+import type { ClipAnalysis } from './replayMotion'
+import { controller, hasGamepad, onGamepadConnect } from './pad'
+import { FrameBudget, FramePacer } from './frameBudget'
 import * as audio from './gameAudio'
 
 const main = document.createElement('main')
@@ -26,7 +40,7 @@ const logo = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
 const icon = (d: string) => '<svg viewBox="0 0 24 24"><path d="' + d + '"/></svg>'
 main.innerHTML = `
 <header>${backButton}<div id="identity">${logo}</div>
- <div id="scorebug" hidden><b id="period">1H</b><time id="clock">00:00</time><span>MAR</span><strong id="scoreline">0 – 0</strong><span>NOR</span></div>
+ <div id="scorebug" hidden><b id="period">1H</b><time id="clock">00:00</time><em id="added" hidden></em><span>MAR</span><strong id="scoreline">0 – 0</strong><span>NOR</span></div>
  <nav>${menuTools}
  <button id="view" aria-label="Change camera" hidden>${icon('M3 6h12v12H3zM15 10l6-3v10l-6-3Z')}</button>
  <button id="audio" aria-label="Toggle sound"></button>
@@ -35,34 +49,46 @@ main.innerHTML = `
 ${lobby}
 <div id="onPitch" hidden>
  <section id="notice" hidden></section>
+ <div id="subToast" hidden role="status" aria-live="polite"></div>
  <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>⊕</div>
  <div id="strength" hidden><small></small><div class="meter"><i id="power"></i><em></em><b id="needle"></b></div></div>
  <div id="hud">
-  <div id="who"><b></b><span></span><i></i></div>
-  <div id="pitchMap"><svg viewBox="0 0 210 136"><path d="M1 1h208v134H1z M105 1v134M1 28h32v80H1 M209 28h-32v80h32 M1 50h11v36H1 M209 50h-11v36h11"/><circle cx="105" cy="68" r="18"/></svg>${'<i></i>'.repeat(23)}</div>
+  <div id="whoWrap"><div id="tacticBadge" hidden></div><div id="who"><b></b><span></span><i></i></div></div>
+  <div id="pitchMap"><svg viewBox="0 0 210 136"><path d="M1 1h208v134H1z M105 1v134M1 28h32v80H1 M209 28h-32v80h32 M1 50h11v36H1 M209 50h-11v36h11"/><circle cx="105" cy="68" r="18"/></svg>${'<i class="t0"></i>'.repeat(11)}${'<i class="t1"></i>'.repeat(11)}<i></i></div>
   <div id="shortcuts"></div>
  </div>
  <div id="stick"><i></i></div>
  <div id="touch"><button id="through">Through</button><button id="lob">Lob</button><button id="dash">Sprint</button><button id="pass">Pass</button><button class="gold" id="shoot">Shoot</button></div>
 </div>
 <div id="formationBoard" hidden></div>
-<div id="highlight" hidden><div><small></small><b></b></div>
+<div id="highlight" hidden>
+  <div class="hlCard">
+    <span id="hlCrest" hidden aria-hidden="true"></span>
+    <span class="hlCopy"><small></small><b></b><div id="hlMeta" hidden></div></span>
+  </div>
   <section id="transport" aria-label="Replay controls" hidden>
     <button id="freeze" aria-label="Pause replay"></button>
-    <input id="scrub" aria-label="Replay position" type="range" min="0" max="1000" value="0">
+    <span class="scrubWrap">
+      <input id="scrub" aria-label="Replay position" type="range" min="0" max="1000" value="0">
+      <i class="scrubMark strike" id="markStrike" hidden aria-hidden="true"></i>
+      <i class="scrubMark goal" id="markGoal" hidden aria-hidden="true"></i>
+    </span>
+    <button id="reviewAngle" aria-label="Change replay angle">Director</button>
     <button id="reviewRate" aria-label="Change replay speed"></button>
   </section>
   <button id="skip">Skip ›</button>
 </div>
 <section id="summary" hidden>
  <div id="resultCard"><h2></h2><div class="fixture"></div>
- <p id="leagueResult" hidden></p><p id="scorers"></p></div>
+ <p id="leagueResult" hidden></p><div id="scorers"></div><div id="motm" hidden></div></div>
  <div id="report"></div>
  <div id="resultActions">
  <button id="halfTeam">Manage team</button>
  <div class="matchActions"><button class="gold" id="continue"></button><button id="again">Last goal</button><button id="exit">Menu</button></div>
  </div>
 </section>
+<div id="replayBug" hidden aria-hidden="true"><i></i>REPLAY<em id="replayCamTag"></em></div>
+<div id="replayWipe" hidden aria-hidden="true"><span>92<sup>ND</sup></span></div>
 <dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">×</button></div>
 <div class="menuBody"><h2 id="menuTitle">Controls</h2>
 <div id="pauseStats"></div>
@@ -78,13 +104,14 @@ ${lobby}
 <dl><dt>Touch</dt><dd>Drag the stick to move or aim. Hold Sprint while running. Hold Shoot and release in green for a Star Strike. Slide your shooting thumb up or down to add curl.</dd>
 <dt>Restarts</dt><dd>Pass for a short throw or corner. Lob for a long throw or cross. Aim and hold Shoot for penalties and direct free kicks.</dd>
 <dt>Keeper</dt><dd>Keepers save and distribute automatically. Pass back to take control at their feet.</dd>
-<dt>Move</dt><dd>Arrow keys or left stick. Hold W or right trigger to sprint.</dd>
-<dt>Pass</dt><dd>S passes to the white ring. A lobs and E plays into space. Aim with the arrows.</dd>
-<dt>Shoot</dt><dd>Hold D or Space and aim up or down. Release in green. Tap Z or C to add curl.</dd>
+<dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
+<dt>Pass</dt><dd>S passes to the white ring (hold Q+S for 1–2 wall pass). A lobs and E plays into space.</dd>
+<dt>Shoot</dt><dd>Hold D or Space and aim up or down; release in green. Hold Q finesse, C driven, or Z chip.</dd>
 <dt>Defend</dt><dd>S or Q switches players. Hold E to press. D tackles. A slides and can give away a foul.</dd>
-<dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Bumpers curl.</dd>
-<dt>View</dt><dd>V changes camera. R replays the last goal. Esc pauses.</dd></dl>
-<div id="options"><label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
+<dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Hold LB for finesse or 1–2, RB for driven shots, LT to shield or jockey; bumpers switch replay cam.</dd>
+<dt>View</dt><dd>V changes camera or replay angle. T cycles tactics. R replays the last goal. Esc pauses.</dd></dl>
+<div id="options"><label>Mentality<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High Press</option></select></label>
+<label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
 <label>Camera<select id="angle"><option>Broadcast</option><option>Close</option><option>Wide</option></select></label>
 <label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label>
 <label>Stadium volume<input id="mix" type="range" min="0" max="100" value="80"></label>
@@ -96,15 +123,29 @@ const setup = fixture(main)
 let pitch: typeof import('./pitch')
 let loading: Promise<void> | undefined
 let starting = false
+let recovering = false
 function prepare() {
   if (!loading)
     loading = import('./pitch')
       .then((module) => {
         pitch = module
         graphicsSetting()
+        const canvas = document.querySelector('canvas')
+        canvas?.addEventListener('webglcontextlost', () => {
+          recovering = true
+          suspendIfIdle()
+        })
+        canvas?.addEventListener('webglcontextrestored', () => {
+          recovering = false
+          reviewDirty = true
+          wake()
+        })
         window.onresize = () => {
           pitch.resize()
+          stickRect = null
+          mapW = mapH = meterW = 0
           reviewDirty = true
+          wake()
         }
         audio.prepareMatch(!prefersReduced.matches)
       })
@@ -120,8 +161,134 @@ function prepare() {
 const flow = lobbyControls(main, setup, prepare)
 let clubs = setup.clubs
 const menu = $('menu') as HTMLDialogElement
-const map = Array.from(document.querySelectorAll<HTMLElement>('#pitchMap i'))
+const scorebugEl = $('scorebug')
+const pitchMapEl = $('pitchMap')
+const map = Array.from(pitchMapEl.querySelectorAll<HTMLElement>('i'))
+const periodEl = $('period')
+const clockEl = $('clock')
+const addedEl = $('added')
+const scorelineEl = $('scoreline')
+const markerEl = $('marker')
+const bullEl = $('bull')
+const whoEl = $('who')
+const whoNumEl = whoEl.querySelector('b')!
+const whoNameEl = whoEl.querySelector('span')!
+const whoBarEl = whoEl.querySelector('i')!
+const tacticBadgeEl = $('tacticBadge')
+const shortcutsEl = $('shortcuts')
+const noticeEl = $('notice')
+const subToastEl = $('subToast')
+const strengthEl = $('strength')
+const strengthLabelEl = strengthEl.querySelector('small')!
+const meterEl = strengthEl.querySelector<HTMLElement>('.meter')!
+const powerEl = $('power')
+const needleEl = $('needle')
+const highlightEl = $('highlight')
+const highlightSmallEl = highlightEl.querySelector('small')!
+const highlightBoldEl = highlightEl.querySelector('b')!
+const hlCrestEl = $('hlCrest')
+const hlMetaEl = $('hlMeta')
+const replayBugEl = $('replayBug')
+const replayCamTagEl = $('replayCamTag')
+const replayWipeEl = $('replayWipe')
+const reviewAngleBtn = $('reviewAngle')
+const markStrikeEl = $('markStrike')
+const markGoalEl = $('markGoal')
 const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)')
+const isMobile =
+  matchMedia('(any-pointer: coarse)').matches ||
+  /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+const defaultTargetFps = isMobile ? 60 : 0
+let targetFps = defaultTargetFps
+const pacer = new FramePacer()
+let thermalLevel = 'nominal'
+const FIXED_DT = 1 / 60
+let accumulator = 0
+let rafId = 0
+let mapW = 0,
+  mapH = 0,
+  meterW = 0,
+  lastMarkerX = NaN,
+  lastMarkerY = NaN,
+  lastBullX = NaN,
+  lastBullY = NaN,
+  lastEnergyPct = -1,
+  lastEnergyTone = -1,
+  lastPowerKey = -1,
+  wasSweet = false
+let matchKits: [number, number] = [0, 1]
+let clubCodes: [string, string] = [teams[0].code, teams[1].code]
+const FALLBACK_REPLAY_ANGLES: readonly ReplayAngle[] = [
+  'Director',
+  'BehindGoal',
+  'GoalNet',
+  'StrikerLow',
+  'TacticalHigh',
+]
+const REPLAY_ANGLE_LABELS: Record<ReplayAngle, string> = {
+  Director: 'Director',
+  BehindGoal: 'Behind',
+  GoalNet: 'Goal Net',
+  StrikerLow: 'Low Cam',
+  TacticalHigh: 'Tactical',
+}
+const REPLAY_BUG_LABELS: Record<ReplayAngle, string> = {
+  Director: 'DIRECTOR',
+  BehindGoal: 'BEHIND GOAL',
+  GoalNet: 'GOAL NET',
+  StrikerLow: 'LOW CAM',
+  TacticalHigh: 'TACTICAL',
+}
+type ExtendedClipAnalysis = ClipAnalysis & { goalZ?: number }
+type MatchAudioTelemetry = Match & {
+  lastSaveSpeed?: number
+  lastBounceSpeed?: number
+  lastNetSpeed?: number
+  lastNearMissCloseness?: number
+}
+function drawPitch(
+  match: Match,
+  frame: Frame,
+  camAngle: Angle,
+  keys: Input,
+  isReplay = false,
+  rAngle: ReplayAngle = 'Director',
+  codes?: readonly [string, string],
+  goalBanner?: string,
+  replayScorer?: number,
+  replayFocusZ?: number,
+) {
+  return (
+    pitch.drawMatch as (
+      m: Match,
+      s: Frame,
+      angle: Angle,
+      input: Input,
+      replay?: boolean,
+      replayAngle?: ReplayAngle,
+      clubCodes?: readonly [string, string],
+      goalBanner?: string,
+      replayScorer?: number,
+      replayFocusZ?: number,
+    ) => { x: number; y: number }
+  )(match, frame, camAngle, keys, isReplay, rAngle, codes, goalBanner, replayScorer, replayFocusZ)
+}
+const MENTALITY_ORDER: readonly TacticalMentality[] = ['balanced', 'press', 'counter']
+const MENTALITY_LABELS: Record<TacticalMentality, string> = {
+  counter: 'Counter',
+  balanced: 'Balanced',
+  press: 'High Press',
+}
+const CLUB_BAR_COLORS = ['#3b82f6', '#e2ecff', '#ffbc16', '#16b981', '#ef4444', '#a855f7']
+function haptic(pattern: number | number[]) {
+  if (prefersReduced.matches) return
+  try {
+    navigator.vibrate?.(pattern)
+  } catch {
+    /* Ignore unsupported or blocked haptics. */
+  }
+}
+const aimPoint = new V()
 const held = new Set<string>()
 let m = new Match(),
   home = true,
@@ -132,7 +299,10 @@ let m = new Match(),
   sz = 0,
   axisX = 0,
   axisY = 0,
-  padRun = false
+  padRun = false,
+  padFinesse = false,
+  padDriven = false,
+  padShield = false
 let prev = performance.now(),
   clock = 0,
   conserve = false,
@@ -147,9 +317,23 @@ let frames: Frame[] = [],
   reviewRate = 0.55,
   reviewDirty = false,
   reviewSide = 1,
+  reviewAngle: ReplayAngle = 'Director',
+  pendingReplayAngle: ReplayAngle | null = null,
+  reviewAuto = false,
+  reviewPass = 1,
+  reviewClipInfo: ExtendedClipAnalysis | null = null,
+  reviewGoalSounded = false,
+  wipeTimer = 0,
+  wipeSwapTimer = 0,
+  wipePending = false,
+  scorePulseTimer = 0,
+  lastScoreKey = -1,
+  wasAddedVisible = false,
+  subToastTimer = 0,
   returnToPause = false,
   clip: Frame[] = [],
   intro = -1
+const pendingSubLog = new Map<number, { outName: string; inName: string; inNumber: number }>()
 let toast = '',
   until = 0,
   previousTip = ''
@@ -159,16 +343,75 @@ const status = (text: string) => {
   until = clock + 1.35
 }
 const budget = new FrameBudget()
-function graphicsSetting() {
-  mode = +select('quality').value
+function autoQuality() {
   const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
   const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  pitch?.graphics(mode < 0 ? (limited ? 0 : phone ? 1 : 2) : mode)
+  return limited ? 0 : phone ? 1 : 2
+}
+function applyThermal(level: string) {
+  thermalLevel = level
+  let changed = false
+  if (level === 'light') {
+    targetFps = defaultTargetFps > 0 ? Math.min(defaultTargetFps, 60) : 60
+    if (mode < 0 && pitch && pitch.quality > 1) {
+      pitch.graphics(1, conserve)
+      changed = true
+    }
+  } else if (level === 'moderate') {
+    targetFps = 45
+    const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
+    const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+    const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
+    const modQ = limited ? 0 : phone ? 0 : 1
+    if (mode < 0 && pitch && pitch.quality > modQ) {
+      pitch.graphics(modQ, conserve)
+      changed = true
+    }
+  } else if (level === 'severe' || level === 'critical') {
+    targetFps = 30
+    if (mode < 0) {
+      if (!conserve || (pitch && pitch.quality > 0)) changed = true
+      conserve = true
+      pitch?.graphics(0, true)
+    }
+  } else if (level === 'nominal') {
+    targetFps = defaultTargetFps
+    if (mode < 0) {
+      const defQ = autoQuality()
+      if (conserve || (pitch && pitch.quality !== defQ)) changed = true
+      conserve = false
+      budget.reset()
+      pitch?.graphics(defQ, false)
+    }
+  }
+  if (changed) {
+    if (review >= 0) reviewDirty = true
+    wake()
+  }
+}
+window.addEventListener('minute-thermal', (e: Event) => {
+  const detail = (e as CustomEvent)?.detail
+  const level =
+    typeof detail === 'string'
+      ? detail
+      : detail?.level ?? (e as Event & { level?: string }).level
+  if (typeof level === 'string') applyThermal(level)
+})
+{
+  const initialThermal = (window as Window & { __minuteThermal?: { level?: string } })
+    .__minuteThermal?.level
+  if (typeof initialThermal === 'string') applyThermal(initialThermal)
+}
+function graphicsSetting() {
+  mode = +select('quality').value
+  pitch?.graphics(mode < 0 ? autoQuality() : mode)
   reviewDirty = true
   budget.reset()
   conserve = false
+  if (mode < 0 && thermalLevel !== 'nominal') applyThermal(thermalLevel)
   try { localStorage.setItem('92.quality', String(mode)) } catch { /* Session setting only. */ }
+  wake()
 }
 try {
   const setting = localStorage.getItem('92.quality')
@@ -187,6 +430,7 @@ try {
 main.dataset.stick = controlSide.value
 controlSide.onchange = () => {
   clear()
+  stickRect = null
   main.dataset.stick = controlSide.value
   try { localStorage.setItem('92.stick', controlSide.value) } catch { /* Session only. */ }
 }
@@ -215,9 +459,154 @@ $('audio').onclick = () => {
 const mix = $('mix') as HTMLInputElement
 mix.value = String(audio.volume * 100)
 mix.oninput = () => audio.setVolume(mix.valueAsNumber / 100)
+function syncMentalityUI(val: TacticalMentality) {
+  select('mentality').value = val
+  tacticBadgeEl.dataset.mentality = val
+  tacticBadgeEl.hidden = val === 'balanced'
+  if (val !== 'balanced') setText(tacticBadgeEl, val === 'press' ? 'HIGH PRESS' : 'COUNTER')
+}
+function applyMentality(next: TacticalMentality, announce = true) {
+  m.setMentality(0, next)
+  syncMentalityUI(next)
+  if (announce) status('Mentality · ' + MENTALITY_LABELS[next])
+}
+select('mentality').onchange = () =>
+  applyMentality(select('mentality').value as TacticalMentality, !menu.open)
+function clearReplayWipe() {
+  if (wipeTimer) {
+    clearTimeout(wipeTimer)
+    wipeTimer = 0
+  }
+  if (wipeSwapTimer) {
+    clearTimeout(wipeSwapTimer)
+    wipeSwapTimer = 0
+  }
+  wipePending = false
+  pendingReplayAngle = null
+  replayWipeEl.classList.remove('active')
+  replayWipeEl.hidden = true
+}
+function triggerReplayWipe(onMidpoint?: () => void) {
+  if (prefersReduced.matches) {
+    onMidpoint?.()
+    return
+  }
+  const keepPendingAngle = pendingReplayAngle
+  clearReplayWipe()
+  pendingReplayAngle = keepPendingAngle
+  replayWipeEl.hidden = false
+  void replayWipeEl.offsetWidth
+  replayWipeEl.classList.add('active')
+  if (onMidpoint) {
+    wipePending = true
+    wipeSwapTimer = setTimeout(() => {
+      wipeSwapTimer = 0
+      wipePending = false
+      if (review >= 0) onMidpoint()
+    }, 115) as unknown as number
+  }
+  wipeTimer = setTimeout(() => {
+    wipeTimer = 0
+    replayWipeEl.classList.remove('active')
+    replayWipeEl.hidden = true
+  }, 360) as unknown as number
+}
+function clearScorePulse() {
+  if (scorePulseTimer) {
+    clearTimeout(scorePulseTimer)
+    scorePulseTimer = 0
+  }
+  scorebugEl.classList.remove('goalPulse')
+}
+function triggerScorePulse() {
+  if (prefersReduced.matches) return
+  clearScorePulse()
+  void scorebugEl.offsetWidth
+  scorebugEl.classList.add('goalPulse')
+  scorePulseTimer = setTimeout(() => {
+    scorePulseTimer = 0
+    scorebugEl.classList.remove('goalPulse')
+  }, 1100) as unknown as number
+}
+function clearSubToast() {
+  if (subToastTimer) {
+    clearTimeout(subToastTimer)
+    subToastTimer = 0
+  }
+  subToastEl.classList.remove('active')
+  subToastEl.hidden = true
+  subToastEl.textContent = ''
+}
+function showSubToast(entries: { inName: string; outName: string }[]) {
+  if (!entries.length) return
+  clearSubToast()
+  subToastEl.innerHTML = entries
+    .map(
+      ({ inName, outName }) =>
+        `<span class="subRow"><b class="subIn">↑ ${inName}</b><em class="subDot">·</em><b class="subOut">↓ ${outName}</b></span>`,
+    )
+    .join('')
+  subToastEl.hidden = false
+  if (!prefersReduced.matches) {
+    void subToastEl.offsetWidth
+    subToastEl.classList.add('active')
+  }
+  subToastTimer = setTimeout(() => {
+    subToastTimer = 0
+    subToastEl.classList.remove('active')
+    subToastEl.hidden = true
+  }, 3400) as unknown as number
+}
+function syncPendingSubs() {
+  for (const [slot, resNum] of m.changes) {
+    if (!pendingSubLog.has(slot)) {
+      const sub = m.bench.find((r) => r.number === resNum)
+      if (sub && m.players[slot]) {
+        pendingSubLog.set(slot, { outName: m.players[slot].name, inName: sub.name, inNumber: resNum })
+      }
+    }
+  }
+}
+function checkExecutedSubs() {
+  syncPendingSubs()
+  if (!pendingSubLog.size) return
+  const executed: { inName: string; outName: string }[] = []
+  for (const [slot, info] of pendingSubLog) {
+    if (!m.changes.has(slot)) {
+      pendingSubLog.delete(slot)
+      if (m.players[slot]?.number === info.inNumber) {
+        executed.push({ inName: info.inName, outName: info.outName })
+      }
+    }
+  }
+  if (executed.length) showSubToast(executed)
+}
+function formatGoalMeta(meta: GoalMeta | null | undefined): string {
+  if (!meta) return ''
+  const parts: string[] = []
+  if (meta.badge) parts.push(meta.badge)
+  if (meta.speedKmh > 0) parts.push(Math.round(meta.speedKmh) + ' KM/H')
+  if (meta.distanceM > 0) parts.push(Math.round(meta.distanceM) + 'M')
+  if (meta.assist) parts.push('AST: ' + meta.assist.toUpperCase())
+  return parts.join(' · ')
+}
+function setGoalBanner(teamIndex: number | null, meta?: GoalMeta | null) {
+  if (teamIndex !== null) {
+    const kitId = matchKits[teamIndex]
+    hlCrestEl.innerHTML = crest(kitId)
+    hlCrestEl.hidden = false
+    highlightEl.style.setProperty('--hl-accent', CLUB_BAR_COLORS[kitId] ?? teams[kitId].primary)
+  } else {
+    hlCrestEl.hidden = true
+    highlightEl.style.removeProperty('--hl-accent')
+  }
+  const metaText = formatGoalMeta(meta)
+  hlMetaEl.hidden = !metaText
+  if (metaText) setText(hlMetaEl, metaText)
+}
 function clear() {
   held.clear()
-  sprint = padRun = false
+  sprint = padRun = padFinesse = padDriven = padShield = false
   sx = sz = axisX = axisY = 0
   stickId = -1
   contacts.clear()
@@ -241,6 +630,7 @@ function layout() {
   $('onPitch').hidden = home || summary || watching
   $('highlight').hidden = home || summary || !watching
   $('transport').hidden = review < 0
+  replayBugEl.hidden = home || summary || review < 0
   $('summary').hidden = !summary
   audio.scene(
     home
@@ -263,18 +653,31 @@ function layout() {
 }
 function toMenu(page = 0) {
   clear()
+  clearReplayWipe()
+  clearScorePulse()
+  clearSubToast()
+  pendingSubLog.clear()
+  lastScoreKey = -1
+  wasAddedVisible = false
+  setGoalBanner(null, null)
+  accumulator = 0
   returnToPause = false
   home = true
   intro = -1
   clip = []
   summary = false
   review = -1
+  reviewAuto = false
+  reviewClipInfo = null
   lastGoal = []
   frames = []
   if (menu.open) closeMenu()
   audio.intensity(0)
+  pitch?.setScoringClub?.(null)
+  pitch?.setLateDrama?.(0)
   flow.open(page)
   layout()
+  suspendIfIdle()
 }
 async function start() {
   if (starting) return
@@ -290,8 +693,32 @@ async function start() {
     $('loadPitch').hidden = true
   }
   starting = false
-  pitch.setKits(...setup.kits)
+  const [ours, theirs] = setup.kits
+  matchKits = [ours, theirs]
+  try {
+    localStorage.setItem(
+      '92.club',
+      JSON.stringify({ club: ours, rival: theirs, updatedAt: Date.now() }),
+    )
+  } catch {
+    /* Session only. */
+  }
+  pitchMapEl.style.setProperty('--team0', CLUB_BAR_COLORS[ours] ?? teams[ours].primary)
+  pitchMapEl.style.setProperty('--team1', CLUB_BAR_COLORS[theirs] ?? teams[theirs].primary)
+  mapW = mapH = meterW = 0
+  lastMarkerX = lastMarkerY = lastBullX = lastBullY = NaN
+  lastEnergyPct = lastEnergyTone = lastPowerKey = -1
+  wasSweet = false
+  meterEl.classList.remove('sweet')
   clear()
+  clearReplayWipe()
+  clearScorePulse()
+  clearSubToast()
+  pendingSubLog.clear()
+  lastScoreKey = 0
+  wasAddedVisible = false
+  setGoalBanner(null, null)
+  accumulator = 0
   clubs = setup.clubs
   m = new Match(
     flow.league.current?.minutes ?? +select('duration').value,
@@ -301,9 +728,29 @@ async function start() {
     setup.away,
     Math.random() * Math.PI * 2,
   )
+  ;(pitch.setKits as (ours: number, theirs: number, isAway?: boolean) => void)(
+    ours,
+    theirs,
+    m.away,
+  )
+  ;(pitch as typeof pitch & { resetPitchEffects?: () => void }).resetPitchEffects?.()
+  pitch.setScoringClub?.(null)
+  pitch.setLateDrama?.(0)
+  const homeCodeKit = m.away ? theirs : ours
+  const awayCodeKit = m.away ? ours : theirs
+  clubCodes = [teams[homeCodeKit].code, teams[awayCodeKit].code]
   setup.setRoster(m, flow.order)
+  const chosenMentality = select('mentality').value as TacticalMentality
+  applyMentality(
+    MENTALITY_ORDER.includes(chosenMentality) ? chosenMentality : 'balanced',
+    false,
+  )
+  addedEl.classList.remove('reveal')
+  addedEl.hidden = true
   home = summary = false
   review = -1
+  reviewAuto = false
+  reviewClipInfo = null
   lastGoal = []
   frames = []
   previousTip = ''
@@ -314,6 +761,7 @@ async function start() {
   caption('Match night', setup.title)
   prev = performance.now()
   layout()
+  wake()
 }
 $('start').onclick = start
 main.addEventListener(
@@ -331,6 +779,7 @@ $('exit').onclick = $('quit').onclick = () => toMenu()
 function pause() {
   if (menu.open) return
   clear()
+  accumulator = 0
   $('pauseStats').textContent = home
     ? ''
     : clubs[0] + '   ' + m.stats[0].goals + '  –  ' + m.stats[1].goals + '   ' + clubs[1]
@@ -341,6 +790,7 @@ function pause() {
   menu.querySelector('.menuBody')!.scrollTop = 0
   menu.showModal()
   audio.quiet(true)
+  suspendIfIdle()
 }
 let selected = 9
 function teamScreen(show: boolean) {
@@ -414,7 +864,19 @@ function teamSheet() {
         : 'Select a player. Substitutions take effect immediately.'
 }
 $('replace').onclick = () => {
-  if (!m.changes.delete(selected)) m.substitute(selected, +select('reserve').value)
+  if (m.changes.delete(selected)) {
+    pendingSubLog.delete(selected)
+  } else {
+    const outName = m.players[selected]?.name ?? ''
+    const resNum = +select('reserve').value
+    const inName = m.bench.find((r) => r.number === resNum)?.name ?? ''
+    m.substitute(selected, resNum)
+    if (m.changes.has(selected) && inName) {
+      pendingSubLog.set(selected, { outName, inName, inNumber: resNum })
+    } else if (m.players[selected]?.number === resNum && inName) {
+      showSubToast([{ inName, outName }])
+    }
+  }
   teamSheet()
 }
 select('shape').onchange = () => {
@@ -437,17 +899,28 @@ $('resume').onclick = $('close').onclick = closeMenu
 menu.oncancel = () => audio.quiet(document.hidden)
 menu.onclose = () => {
   prev = performance.now()
+  accumulator = 0
   reviewDirty = true
   audio.quiet(document.hidden)
+  wake()
 }
 function report() {
   summary = true
+  accumulator = 0
   clear()
+  clearReplayWipe()
   layout()
+  suspendIfIdle()
   main.scrollTop = 0
   audio.intensity(0.08)
   const [a, b] = m.stats
-  $('summary').querySelector('h2')!.textContent =
+  const summaryEl = $('summary')
+  const homeTeam = Number(m.away)
+  const homeKitIdx = matchKits[homeTeam]
+  const awayKitIdx = matchKits[1 - homeTeam]
+  summaryEl.style.setProperty('--home-color', CLUB_BAR_COLORS[homeKitIdx] ?? teams[homeKitIdx].primary)
+  summaryEl.style.setProperty('--away-color', CLUB_BAR_COLORS[awayKitIdx] ?? teams[awayKitIdx].primary)
+  summaryEl.querySelector('h2')!.textContent =
     m.phase === 'interval'
       ? 'Half time'
       : a.goals > b.goals
@@ -456,60 +929,110 @@ function report() {
           ? 'Draw'
           : 'Defeat'
   $('finalScore').textContent = score()
-  $('scorers').textContent = m.scoreLog.map((g) => g.name + ' ' + g.minute + '′').join('   ·   ')
-  const seconds = a.seconds + b.seconds
-  const share = seconds ? Math.round((a.seconds / seconds) * 100) : 50
-  $('report').innerHTML = [
-    [share + '%', 'Possession', 100 - share + '%'],
-    [a.shots, 'Shots', b.shots],
-    [a.target, 'On target', b.target],
-    [a.completed + ' / ' + a.passes, 'Passes', b.completed + ' / ' + b.passes],
-    [a.saves, 'Saves', b.saves],
-    [a.corners, 'Corners', b.corners],
-    [a.fouls, 'Fouls', b.fouls],
-    [a.yellows + ' / ' + a.reds, 'Yellow / red', b.yellows + ' / ' + b.reds],
-    [a.offsides, 'Offsides', b.offsides],
+  const scorersEl = $('scorers')
+  if (m.scoreLog.length) {
+    const formatGoalRow = (g: (typeof m.scoreLog)[number]) => {
+      const ast = g.assist ? ` <span class="gAst">(ast. ${g.assist})</span>` : ''
+      const bdg = g.badge ? ` <em class="gTag">${g.badge}</em>` : ''
+      return `<span><b>${g.name}</b> ${g.minute}′${ast}${bdg}</span>`
+    }
+    const homeGoals = m.scoreLog
+      .filter((g) => g.team === homeTeam)
+      .map(formatGoalRow)
+      .join('')
+    const awayGoals = m.scoreLog
+      .filter((g) => g.team !== homeTeam)
+      .map(formatGoalRow)
+      .join('')
+    scorersEl.innerHTML = `<div class="scorerCol home">${homeGoals}</div><div class="scorerCol away">${awayGoals}</div>`
+  } else {
+    scorersEl.textContent = ''
+  }
+  const possA = a.possessionTime || a.seconds
+  const possB = b.possessionTime || b.seconds
+  const possTotal = possA + possB
+  const share = possTotal ? Math.round((possA / possTotal) * 100) : 50
+  const passPctA = a.passes ? Math.round((a.completed / a.passes) * 100) : 0
+  const passPctB = b.passes ? Math.round((b.completed / b.passes) * 100) : 0
+  const rows: [string | number, string, string | number, number, number][] = [
+    [share + '%', 'Possession', 100 - share + '%', share, 100 - share],
+    [`${a.shots} (${a.target})`, 'Shots (On target)', `${b.shots} (${b.target})`, a.shots, b.shots],
+    [a.xg.toFixed(2), 'Expected goals (xG)', b.xg.toFixed(2), a.xg, b.xg],
+    [passPctA + '%', 'Pass accuracy', passPctB + '%', passPctA, passPctB],
+    [a.saves, 'Saves', b.saves, a.saves, b.saves],
+    [a.fouls, 'Fouls', b.fouls, a.fouls, b.fouls],
   ]
-    .map(([x, s, y]) => {
+  $('report').innerHTML = rows
+    .map(([x, label, y, numA, numB]) => {
       const [homeValue, awayValue] = m.away ? [y, x] : [x, y]
-      // Compare successful passes and total cards, keeping both counts visible.
-      const amount = (value: string | number) => s === 'Yellow / red'
-        ? String(value).split(' / ').reduce((sum, n) => sum + Number(n), 0)
-        : parseFloat(String(value))
-      const left = amount(homeValue)
-      const right = amount(awayValue)
-      const total = Math.max(1, left + right)
-      return `<div style="--home:${left / total};--away:${right / total}"><b>${homeValue}</b>${s}<b>${awayValue}</b></div>`
+      const [left, right] = m.away ? [numB, numA] : [numA, numB]
+      const total = Math.max(0.01, left + right)
+      const hRatio = left + right > 0 ? left / total : 0
+      const aRatio = left + right > 0 ? right / total : 0
+      return `<div style="--home:${hRatio};--away:${aRatio}"><b>${homeValue}</b><span>${label}</span><b>${awayValue}</b></div>`
     })
     .join('')
   const abandoned = m.forfeitedBy
-  const leagueResult = m.phase === 'full' && (abandoned === null
-    ? flow.league.finish(a.goals, b.goals)
-    : flow.league.finish(abandoned === 0 ? 0 : 3, abandoned === 0 ? 3 : 0))
+  const leagueResult =
+    m.phase === 'full' &&
+    (abandoned === null
+      ? flow.league.finish(a.goals, b.goals)
+      : flow.league.finish(abandoned === 0 ? 0 : 3, abandoned === 0 ? 3 : 0))
+  const motmEl = $('motm')
   if (abandoned !== null) {
-    $('summary').querySelector('h2')!.textContent = 'Match abandoned'
-    $('scorers').textContent = clubs[abandoned] + ' have fewer than seven players.' +
+    summaryEl.querySelector('h2')!.textContent = 'Match abandoned'
+    scorersEl.textContent =
+      clubs[abandoned] +
+      ' have fewer than seven players.' +
       (leagueResult ? ' League win awarded to ' + clubs[1 - abandoned] + ' (3–0).' : '')
+    motmEl.hidden = true
+  } else if (m.phase === 'full') {
+    const ratings = m.playerRatings()
+    const star = ratings.find((r) => r.motm) ?? ratings[0]
+    if (star) {
+      const starKit = matchKits[star.team]
+      const starCode = teams[starKit].code
+      const bits: string[] = []
+      if (star.goals) bits.push(star.goals + 'G')
+      if (star.assists) bits.push(star.assists + 'A')
+      if (star.saves) bits.push(star.saves + ' SV')
+      motmEl.innerHTML =
+        `<span class="motmLabel">★ Man of the Match</span>` +
+        `<strong class="motmName">${star.name}</strong>` +
+        `<span class="motmClub">${starCode}</span>` +
+        (bits.length ? `<span class="motmStat">${bits.join(' · ')}</span>` : '') +
+        `<b class="motmScore">${star.rating.toFixed(1)}</b>`
+      motmEl.hidden = false
+    } else {
+      motmEl.hidden = true
+    }
+  } else {
+    motmEl.hidden = true
   }
   $('leagueResult').hidden = !leagueResult
   $('leagueResult').textContent = leagueResult || ''
-  $('continue').textContent = m.phase === 'interval' ? 'Second half' : leagueResult ? 'League table' : 'Rematch'
+  $('continue').textContent =
+    m.phase === 'interval' ? 'Second half' : leagueResult ? 'League table' : 'Rematch'
   $('halfTeam').hidden = m.phase !== 'interval'
   $('again').hidden = lastGoal.length < 2
 }
 function proceed() {
   if (m.phase === 'interval') {
     m.secondHalf()
+    wasAddedVisible = false
+    addedEl.classList.remove('reveal')
     frames = []
+    accumulator = 0
     summary = false
     layout()
+    wake()
   } else if (flow.league.current) toMenu(3)
   else start()
 }
 $('continue').onclick = proceed
 function caption(label: string, text: string) {
-  setText($('highlight').querySelector('small')!, label)
-  setText($('highlight').querySelector('b')!, text)
+  setText(highlightSmallEl, label)
+  setText(highlightBoldEl, text)
 }
 const scrub = $('scrub') as HTMLInputElement
 const iconPause = icon('M8 6v12m8-12v12')
@@ -518,26 +1041,70 @@ function freeze(value: boolean) {
   if (!value && reviewPaused && review >= 0 && review >= clip.at(-1)!.time - 0.001) {
     review = clip[0].time
     reviewIndex = 0
+    reviewGoalSounded = clip[0].goal >= 0
+    audio.intensity(0.18)
     scrub.value = '0'
     reviewDirty = true
   }
   reviewPaused = value
   $('freeze').innerHTML = value ? iconPlay : iconPause
   $('freeze').setAttribute('aria-label', value ? 'Play replay' : 'Pause replay')
+  if (!value) wake()
 }
 $('freeze').onclick = () => freeze(!reviewPaused)
+function updateReplayBug(liveSpeed?: number) {
+  if (reviewAuto) {
+    const speedText = (liveSpeed ?? reviewRate).toFixed(2) + '×'
+    const label =
+      reviewPass === 1
+        ? `1/2 · ${speedText}`
+        : `2/2 · ${REPLAY_BUG_LABELS[reviewAngle]} · ${speedText}`
+    setText(replayCamTagEl, label)
+  } else {
+    setText(replayCamTagEl, REPLAY_BUG_LABELS[reviewAngle])
+  }
+}
+function setReplayAngle(next: ReplayAngle, manual = true) {
+  reviewAngle = next
+  pendingReplayAngle = null
+  if (manual) reviewAuto = false
+  setText(reviewAngleBtn, REPLAY_ANGLE_LABELS[next])
+  updateReplayBug()
+  reviewDirty = true
+  wake()
+}
+function cycleReplayAngle(dir = 1) {
+  const angles = pitch?.REPLAY_ANGLES ?? FALLBACK_REPLAY_ANGLES
+  const baseAngle = pendingReplayAngle ?? reviewAngle
+  const idx = angles.indexOf(baseAngle)
+  const next = angles[(idx + dir + angles.length) % angles.length]
+  reviewAuto = false
+  pendingReplayAngle = next
+  triggerReplayWipe(() => {
+    pendingReplayAngle = null
+    setReplayAngle(next, true)
+  })
+}
+reviewAngleBtn.onclick = () => cycleReplayAngle(1)
 $('reviewRate').onclick = () => {
+  reviewAuto = false
   reviewRate = reviewRate === 1 ? 0.25 : reviewRate === 0.25 ? 0.55 : 1
   $('reviewRate').textContent = reviewRate + '×'
+  updateReplayBug()
 }
 function seekReplay(value: number) {
   if (review < 0) return
+  if (wipePending) clearReplayWipe()
+  reviewAuto = false
   scrub.valueAsNumber = Math.min(1000, Math.max(0, value))
   freeze(true)
   review = clip[0].time + (clip.at(-1)!.time - clip[0].time) * scrub.valueAsNumber / 1000
   reviewIndex = 0
   while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) reviewIndex++
+  reviewGoalSounded = clip[reviewIndex].goal >= 0
+  updateReplayBug()
   reviewDirty = true
+  wake()
 }
 scrub.oninput = () => seekReplay(scrub.valueAsNumber)
 $('recent').onclick = () => {
@@ -549,6 +1116,8 @@ function replay(fromGoal = false, corner?: Frame[], recent = false) {
   clip = recent ? frames : corner ?? lastGoal
   if (clip.length < 2) return
   clear()
+  clearReplayWipe()
+  accumulator = 0
   reviewSide = recent || corner ? m.dir(m.possession) : clip.at(-1)!.side
   returnToPause = recent
   reviewRate = corner ? 0.76 : 0.55
@@ -558,29 +1127,76 @@ function replay(fromGoal = false, corner?: Frame[], recent = false) {
   reviewIndex = 0
   review = clip[0].time
   reviewFromGoal = fromGoal
+  reviewPass = 1
+  reviewGoalSounded = false
+  reviewClipInfo = pitch?.analyzeClip ? (pitch.analyzeClip(clip) as ExtendedClipAnalysis) : null
+  const isGoalReplay = !corner && !recent
+  reviewAuto =
+    isGoalReplay && !prefersReduced.matches && reviewClipInfo !== null && reviewClipInfo.tGoal >= 0
+  setReplayAngle('Director', false)
+  if (reviewAuto && reviewClipInfo && pitch.replaySpeedAt) {
+    updateReplayBug(pitch.replaySpeedAt(review, reviewClipInfo.tStrike, reviewClipInfo.tGoal, reviewRate))
+  }
+  const t0 = clip[0].time
+  const span = Math.max(0.001, clip.at(-1)!.time - t0)
+  const showMarkers = !recent && !corner && reviewClipInfo !== null
+  if (showMarkers && reviewClipInfo && reviewClipInfo.tStrike >= t0 && reviewClipInfo.tStrike <= t0 + span) {
+    const strikeFrac = Math.min(1, Math.max(0, (reviewClipInfo.tStrike - t0) / span))
+    markStrikeEl.hidden = false
+    markStrikeEl.style.left = `calc(8px + (100% - 16px) * ${strikeFrac.toFixed(4)})`
+  } else {
+    markStrikeEl.hidden = true
+  }
+  if (showMarkers && reviewClipInfo && reviewClipInfo.tGoal >= t0 && reviewClipInfo.tGoal <= t0 + span) {
+    const goalFrac = Math.min(1, Math.max(0, (reviewClipInfo.tGoal - t0) / span))
+    markGoalEl.hidden = false
+    markGoalEl.style.left = `calc(8px + (100% - 16px) * ${goalFrac.toFixed(4)})`
+  } else {
+    markGoalEl.hidden = true
+  }
   audio.intensity(0.18)
   summary = false
   layout()
-  caption(corner ? 'Corner replay' : 'Instant replay', corner ? clubs[m.possession] : recent ? 'Last play' : 'Goal')
+  if (corner) {
+    caption('Corner replay', clubs[m.possession])
+    setGoalBanner(null, null)
+  } else if (recent) {
+    caption('Instant replay', 'Last play')
+    setGoalBanner(null, null)
+  } else {
+    const lastRow = m.scoreLog.at(-1)
+    caption('Instant replay', lastRow ? lastRow.name + '   ' + lastRow.minute + '′' : 'Goal')
+    setGoalBanner(lastRow ? lastRow.team : null, m.lastGoalMeta)
+  }
+  wake()
 }
 function skip() {
+  accumulator = 0
+  clearReplayWipe()
+  setGoalBanner(null, null)
   if (intro >= 0) {
     intro = -1
     clear()
     layout()
+    wake()
     return
   }
   clip = []
   const advance = review < 0 || reviewFromGoal
   review = -1
   reviewFromGoal = false
+  reviewAuto = false
+  reviewClipInfo = null
   if (advance && m.phase === 'goal') {
     m.resumeGoal()
     sounds()
     frames = []
   }
   if (m.phase === 'full' || m.phase === 'interval') report()
-  else layout()
+  else {
+    layout()
+    wake()
+  }
   if (returnToPause) {
     returnToPause = false
     pause()
@@ -588,12 +1204,20 @@ function skip() {
 }
 $('skip').onclick = skip
 $('again').onclick = () => replay()
-function input() {
+function currentShotStyle(): ShotStyle {
+  if (held.has('KeyQ') || padFinesse) return 'finesse'
+  if (held.has('KeyC') || padDriven) return 'driven'
+  if (held.has('KeyZ')) return 'chip'
+  return 'normal'
+}
+function input(): Input {
   return {
     x: Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')) + sx + axisX,
     z: Number(held.has('ArrowDown')) - Number(held.has('ArrowUp')) + sz + axisY,
-    sprint: sprint || padRun || held.has('KeyW') || held.has('ShiftLeft'),
-    press: held.has('KeyE') || sprint,
+    sprint: sprint || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
+    press: held.has('KeyE'),
+    giveAndGo: held.has('KeyQ') || padFinesse,
+    shield: held.has('KeyC') || padShield,
   }
 }
 function action(k: string) {
@@ -630,16 +1254,16 @@ function action(k: string) {
   }
   if (!live()) return
   if (k === 'KeyV') changeCamera()
-  if (k === 'KeyQ') m.switchPlayer()
-  if (k === 'KeyZ' || k === 'KeyC') {
-    const sign = k === 'KeyZ' ? -1 : 1
-    m.spin = m.spin === sign ? 0 : sign
-    status(m.spin === 0 ? 'Straight' : m.spin === -1 ? 'Curl up' : 'Curl down')
+  if (k === 'KeyT') {
+    const cur = m.mentality[0]
+    const next = MENTALITY_ORDER[(MENTALITY_ORDER.indexOf(cur) + 1) % MENTALITY_ORDER.length]
+    applyMentality(next, true)
   }
+  if (k === 'KeyQ') m.switchPlayer()
   if (k === 'KeyS' || k === 'Enter') m.press('pass', input())
   if (k === 'KeyA') m.press('lob', input())
   if (k === 'KeyE' && (m.holder?.team === 0 || m.receiving)) m.press('through', input())
-  if (k === 'KeyD' || k === 'Space') m.press('shot', input())
+  if (k === 'KeyD' || k === 'Space') m.press('shot', input(), currentShotStyle())
 }
 window.onkeydown = (e) => {
   if (menu.open || e.ctrlKey || e.metaKey || e.altKey) return
@@ -652,6 +1276,11 @@ window.onkeydown = (e) => {
     if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
       e.preventDefault()
       seekReplay(scrub.valueAsNumber + (e.code === 'ArrowLeft' ? -25 : 25))
+      return
+    }
+    if (e.code === 'KeyV') {
+      e.preventDefault()
+      if (!e.repeat) cycleReplayAngle(1)
       return
     }
     if (e.target instanceof HTMLButtonElement && ['Enter', 'Space'].includes(e.code)) return
@@ -672,11 +1301,14 @@ window.onkeydown = (e) => {
 }
 window.onkeyup = (e) => {
   held.delete(e.code)
-  if (live() && (e.code === 'KeyD' || e.code === 'Space')) m.release()
+  if (live() && (e.code === 'KeyD' || e.code === 'Space')) {
+    const style = currentShotStyle()
+    m.release(style === 'normal' ? undefined : style)
+  }
 }
 window.onblur = clear
 function minuteBack() {
-  if (starting || document.getElementById('graphicsRecovery')) return true
+  if (starting || recovering || document.getElementById('graphicsRecovery')) return true
   if (menu.open) {
     if (!$('teamSheet').hidden && !summary) teamScreen(false)
     else closeMenu()
@@ -697,14 +1329,21 @@ window.addEventListener('minute-pause', () => {
 })
 window.addEventListener('focus', () => audio.quiet(document.hidden || menu.open))
 document.onvisibilitychange = () => {
-  if (document.hidden && !home && !summary) pause()
+  if (document.hidden) {
+    if (!home && !summary) pause()
+    suspendIfIdle()
+  } else {
+    wake()
+  }
   audio.quiet(document.hidden || menu.open)
 }
 document.oncontextmenu = (e) => e.preventDefault()
 const stick = $('stick')
+const stickKnob = stick.firstElementChild as HTMLElement
+let stickRect: DOMRect | null = null
 function steer(e: PointerEvent) {
   if (e.pointerId !== stickId) return
-  const rect = stick.getBoundingClientRect(),
+  const rect = stickRect ?? (stickRect = stick.getBoundingClientRect()),
     x = e.clientX - rect.left - rect.width / 2,
     y = e.clientY - rect.top - rect.height / 2,
     r = rect.width * 0.35
@@ -713,12 +1352,12 @@ function steer(e: PointerEvent) {
   const strength = Math.min(1, Math.max(0, (distance / r - 0.09) / 0.91))
   sx = distance ? (x / distance) * strength : 0
   sz = distance ? (y / distance) * strength : 0
-  ;(stick.firstElementChild as HTMLElement).style.transform =
-    'translate(' + sx * r + 'px,' + sz * r + 'px)'
+  stickKnob.style.transform = 'translate3d(' + sx * r + 'px,' + sz * r + 'px,0)'
 }
 stick.onpointerdown = (e) => {
   if (stickId !== -1 || !live()) return
   stickId = e.pointerId
+  stickRect = stick.getBoundingClientRect()
   stick.classList.add('steering')
   stick.setPointerCapture(e.pointerId)
   steer(e)
@@ -785,31 +1424,69 @@ let nextMap = 0
 function setText(node: Element, value: string) {
   if (node.textContent !== value) node.textContent = value
 }
+function ballPan(ballX: number): number {
+  const focusX = pitch?.cameraFocusX ? pitch.cameraFocusX() : 52.5
+  return Math.max(-0.7, Math.min(0.7, (ballX - focusX) / 28))
+}
 function hud(point: { x: number; y: number }) {
-  setText($('period'), m.half + 'H')
+  setText(periodEl, m.half + 'H')
   const mm = Math.floor(m.clock / 60),
     ss = Math.floor(m.clock % 60)
-  setText($('clock'), String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0'))
-  setText($('scoreline'), score())
+  const clockText = String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0')
+  setText(clockEl, clockText)
+  const addedMins = m.stoppageSeconds >= 10 ? Math.max(1, Math.ceil(m.stoppageSeconds / 60)) : 0
+  const showAdded = addedMins > 0
+  addedEl.hidden = !showAdded
+  if (showAdded) {
+    setText(addedEl, '+' + addedMins + '′')
+    if (!wasAddedVisible && !prefersReduced.matches) {
+      addedEl.classList.remove('reveal')
+      void addedEl.offsetWidth
+      addedEl.classList.add('reveal')
+    }
+  } else if (wasAddedVisible) {
+    addedEl.classList.remove('reveal')
+  }
+  wasAddedVisible = showAdded
+  const scoreKey = m.stats[0].goals * 100 + m.stats[1].goals
+  if (scoreKey !== lastScoreKey) {
+    if (lastScoreKey >= 0 && scoreKey > lastScoreKey) triggerScorePulse()
+    lastScoreKey = scoreKey
+  }
+  setText(scorelineEl, score())
   if (!m.live) return
   const p = m.active
-  $('marker').style.transform =
-    'translate(' + point.x + 'px,' + point.y + 'px) translate(-50%,-100%)'
-  $('marker').hidden = point.x < 0 || point.x > innerWidth
-  setText($('who').querySelector('b')!, String(p.number))
-  setText($('who').querySelector('span')!, p.name)
-  $('who').querySelector('i')!.style.width = p.energy * 100 + '%'
+  const mx = Math.round(point.x * 2) * 0.5
+  const my = Math.round(point.y * 2) * 0.5
+  if (mx !== lastMarkerX || my !== lastMarkerY) {
+    lastMarkerX = mx
+    lastMarkerY = my
+    markerEl.style.transform = 'translate3d(' + mx + 'px,' + my + 'px,0) translate(-50%,-100%)'
+  }
+  markerEl.hidden = point.x < 0 || point.x > innerWidth
+  setText(whoNumEl, String(p.number))
+  setText(whoNameEl, p.name)
+  const energyPct = Math.round(p.energy * 100)
+  if (energyPct !== lastEnergyPct) {
+    lastEnergyPct = energyPct
+    whoBarEl.style.transform = 'scaleX(' + energyPct / 100 + ')'
+  }
+  const energyTone = p.energy < 0.25 ? 2 : p.energy < 0.45 ? 1 : 0
+  if (energyTone !== lastEnergyTone) {
+    lastEnergyTone = energyTone
+    whoBarEl.style.background = energyTone === 2 ? '#ff5c72' : energyTone === 1 ? '#ffbe3b' : ''
+  }
   const offence = m.possession === 0
   const throwing = m.phase === 'restart' && m.restart === 'Throw-in' && offence
   const penalty = m.phase === 'restart' && m.restart === 'Penalty' && offence
   const tip = penalty ? 'D Hold to shoot' : throwing
     ? 'S Throw|A Long throw'
     : offence
-      ? 'W Sprint|S Pass|A Lob|E Through|D Shoot'
-      : 'Q Switch|E Press|D Tackle|A Slide'
+      ? 'W Sprint|S Pass|A Lob|E Through|D Shoot|T Tactics'
+      : 'Q Switch|E Press|D Tackle|A Slide|T Tactics'
   if (tip !== previousTip) {
     previousTip = tip
-    $('shortcuts').innerHTML = tip
+    shortcutsEl.innerHTML = tip
       .split('|')
       .map((t) => '<span><kbd>' + t[0] + '</kbd>' + t.slice(1) + '</span>')
       .join('')
@@ -818,17 +1495,25 @@ function hud(point: { x: number; y: number }) {
     $('pass').hidden = penalty
     $('pass').textContent = throwing ? 'Throw' : offence ? 'Pass' : 'Switch'
     $('shoot').textContent = throwing ? 'Long' : offence ? 'Shoot' : 'Tackle'
-    $('dash').textContent = offence ? 'Sprint' : 'Press'
+    $('dash').textContent = 'Sprint'
     $('lob').textContent = offence ? 'Lob' : 'Slide'
   }
   if (clock >= nextMap) {
     nextMap = clock + 1 / 20
-    for (const [i, dot] of map.entries()) {
-      dot.hidden = i !== 22 && m.players[i].sentOff
-      const pos = i === 22 ? m.ball.p : m.players[i].pos
-      dot.style.left = pos.x / 1.05 + '%'
-      dot.style.top = 50 + pos.z / 0.68 + '%'
-      dot.classList.toggle('selected', i === m.control)
+    if (mapW === 0 || mapH === 0) {
+      const r = pitchMapEl.getBoundingClientRect()
+      mapW = r.width
+      mapH = r.height
+    }
+    if (mapW > 0 && mapH > 0) {
+      for (const [i, dot] of map.entries()) {
+        dot.hidden = i !== 22 && m.players[i].sentOff
+        const pos = i === 22 ? m.ball.p : m.players[i].pos
+        const dx = Math.round((pos.x / 105) * mapW * 2) * 0.5
+        const dy = Math.round((0.5 + pos.z / 68) * mapH * 2) * 0.5
+        dot.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0) translate(-50%,-50%)'
+        dot.classList.toggle('selected', i === m.control)
+      }
     }
   }
   const restart = m.phase === 'restart'
@@ -852,39 +1537,140 @@ function hud(point: { x: number; y: number }) {
       : clock < until
         ? toast
         : ''
-  $('notice').classList.toggle('keeper',m.keeperAI)
-  $('notice').hidden = !note
-  setText($('notice'), note)
+  noticeEl.classList.toggle('keeper', m.keeperAI)
+  noticeEl.hidden = !note
+  setText(noticeEl, note)
   const aiming = m.charge >= 0
-  $('marker').classList.toggle('hot', aiming && sweet(m.power))
-  $('strength').hidden = $('bull').hidden = !aiming
+  const inSweet = aiming && sweet(m.power)
+  markerEl.classList.toggle('hot', inSweet)
+  meterEl.classList.toggle('sweet', inSweet)
+  if (inSweet && !wasSweet) haptic(14)
+  wasSweet = inSweet
+  strengthEl.hidden = bullEl.hidden = !aiming
   if (aiming) {
-    const to = pitch.screen(new V(m.dir(0) === 1 ? 105 : 0, 0.26 + m.power * 1.47, m.aim))
-    const x = Math.min(innerWidth - 25, Math.max(25, to.x)),
-      y = Math.max(85, Math.min(innerHeight - 95, to.y))
-    $('bull').style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-50%)'
-    $('strength').querySelector('small')!.textContent =
-      (m.aim < -0.65 ? 'Far side' : m.aim > 0.65 ? 'Near side' : 'Centre') +
-      '   ' +
-      Math.round(100 * m.power) +
-      '%' +
-      (m.spin ? (m.spin < 0 ? '  ↶' : '  ↷') : '')
-    $('power').style.width = $('needle').style.left = 100 * m.power + '%'
+    const style = currentShotStyle()
+    const bullY =
+      style === 'driven'
+        ? 0.24 + m.power * 0.42
+        : style === 'finesse' || style === 'chip'
+          ? 0.72 + m.power * 1.25
+          : 0.26 + m.power * 1.47
+    aimPoint.set(m.dir(0) === 1 ? 105 : 0, bullY, m.aim)
+    const to = pitch.screen(aimPoint)
+    const bx = Math.round(Math.min(innerWidth - 25, Math.max(25, to.x)))
+    const by = Math.round(Math.max(85, Math.min(innerHeight - 95, to.y)))
+    if (bx !== lastBullX || by !== lastBullY) {
+      lastBullX = bx
+      lastBullY = by
+      bullEl.style.transform = 'translate3d(' + bx + 'px,' + by + 'px,0) translate(-50%,-50%)'
+    }
+    const styleTag = style !== 'normal' ? style.toUpperCase() + ' · ' : ''
+    setText(
+      strengthLabelEl,
+      styleTag +
+        (m.aim < -0.65 ? 'Far side' : m.aim > 0.65 ? 'Near side' : 'Centre') +
+        '   ' +
+        Math.round(100 * m.power) +
+        '%' +
+        (m.spin ? (m.spin < 0 ? '  ↶' : '  ↷') : ''),
+    )
+    if (meterW === 0) meterW = meterEl.clientWidth
+    const powerKey = Math.round(m.power * 200)
+    if (powerKey !== lastPowerKey) {
+      lastPowerKey = powerKey
+      const pVal = powerKey / 200
+      powerEl.style.transform = 'scaleX(' + pVal + ')'
+      needleEl.style.transform = 'translate3d(' + Math.round(pVal * meterW * 2) * 0.5 + 'px,0,0)'
+    }
+  } else if (lastPowerKey !== -1) {
+    lastPowerKey = -1
   }
 }
 function sounds() {
   const d = Math.min(m.ball.p.x, 105 - m.ball.p.x)
   const calm = m.holder?.role === 0 || (m.phase === 'restart' && m.restart === 'Goal kick')
-  audio.intensity(
-    m.phase === 'goal' ? 1 : calm ? 0.06 : Math.max(0.02, 0.75 - d / 34),
-    m.ball.p.x / 73 - 0.72,
-  )
+  const pan = ballPan(m.ball.p.x)
+  const lateDrama =
+    m.phase === 'play' &&
+    m.clock >= 5100 &&
+    Math.abs(m.stats[0].goals - m.stats[1].goals) <= 1
+      ? Math.min(1, Math.max(0.25, (m.clock - 5100) / 300))
+      : 0
+  const energy = m.phase === 'goal' ? 1 : calm ? 0.06 : Math.max(0.02, 0.75 - d / 34)
+  audio.intensity(energy, pan, lateDrama)
+  pitch?.setLateDrama?.(lateDrama)
   for (const k of m.tickSounds) {
-    if (k === 'post' || k === 'goal') audio.outcome(k === 'goal', k === 'post')
-    else if (k === 'half' || k === 'end' || k === 'whistle')
-      audio.whistle(k === 'end' ? 3 : k === 'half' ? 2 : 1)
-    else if (k === 'kick' || k === 'pass') audio[k](m.ball.v.length())
-    else audio[k]()
+    switch (k) {
+      case 'kick': {
+        const spd = m.lastKickSpeed || m.ball.v.length()
+        audio.kick(spd, pan)
+        if (spd >= 24) haptic(18)
+        break
+      }
+      case 'pass':
+        audio.pass(m.lastKickSpeed || m.ball.v.length(), pan)
+        break
+      case 'header':
+        audio.header(m.lastKickSpeed || m.ball.v.length(), pan)
+        break
+      case 'net': {
+        const mt = m as MatchAudioTelemetry
+        audio.net(mt.lastNetSpeed || m.lastImpactSpeed || m.ball.v.length(), pan)
+        break
+      }
+      case 'bounce': {
+        const mt = m as MatchAudioTelemetry
+        audio.bounce(mt.lastBounceSpeed || m.lastImpactSpeed || Math.abs(m.ball.v.y), pan)
+        break
+      }
+      case 'nearmiss': {
+        const mt = m as MatchAudioTelemetry
+        audio.nearMiss(
+          mt.lastNearMissCloseness && mt.lastNearMissCloseness > 0
+            ? mt.lastNearMissCloseness
+            : 0.75,
+          pan,
+        )
+        break
+      }
+      case 'scuff':
+        audio.scuff(pan)
+        break
+      case 'save': {
+        const mt = m as MatchAudioTelemetry
+        audio.save((mt.lastSaveSpeed || m.lastImpactSpeed) > 18, pan)
+        break
+      }
+      case 'post':
+        audio.post(pan)
+        haptic([24, 30, 18])
+        break
+      case 'goal':
+        audio.outcome(true, false, pan)
+        haptic([35, 40, 55])
+        break
+      case 'half':
+        audio.whistle(2)
+        break
+      case 'end':
+        audio.whistle(3)
+        break
+      case 'whistle':
+        audio.whistle(1)
+        break
+      case 'touch':
+        audio.touch(pan)
+        break
+      case 'slide':
+        audio.slide(pan)
+        break
+      case 'impact':
+        audio.impact(pan)
+        break
+      case 'card':
+        audio.card()
+        break
+    }
   }
   m.tickSounds.length = 0
 }
@@ -894,9 +1680,19 @@ function play(dt: number) {
   const before = m.phase,
     incident = m.incident,
     keys = input()
-  for (let left = dt; left > 0; left -= 1 / 90) m.tick(Math.min(1 / 90, left), keys)
+  accumulator += dt
+  if (accumulator >= FIXED_DT - 0.001 && accumulator < FIXED_DT) accumulator = FIXED_DT
+  let steps = 0
+  while (accumulator >= FIXED_DT && steps < 3) {
+    m.tick(FIXED_DT, keys)
+    accumulator -= FIXED_DT
+    steps++
+  }
+  if (accumulator > FIXED_DT * 2) accumulator = 0
+  checkExecutedSubs()
   if (m.incident !== incident) {
     clear()
+    setGoalBanner(null, null)
     layout()
   }
   if (m.incident) {
@@ -937,22 +1733,26 @@ function play(dt: number) {
       clear()
       layout()
       const row = m.scoreLog.at(-1)!
-      $('highlight').querySelector('small')!.textContent = clubs[row.team] + '   /   Goal!'
-      $('highlight').querySelector('b')!.textContent = row.name + '   ' + row.minute + '′'
+      caption(clubs[row.team] + '   /   Goal!', row.name + '   ' + row.minute + '′')
+      setGoalBanner(row.team, m.lastGoalMeta)
+      pitch.setScoringClub(row.team === Number(m.away) ? 0 : 1)
     }
   }
   if (m.phase === 'restart' && frames.length) frames = []
   const s = pitch.capture(m, spareFrame)
   spareFrame = s
-  if ((m.phase === 'play' && !m.incident) || (m.phase === 'goal' && m.timer < 0.52)) {
+  if ((m.phase === 'play' && !m.incident) || (m.phase === 'goal' && m.timer < 1.15)) {
     if (!frames.length || s.time - frames.at(-1)!.time > 1 / 32) {
       frames.push(s)
       spareFrame = undefined
-      while (frames.length && frames[0].time < s.time - 5) spareFrame = frames.shift()
+      while (frames.length && frames[0].time < s.time - 5.6) spareFrame = frames.shift()
     }
     if (m.phase === 'goal') lastGoal = frames
   }
-  hud(pitch.drawMatch(m, s, angle, keys))
+  const lastGoalRow = m.phase === 'goal' ? m.scoreLog.at(-1) : undefined
+  const goalBanner =
+    m.phase === 'goal' && lastGoalRow ? 'GOAL · ' + lastGoalRow.name.toUpperCase() : undefined
+  hud(drawPitch(m, s, angle, keys, false, 'Director', clubCodes, goalBanner))
   if (m.phase === 'goal' && m.timer > 3.12) {
     if (prefersReduced.matches || lastGoal.length < 2) skip()
     else replay(true)
@@ -993,15 +1793,38 @@ function menuPad(pad: ReturnType<typeof controller>) {
     next?.scrollIntoView({ block: 'nearest' })
   }
 }
+function shouldRun() {
+  if (document.hidden || recovering) return false
+  if (hasGamepad()) return true
+  if (home || menu.open || summary) return false
+  if (review >= 0 && reviewPaused && !reviewDirty) return false
+  return true
+}
+function suspendIfIdle() {
+  if (rafId && !shouldRun()) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+}
+function wake() {
+  if (!rafId && shouldRun()) {
+    prev = performance.now()
+    pacer.reset()
+    rafId = requestAnimationFrame(tick)
+  }
+}
+onGamepadConnect(wake)
 function tick(now: number) {
+  rafId = 0
+  if (!shouldRun()) return
+  if (!pacer.due(now, targetFps)) {
+    rafId = requestAnimationFrame(tick)
+    return
+  }
   const elapsed = Math.max(0, (now - prev) / 1000)
   const dt = Math.min(0.095, elapsed)
   prev = now
   const pad = controller()
-  if (document.getElementById('graphicsRecovery')) {
-    requestAnimationFrame(tick)
-    return
-  }
   const usingMenu = home || menu.open || summary
   if (pad.connected && usingMenu && !document.hidden && !starting) menuPad(pad)
   if (pad.press(9)) menu.open ? closeMenu() : !summary && pause()
@@ -1010,15 +1833,32 @@ function tick(now: number) {
     axisX = pad.right
     axisY = -pad.forward
     padRun = pad.sprint
+    if (!pad.connected || usingMenu || review >= 0) {
+      padFinesse = padDriven = padShield = false
+    }
     if (!usingMenu && review >= 0) {
       if (pad.press(0) || pad.press(1)) skip()
       else if (pad.press(2)) freeze(!reviewPaused)
       else if (pad.press(3)) $('reviewRate').click()
+      else if (pad.press(4)) cycleReplayAngle(-1)
+      else if (pad.press(5)) cycleReplayAngle(1)
       else if (pad.press(14) || pad.press(15))
         seekReplay(scrub.valueAsNumber + (pad.press(14) ? -50 : 50))
     } else if (!usingMenu) {
+      if (pad.press(4)) {
+        padFinesse = true
+        if (live()) m.switchPlayer()
+      }
+      if (pad.release(4)) padFinesse = false
+      if (pad.press(5)) padDriven = true
+      if (pad.release(5)) padDriven = false
+      if (pad.press(6)) padShield = true
+      if (pad.release(6)) padShield = false
       if (pad.press(0)) action(intro >= 0 || m.phase === 'goal' ? 'Enter' : 'KeyD')
-      if (pad.release(0) && live()) m.release()
+      if (pad.release(0) && live()) {
+        const style = currentShotStyle()
+        m.release(style === 'normal' ? undefined : style)
+      }
       if (pad.press(2)) action('KeyS')
       if (pad.press(3)) action('KeyA')
       if (pad.press(1) && live()) {
@@ -1026,11 +1866,9 @@ function tick(now: number) {
         action('KeyE')
       }
       if (pad.release(1)) held.delete('KeyE')
-      if (pad.press(4)) action('KeyZ')
-      if (pad.press(5)) action('KeyC')
     }
     if (menu.open) {
-      requestAnimationFrame(tick)
+      if (shouldRun()) rafId = requestAnimationFrame(tick)
       return
     }
     if (intro >= 0) {
@@ -1047,35 +1885,89 @@ function tick(now: number) {
         pitch.walkout(m, intro)
       }
     } else if (review >= 0) {
-      if (!reviewPaused) review += dt * reviewRate
+      const stepRate =
+        reviewAuto && reviewClipInfo && pitch.replaySpeedAt
+          ? pitch.replaySpeedAt(review, reviewClipInfo.tStrike, reviewClipInfo.tGoal, reviewRate)
+          : reviewRate
+      if (reviewAuto && !wipePending) updateReplayBug(stepRate)
+      if (!reviewPaused && !wipePending) review += dt * stepRate
       while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) {
         const a = clip[reviewIndex++],
           b = clip[reviewIndex]
+        const rPan = ballPan(b.ball.x)
         if (a.owner >= 0 && b.owner < 0) {
-          if (b.shot) audio.kick()
-          else audio.pass()
+          const spd = b.velocity.length()
+          if (b.shot) audio.kick(spd, rPan)
+          else audio.pass(spd, rPan)
         }
-        if (a.goal < 0 && b.goal >= 0) audio.intensity(0.85)
+        if (a.goal < 0 && b.goal >= 0 && !reviewGoalSounded) {
+          reviewGoalSounded = true
+          audio.net(b.velocity.length(), rPan)
+          audio.intensity(0.85, rPan)
+        }
       }
       const end = clip.at(-1)!.time
-      if (!reviewPaused && review >= end) skip()
-      else if (!reviewPaused || reviewDirty) {
+      if (!reviewPaused && !wipePending && review >= end) {
+        if (reviewAuto && reviewPass === 1 && reviewClipInfo) {
+          reviewPass = 2
+          review = end
+          const closeRange = (m.lastGoalMeta?.distanceM ?? 18) <= 13
+          const pass2Angle: ReplayAngle = closeRange ? 'GoalNet' : 'BehindGoal'
+          const strikeBase =
+            reviewClipInfo.tStrike >= 0 ? reviewClipInfo.tStrike : reviewClipInfo.tGoal - 0.8
+          const targetTime = Math.max(clip[0].time, Math.min(end - 0.4, strikeBase - 0.65))
+          triggerReplayWipe(() => {
+            if (review < 0 || !clip.length) return
+            setReplayAngle(pass2Angle, false)
+            review = targetTime
+            reviewIndex = 0
+            while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) reviewIndex++
+            reviewGoalSounded = clip[reviewIndex].goal >= 0
+            audio.intensity(0.18)
+            if (reviewClipInfo && pitch.replaySpeedAt) {
+              updateReplayBug(
+                pitch.replaySpeedAt(review, reviewClipInfo.tStrike, reviewClipInfo.tGoal, reviewRate),
+              )
+            }
+            reviewDirty = true
+            wake()
+          })
+        } else {
+          skip()
+        }
+      }
+      if (review >= 0 && (!reviewPaused || reviewDirty)) {
         reviewDirty = false
-        if (!reviewPaused) scrub.valueAsNumber = Math.round(1000 * (review - clip[0].time) / (end - clip[0].time))
+        if (!reviewPaused)
+          scrub.valueAsNumber = Math.round((1000 * (review - clip[0].time)) / (end - clip[0].time))
         replayFrame = pitch.interpolate(clip[reviewIndex], clip[reviewIndex + 1], review, replayFrame)
         replayFrame.side = reviewSide
-        pitch.drawMatch(m, replayFrame, angle, neutral, true)
+        const replayLastRow =
+          !returnToPause && reviewClipInfo && reviewClipInfo.tGoal >= 0 ? m.scoreLog.at(-1) : undefined
+        const replayBanner = replayLastRow ? 'GOAL · ' + replayLastRow.name.toUpperCase() : undefined
+        drawPitch(
+          m,
+          replayFrame,
+          angle,
+          neutral,
+          true,
+          reviewAngle,
+          clubCodes,
+          replayBanner,
+          reviewClipInfo?.scorer ?? -1,
+          reviewClipInfo?.goalZ,
+        )
       }
     } else if (!summary) {
-      if (mode < 0 && !conserve && budget.step(elapsed)) {
+      if (mode < 0 && !conserve && (targetFps === 0 || targetFps >= 55) && budget.step(elapsed)) {
         conserve = pitch.quality === 0
         pitch.graphics(Math.max(0, pitch.quality - 1), conserve)
       }
       play(dt)
     }
   }
-  requestAnimationFrame(tick)
+  if (shouldRun()) rafId = requestAnimationFrame(tick)
 }
 layout()
 await document.fonts.ready
-requestAnimationFrame(tick)
+wake()

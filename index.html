@@ -26,26 +26,111 @@
         display: block;
       }
       #boot {
-        --loaded: 8%;
+        --loaded: 10%;
         position: fixed;
         inset: 0;
         z-index: 20;
         display: grid;
         place-content: center;
         justify-items: center;
-        background: radial-gradient(ellipse at 50% 40%, #15315a, #061329 68%);
-        font: 600 15px Arial, sans-serif;
+        background:
+          radial-gradient(ellipse 68% 42% at 50% 0%, #2a5ea844, transparent 70%),
+          radial-gradient(ellipse 60% 54% at 50% 42%, #132f5a, #040d1e 72%);
+        font: 600 14px/1.3 'Barlow', 'Segoe UI', system-ui, sans-serif;
         text-align: center;
         padding: 24px;
-        transition: opacity .3s;
+        transition: opacity 0.3s ease;
+      }
+      #boot::before {
+        content: '';
+        position: fixed;
+        inset: clamp(12px, 2.6vw, 28px);
+        border: 1px solid #9dc6ff1a;
+        border-radius: 6px;
+        pointer-events: none;
       }
       #boot.ready { opacity: 0; pointer-events: none }
-      #boot strong { font: italic 1000 clamp(72px, 15vw, 150px)/1 Arial, sans-serif; letter-spacing: -.09em; color: #ffda48 }
-      #boot sup { font-size: .38em; letter-spacing: -.07em; vertical-align: top; line-height: 1.65 }
-      #boot i { width: min(65vw, 300px); margin: 26px 0 15px; height: 5px; background: #223859; transform: skew(-18deg) }
-      #boot i::before { content: ''; display: block; height: 100%; width: var(--loaded); background: linear-gradient(90deg, #eb2859 8%, #448dff 8% 17%, #ffda48 17%); transition: width .24s }
-      #boot small { color: #ceddf3; letter-spacing: .05em }
-      #boot button { background: #ffda48; color: #061329; padding: 12px 24px; font: inherit; border: none }
+      .bootMark {
+        display: flex;
+        align-items: center;
+        gap: clamp(10px, 1.8vw, 18px);
+      }
+      .bootTriad {
+        display: block;
+        width: clamp(18px, 3vw, 34px);
+        height: clamp(50px, 9.5vw, 96px);
+        transform: skew(-15deg);
+        background: linear-gradient(
+          90deg,
+          #eb2859 0 34%,
+          transparent 34% 46%,
+          #448dff 46% 80%,
+          transparent 80% 88%,
+          #ffda48 88%
+        );
+      }
+      #boot strong {
+        font: italic 800 clamp(68px, 14vw, 142px)/0.92 'Barlow Condensed', Impact, 'Arial Narrow', Arial, sans-serif;
+        letter-spacing: -0.045em;
+        color: #ffda48;
+      }
+      #boot sup {
+        font-size: 0.42em;
+        letter-spacing: -0.04em;
+        vertical-align: top;
+        position: relative;
+        top: 0.14em;
+        margin-left: 2px;
+      }
+      .bootWord {
+        display: block;
+        margin-top: 6px;
+        font: 700 clamp(11px, 1.4vw, 14px)/1 'Barlow', 'Segoe UI', system-ui, sans-serif;
+        letter-spacing: 0.34em;
+        text-transform: uppercase;
+        color: #c8defa;
+      }
+      #boot i.bootBar {
+        display: block;
+        width: min(68vw, 310px);
+        margin: 26px 0 13px;
+        height: 5px;
+        background: #172e4f;
+        border: 1px solid #8ebeff24;
+        transform: skew(-18deg);
+        overflow: hidden;
+      }
+      #boot i.bootBar::before {
+        content: '';
+        display: block;
+        height: 100%;
+        width: var(--loaded);
+        background: linear-gradient(90deg, #eb2859 0 12%, #448dff 12% 24%, #ffda48 24%);
+        transition: width 0.24s ease-out;
+      }
+      #boot small {
+        color: #b7d2f3;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        font-size: 12px;
+      }
+      #boot button {
+        background: #ffda48;
+        color: #061329;
+        padding: 12px 24px;
+        border-radius: 6px;
+        font: 700 15px 'Barlow', 'Segoe UI', system-ui, sans-serif;
+        border: none;
+        cursor: pointer;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #boot {
+          transition: opacity 0.32s ease, transform 0.32s ease;
+        }
+        #boot.ready {
+          transform: scale(1.025);
+        }
+      }
       #graphicsRecovery, #offlineCredits {
         font: 600 16px Barlow, sans-serif;
         background: #0b1e38;
@@ -78,7 +163,12 @@
     </style>
   </head>
   <body>
-    <div id="boot" role="status"><strong>92<sup>ND</sup></strong><i></i><small>Opening the stadium</small></div>
+    <div id="boot" role="status">
+      <div class="bootMark"><span class="bootTriad" aria-hidden="true"></span><strong>92<sup>ND</sup></strong></div>
+      <span class="bootWord">Minute · Match Night</span>
+      <i class="bootBar" aria-hidden="true"></i>
+      <small>Opening the stadium</small>
+    </div>
     <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>

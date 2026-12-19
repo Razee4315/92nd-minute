@@ -1,3 +1,27 @@
+// Keep fractional display intervals across callbacks. Resetting the deadline
+// to "now" every frame would turn a 45 fps cap on a 60 Hz screen into 30 fps.
+export class FramePacer {
+  private next = 0
+  private rate = 0
+
+  reset() {
+    this.next = 0
+  }
+
+  due(now: number, fps: number) {
+    if (fps !== this.rate) {
+      this.rate = fps
+      this.reset()
+    }
+    if (fps <= 0) return true
+    if (now + 0.5 < this.next) return false
+    const interval = 1000 / fps
+    // Drop missed frames after stalls instead of rendering a burst to catch up.
+    this.next = (this.next && now - this.next < interval ? this.next : now) + interval
+    return true
+  }
+}
+
 // Measure live play only. Two consecutive slow windows keep one shader
 // compilation, a replay transition or a brief GC pause from lowering detail.
 export class FrameBudget {

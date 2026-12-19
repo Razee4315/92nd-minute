@@ -48,7 +48,7 @@ const hud = document.createElement('main')
 document.body.append(hud)
 hud.innerHTML = `
 <header>
- <div class="identity"><a href="?kick" style="text-decoration:none;color:inherit;display:block" title="Play free kicks"><h1>92<sup>ND</sup> MINUTE</h1><div class="meta">‹ &nbsp; Play free kicks</div></a></div>
+ <div class="identity"><a href="./" style="text-decoration:none;color:inherit;display:block" title="Main menu"><h1>92<sup>ND</sup> MINUTE</h1><div class="meta">‹ &nbsp; Main menu</div></a></div>
  <div class="editions" aria-label="Playback mode" role="group"><button id="cinema">Cinematic</button><button id="real">Real time</button></div>
  <div class="score"><span id="clock"></span><b>RMA</b><strong id="result"></strong><b>BAR</b></div>
  <div class="tools"><button id="audio" aria-label="Enable stadium sound">${icon('mute')}</button><button id="info" aria-label="What is real?" aria-expanded="false" aria-controls="facts">${icon('data')}<span>What is real?</span></button></div>
@@ -78,14 +78,24 @@ hud.innerHTML = `
 const seek = $('seek') as HTMLInputElement
 const mobile = $('mobile') as HTMLSelectElement
 let sound: AudioContext | undefined, volume: GainNode
+let lastGain = 0
+let suspendTimer = 0
+let resumeInFlight = false
+let resumeBlocked = false
+const needAmbience = () => !state.mute && state.playing && !state.cinema && !document.hidden
 function ambience() {
-  sound = new AudioContext()
+  try {
+    sound = new AudioContext({ latencyHint: 'playback' })
+  } catch {
+    sound = new AudioContext()
+  }
   const a = sound,
     buf = a.createBuffer(1, a.sampleRate * 5, a.sampleRate)
   const samples = buf.getChannelData(0)
   for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
   volume = a.createGain()
   volume.gain.value = 0
+  lastGain = 0
   volume.connect(a.destination)
   for (const f of [225, 440, 718, 1580]) {
     const src = a.createBufferSource(),
@@ -100,11 +110,81 @@ function ambience() {
     src.start()
   }
 }
+function syncAmbience(fromGesture = false) {
+  if (needAmbience()) {
+    if (suspendTimer) {
+      clearTimeout(suspendTimer)
+      suspendTimer = 0
+    }
+    if (fromGesture) resumeBlocked = false
+    if (!sound) {
+      if (!fromGesture && resumeBlocked) return
+      ambience()
+    }
+    if (sound && sound.state === 'suspended' && !resumeInFlight && (fromGesture || !resumeBlocked)) {
+      const ctx = sound
+      resumeInFlight = true
+      void ctx
+        .resume()
+        .then(() => {
+          if (sound !== ctx) return
+          if (ctx.state !== 'running') {
+            resumeBlocked = true
+          } else {
+            resumeBlocked = false
+            if (!needAmbience()) void ctx.suspend().catch(() => {})
+          }
+        })
+        .catch(() => {
+          if (sound === ctx) resumeBlocked = true
+        })
+        .finally(() => {
+          if (sound === ctx) resumeInFlight = false
+        })
+    }
+    return
+  }
+  if (!sound) return
+  if (lastGain !== 0) {
+    lastGain = 0
+    volume.gain.setTargetAtTime(0, sound.currentTime, document.hidden ? 0.01 : 0.03)
+  }
+  if (document.hidden) {
+    if (suspendTimer) {
+      clearTimeout(suspendTimer)
+      suspendTimer = 0
+    }
+    if (sound.state === 'running') {
+      const ctx = sound
+      void ctx
+        .suspend()
+        .then(() => {
+          if (sound === ctx && needAmbience() && ctx.state === 'suspended') {
+            syncAmbience(false)
+          }
+        })
+        .catch(() => {})
+    }
+  } else if (sound.state === 'running' && !suspendTimer) {
+    suspendTimer = window.setTimeout(() => {
+      suspendTimer = 0
+      if (sound && !needAmbience() && sound.state === 'running') {
+        const ctx = sound
+        void ctx
+          .suspend()
+          .then(() => {
+            if (sound === ctx && needAmbience() && ctx.state === 'suspended') {
+              syncAmbience(false)
+            }
+          })
+          .catch(() => {})
+      }
+    }, 120)
+  }
+}
 $('audio').onclick = () => {
-  if (!sound) ambience()
   state.mute = !state.mute
-  if (!state.mute) void sound!.resume()
-  syncAudio(true)
+  syncAudio(true, true)
   $('audio').innerHTML = icon(state.mute ? 'mute' : 'sound')
   $('audio').setAttribute('aria-label', state.mute ? 'Enable stadium sound' : 'Mute stadium sound')
 }
@@ -122,7 +202,8 @@ function view(i: number) {
 
 const soundtrack = new Audio('./cinematic.m4a')
 soundtrack.preload = 'none'
-function syncAudio(force = false) {
+function syncAudio(force = false, fromGesture = false) {
+  syncAmbience(fromGesture)
   const enabled = !state.mute && state.cinema && state.playing && !document.hidden
   if (!enabled) {
     if (!soundtrack.paused) soundtrack.pause()
@@ -133,7 +214,18 @@ function syncAudio(force = false) {
   soundtrack.playbackRate = state.speed
   if (soundtrack.paused && !soundtrack.ended) void soundtrack.play().catch(() => {})
 }
-document.addEventListener('visibilitychange', () => syncAudio(true))
+function unlockAmbienceOnGesture() {
+  if (needAmbience() && (!sound || sound.state === 'suspended')) {
+    syncAmbience(true)
+  }
+}
+for (const ev of ['pointerdown', 'touchstart', 'click', 'keydown']) {
+  window.addEventListener(ev, unlockAmbienceOnGesture, { capture: true, passive: true })
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) resumeBlocked = false
+  syncAudio(true)
+})
 window.addEventListener('minute-pause', () => {
   state.playing = false
   syncAudio(true)
@@ -148,7 +240,7 @@ Object.assign(window, {
 const runningTime = () => (state.cinema ? duration : 15)
 const elapsed = () => (state.cinema ? state.screen : state.t - start)
 const markers = Array.from(hud.querySelectorAll<HTMLElement>('.track i'))
-function mode(cinema: boolean) {
+function mode(cinema: boolean, fromGesture = false) {
   if (cinema !== state.cinema) {
     if (state.t >= 1.8) state.t = start
     state.cinema = cinema
@@ -169,10 +261,10 @@ function mode(cinema: boolean) {
   markers.forEach((el, i) => {
     el.style.left = (points[i] / runningTime()) * 100 + '%'
   })
-  syncAudio(true)
+  syncAudio(true, fromGesture)
 }
 function choose(i: number) {
-  if (state.cinema) mode(false)
+  if (state.cinema) mode(false, true)
   view(i)
 }
 function scrub(s: number) {
@@ -188,10 +280,10 @@ function scrub(s: number) {
 }
 views.forEach((_, i) => ($('v' + i).onclick = () => choose(i)))
 mobile.onchange = () => choose(+mobile.value)
-$('cinema').onclick = () => mode(true)
-$('real').onclick = () => mode(false)
+$('cinema').onclick = () => mode(true, true)
+$('real').onclick = () => mode(false, true)
 $('kick').onclick = () => {
-  mode(true)
+  mode(true, true)
   scrub(impact)
   Object.assign(orbit, { yaw: 0.235, pitch: 0.205, radius: 0.87 })
   state.frozen = true
@@ -205,21 +297,21 @@ export function toggle() {
     if (state.frozen) scrub(cuts[3])
     state.playing = !state.playing
   }
-  syncAudio(true)
+  syncAudio(true, true)
 }
 function restart() {
   scrub(0)
   state.replay = false
   state.speed = 1
   state.playing = true
-  syncAudio(true)
+  syncAudio(true, true)
 }
 $('toggle').onclick = toggle
 $('restart').onclick = restart
 $('speed').onclick = () => {
   state.speed = state.speed === 1 ? 0.5 : state.speed === 0.5 ? 0.25 : 1
   state.replay = false
-  syncAudio()
+  syncAudio(false, true)
 }
 $('full').onclick = () => {
   if (document.fullscreenElement) void document.exitFullscreen()
@@ -261,14 +353,13 @@ export function update(dt: number) {
   }
   syncAudio()
   const t = state.t
-  if (sound)
-    volume.gain.setTargetAtTime(
-      state.mute || !state.playing || state.cinema
-        ? 0
-        : 0.23 + 0.06 * Math.sin(3 * t) + (t > 0.62 ? 0.4 : 0.02),
-      sound.currentTime,
-      0.12,
-    )
+  if (sound && needAmbience() && sound.state === 'running') {
+    const target = 0.23 + 0.06 * Math.sin(3 * t) + (t > 0.62 ? 0.4 : 0.02)
+    if (Math.abs(target - lastGain) > 0.002) {
+      lastGain = target
+      volume.gain.setTargetAtTime(target, sound.currentTime, 0.12)
+    }
+  }
   if (
     !state.playing &&
     t === previous.t &&

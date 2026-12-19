@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { camera, scene, renderer, lights, detail } from './stage'
+import { camera, scene, renderer, lights, detail, mobileGpu, throttleShadows } from './stage'
 import { lawn, stadium, type NetHit } from './stadium'
 
 const maxSamples = Math.min(2, renderer.capabilities.maxSamples || 0)
@@ -11,6 +11,7 @@ const screen = new T.Scene(),
   ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
 const uniforms = {
   detail,
+  mobile: { value: mobileGpu ? 1 : 0 },
   colorMap: { value: output.texture },
   depthMap: { value: output.depthTexture },
   focus: { value: 10 },
@@ -30,7 +31,7 @@ screen.add(
  varying vec2 coord;
  uniform sampler2D colorMap,depthMap;
  uniform vec2 pixel,motion;
- uniform float detail, focus; uniform vec4 film; uniform vec3 depthParams;
+ uniform float detail, mobile, focus; uniform vec4 film; uniform vec3 depthParams;
  float depth(vec2 p){
    float z=textureLod(depthMap,p,0.).x;
    return depthParams.x/(depthParams.y-z*depthParams.z);
@@ -46,7 +47,12 @@ screen.add(
    blur*=min(1.,1./(900.*max(pixel.x,pixel.y)));
    vec3 rgb=texture2D(colorMap,coord).rgb*2.;
    float occ=0.;
-   int taps=fast?0:detail<.5?4:(film.z>5.&&blur>.7?(detail>1.5?24:12):8);
+   bool heavyDof=film.z>5. && blur>.7;
+   int taps=fast?0:mobile>.5
+     ?(detail<.5?4:(detail<1.5?(heavyDof?8:4):(heavyDof?16:6)))
+     :(detail<.5?4:(heavyDof?(detail>1.5?24:12):8));
+   int ssaoTaps=mobile>.5?(detail<1.5?4:6):8;
+   float occScale=mobile>.5?(detail<1.5?.11:.0733):(detail<.5?.11:.055);
    bool stationary=blur<.05 && dot(motion,motion)<.0025;
    float invTaps=taps>0?1./float(taps):0.;
    float invTapsM1=taps>1?1./float(taps-1):0.;
@@ -56,7 +62,7 @@ screen.add(
    vec2 dir=vec2(1.,0.);
    for(int i=0;i<taps;i++){
      float f=float(i);
-     if(i<8){
+     if(i<ssaoTaps){
        vec2 offset=pixel*dir*(2.+f);
        float diff=d-depth(coord+offset);
        occ+=smoothstep(.018,.14,diff)*(1.-smoothstep(.18,.76,diff));
@@ -67,7 +73,7 @@ screen.add(
      }
      dir=vec2(dir.x*kCos-dir.y*kSin,dir.x*kSin+dir.y*kCos);
    }
-   rgb*=(1.-occ*(detail<.5?.11:.055))/(stationary?2.:float(taps)+2.);
+   rgb*=(1.-occ*occScale)/(stationary?2.:float(taps)+2.);
    if(film.z>0.){
      rgb=mix(vec3(dot(rgb,vec3(.22,.69,.09))),rgb,.92)*vec3(1.02,.94,.93);
      rgb+=vec3(.001,.004,.009)*(1.-smoothstep(.0,.08,rgb.g));
@@ -84,17 +90,45 @@ screen.add(
   ),
 )
 export let quality = 2
+let shadowFrame = 0
+let shadowDirty = true
+let lastShadowBars = -1
+let lastShadowTime = 0
+const lastShadowCam = new T.Vector3()
+const lastShadowFocus = new T.Vector3()
+function syncShadows(point: T.Vector3, bars: number) {
+  if (!throttleShadows) return
+  const now = typeof performance !== 'undefined' ? performance.now() : 0
+  const stale = lastShadowTime === 0 || now - lastShadowTime > 50
+  const jumped =
+    shadowFrame === 0 ||
+    stale ||
+    camera.position.distanceToSquared(lastShadowCam) > 2.25 ||
+    point.distanceToSquared(lastShadowFocus) > 2.25 ||
+    bars !== lastShadowBars
+  if (shadowDirty || jumped || shadowFrame % 2 === 0) {
+    renderer.shadowMap.needsUpdate = true
+    shadowDirty = false
+    lastShadowTime = now
+  }
+  lastShadowCam.copy(camera.position)
+  lastShadowFocus.copy(point)
+  lastShadowBars = bars
+  shadowFrame++
+}
 export function level(q: number) {
   if (q === quality) return
   quality = detail.value = q
-  lights[1].castShadow = q > 0
-  const size = [768, 1024, 1536][q]
+  const secondShadow = mobileGpu ? q > 1 : q > 0
+  lights[1].castShadow = secondShadow
+  const size = mobileGpu ? [768, 1024, 1280][q] : [768, 1024, 1536][q]
   lights[0].shadow.mapSize.set(size, size)
   lights[0].shadow.map?.dispose()
   lights[0].shadow.map = null
-  if (q > 0) lights[1].shadow.mapSize.set(size, size)
+  if (secondShadow) lights[1].shadow.mapSize.set(size, size)
   lights[1].shadow.map?.dispose()
   lights[1].shadow.map = null
+  shadowDirty = true
   const nextSamples = q === 2 ? maxSamples : 0
   if (output.samples !== nextSamples) {
     output.samples = nextSamples
@@ -110,15 +144,19 @@ export function render(
   film?: { bars: number; fade: number; aperture: number; hit?: NetHit },
 ) {
   stadium(t, film?.hit)
-  lawn.visible = lawn.visible && quality > 0
+  lawn.visible = lawn.visible && (mobileGpu ? quality > 1 : quality > 0)
   const bars = film?.bars || 0
   const fade = film?.fade ?? 1
   const aperture = film?.aperture || 0
-  // Bypass offscreen FBO + DepthTexture on Performance mode during live play (no bars/fade/DOF/blur).
+  const velSq = velocity.lengthSq()
+  // Bypass offscreen FBO + DepthTexture on Performance mode during live play,
+  // and on mobile Balanced during standard live gameplay (only engaging FBO for replays/letterbox/heavy DOF).
   const direct =
-    quality === 0 &&
-    (!film || (bars === 0 && fade > 0.999 && aperture < 1 && velocity.lengthSq() < 1e-4))
+    bars === 0 &&
+    fade > 0.999 &&
+    (quality === 0 || (mobileGpu && quality === 1 && aperture < 1.8 && velSq < 1e-4))
   if (direct) {
+    syncShadows(point, bars)
     renderer.toneMapping = T.ACESFilmicToneMapping
     renderer.toneMappingExposure = film ? 0.92 : 1
     renderer.render(scene, camera)
@@ -126,6 +164,7 @@ export function render(
   }
   const { width: w, height: h } = renderer.domElement
   if (w <= 0 || h <= 0) return
+  syncShadows(point, bars)
   renderer.toneMapping = T.NoToneMapping
   renderer.toneMappingExposure = 1
   if (output.width !== w || output.height !== h) output.setSize(w, h)
@@ -134,7 +173,7 @@ export function render(
   uniforms.depthParams.value.set(camera.near * camera.far, camera.far, camera.far - camera.near)
   uniforms.focus.value = point.distanceTo(camera.position)
   camera.updateMatrixWorld()
-  if (velocity.lengthSq() > 1e-8) {
+  if (velSq > 1e-8) {
     a.copy(point).project(camera)
     b.copy(point).addScaledVector(velocity, 0.004).project(camera)
     uniforms.motion.value.set(((b.x - a.x) * w) / 2, ((b.y - a.y) * h) / 2).clampLength(0, 1.75)

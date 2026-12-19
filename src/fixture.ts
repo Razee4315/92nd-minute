@@ -1,6 +1,41 @@
 import { teams } from './clubs'
-import { crest } from './crests'
+import { crest, shirtSvg } from './crests'
+import { honoursKey, levels, readHonours } from './league'
 import { formations, names, numbers, type Match } from './match'
+
+const clubKey = '92.club'
+
+const validClub = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < teams.length
+
+const rivalFor = (ours: number, candidate: unknown) =>
+  validClub(candidate) && candidate !== ours ? candidate : (ours + 1) % teams.length
+
+function readSavedClub(): [number, number] {
+  try {
+    const raw = localStorage.getItem(clubKey)
+    if (!raw || !raw.trim()) return [0, 1]
+    const trimmed = raw.trim()
+    const direct = Number(trimmed)
+    if (validClub(direct)) return [direct, rivalFor(direct, undefined)]
+    const parsed = JSON.parse(trimmed) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>
+      if (validClub(obj.club)) return [obj.club, rivalFor(obj.club, obj.rival)]
+    }
+  } catch {
+    /* Storage blocked or malformed. */
+  }
+  return [0, 1]
+}
+
+function readClubHonours(): number[] {
+  try {
+    return readHonours(localStorage.getItem(honoursKey))
+  } catch {
+    return readHonours(null)
+  }
+}
 
 const squads = [
   ...names,
@@ -14,16 +49,49 @@ export function fixture(root: HTMLElement) {
   const selects = Array.from(root.querySelectorAll<HTMLSelectElement>('.club select'))
   const sides = Array.from(root.querySelectorAll<HTMLButtonElement>('.club > button'))
   const codes = root.querySelectorAll<HTMLElement>('#scorebug span')
-  const picked = [0, 1]
+  const picked: [number, number] = readSavedClub()
   let side = 0
+  const listeners = new Set<() => void>()
+  selects.forEach((select, i) => (select.value = String(picked[i])))
+  function saveClub() {
+    try {
+      localStorage.setItem(
+        clubKey,
+        JSON.stringify({ club: picked[side], rival: picked[1 - side], updatedAt: Date.now() }),
+      )
+    } catch {
+      /* Session only. */
+    }
+  }
+  function triggerCycle(box: HTMLElement) {
+    box.dataset.cycle = box.dataset.cycle === 'a' ? 'b' : 'a'
+  }
   function refresh() {
+    const honours = readClubHonours()
     for (const [i, id] of picked.entries()) {
       const team = teams[id]
-      const box = selects[i].closest('.club')!
+      const box = selects[i].closest<HTMLElement>('.club')!
+      box.style.setProperty('--club-primary', team.primary)
+      box.style.setProperty('--club-secondary', team.secondary)
       box.querySelector('strong')!.textContent = team.name
-      box.querySelector('span')!.innerHTML = crest(id)
+      const star = box.querySelector<HTMLElement>('.clubStar')
+      if (star) {
+        const title = honours[id]
+        star.hidden = !title
+        if (title) {
+          const label = `Night League · ${levels[title - 1]} champions`
+          star.title = label
+          star.setAttribute('aria-label', label)
+        }
+      }
+      const badgeHost = box.querySelector('.emblem .crest') ?? box.querySelector('.emblem span')!
+      badgeHost.innerHTML = crest(id)
+      const kitHost = box.querySelector('.clubKit')
+      if (kitHost) kitHost.innerHTML = shirtSvg(id)
+      const metaHost = box.querySelector('.clubMeta')
+      if (metaHost) metaHost.textContent = `${team.ground} · ${team.tagline}`
       sides[i].querySelector('span')!.textContent =
-        (i ? 'Away' : 'Home') + (side === i ? '  •  You' : '')
+        (side === i ? 'YOU · ' : 'CPU · ') + (i ? 'AWAY' : 'HOME')
       sides[i].setAttribute('aria-pressed', String(side === i))
       codes[i].textContent = team.code
       codes[i].style.background = team.primary
@@ -36,6 +104,7 @@ export function fixture(root: HTMLElement) {
       '<strong id="finalScore"></strong>' +
       teams[picked[1]].name +
       crest(picked[1])
+    listeners.forEach((fn) => fn())
   }
   selects.forEach((el, i) => {
     const arrows = el.closest('.club')!.querySelectorAll<HTMLButtonElement>('.emblem button')
@@ -50,12 +119,16 @@ export function fixture(root: HTMLElement) {
       if (+el.value === picked[1 - i]) {
         picked[1 - i] = picked[i]
         selects[1 - i].value = String(picked[i])
+        triggerCycle(selects[1 - i].closest<HTMLElement>('.club')!)
       }
       picked[i] = +el.value
+      triggerCycle(el.closest<HTMLElement>('.club')!)
+      saveClub()
       refresh()
     }
     sides[i].onclick = () => {
       side = i
+      saveClub()
       refresh()
     }
   })
@@ -67,6 +140,15 @@ export function fixture(root: HTMLElement) {
       side = playing
       selects.forEach((select, i) => (select.value = String(picked[i])))
       refresh()
+    },
+    sync() {
+      refresh()
+    },
+    onChange(fn: () => void) {
+      listeners.add(fn)
+    },
+    get pair(): [number, number] {
+      return [picked[0], picked[1]]
     },
     get kits(): [number, number] {
       return [picked[side], picked[1 - side]]

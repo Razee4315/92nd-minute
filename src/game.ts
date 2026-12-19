@@ -1,3 +1,4 @@
+import { FramePacer } from './frameBudget'
 import '@fontsource/barlow-condensed/latin-800-italic.css'
 import '@fontsource/barlow-condensed/latin-600.css'
 import '@fontsource/barlow/latin-600.css'
@@ -5,10 +6,10 @@ import '@fontsource/barlow/latin-700.css'
 import './game.css'
 import './challenge.css'
 import { Vector3 as V, MathUtils } from 'three'
-import { controller } from './pad'
+import { controller, hasGamepad, onGamepadConnect } from './pad'
 import { Contest, modes, type Mode } from './contest'
-import { simulate, chargeAt, sweet, type Aim, type Shot } from './freekick'
-import { drawGame, resize, graphics, pitchPoint, screen } from './arena'
+import { simulate, chargeAt, sweet, sampleShot, type Aim, type Shot } from './freekick'
+import { drawGame, resize, graphics, pitchPoint, screen, applySavedKits } from './arena'
 import { quality } from './lens'
 import * as audio from './gameAudio'
 import {
@@ -137,8 +138,93 @@ let dirty = true,
   lastDraw = 0,
   wasSweet = false
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const isMobile =
+  matchMedia('(any-pointer: coarse)').matches ||
+  /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+const defaultTargetFps = isMobile ? 60 : 0
+let targetFps = defaultTargetFps
+const pacer = new FramePacer()
+let thermalLevel = 'nominal'
+let thermalDowngraded = false
+let rafId = 0
+const powerEl = $('power')
+const needleEl = $('needle')
+const percentEl = $('percent')
+const kickMeterEl = $('kickMeter')
+const targetEl = $('target')
+const bonusEl = $('bonus')
+const speedEl = $('speed')
+const shootSpanEl = $('shoot').querySelector('span')!
+let kickMeterW = 0,
+  lastPowerPct = '',
+  lastBonusSize = -1
+const lastPlace = { target: '', bonus: '' }
+const placeTmp = new V()
+const scaleTopTmp = new V(105, 1.91, 0)
+const scaleBotTmp = new V(105, 1, 0)
+function setText(el: Element, value: string) {
+  if (el.textContent !== value) el.textContent = value
+}
 const settings = $('graphics') as HTMLSelectElement
 settings.value = safeGet('92.quality') ?? '-1'
+
+function autoQuality() {
+  const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
+  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
+  return limited ? 0 : phone ? 1 : 2
+}
+
+function applyThermal(level: string) {
+  thermalLevel = level
+  let changed = false
+  if (level === 'light') {
+    targetFps = defaultTargetFps > 0 ? Math.min(defaultTargetFps, 60) : 60
+    if (+settings.value === -1 && quality > 1) {
+      graphics(1)
+      thermalDowngraded = true
+      changed = true
+    }
+  } else if (level === 'moderate') {
+    targetFps = 45
+    const modQ = Math.max(0, autoQuality() - 1)
+    if (+settings.value === -1 && quality > modQ) {
+      graphics(modQ)
+      thermalDowngraded = true
+      changed = true
+    }
+  } else if (level === 'severe' || level === 'critical') {
+    targetFps = 30
+    if (+settings.value === -1 && quality > 0) {
+      graphics(0)
+      thermalDowngraded = true
+      changed = true
+    }
+  } else if (level === 'nominal') {
+    targetFps = defaultTargetFps
+    if (+settings.value === -1 && thermalDowngraded) {
+      thermalDowngraded = false
+      const targetQ = autoQuality()
+      if (quality !== targetQ) {
+        graphics(targetQ)
+        slow = 0
+        changed = true
+      }
+    }
+  }
+  if (changed) {
+    dirty = true
+    wake()
+  }
+}
+window.addEventListener('minute-thermal', (e: Event) => {
+  const detail = (e as CustomEvent)?.detail
+  const level =
+    typeof detail === 'string'
+      ? detail
+      : detail?.level ?? (e as Event & { level?: string }).level
+  if (typeof level === 'string') applyThermal(level)
+})
 
 function haptic(ms: number) {
   if (reduced.matches) return
@@ -159,13 +245,21 @@ function duelWinnerText() {
 }
 
 function applyQuality() {
-  graphics(+settings.value === -1 ? 2 : +settings.value)
+  thermalDowngraded = false
+  graphics(+settings.value === -1 ? autoQuality() : +settings.value)
+  if (+settings.value === -1 && thermalLevel !== 'nominal') applyThermal(thermalLevel)
   slow = 0
   dirty = true
   safeSet('92.quality', settings.value)
+  wake()
 }
 settings.onchange = applyQuality
 applyQuality()
+{
+  const initialThermal = (window as Window & { __minuteThermal?: { level?: string } })
+    .__minuteThermal?.level
+  if (typeof initialThermal === 'string') applyThermal(initialThermal)
+}
 
 function renderBadges(badges: SkillBadge[]) {
   const el = $('tags')
@@ -294,12 +388,15 @@ function scoreboard() {
   $('mode').textContent = contest.mode
 }
 
-function curve(n: number) {
-  aim.curl = MathUtils.clamp(n, -1, 1)
+function curve(n: number, audible = false) {
+  const next = MathUtils.clamp(n, -1, 1)
+  if (audible && next !== aim.curl) audio.select()
+  aim.curl = next
   choices.forEach((b, i) => b.setAttribute('aria-pressed', String(i === aim.curl + 1)))
   dirty = true
+  wake()
 }
-choices.forEach((b, i) => (b.onclick = () => curve(i - 1)))
+choices.forEach((b, i) => (b.onclick = () => curve(i - 1, true)))
 
 function show(next: typeof phase) {
   phase = next
@@ -310,24 +407,31 @@ function show(next: typeof phase) {
   root.dataset.phase = next
   root.dataset.final = String(next === 'result' && contest.over)
   dirty = true
+  wake()
 }
 
 function resetCharge() {
   held = null
   start = null
   wasSweet = false
+  lastPowerPct = ''
   $('aiming').classList.remove('is-charging')
-  $('kickMeter').classList.remove('sweet')
+  kickMeterEl.classList.remove('sweet')
   $('shoot').classList.remove('charging', 'sweet')
-  $('shoot').querySelector('span')!.textContent = 'Hold to shoot'
-  $('percent').textContent = ''
-  $('power').style.width = '0%'
-  $('needle').style.left = '0%'
+  setText(shootSpanEl, 'Hold to shoot')
+  setText(percentEl, '')
+  powerEl.style.transform = 'scaleX(0)'
+  needleEl.style.transform = 'translate3d(0,0,0)'
 }
 
 function clearDrag() {
   drag = null
   $('target').classList.remove('dragging')
+}
+
+function kickDrama() {
+  if (!contest.endless) return contest.round >= 4 ? 0.65 : 0
+  return contest.round >= 4 ? 0.55 : 0
 }
 
 function setup(mode?: Mode) {
@@ -364,6 +468,7 @@ function setup(mode?: Mode) {
   updateObjectiveHud(contest.turn > 0)
   $('distance').textContent = Math.round(Math.hypot(s.distance, s.offset)) + ' m'
   $('hint').hidden = contest.turn > 0
+  audio.intensity(0.24 + Math.min(0.2, contest.round * 0.04), aim.z / 10, kickDrama())
 }
 
 function charge(pointer = -1) {
@@ -375,7 +480,8 @@ function charge(pointer = -1) {
   $('hint').hidden = true
   $('aiming').classList.add('is-charging')
   $('shoot').classList.add('charging')
-  $('shoot').querySelector('span')!.textContent = 'Release to shoot'
+  setText(shootSpanEl, 'Release to shoot')
+  wake()
 }
 
 function release(pointer = -1) {
@@ -396,6 +502,7 @@ function release(pointer = -1) {
 function finish() {
   if (!shot) return
   audio.scene('match')
+  audio.intensity(0.14, 0, 0)
   const p = contest.player
   if (shot !== recordedShot) {
     recordedShot = shot
@@ -485,9 +592,18 @@ function replay() {
 function advance() {
   if (phase === 'result') setup(contest.over ? contest.mode : undefined)
 }
-$('next').onclick = advance
-$('skip').onclick = finish
-$('replay').onclick = replay
+$('next').onclick = () => {
+  audio.select(true)
+  advance()
+}
+$('skip').onclick = () => {
+  audio.select()
+  finish()
+}
+$('replay').onclick = () => {
+  audio.select()
+  replay()
+}
 
 function openDialogView(view: 'options' | 'instructions' | 'formats' | 'records') {
   resetCharge()
@@ -516,6 +632,7 @@ function openDialogView(view: 'options' | 'instructions' | 'formats' | 'records'
   dialog.querySelector('.menuBody')!.scrollTop = 0
   if (!dialog.open) dialog.showModal()
   audio.quiet(true)
+  suspendIfIdle()
 }
 
 function pause(help: boolean) {
@@ -532,22 +649,40 @@ dialog.onclose = () => {
   prev = performance.now()
   audio.quiet(document.hidden)
   dirty = true
+  wake()
 }
-$('resume').onclick = $('close').onclick = closeDialog
+$('resume').onclick = $('close').onclick = () => {
+  audio.select()
+  closeDialog()
+}
 $('restart').onclick = () => {
+  audio.select(true)
   closeDialog()
   setup(contest.mode)
 }
-$('change').onclick = $('modes').onclick = () => openDialogView('formats')
-$('records').onclick = () => openDialogView('records')
+$('change').onclick = $('modes').onclick = () => {
+  audio.select()
+  openDialogView('formats')
+}
+$('records').onclick = () => {
+  audio.select()
+  openDialogView('records')
+}
 formatButtons.forEach((button, i) => {
   button.onclick = () => {
+    audio.select(true)
     closeDialog()
     setup(modes[i])
   }
 })
-$('pause').onclick = () => pause(false)
-$('controls').onclick = $('help').onclick = () => pause(true)
+$('pause').onclick = () => {
+  audio.select()
+  pause(false)
+}
+$('controls').onclick = $('help').onclick = () => {
+  audio.select()
+  pause(true)
+}
 
 const minuteBack = createChallengeBackHandler({
   isDialogOpen: () => dialog.open,
@@ -588,6 +723,7 @@ function aimAt(y: number, z: number) {
   aim.z = MathUtils.clamp(z, -4.55, 4.55)
   $('hint').hidden = true
   dirty = true
+  wake()
 }
 function point(e: PointerEvent) {
   const p = pitchPoint(e.clientX, e.clientY)
@@ -664,8 +800,8 @@ window.onkeydown = (e) => {
   }
   if (phase !== 'aim') return
   if (k === 'KeyD' || k === 'KeyS') charge(k === 'KeyD' ? -3 : -4)
-  if (k === 'KeyQ' || k === 'KeyZ') curve(aim.curl - 1)
-  if (k === 'KeyE' || k === 'KeyC') curve(aim.curl + 1)
+  if (k === 'KeyQ' || k === 'KeyZ') curve(aim.curl - 1, true)
+  if (k === 'KeyE' || k === 'KeyC') curve(aim.curl + 1, true)
   keys.add(k)
 }
 window.onkeyup = (e) => {
@@ -679,16 +815,30 @@ window.onblur = () => {
   clearDrag()
 }
 document.onvisibilitychange = () => {
-  if (document.hidden && phase !== 'result') pause(false)
+  if (document.hidden) {
+    if (phase !== 'result') pause(false)
+    suspendIfIdle()
+  } else {
+    wake()
+  }
   audio.quiet(document.hidden || dialog.open)
 }
 window.onresize = () => {
   resize()
+  kickMeterW = 0
+  lastBonusSize = -1
   dirty = true
+  wake()
 }
-function place(id: string, z: number, y: number) {
-  const p = screen(new V(105, y, z))
-  $(id).style.transform = 'translate(' + p.x + 'px,' + p.y + 'px) translate(-50%,-50%)'
+function place(id: 'target' | 'bonus', z: number, y: number) {
+  const p = screen(placeTmp.set(105, y, z))
+  const px = Math.round(p.x * 2) * 0.5
+  const py = Math.round(p.y * 2) * 0.5
+  const tf = 'translate3d(' + px + 'px,' + py + 'px,0) translate(-50%,-50%)'
+  if (lastPlace[id] !== tf) {
+    lastPlace[id] = tf
+    ;(id === 'target' ? targetEl : bonusEl).style.transform = tf
+  }
 }
 function paint() {
   const s = contest.setup
@@ -696,16 +846,50 @@ function paint() {
   if (phase === 'aim') {
     place('target', aim.z, aim.y)
     place('bonus', s.bonus, s.high)
-    const size = Math.abs(screen(new V(105, 1, 0)).y - screen(new V(105, 1.91, 0)).y)
-    $('bonus').style.width = size + 'px'
+    const size = Math.round(Math.abs(screen(scaleBotTmp).y - screen(scaleTopTmp).y))
+    if (size !== lastBonusSize) {
+      lastBonusSize = size
+      bonusEl.style.width = size + 'px'
+    }
     const locked = Math.hypot(aim.y - s.high, aim.z - s.bonus) < 0.44
-    $('target').classList.toggle('locked', locked)
-    $('bonus').classList.toggle('locked', locked)
+    targetEl.classList.toggle('locked', locked)
+    bonusEl.classList.toggle('locked', locked)
   }
   dirty = false
 }
+function shouldRun() {
+  if (document.hidden) return false
+  if (hasGamepad()) return true
+  if (dialog.open) return false
+  if (phase === 'result' && !dirty) return false
+  return true
+}
+function suspendIfIdle() {
+  if (rafId && !shouldRun()) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+}
+function wake() {
+  if (!rafId && shouldRun()) {
+    prev = performance.now()
+    pacer.reset()
+    rafId = requestAnimationFrame(tick)
+  }
+}
+onGamepadConnect(wake)
+canvas.addEventListener('webglcontextrestored', () => {
+  dirty = true
+  wake()
+})
 function tick(now: number) {
-  const elapsed = prev ? (now - prev) / 1000 : 0
+  rafId = 0
+  if (!shouldRun()) return
+  if (!pacer.due(now, targetFps)) {
+    rafId = requestAnimationFrame(tick)
+    return
+  }
+  const elapsed = prev ? Math.max(0, (now - prev) / 1000) : 0
   prev = now
   const dt = Math.min(0.09, elapsed)
   const pad = controller()
@@ -722,8 +906,8 @@ function tick(now: number) {
     }
     if (pad.release(0)) release(-5)
     if (phase === 'aim') {
-      if (pad.press(4)) curve(aim.curl - 1)
-      if (pad.press(5)) curve(aim.curl + 1)
+      if (pad.press(4)) curve(aim.curl - 1, true)
+      if (pad.press(5)) curve(aim.curl + 1, true)
     }
     clock += dt
     if (phase === 'aim') {
@@ -735,26 +919,62 @@ function tick(now: number) {
         const power = chargeAt(Math.max(0, performance.now() - start) / 1000)
         const pct = Math.round(power * 100) + '%'
         const inSweet = sweet(power)
-        $('power').style.width = pct
-        $('needle').style.left = pct
-        $('percent').textContent = pct
+        if (kickMeterW === 0) kickMeterW = kickMeterEl.clientWidth
+        if (pct !== lastPowerPct) {
+          lastPowerPct = pct
+          powerEl.style.transform = 'scaleX(' + power + ')'
+          needleEl.style.transform =
+            'translate3d(' + Math.round(power * kickMeterW * 2) * 0.5 + 'px,0,0)'
+          setText(percentEl, pct)
+        }
         shoot.classList.toggle('sweet', inSweet)
-        $('kickMeter').classList.toggle('sweet', inSweet)
+        kickMeterEl.classList.toggle('sweet', inSweet)
         if (inSweet && !wasSweet) haptic(8)
         wasSweet = inSweet
+        audio.intensity(0.38 + power * 0.42, aim.z / 8, kickDrama())
+      } else {
+        audio.intensity(0.24 + Math.min(0.2, contest.round * 0.04), aim.z / 10, kickDrama())
       }
     } else if (shot && phase !== 'result') {
       const before = t
       t += dt * (phase === 'replay' ? 0.4 : 1)
+      audio.intensity(
+        phase === 'replay'
+          ? 0.24
+          : shot.scored && t >= shot.event
+            ? 1
+            : 0.62 + 0.3 * MathUtils.clamp(t / Math.max(0.2, shot.event), 0, 1),
+        shotAim.z / 8,
+        phase === 'replay' ? 0 : kickDrama(),
+      )
       if (before < 0 && t >= 0) {
-        audio.kick()
-        if (phase === 'play') $('speed').textContent = Math.round(shot.speed) + ' km/h'
+        audio.kick(shot.speed / 3.6, MathUtils.clamp(contest.setup.offset / 16, -0.7, 0.7))
+        if (phase === 'play') setText(speedEl, Math.round(shot.speed) + ' km/h')
       }
       if (before < shot.event && t >= shot.event) {
+        const evPos = sampleShot(shot, shot.event).p
+        const evPan = MathUtils.clamp(evPos.z / 8, -0.7, 0.7)
         const post = ['Off the post', 'Crossbar'].includes(shot.result)
-        if (shot.result === 'Saved') audio.save()
-        else if (shot.result === 'Blocked') audio.impact()
-        else if (phase === 'play' || post) audio.outcome(shot.scored, post)
+        if (shot.result === 'Saved') {
+          const bigSave = Math.abs(shot.reach) > 1.35 || shot.height > 1.75 || shot.speed > 92
+          audio.save(bigSave, evPan)
+        } else if (shot.result === 'Blocked') {
+          audio.impact(evPan)
+        } else if (post) {
+          audio.post(evPan, false)
+        } else if (shot.scored) {
+          if (phase === 'play') audio.scene('goal')
+        } else if (phase === 'play') {
+          const missDist = Math.hypot(
+            Math.max(0, Math.abs(evPos.z) - 3.66),
+            Math.max(0, evPos.y - 2.44),
+          )
+          if (missDist < 1.15) {
+            audio.nearMiss(MathUtils.clamp(1 - missDist / 1.15, 0.25, 1), evPan)
+          } else {
+            audio.outcome(false, false, evPan)
+          }
+        }
         if (phase === 'play') {
           const preview = evaluateKick({
             shot,
@@ -772,17 +992,27 @@ function tick(now: number) {
           if (shot.scored) haptic(28)
         }
       }
+      if (shot.scored && shot.netTime > 0 && before < shot.netTime && t >= shot.netTime) {
+        const netFrame = sampleShot(shot, shot.netTime)
+        audio.net(netFrame.v.length(), MathUtils.clamp(netFrame.p.z / 7, -0.7, 0.7))
+      }
       const celebrating = shot.scored && phase === 'play' && !reduced.matches
       if (celebrating && t > shot.event + 0.43) {
-        $('speed').textContent = 'GOAL!'
+        setText(speedEl, 'GOAL!')
         $('skip').hidden = false
-        $('skip').textContent = 'Continue ›'
+        setText($('skip'), 'Continue ›')
       }
       if (t >= shot.event + (celebrating ? 2.35 : 0.84)) finish()
       dirty = true
     }
-    if ((phase !== 'result' && now - lastDraw > 45) || dirty) {
-      if (+settings.value === -1 && quality > 0 && elapsed < 0.4) {
+    if ((phase !== 'result' && now - lastDraw > 200) || dirty) {
+      if (
+        +settings.value === -1 &&
+        quality > 0 &&
+        elapsed < 0.4 &&
+        phase !== 'aim' &&
+        (targetFps === 0 || targetFps >= 55)
+      ) {
         slow = Math.max(0, slow + (elapsed > 0.032 ? 1 : -0.4))
         if (slow > 24) {
           graphics(quality - 1)
@@ -793,9 +1023,10 @@ function tick(now: number) {
       lastDraw = now
     }
   }
-  requestAnimationFrame(tick)
+  if (shouldRun()) rafId = requestAnimationFrame(tick)
 }
+applySavedKits()
 setup('Free kick')
 await document.fonts.ready
 paint()
-requestAnimationFrame(tick)
+wake()

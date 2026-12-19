@@ -21,9 +21,11 @@ if (['film', 'real', 't', 'view'].some((k) => params.has(k))) {
         })
   progress?.observe({ entryTypes: ['resource'] })
   try {
+    loading.style.setProperty('--loaded', '24%')
     if (params.has('break')) await import('./attackGame')
     else if (params.has('kick')) await import('./game')
     else await import('./matchGame')
+    label.textContent = 'Stadium ready'
     loading.style.setProperty('--loaded', '100%')
     loading.classList.add('ready')
     setTimeout(() => loading.remove(), 320)

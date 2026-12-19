@@ -30,6 +30,14 @@ export type RunnerFrame = {
   holding: boolean
   sentOff: boolean
   wall: boolean
+  jockey: number
+  shield: number
+  shieldSide: number
+  trap: number
+  trapHeight: number
+  kickStyle: number
+  strikeHeight: number
+  header: number
 }
 
 export type Frame = {
@@ -40,6 +48,12 @@ export type Frame = {
   owner: number
   shot: boolean
   trailAge: number
+  bend: number
+  star: boolean
+  celebrationStyle: number
+  emotePlayer: number
+  emoteKind: number
+  emoteAge: number
   official: OfficialFrame
   hit: V
   ball: V
@@ -48,9 +62,83 @@ export type Frame = {
   runners: RunnerFrame[]
 }
 
+export type ClipAnalysis = {
+  tStart: number
+  tEnd: number
+  tStrike: number
+  tGoal: number
+  scorer: number
+  side: number
+  goalZ: number
+}
+
 const GRAVITY = 9.81
 const angleDelta = (d: number) => Math.atan2(Math.sin(d), Math.cos(d))
 const strideRate = (pace: number) => (pace > 0.12 ? 0.62 + 0.536 * Math.sqrt(pace) : 0)
+const raisedCosine = (a: number, b: number, u: number) =>
+  a + (b - a) * (0.5 - 0.5 * Math.cos(Math.PI * clamp(u)))
+
+export function createEmptyRunnerFrame(): RunnerFrame {
+  return {
+    number: 0,
+    at: new V(),
+    vel: new V(),
+    heading: 0,
+    pace: 0,
+    cycle: 0,
+    bank: 0,
+    dive: 0,
+    height: 0,
+    kicking: 0,
+    throwing: 0,
+    distribute: 0,
+    recovery: 0,
+    tackle: 0,
+    slide: 0,
+    fall: 0,
+    holding: false,
+    sentOff: false,
+    wall: false,
+    jockey: 0,
+    shield: 0,
+    shieldSide: 0,
+    trap: 0,
+    trapHeight: 0,
+    kickStyle: 0,
+    strikeHeight: 0.11,
+    header: -5,
+  }
+}
+
+function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
+  dst.number = src.number
+  dst.at.copy(src.at)
+  dst.vel.copy(src.vel)
+  dst.heading = src.heading
+  dst.pace = src.pace
+  dst.cycle = src.cycle
+  dst.bank = src.bank
+  dst.dive = src.dive
+  dst.height = src.height
+  dst.kicking = src.kicking
+  dst.throwing = src.throwing
+  dst.distribute = src.distribute
+  dst.recovery = src.recovery
+  dst.tackle = src.tackle
+  dst.slide = src.slide
+  dst.fall = src.fall
+  dst.holding = src.holding
+  dst.sentOff = src.sentOff
+  dst.wall = src.wall
+  dst.jockey = src.jockey
+  dst.shield = src.shield
+  dst.shieldSide = src.shieldSide
+  dst.trap = src.trap
+  dst.trapHeight = src.trapHeight
+  dst.kickStyle = src.kickStyle
+  dst.strikeHeight = src.strikeHeight
+  dst.header = src.header
+}
 
 export function createEmptyFrame(count: number): Frame {
   return {
@@ -61,33 +149,54 @@ export function createEmptyFrame(count: number): Frame {
     owner: -1,
     shot: false,
     trailAge: 0,
+    bend: 0,
+    star: false,
+    celebrationStyle: 0,
+    emotePlayer: -1,
+    emoteKind: 0,
+    emoteAge: 99,
     official: { at: new V(), vel: new V(), heading: 0, pace: 0, cycle: 0 },
     hit: new V(),
     ball: new V(),
     spin: new T.Quaternion(),
     velocity: new V(),
-    runners: Array.from({ length: count }, () => ({
-      number: 0,
-      at: new V(),
-      vel: new V(),
-      heading: 0,
-      pace: 0,
-      cycle: 0,
-      bank: 0,
-      dive: 0,
-      height: 0,
-      kicking: 0,
-      throwing: 0,
-      distribute: 0,
-      recovery: 0,
-      tackle: 0,
-      slide: 0,
-      fall: 0,
-      holding: false,
-      sentOff: false,
-      wall: false,
-    })),
+    runners: Array.from({ length: count }, createEmptyRunnerFrame),
   }
+}
+
+export function copyFrame(src: Frame, dst: Frame): Frame {
+  dst.time = src.time
+  dst.goal = src.goal
+  dst.scorer = src.scorer
+  dst.side = src.side
+  dst.owner = src.owner
+  dst.shot = src.shot
+  dst.trailAge = src.trailAge
+  dst.bend = src.bend
+  dst.star = src.star
+  dst.celebrationStyle = src.celebrationStyle
+  dst.emotePlayer = src.emotePlayer
+  dst.emoteKind = src.emoteKind
+  dst.emoteAge = src.emoteAge
+  dst.official.at.copy(src.official.at)
+  dst.official.vel.copy(src.official.vel)
+  dst.official.heading = src.official.heading
+  dst.official.pace = src.official.pace
+  dst.official.cycle = src.official.cycle
+  dst.hit.copy(src.hit)
+  dst.ball.copy(src.ball)
+  dst.spin.copy(src.spin)
+  dst.velocity.copy(src.velocity)
+
+  const count = src.runners.length
+  while (dst.runners.length < count) dst.runners.push(createEmptyRunnerFrame())
+  if (dst.runners.length > count) dst.runners.length = count
+  for (let i = 0; i < count; i++) copyRunnerFrame(src.runners[i], dst.runners[i])
+  return dst
+}
+
+export function cloneFrame(src: Frame): Frame {
+  return copyFrame(src, createEmptyFrame(src.runners.length))
 }
 
 function ensureFrameShape(out: Frame | undefined, count: number): Frame {
@@ -364,11 +473,19 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
 
   dst.time = t
 
+  const pickB = u >= 0.5
+
   // Sub-frame accurate goal crossing so net ripple and reactions fire on the exact crossing instant.
   if (a.goal >= 0 && b.goal >= 0) {
     dst.goal = T.MathUtils.lerp(a.goal, b.goal, u)
     dst.scorer = a.scorer
     dst.side = a.side
+    dst.celebrationStyle =
+      a.celebrationStyle === b.celebrationStyle
+        ? a.celebrationStyle
+        : pickB
+          ? b.celebrationStyle
+          : a.celebrationStyle
     dst.hit.copy(a.hit)
   } else if (a.goal < 0 && b.goal >= 0) {
     const goalTime = b.time - b.goal
@@ -376,23 +493,53 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
       dst.goal = Math.max(0, t - goalTime)
       dst.scorer = b.scorer
       dst.side = b.side
+      dst.celebrationStyle = b.celebrationStyle
       dst.hit.copy(b.hit)
     } else {
       dst.goal = -1
       dst.scorer = a.scorer
       dst.side = a.side
+      dst.celebrationStyle = a.celebrationStyle
       dst.hit.copy(a.hit)
     }
   } else {
     dst.goal = -1
     dst.scorer = a.scorer
     dst.side = a.side
+    dst.celebrationStyle =
+      a.celebrationStyle === b.celebrationStyle
+        ? a.celebrationStyle
+        : pickB
+          ? b.celebrationStyle
+          : a.celebrationStyle
     dst.hit.copy(a.hit)
   }
 
-  const pickB = u >= 0.5
   dst.owner = a.owner === b.owner ? a.owner : pickB ? b.owner : a.owner
   dst.shot = a.shot === b.shot ? a.shot : pickB ? b.shot : a.shot
+
+  if (a.emotePlayer < 0 && b.emotePlayer >= 0 && b.emoteAge < 1) {
+    const emoteStart = b.time - b.emoteAge
+    if (t >= emoteStart) {
+      dst.emotePlayer = b.emotePlayer
+      dst.emoteKind = b.emoteKind
+      dst.emoteAge = Math.max(0, t - emoteStart)
+    } else {
+      dst.emotePlayer = a.emotePlayer
+      dst.emoteKind = a.emoteKind
+      dst.emoteAge = a.emoteAge
+    }
+  } else {
+    dst.emotePlayer =
+      a.emotePlayer === b.emotePlayer ? a.emotePlayer : pickB ? b.emotePlayer : a.emotePlayer
+    dst.emoteKind = a.emoteKind === b.emoteKind ? a.emoteKind : pickB ? b.emoteKind : a.emoteKind
+    dst.emoteAge =
+      a.emotePlayer === b.emotePlayer && Math.abs(b.emoteAge - a.emoteAge) < 2
+        ? T.MathUtils.lerp(a.emoteAge, b.emoteAge, u)
+        : pickB
+          ? b.emoteAge
+          : a.emoteAge
+  }
 
   if (a.trailAge > 0 && b.trailAge >= a.trailAge) {
     dst.trailAge = T.MathUtils.lerp(a.trailAge, b.trailAge, u)
@@ -401,6 +548,16 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     dst.trailAge = t > startT ? t - startT : 0
   } else {
     dst.trailAge = a.trailAge > 0 && !pickB ? a.trailAge : 0
+  }
+
+  if (a.trailAge <= 0 && b.trailAge > 0) {
+    const launched = dst.trailAge > 0
+    dst.bend = launched ? b.bend : a.bend
+    dst.star = launched ? b.star : a.star
+  } else {
+    dst.bend =
+      a.owner !== b.owner ? (pickB ? b.bend : a.bend) : T.MathUtils.lerp(a.bend, b.bend, u)
+    dst.star = a.star === b.star ? a.star : pickB ? b.star : a.star
   }
 
   if (dt > 1e-5) {
@@ -438,26 +595,7 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     const r = dst.runners[i]
 
     if (p.number !== q.number || p.sentOff !== q.sentOff) {
-      const src = pickB ? q : p
-      r.number = src.number
-      r.at.copy(src.at)
-      r.vel.copy(src.vel)
-      r.heading = src.heading
-      r.pace = src.pace
-      r.cycle = src.cycle
-      r.bank = src.bank
-      r.dive = src.dive
-      r.height = src.height
-      r.kicking = src.kicking
-      r.throwing = src.throwing
-      r.distribute = src.distribute
-      r.recovery = src.recovery
-      r.tackle = src.tackle
-      r.slide = src.slide
-      r.fall = src.fall
-      r.holding = src.holding
-      r.sentOff = src.sentOff
-      r.wall = src.wall
+      copyRunnerFrame(pickB ? q : p, r)
       continue
     }
 
@@ -490,7 +628,250 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     r.throwing = interpActionClock(p.throwing, q.throwing, dt, u, -0.45, 0.35)
     r.distribute = interpActionClock(p.distribute, q.distribute, dt, u, -0.45, 0.35)
     r.recovery = interpRecovery(p.recovery, q.recovery, dt, u)
+    r.jockey = T.MathUtils.lerp(p.jockey, q.jockey, u)
+    r.shield = T.MathUtils.lerp(p.shield, q.shield, u)
+    r.shieldSide = T.MathUtils.lerp(p.shieldSide, q.shieldSide, u)
+    r.trap = T.MathUtils.lerp(p.trap, q.trap, u)
+    r.trapHeight = T.MathUtils.lerp(p.trapHeight, q.trapHeight, u)
+    r.kickStyle = p.kickStyle === q.kickStyle ? p.kickStyle : pickB ? q.kickStyle : p.kickStyle
+    r.strikeHeight =
+      (p.kicking > 0.35 || p.kicking < -0.65) && q.kicking >= -0.5 && q.kicking <= 0.35
+        ? q.strikeHeight
+        : T.MathUtils.lerp(p.strikeHeight, q.strikeHeight, u)
+    r.header = interpActionClock(p.header, q.header, dt, u, -0.35, 0.55)
   }
 
   return dst
+}
+
+function sampleBallZAt(frames: readonly Frame[], targetT: number): number {
+  const n = frames.length
+  if (n === 0) return 0
+  if (targetT <= frames[0].time) return frames[0].ball.z
+  if (targetT >= frames[n - 1].time) return frames[n - 1].ball.z
+  for (let i = 1; i < n; i++) {
+    const b = frames[i]
+    if (b.time >= targetT) {
+      const a = frames[i - 1]
+      const dt = b.time - a.time
+      const u = dt > 1e-5 ? clamp((targetT - a.time) / dt) : 0
+      return T.MathUtils.lerp(a.ball.z, b.ball.z, u)
+    }
+  }
+  return frames[n - 1].ball.z
+}
+
+export function analyzeClip(frames: readonly Frame[]): ClipAnalysis {
+  const n = frames.length
+  if (n === 0) {
+    return { tStart: 0, tEnd: 0, tStrike: -1, tGoal: -1, scorer: -1, side: 1, goalZ: 0 }
+  }
+
+  const tStart = frames[0].time
+  const tEnd = frames[n - 1].time
+
+  let tGoal = -1
+  let scorer = -1
+  let side = frames[n - 1].side || 1
+
+  for (let i = 0; i < n; i++) {
+    const f = frames[i]
+    if (f.goal >= 0) {
+      tGoal = f.time - f.goal
+      scorer = f.scorer
+      side = f.side || 1
+      break
+    }
+  }
+
+  const searchEnd = tGoal >= 0 ? tGoal - 0.015 : tEnd
+  const searchWindowStart = tGoal >= 0 ? Math.max(tStart, tGoal - 3.5) : tStart
+
+  let lastTrailStrike = -1
+  let lastKickStrike = -1
+  let lastShotOnset = -1
+  let peakAccel = 0
+  let peakAccelTime = -1
+
+  for (let i = 0; i < n; i++) {
+    const f = frames[i]
+    if (f.time > searchEnd + 0.04) break
+    const prev = i > 0 ? frames[i - 1] : null
+
+    // 1. Star-strike trailAge onset (exact sub-frame launch instant).
+    if (f.trailAge > 0 && (!prev || prev.trailAge <= 0 || f.trailAge < prev.trailAge - 0.05)) {
+      const launchT = f.time - f.trailAge
+      if (launchT <= searchEnd && launchT >= tStart - 0.5) {
+        lastTrailStrike = launchT
+      }
+    }
+
+    // 2. Shot launch release (owner releases ball into shot, or shot transitions true).
+    if (
+      f.time <= searchEnd &&
+      f.shot &&
+      f.owner < 0 &&
+      (!prev || !prev.shot || prev.owner >= 0)
+    ) {
+      lastShotOnset = prev ? 0.5 * (prev.time + f.time) : f.time
+    }
+
+    // 3. Scorer (or shooter) kick/header impact clock crossing 0 before goal.
+    if (f.time <= searchEnd + 0.04 && f.time >= searchWindowStart - 0.1) {
+      const checkRunner = (idx: number) => {
+        const r = f.runners[idx]
+        if (!r || !prev) return
+        const pr = prev.runners[idx]
+        if (!pr) return
+        if (pr.kicking < 0 && r.kicking >= 0 && r.kicking < 0.12) {
+          const impactT = f.time - r.kicking
+          if (impactT <= searchEnd && impactT >= searchWindowStart - 0.1) {
+            lastKickStrike = impactT
+          }
+        }
+        if (pr.header < 0 && r.header >= 0 && r.header < 0.12) {
+          const impactT = f.time - r.header
+          if (impactT <= searchEnd && impactT >= searchWindowStart - 0.1) {
+            lastKickStrike = impactT
+          }
+        }
+      }
+      if (scorer >= 0) {
+        checkRunner(scorer)
+      } else if (f.shot || (prev && prev.shot)) {
+        for (let rIdx = 0; rIdx < f.runners.length; rIdx++) checkRunner(rIdx)
+      }
+    }
+
+    // 4. Peak ball acceleration impulse (launch kick / volley / header before goal).
+    if (prev && f.time <= searchEnd && f.time >= searchWindowStart) {
+      const dt = f.time - prev.time
+      if (dt > 1e-4) {
+        const dvx = f.velocity.x - prev.velocity.x
+        const dvy = f.velocity.y - prev.velocity.y
+        const dvz = f.velocity.z - prev.velocity.z
+        const dv = Math.hypot(dvx, dvy, dvz)
+        const prevSpeed = prev.velocity.length()
+        const curSpeed = f.velocity.length()
+        const accel = dv / dt
+        const isLaunch =
+          curSpeed > 7.5 && (curSpeed > prevSpeed + 3.5 || (curSpeed >= prevSpeed * 0.85 && dv > 8))
+        if (isLaunch && accel > peakAccel && (accel > 55 || dv > 5.5)) {
+          peakAccel = accel
+          peakAccelTime = 0.5 * (prev.time + f.time)
+        }
+      }
+    }
+  }
+
+  let tStrike = -1
+  if (lastTrailStrike >= 0 && (tGoal < 0 || tGoal - lastTrailStrike < 3.5)) {
+    tStrike = lastTrailStrike
+  } else if (lastKickStrike >= 0) {
+    tStrike = lastKickStrike
+  } else if (lastShotOnset >= 0) {
+    tStrike = lastShotOnset
+  } else if (peakAccelTime >= 0) {
+    tStrike = peakAccelTime
+  }
+
+  if (tStrike >= 0) {
+    const strikeMax = tGoal >= 0 ? Math.min(tEnd, tGoal) : tEnd
+    tStrike = T.MathUtils.clamp(tStrike, tStart, Math.max(tStart, strikeMax))
+  }
+
+  const focusT = tGoal >= 0 ? tGoal : tStrike >= 0 ? tStrike : tEnd
+  const goalZ = sampleBallZAt(frames, focusT)
+
+  return { tStart, tEnd, tStrike, tGoal, scorer, side, goalZ }
+}
+
+// Smooth C1 raised-cosine broadcast speed-ramp curve (EA FC / Sky Sports goal replay cadence).
+export function replaySpeedAt(t: number, tStrike: number, tGoal: number, baseRate = 0.55): number {
+  const safeBase = Math.max(0.05, Number.isFinite(baseRate) ? baseRate : 0.55)
+  const hasStrike = Number.isFinite(tStrike) && tStrike >= 0
+  const hasGoal = Number.isFinite(tGoal) && tGoal >= 0
+  if (!hasStrike && !hasGoal) return safeBase
+
+  const scale = safeBase / 0.55
+  const APPROACH = 0.86
+  const STRIKE = 0.28
+  const GOAL = 0.34
+  const CELEBRATE = 0.72
+
+  let rate: number
+  if (hasStrike && hasGoal && tStrike < tGoal) {
+    const approachEnd = tStrike - 0.55
+    const strikeIn = tStrike - 0.12
+    const goalIn = tGoal - 0.15
+    const goalOut = tGoal + 0.35
+    const celebrateFull = tGoal + 0.95
+
+    if (t <= approachEnd) {
+      rate = APPROACH
+    } else if (t < strikeIn) {
+      rate = raisedCosine(APPROACH, STRIKE, (t - approachEnd) / (strikeIn - approachEnd))
+    } else if (goalIn > tStrike + 0.25) {
+      const strikeOut = tStrike + 0.25
+      if (t <= strikeOut) {
+        rate = STRIKE
+      } else if (t < goalIn) {
+        rate = raisedCosine(STRIKE, GOAL, (t - strikeOut) / (goalIn - strikeOut))
+      } else if (t <= goalOut) {
+        rate = GOAL
+      } else if (t < celebrateFull) {
+        rate = raisedCosine(GOAL, CELEBRATE, (t - goalOut) / (celebrateFull - goalOut))
+      } else {
+        rate = CELEBRATE
+      }
+    } else {
+      const strikeOut = Math.max(strikeIn, Math.min(tStrike + 0.25, tGoal - 0.04))
+      const goalSettle = Math.max(strikeOut + 0.08, Math.min(tGoal + 0.12, goalOut))
+      if (t <= strikeOut) {
+        rate = STRIKE
+      } else if (t < goalSettle) {
+        rate = raisedCosine(STRIKE, GOAL, (t - strikeOut) / (goalSettle - strikeOut))
+      } else if (t <= goalOut) {
+        rate = GOAL
+      } else if (t < celebrateFull) {
+        rate = raisedCosine(GOAL, CELEBRATE, (t - goalOut) / (celebrateFull - goalOut))
+      } else {
+        rate = CELEBRATE
+      }
+    }
+  } else if (hasStrike && !hasGoal) {
+    const approachEnd = tStrike - 0.55
+    const strikeIn = tStrike - 0.12
+    const strikeOut = tStrike + 0.25
+    const exitFull = tStrike + 0.85
+    if (t <= approachEnd) {
+      rate = APPROACH
+    } else if (t < strikeIn) {
+      rate = raisedCosine(APPROACH, STRIKE, (t - approachEnd) / (strikeIn - approachEnd))
+    } else if (t <= strikeOut) {
+      rate = STRIKE
+    } else if (t < exitFull) {
+      rate = raisedCosine(STRIKE, CELEBRATE, (t - strikeOut) / (exitFull - strikeOut))
+    } else {
+      rate = CELEBRATE
+    }
+  } else {
+    const approachEnd = tGoal - 0.6
+    const goalIn = tGoal - 0.15
+    const goalOut = tGoal + 0.35
+    const celebrateFull = tGoal + 0.95
+    if (t <= approachEnd) {
+      rate = APPROACH
+    } else if (t < goalIn) {
+      rate = raisedCosine(APPROACH, GOAL, (t - approachEnd) / (goalIn - approachEnd))
+    } else if (t <= goalOut) {
+      rate = GOAL
+    } else if (t < celebrateFull) {
+      rate = raisedCosine(GOAL, CELEBRATE, (t - goalOut) / (celebrateFull - goalOut))
+    } else {
+      rate = CELEBRATE
+    }
+  }
+
+  return Math.max(0.08, rate * scale)
 }

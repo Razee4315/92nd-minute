@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.util.Log
 import android.view.View
@@ -61,6 +62,9 @@ class MainActivity : TauriActivity() {
 
   private var backPending = false
   private var backRequestId = 0
+
+  private var thermalListener: Any? = null
+  private var lastThermalStatus: Int = -1
 
   private data class SafeInsets(val top: Int, val right: Int, val bottom: Int, val left: Int)
   private var lastSafeInsets = SafeInsets(0, 0, 0, 0)
@@ -136,6 +140,7 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     window.decorView.setBackgroundColor(BACKGROUND_COLOR)
     configureDisplayCutout()
+    configureRefreshRate()
     applySystemBars()
     onBackPressedDispatcher.addCallback(this, backCallback)
   }
@@ -158,7 +163,13 @@ class MainActivity : TauriActivity() {
   override fun onWebViewHistoryChanged(webView: WebView) {
     super.onWebViewHistoryChanged(webView)
     syncInsetsToPage(webView)
-    main.post { currentWebView()?.let { syncInsetsToPage(it) } }
+    syncThermalToPage(webView)
+    main.post {
+      currentWebView()?.let {
+        syncInsetsToPage(it)
+        syncThermalToPage(it)
+      }
+    }
   }
 
   override fun onStart() {
@@ -175,6 +186,7 @@ class MainActivity : TauriActivity() {
       return
     }
     resumeWebViewTimers(currentWebView())
+    registerThermalListener()
   }
 
   override fun onResume() {
@@ -186,6 +198,7 @@ class MainActivity : TauriActivity() {
       // Re-enable hardware audio sink without auto-resuming paused gameplay.
       setWebViewAudioMuted(view, false)
       syncInsetsToPage(view)
+      syncThermalToPage(view)
     }
     applySystemBars()
     main.postDelayed(rehideAfterTransition, BAR_REHIDE_TRANSITION_MS)
@@ -210,6 +223,7 @@ class MainActivity : TauriActivity() {
 
   override fun onStop() {
     started = false
+    unregisterThermalListener()
     if (!isChangingConfigurations) {
       pauseWebViewTimers(currentWebView())
     }
@@ -239,6 +253,7 @@ class MainActivity : TauriActivity() {
     destroyed = true
     resumed = false
     started = false
+    unregisterThermalListener()
     cancelPendingBack()
     main.removeCallbacksAndMessages(null)
     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -392,6 +407,82 @@ class MainActivity : TauriActivity() {
       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     } else {
       window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
+
+  // ---------- Thermal throttling & refresh rate ----------
+
+  private fun configureRefreshRate() {
+    window.attributes = window.attributes.apply {
+      preferredRefreshRate = PREFERRED_REFRESH_RATE_HZ
+    }
+  }
+
+  private fun registerThermalListener() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    if (thermalListener != null) return
+    val pm = getSystemService(PowerManager::class.java) ?: return
+    val listener = PowerManager.OnThermalStatusChangedListener { status ->
+      main.post {
+        if (!destroyed && started) {
+          dispatchThermalStatus(currentWebView(), status)
+        }
+      }
+    }
+    try {
+      pm.addThermalStatusListener(mainExecutor, listener)
+      thermalListener = listener
+      dispatchThermalStatus(currentWebView(), pm.currentThermalStatus)
+    } catch (_: Throwable) {
+      // Thermal status service unavailable on this device.
+    }
+  }
+
+  private fun unregisterThermalListener() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val listener = thermalListener as? PowerManager.OnThermalStatusChangedListener ?: return
+    thermalListener = null
+    try {
+      val pm = getSystemService(PowerManager::class.java)
+      pm?.removeThermalStatusListener(listener)
+    } catch (_: Throwable) {
+      // Already unregistered or thermal service unavailable.
+    }
+  }
+
+  private fun thermalLevel(status: Int): String =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      when (status) {
+        PowerManager.THERMAL_STATUS_NONE -> "nominal"
+        PowerManager.THERMAL_STATUS_LIGHT -> "light"
+        PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+        PowerManager.THERMAL_STATUS_SEVERE,
+        PowerManager.THERMAL_STATUS_CRITICAL,
+        PowerManager.THERMAL_STATUS_EMERGENCY,
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> "severe"
+        else -> if (status > PowerManager.THERMAL_STATUS_MODERATE) "severe" else "nominal"
+      }
+    } else {
+      "nominal"
+    }
+
+  private fun syncThermalToPage(view: WebView?) {
+    if (lastThermalStatus >= 0) {
+      dispatchThermalStatus(view, lastThermalStatus)
+    }
+  }
+
+  private fun dispatchThermalStatus(view: WebView?, status: Int) {
+    lastThermalStatus = status
+    if (view == null || destroyed || rendererDead) return
+    if (!isAppOrigin(view.url)) return
+    val level = thermalLevel(status)
+    val script =
+      "(function(){try{var d={status:$status,level:'$level'};window.__minuteThermal=d;window.dispatchEvent(new CustomEvent('minute-thermal',{detail:d}));}catch(_){}})();"
+    try {
+      view.evaluateJavascript(script, null)
+    } catch (_: Throwable) {
+      // WebView is already tearing down.
     }
   }
 
@@ -594,6 +685,7 @@ class MainActivity : TauriActivity() {
     private const val BAR_REHIDE_MS = 4_000L
     private const val BAR_REHIDE_TRANSITION_MS = 300L
     private const val BACK_TIMEOUT_MS = 1800L
+    private const val PREFERRED_REFRESH_RATE_HZ = 60f
 
     private const val JS_BACK =
       "(function(){try{return typeof window.minuteBack==='function'&&window.minuteBack()===true;}catch(_){return false;}})()"

@@ -2,7 +2,18 @@ import * as T from 'three'
 import { teams } from './clubs'
 import { clamp, smooth } from './play'
 
-export type MoodNetHit = { age: number; y: number; z: number; depth: number }
+export type ScoringClubInput = 0 | 1 | 'home' | 'away'
+
+export type MoodNetHit = {
+  age: number
+  y: number
+  z: number
+  depth: number
+  /** Physical goal end hit: +1 for right goal (x = 105), -1 for left goal (x = 0). */
+  end?: 1 | -1
+  /** Scoring club: 0 / 'home' uses homePrimary/Secondary, 1 / 'away' uses awayPrimary/Secondary. */
+  scoringTeam?: ScoringClubInput
+}
 
 const TAU = Math.PI * 2
 
@@ -27,6 +38,11 @@ export const stadiumUniforms = {
   focusAngle: { value: 0 },
   goalWave: { value: 0 },
   celebrationEnd: { value: 1 },
+  scoringClubSide: { value: 1 },
+  netHitEnd: { value: 1 },
+  lateDrama: { value: 0 },
+  walkoutFlare: { value: 0 },
+  walkoutScarf: { value: 0 },
   flashBurst: { value: 0 },
   ledScroll: { value: 0 },
   ledGoal: { value: 0 },
@@ -37,6 +53,8 @@ export const stadiumUniforms = {
   homeSecondary: { value: clubLinearColor(teams[0].secondary, 0.28) },
   awayPrimary: { value: clubLinearColor(teams[1].primary, 0.24) },
   awaySecondary: { value: clubLinearColor(teams[1].secondary, 0.28) },
+  scoringPrimary: { value: clubLinearColor(teams[0].primary, 0.24) },
+  scoringSecondary: { value: clubLinearColor(teams[0].secondary, 0.28) },
   netHit: { value: new T.Vector4(-1, 1.1, 0, 0) },
 }
 
@@ -71,7 +89,30 @@ export const stadiumMood = {
   ledGoal: 0,
   focusAngle: 0,
   celebrationEnd: 1,
+  scoringClubSide: 1,
+  scoringClubExplicit: false,
+  netHitEnd: 1,
+  lateDramaTarget: 0,
+  lateDrama: 0,
+  walkoutActive: false,
+  walkoutFlareTarget: 0,
+  walkoutScarfTarget: 0,
+  walkoutAnticipation: 0,
+  walkoutFlare: 0,
+  walkoutScarf: 0,
   lastClock: -1,
+}
+
+function syncScoringClubColors() {
+  const u = stadiumUniforms
+  const homeScored = stadiumMood.scoringClubSide > 0
+  u.scoringClubSide.value = homeScored ? 1 : -1
+  u.scoringPrimary.value.copy(homeScored ? u.homePrimary.value : u.awayPrimary.value)
+  u.scoringSecondary.value.copy(homeScored ? u.homeSecondary.value : u.awaySecondary.value)
+}
+
+function resolveScoringSide(team: ScoringClubInput): 1 | -1 {
+  return team === 0 || team === 'home' ? 1 : -1
 }
 
 export function setStadiumClubs(ours: number, theirs: number) {
@@ -84,6 +125,33 @@ export function setStadiumClubs(ours: number, theirs: number) {
   stadiumUniforms.homeSecondary.value.copy(clubLinearColor(home.secondary, 0.3))
   stadiumUniforms.awayPrimary.value.copy(clubLinearColor(away.primary, 0.26))
   stadiumUniforms.awaySecondary.value.copy(clubLinearColor(away.secondary, 0.3))
+  syncScoringClubColors()
+}
+
+export function setScoringClub(team: ScoringClubInput | null) {
+  if (team === null) {
+    stadiumMood.scoringClubExplicit = false
+    return
+  }
+  stadiumMood.scoringClubSide = resolveScoringSide(team)
+  stadiumMood.scoringClubExplicit = true
+  syncScoringClubColors()
+}
+
+export function setLateDrama(drama: number) {
+  stadiumMood.lateDramaTarget = clamp(drama)
+}
+
+export function setWalkoutAtmosphere(
+  tunnelFlare: number,
+  anthemScarf: number,
+  anticipation = 0,
+) {
+  const m = stadiumMood
+  m.walkoutActive = true
+  m.walkoutFlareTarget = clamp(tunnelFlare)
+  m.walkoutScarfTarget = clamp(anthemScarf)
+  m.walkoutAnticipation = clamp(anticipation)
 }
 
 export function notifyCardEvent(color: 'yellow' | 'red' | null) {
@@ -150,12 +218,14 @@ export function stepAtmosphere(
   filmMode: boolean,
   reducedMotion: boolean,
   cameraPos: T.Vector3,
+  lateDrama?: number,
 ) {
   const u = stadiumUniforms
   const m = stadiumMood
   const motion = reducedMotion ? 0 : 1
   u.time.value = t
   u.motion.value = motion
+  if (lateDrama !== undefined) m.lateDramaTarget = clamp(lateDrama)
 
   if (filmMode) {
     const roar = hit ? clamp(hit.age * 3) : clamp((t - 0.76) * 3)
@@ -163,14 +233,20 @@ export function stepAtmosphere(
     u.tension.value = 0
     u.surge.value = 0
     u.goalWave.value = 10
-    u.focusAngle.value = 0
     u.celebrationEnd.value = 1
+    u.scoringClubSide.value = 1
+    u.netHitEnd.value = 1
+    u.lateDrama.value = 0
+    u.walkoutFlare.value = 0
+    u.walkoutScarf.value = 0
+    u.focusAngle.value = 0
     u.flashBurst.value = roar
     u.ledScroll.value = 0
     u.ledGoal.value = 0
     u.windStrength.value = 0
     u.aerialFade.value = 0
     u.netHit.value.set(-1, 1.1, 0, 0)
+    m.walkoutActive = false
     return roar
   }
 
@@ -199,21 +275,54 @@ export function stepAtmosphere(
     targetRoar = attack * decay
     goalWave = age * 2.55
     targetLedGoal = attack * (age > 2.4 ? clamp(1 - (age - 2.4) / 1.4) : 1)
-    // Infer which goal end was scored in from live ball telemetry (+1 right goal x=105, -1 left goal x=0).
-    if (m.hasBall) m.celebrationEnd = m.ballX >= 52.5 ? 1 : -1
-    else m.celebrationEnd = 1
+    // Resolve physical goal end (+1 right goal x=105, -1 left goal x=0).
+    const hitEnd =
+      hit.end !== undefined
+        ? hit.end >= 0
+          ? 1
+          : -1
+        : m.hasBall
+          ? m.ballX >= 52.5
+            ? 1
+            : -1
+          : 1
+    m.netHitEnd = hitEnd
+    m.celebrationEnd = hitEnd
+    if (hit.scoringTeam !== undefined) {
+      m.scoringClubSide = resolveScoringSide(hit.scoringTeam)
+      m.scoringClubExplicit = true
+    } else if (!m.scoringClubExplicit) {
+      m.scoringClubSide = hitEnd
+    }
     u.netHit.value.set(age, hit.y, hit.z, hit.depth)
   } else {
     u.netHit.value.set(-1, 1.1, 0, 0)
   }
 
-  // Compute match tension & shot surge from live ball or free-kick context.
+  // Smooth late-match drama & walkout envelopes.
+  const dramaTarget = m.walkoutActive || m.freeKickMode ? 0 : m.lateDramaTarget
+  m.lateDrama += (dramaTarget - m.lateDrama) * (1 - Math.exp(-dt * 2.4))
+  if (m.lateDrama < 0.001) m.lateDrama = 0
+
+  const flareTarget = m.walkoutActive ? m.walkoutFlareTarget : 0
+  const scarfTarget = m.walkoutActive ? m.walkoutScarfTarget : 0
+  m.walkoutFlare += (flareTarget - m.walkoutFlare) * (1 - Math.exp(-dt * 5.2))
+  m.walkoutScarf += (scarfTarget - m.walkoutScarf) * (1 - Math.exp(-dt * 3.4))
+  if (m.walkoutFlare < 0.001) m.walkoutFlare = 0
+  if (m.walkoutScarf < 0.001) m.walkoutScarf = 0
+
+  // Compute match tension & shot surge from live ball, walkout or free-kick context.
   let targetTension = 0.14
   let targetSurge = 0
   let targetAngle = m.celebrationEnd > 0 ? 0 : Math.PI
   let targetFlash = 0.12
 
-  if (m.freeKickMode) {
+  if (m.walkoutActive) {
+    targetTension = 0.28 + 0.34 * m.walkoutAnticipation + 0.16 * m.walkoutScarf
+    targetSurge = 0.18 * m.walkoutFlare
+    targetFlash = 0.26 + 0.42 * m.walkoutFlare + 0.24 * m.walkoutAnticipation
+    targetAngle = Math.atan2(-cameraPos.z, 52.5 - cameraPos.x)
+  } else if (m.freeKickMode) {
     targetAngle = 0
     if (m.freeKickAiming) {
       targetTension = 0.62
@@ -257,6 +366,11 @@ export function stepAtmosphere(
       targetFlash = 0.12 + 0.24 * boxDanger + 0.38 * targetSurge
       targetAngle = Math.atan2(m.ballZ * 0.7, m.ballX - 52.5)
     }
+
+    if (m.lateDrama > 0.001) {
+      targetTension = clamp(targetTension + 0.22 * m.lateDrama)
+      targetFlash = clamp(targetFlash + 0.24 * m.lateDrama)
+    }
   }
 
   if (goalActive) {
@@ -298,7 +412,8 @@ export function stepAtmosphere(
   if (m.cardPulse < 0.002) m.cardPulse = 0
 
   m.focusAngle = wrapAngleLerp(m.focusAngle, targetAngle, 1 - Math.exp(-dt * 4.5))
-  m.ledScroll = (m.ledScroll + dt * motion * (0.045 + 0.095 * m.ledGoal)) % 1000
+  m.ledScroll =
+    (m.ledScroll + dt * motion * (0.045 + 0.028 * m.lateDrama + 0.095 * m.ledGoal)) % 1000
 
   // Sync uniforms in-place.
   u.roar.value = m.roar
@@ -307,12 +422,18 @@ export function stepAtmosphere(
   u.focusAngle.value = m.focusAngle
   u.goalWave.value = m.goalWave
   u.celebrationEnd.value = m.celebrationEnd
+  u.netHitEnd.value = m.netHitEnd
+  u.lateDrama.value = m.lateDrama
+  u.walkoutFlare.value = m.walkoutFlare
+  u.walkoutScarf.value = m.walkoutScarf
   u.flashBurst.value = m.flashBurst
   u.ledScroll.value = m.ledScroll
   u.ledGoal.value = m.ledGoal
+  syncScoringClubColors()
 
-  // Reset freeKickMode flag each step so drawGame must actively assert it.
+  // Reset per-frame modal flags so callers must actively assert them.
   m.freeKickMode = false
+  m.walkoutActive = false
 
   return m.roar
 }

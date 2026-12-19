@@ -3,11 +3,17 @@ import { R, smooth } from './play'
 
 const cap = MathUtils.clamp
 const up = new V(0, 1, 0)
+const _a = new V()
+const _perp = new V()
+const _axis = new V()
+const _q = new Quaternion()
+const _targetWish = new V()
+const _ballStepResult = { bounced: false, impactSpeed: 0 }
 
 export const DRAG_K = 0.013
 export const GRAVITY = 9.81
-export const TURF_FRICTION = 1.48
-export const SLOW_TURF_FRICTION = 2.05
+export const TURF_FRICTION = 1.32
+export const SLOW_TURF_FRICTION = 1.9
 export const POST_Z = 3.66
 export const CROSSBAR_Y = 2.5
 export const WOODWORK_RADIUS = 0.168
@@ -25,12 +31,15 @@ export type SpinState = {
   top: number
   /** Remaining visual spin intensity for airborne rotation. */
   rate: number
+  /** Knuckleball vortex instability intensity (0..1) on straight high-power strikes. */
+  knuckle?: number
 }
 
 export function clearSpin(spin: SpinState) {
   spin.side = 0
   spin.top = 0
   spin.rate = 0
+  spin.knuckle = 0
 }
 
 /**
@@ -60,7 +69,7 @@ export function stepBallPhysics(
   const speed = v.length()
   const hSpeed = Math.hypot(v.x, v.z)
 
-  const a = v.clone().multiplyScalar(-DRAG_K * speed)
+  const a = _a.copy(v).multiplyScalar(-DRAG_K * speed)
 
   if (ground) {
     if (hSpeed > 1e-4) {
@@ -70,27 +79,45 @@ export function stepBallPhysics(
       const decel = Math.min(mu, hSpeed / h)
       a.x -= (v.x / hSpeed) * decel
       a.z -= (v.z / hSpeed) * decel
+      // Grass-skid lateral swerve so curled ground through balls bend around defenders back onto target.
+      if (Math.abs(spin.side) > 0.01) {
+        const perp = lateralPerp(v.x, v.z, _perp)
+        a.addScaledVector(perp, spin.side * cap(hSpeed / 18, 0.15, 1) * 0.42)
+      }
     }
-    spin.side *= Math.exp(-h * 4.5)
+    spin.side *= Math.exp(-h * 1.45)
     spin.top *= Math.exp(-h * 5.0)
     spin.rate *= Math.exp(-h * 3.0)
+    if (spin.knuckle) spin.knuckle = 0
   } else {
     a.y -= GRAVITY
     if (hSpeed > 0.35) {
-      // Scale Magnus smoothly with velocity relative to a reference strike speed.
-      const speedScale = cap(hSpeed / 22, 0.22, 1.32)
+      // Sub-linear Magnus scaling sustains late-flight whip and dip as aerodynamic drag slows the ball.
+      const speedScale = Math.pow(cap(hSpeed / 22, 0.2, 1.35), 0.62)
       if (Math.abs(spin.side) > 0.01) {
-        const perp = lateralPerp(v.x, v.z)
+        const perp = lateralPerp(v.x, v.z, _perp)
         a.addScaledVector(perp, spin.side * speedScale)
       }
       if (Math.abs(spin.top) > 0.01) {
-        a.y -= spin.top * speedScale
+        const lateDip = spin.top > 0 && v.y < 1.5 ? 1 + 0.18 * cap((1.5 - v.y) / 4.5, 0, 1) : 1
+        a.y -= spin.top * speedScale * lateDip
+      }
+      if (spin.knuckle && spin.knuckle > 0.01 && hSpeed > 9) {
+        const perp = lateralPerp(v.x, v.z, _perp)
+        const kn = spin.knuckle * cap((hSpeed - 9) / 14, 0, 1)
+        const phase = p.x * 0.37 + p.z * 0.29 + p.y * 0.61
+        const flutter = Math.sin(phase * 1.45) * 1.85 + Math.cos(phase * 0.82) * 0.95
+        a.addScaledVector(perp, kn * flutter)
+        if (v.y < 1.8) {
+          a.y -= kn * 1.35 * cap((1.8 - v.y) / 4.5, 0, 1)
+        }
       }
     }
-    const decay = Math.exp(-h * 0.28)
+    const decay = Math.exp(-h * 0.2)
     spin.side *= decay
     spin.top *= decay
-    spin.rate *= Math.exp(-h * 0.18)
+    spin.rate *= Math.exp(-h * 0.16)
+    if (spin.knuckle) spin.knuckle *= Math.exp(-h * 0.38)
   }
 
   if (net && p.x > 106.68) {
@@ -113,22 +140,26 @@ export function stepBallPhysics(
       const restitution = cap(0.55 - 0.011 * impactSpeed, 0.41, 0.55)
       v.y = impactSpeed * restitution
 
-      // Angled turf bite: shallow driven balls skid, steep/backspun lobs check up.
+      // Wet-turf spin bite: backspin checks up harder, topspin skids forward faster.
       const steepness = cap(impactSpeed / Math.max(1.5, hSpeed), 0, 1.4)
-      const spinKick = cap(spin.top * 0.014, -0.045, 0.03)
-      const retain = cap(0.955 - steepness * 0.095 + spinKick, 0.78, 0.965)
+      const spinKick =
+        spin.top < 0
+          ? cap(spin.top * 0.036, -0.1, 0)
+          : cap(spin.top * 0.024, 0, 0.055)
+      const retain = cap(0.955 - steepness * 0.095 + spinKick, 0.72, 0.985)
       v.x *= retain
       v.z *= retain
 
       // Side-spin grips turf slightly on bounce, adding subtle lateral kick.
       if (Math.abs(spin.side) > 0.25 && hSpeed > 1) {
-        const perp = lateralPerp(v.x, v.z)
+        const perp = lateralPerp(v.x, v.z, _perp)
         v.addScaledVector(perp, cap(spin.side * 0.06, -0.8, 0.8))
       }
 
       spin.side *= 0.52
       spin.top *= 0.42
       spin.rate *= 0.65
+      if (spin.knuckle) spin.knuckle = 0
     } else {
       v.y = 0
       v.x *= 0.985
@@ -139,40 +170,166 @@ export function stepBallPhysics(
   // Update visual ball orientation quaternion: exact no-slip rolling on grass,
   // realistic sidespin + topspin/backspin rotation in flight.
   if (ground) {
-    const axis = up.clone().cross(v)
-    const len = axis.length()
+    _axis.crossVectors(up, v)
+    const len = _axis.length()
     if (len > 1e-4) {
-      q.premultiply(new Quaternion().setFromAxisAngle(axis.divideScalar(len), (len * h) / R))
+      q.premultiply(_q.setFromAxisAngle(_axis.divideScalar(len), (len * h) / R))
+    }
+    if (Math.abs(spin.side) > 0.1) {
+      const dirSign = v.x < -1e-4 ? -1 : 1
+      q.premultiply(_q.setFromAxisAngle(up, -dirSign * spin.side * 0.85 * h))
     }
   } else {
-    const hAxis = up.clone().cross(v)
-    const hLen = hAxis.length()
+    _axis.crossVectors(up, v)
+    const hLen = _axis.length()
     if (hLen > 1e-4) {
-      // Backspin rotates opposite rolling direction; topspin accelerates forward spin.
-      const pitchSpin = (hLen / R) * 0.23 + spin.top * 3.8
-      q.premultiply(new Quaternion().setFromAxisAngle(hAxis.divideScalar(hLen), pitchSpin * h))
+      // Backspin rotates opposite rolling direction; topspin accelerates forward spin; knuckleballs tumble slowly.
+      const knScale = spin.knuckle ? 1 - 0.65 * cap(spin.knuckle, 0, 1) : 1
+      const pitchSpin = ((hLen / R) * 0.23 + spin.top * 3.8) * knScale
+      q.premultiply(_q.setFromAxisAngle(_axis.divideScalar(hLen), pitchSpin * h))
     }
     if (Math.abs(spin.side) > 0.1) {
       // Positive side-spin curves +Z; for +X flight, CCW-from-above (+Y) bends -Z,
       // so align visual spin with the true Magnus sense.
       const dirSign = v.x < -1e-4 ? -1 : 1
       const yawSpin = -dirSign * spin.side * 2.2
-      q.premultiply(new Quaternion().setFromAxisAngle(up, yawSpin * h))
+      q.premultiply(_q.setFromAxisAngle(up, yawSpin * h))
     }
   }
 
-  return { bounced, impactSpeed }
+  _ballStepResult.bounced = bounced
+  _ballStepResult.impactSpeed = impactSpeed
+  return _ballStepResult
+}
+
+function segmentCircleT(
+  a0: number,
+  b0: number,
+  a1: number,
+  b1: number,
+  cx: number,
+  cy: number,
+  radius: number,
+): number {
+  const fx = a0 - cx
+  const fy = b0 - cy
+  const c = fx * fx + fy * fy - radius * radius
+  if (c <= 0) return 0
+  const da = a1 - a0
+  const db = b1 - b0
+  const a = da * da + db * db
+  if (a < 1e-10) return Infinity
+  const b = fx * da + fy * db
+  const disc = b * b - a * c
+  if (disc < 0) return Infinity
+  const t = (-b - Math.sqrt(disc)) / a
+  return t >= 0 && t <= 1 ? t : Infinity
 }
 
 /**
  * Resolves cylindrical collision against goalposts and crossbar so grazing shots
  * can ricochet in off the inside of the woodwork or deflect wide cleanly, while
- * dead-center hits rebound straight back into play.
+ * dead-center hits rebound straight back into play. When `prevPos` is supplied,
+ * performs a swept segment-vs-cylinder test so high-speed shots never tunnel.
  */
-export function resolveWoodworkCollision(ball: BallBody): boolean {
+export function resolveWoodworkCollision(ball: BallBody, prevPos?: V): boolean {
   const { p, v } = ball
-  const goalX = p.x < 52.5 ? 0 : 105
+  const midX = prevPos ? (p.x + prevPos.x) * 0.5 : p.x
+  const goalX = midX < 52.5 ? 0 : 105
   const dxGoal = p.x - goalX
+  if (prevPos) {
+    const prevDxGoal = prevPos.x - goalX
+    const crossed = dxGoal * prevDxGoal <= 0
+    if (
+      !crossed &&
+      Math.abs(dxGoal) > WOODWORK_RADIUS + 0.05 &&
+      Math.abs(prevDxGoal) > WOODWORK_RADIUS + 0.05
+    )
+      return false
+
+    // Find earliest swept hit across both vertical posts and the horizontal crossbar.
+    let bestT = Infinity
+    let hitKind: 0 | 1 | 2 = 0 // 1 = post, 2 = crossbar
+    let hitPostZ = 0
+
+    for (const side of [-1, 1]) {
+      const postZ = side * POST_Z
+      const t = segmentCircleT(prevPos.x, prevPos.z, p.x, p.z, goalX, postZ, WOODWORK_RADIUS)
+      if (t < bestT) {
+        const hitY = prevPos.y + (p.y - prevPos.y) * t
+        if (hitY <= CROSSBAR_Y + 0.08) {
+          bestT = t
+          hitKind = 1
+          hitPostZ = postZ
+        }
+      }
+    }
+
+    const barT = segmentCircleT(prevPos.x, prevPos.y, p.x, p.y, goalX, CROSSBAR_Y, WOODWORK_RADIUS)
+    if (barT < bestT) {
+      const hitZ = prevPos.z + (p.z - prevPos.z) * barT
+      if (Math.abs(hitZ) <= POST_Z + 0.08) {
+        bestT = barT
+        hitKind = 2
+      }
+    }
+
+    if (hitKind === 1) {
+      const cx = prevPos.x + (p.x - prevPos.x) * bestT
+      const cy = prevPos.y + (p.y - prevPos.y) * bestT
+      const cz = prevPos.z + (p.z - prevPos.z) * bestT
+      const dx = cx - goalX
+      const dz = cz - hitPostZ
+      const dist = Math.hypot(dx, dz)
+      const nx = dist > 1e-4 ? dx / dist : midX < 52.5 ? 1 : -1
+      const nz = dist > 1e-4 ? dz / dist : 0
+      const vn = v.x * nx + v.z * nz
+      if (vn < 0) {
+        const restitution = 0.56
+        const tx = -nz
+        const tz = nx
+        const vt = v.x * tx + v.z * tz
+        const newVn = -vn * restitution
+        const newVt = vt * 0.82
+        v.x = nx * newVn + tx * newVt
+        v.z = nz * newVn + tz * newVt
+        v.y *= 0.72
+        const pushOut = WOODWORK_RADIUS + 0.02
+        p.x = goalX + nx * pushOut
+        p.y = Math.max(R, cy)
+        p.z = hitPostZ + nz * pushOut
+        return true
+      }
+    } else if (hitKind === 2) {
+      const cx = prevPos.x + (p.x - prevPos.x) * bestT
+      const cy = prevPos.y + (p.y - prevPos.y) * bestT
+      const cz = prevPos.z + (p.z - prevPos.z) * bestT
+      const dx = cx - goalX
+      const dy = cy - CROSSBAR_Y
+      const dist = Math.hypot(dx, dy)
+      const nx = dist > 1e-4 ? dx / dist : midX < 52.5 ? 1 : -1
+      const ny = dist > 1e-4 ? dy / dist : -1
+      const vn = v.x * nx + v.y * ny
+      if (vn < 0) {
+        const restitution = 0.58
+        const tx = -ny
+        const ty = nx
+        const vt = v.x * tx + v.y * ty
+        const newVn = -vn * restitution
+        const newVt = vt * 0.84
+        v.x = nx * newVn + tx * newVt
+        v.y = ny * newVn + ty * newVt
+        v.z *= 0.85
+        const pushOut = WOODWORK_RADIUS + 0.02
+        p.x = goalX + nx * pushOut
+        p.y = Math.max(R, CROSSBAR_Y + ny * pushOut)
+        p.z = cz
+        return true
+      }
+    }
+    return false
+  }
+
   if (Math.abs(dxGoal) > WOODWORK_RADIUS + 0.05) return false
 
   // Check both vertical posts first (cylinders along Y at (goalX, y, ±POST_Z)).
@@ -269,11 +426,7 @@ export type RoleTraits = {
   technique: number
 }
 
-/**
- * Role-specific physical and technical profiles aligned with formation slots.
- * Subtle enough to keep balance tight while making positions and subs genuinely distinct.
- */
-export function roleTraits(role: number, shape: '4-3-3' | '4-4-2' | '3-5-2'): RoleTraits {
+function computeRoleTraits(role: number, shape: '4-3-3' | '4-4-2' | '3-5-2'): RoleTraits {
   if (role === 0) {
     return { pace: 0.96, agility: 1.0, staminaDrain: 0.65, strength: 1.05, technique: 0.95 }
   }
@@ -309,6 +462,20 @@ export function roleTraits(role: number, shape: '4-3-3' | '4-4-2' | '3-5-2'): Ro
   return { pace: 1.03, agility: 1.06, staminaDrain: 0.96, strength: 1.03, technique: 1.05 }
 }
 
+const ROLE_TRAITS_CACHE: Record<'4-3-3' | '4-4-2' | '3-5-2', readonly RoleTraits[]> = {
+  '4-3-3': Array.from({ length: 11 }, (_, role) => computeRoleTraits(role, '4-3-3')),
+  '4-4-2': Array.from({ length: 11 }, (_, role) => computeRoleTraits(role, '4-4-2')),
+  '3-5-2': Array.from({ length: 11 }, (_, role) => computeRoleTraits(role, '3-5-2')),
+}
+
+/**
+ * Role-specific physical and technical profiles aligned with formation slots.
+ * Subtle enough to keep balance tight while making positions and subs genuinely distinct.
+ */
+export function roleTraits(role: number, shape: '4-3-3' | '4-4-2' | '3-5-2'): RoleTraits {
+  return ROLE_TRAITS_CACHE[shape][role] ?? computeRoleTraits(role, shape)
+}
+
 export type KinematicRunner = {
   pos: V
   vel: V
@@ -329,6 +496,8 @@ export type KinematicOpts = {
   traits: RoleTraits
   /** Desired look direction when nearly stationary (optional). */
   lookWish?: V
+  /** Defensive jockey/contain mode: preserve facing toward carrier without velocity-facing fight or extra backpedal throttle. */
+  jockey?: boolean
 }
 
 /**
@@ -356,25 +525,30 @@ export function stepPlayerKinematics(
   }
 
   // Decompose acceleration vs braking vs lateral cutting.
-  const sprintLoad = smooth((prevSpeed - 5.6) / 3.2)
+  const sprintLoad = smooth((prevSpeed - 5.3) / 2.6)
   const braking = wishSpeed < prevSpeed - 0.4 || align < 0.2
   const reversing = align < -0.25 && prevSpeed > 1.2
 
   let accel: number
   if (reversing) {
     // Hard plant-and-cut deceleration: quicker in close control, carries genuine momentum at full sprint.
-    accel = (opts.closeControl ? 26 : 21.5 - 4.5 * sprintLoad) * agility
+    accel = (opts.closeControl ? 18.2 : 14.5 - 3.6 * sprintLoad) * agility
   } else if (braking) {
-    accel = (opts.closeControl ? 23 : 19.5 - 3.2 * sprintLoad) * agility
+    accel = (opts.closeControl ? 16.5 : 13.8 - 2.8 * sprintLoad) * agility
   } else {
     // Forward / diagonal burst: snappy off the mark, smoothly tapering near top speed.
     const burst = 1 - smooth((prevSpeed - 2.2) / 6.2)
-    accel = (13.8 + 8.5 * burst + (opts.closeControl ? 2.4 : 0)) * agility
+    accel = (9.8 + 4.8 * burst + (opts.closeControl ? 1.8 : 0)) * agility
   }
 
+  // Subtle facing/backpedal asymmetry so outfielders cannot backpedal at full forward sprint speed.
+  const targetWish = _targetWish.copy(wish)
+  if (p.role && !opts.jockey && wishSpeed > 0.2) {
+    const moveDotFace = (wish.x * p.face.x + wish.z * p.face.z) / wishSpeed
+    targetWish.multiplyScalar(0.85 + 0.15 * Math.max(0, moveDotFace))
+  }
   // At high sprint speeds, sharp lateral cuts naturally scrub a bit of speed (realistic foot plant).
-  const targetWish = wish.clone()
-  if (prevSpeed > 6.2 && wishSpeed > 5.0 && align < 0.65) {
+  if (prevSpeed > 5.8 && wishSpeed > 4.6 && align < 0.65) {
     const cutSeverity = cap((0.65 - align) / 1.4, 0, 1)
     const carryPenalty = opts.carrying ? 0.24 : 0.16
     targetWish.multiplyScalar(1 - cutSeverity * sprintLoad * carryPenalty)
@@ -401,7 +575,7 @@ export function stepPlayerKinematics(
   p.bank += (1 - Math.exp(-h * 9.5)) * (desiredBank - p.bank)
 
   // Rotate body facing smoothly: responsive pivot from rest or slow jog, realistic turn rate at sprint.
-  if (p.dive === 0 && (p.role || opts.carrying)) {
+  if (p.dive === 0 && !opts.jockey && (p.role || opts.carrying)) {
     let targetYaw: number | null = null
     if (newSpeed > 0.26) {
       targetYaw = Math.atan2(p.vel.x, p.vel.z)
@@ -413,7 +587,7 @@ export function stepPlayerKinematics(
     if (targetYaw !== null) {
       const currentYaw = Math.atan2(p.face.x, p.face.z)
       const diff = Math.atan2(Math.sin(targetYaw - currentYaw), Math.cos(targetYaw - currentYaw))
-      const turnRate = (opts.closeControl ? 15.2 : 12.6 - 2.6 * sprintLoad) * agility
+      const turnRate = (opts.closeControl ? 11.4 : 8.8 - 2.2 * sprintLoad) * agility
       const yaw = currentYaw + cap(diff, -turnRate * h, turnRate * h)
       p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
     }
@@ -423,10 +597,10 @@ export function stepPlayerKinematics(
 
   // Stamina drain/recovery scaled by effort and player role endurance.
   const drainRate =
-    newSpeed > 6.85
-      ? -0.044 * opts.traits.staminaDrain * (1 + 0.25 * cap((newSpeed - 6.85) / 2.2, 0, 1))
-      : newSpeed < 3.8
-        ? 0.018 / opts.traits.staminaDrain
-        : 0.003
+    newSpeed > 5.95
+      ? -0.06 * opts.traits.staminaDrain * (1 + 0.25 * cap((newSpeed - 5.95) / 2.2, 0, 1))
+      : newSpeed < 4.2
+        ? 0.022 / opts.traits.staminaDrain
+        : -0.003
   p.energy = cap(p.energy + h * drainRate, 0.05, 1)
 }

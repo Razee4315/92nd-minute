@@ -1,5 +1,8 @@
 // Keep the WebGL context, rigs and stadium out of the initial menu download.
-export { capture, drawMatch, interpolate } from './matchView'
+export { capture, drawMatch, interpolate, cameraFocusX, resetPitchEffects } from './matchView'
+export { analyzeClip, replaySpeedAt } from './replayMotion'
+export { REPLAY_ANGLES, type ReplayAngle } from './cameraRig'
+export { updateJumbotron, setScoringClub, setLateDrama } from './stadium'
 export { anthemTime, introLength, lineupTime, walkout } from './walkout'
 export { graphics, resize, screen, setKits } from './arena'
 export { quality } from './lens'

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { canvas, mesh, scene } from './stage'
+import { stadiumMood, stadiumUniforms } from './stadiumAtmosphere'
 
 // The retractable canopy ends just outside the touchline. Batch the ribs,
 // illuminated panels and inlaid floor markings into one vertex-coloured mesh.
@@ -103,6 +104,10 @@ fabric.onBeforeCompile = (shader) => {
 }
 const people = new T.InstancedMesh(new T.IcosahedronGeometry(1, 0), fabric, 6500)
 const scarves = new T.InstancedMesh(new T.BoxGeometry(), fabric, 900)
+// Per-instance scarf color role (0=homePrimary, 1=homeSecondary, 2=awayPrimary, 3=awaySecondary) and shade.
+const scarfRole = new Uint8Array(900)
+const scarfShade = new Float32Array(900)
+let syncedClubVersion = -1
 let seed = 121
 const random = () => (seed = Math.imul(seed, 16807) >>> 0) / 4294967296
 const pose = new T.Object3D()
@@ -133,11 +138,10 @@ function shape(
   pose.scale.set(w, h, d)
   pose.updateMatrix()
   batch.setMatrixAt(batch.count, pose.matrix)
-  batch.setColorAt(
-    batch.count,
-    tint.setHex(color).multiplyScalar((0.095 + 0.18 * random()) * density),
-  )
+  const shade = (0.095 + 0.18 * random()) * density
+  batch.setColorAt(batch.count, tint.setHex(color).multiplyScalar(shade))
   batch.geometry.getAttribute('seat').setX(batch.count++, phase)
+  return shade
 }
 for (let j = 0; j < 8; j++) {
   for (let k = -82; k <= 82; k++) {
@@ -169,12 +173,36 @@ for (let j = 0; j < 8; j++) {
           -s * 0.29,
         )
       }
-      shape(scarves, x, y + 0.8, z + 0.1, 1.04, 0.136, 0.04, k > 0 ? 0xb9c8f3 : 0x387aea, angle)
-      shape(scarves, x, y + 0.83, z + 0.125, 1.04, 0.032, 0.009, 0xffbc4d, angle)
+      const alt = ((j * 31 + k * 17) & 3) === 0 ? 1 : 0
+      const bodyRole = (k > 0 ? 0 : 2) + alt
+      const stripeRole = bodyRole ^ 1
+      const bodyIdx = scarves.count
+      scarfRole[bodyIdx] = bodyRole
+      scarfShade[bodyIdx] = shape(scarves, x, y + 0.8, z + 0.1, 1.04, 0.136, 0.04, 0xffffff, angle) * 1.22
+      const stripeIdx = scarves.count
+      scarfRole[stripeIdx] = stripeRole
+      scarfShade[stripeIdx] = shape(scarves, x, y + 0.83, z + 0.125, 1.04, 0.032, 0.009, 0xffffff, angle) * 1.28
     }
   }
 }
+
+function syncScarfColors() {
+  syncedClubVersion = stadiumMood.clubVersion
+  const homeP = stadiumUniforms.homePrimary.value
+  const homeS = stadiumUniforms.homeSecondary.value
+  const awayP = stadiumUniforms.awayPrimary.value
+  const awayS = stadiumUniforms.awaySecondary.value
+  for (let i = 0; i < scarves.count; i++) {
+    const role = scarfRole[i]
+    const base = role === 0 ? homeP : role === 1 ? homeS : role === 2 ? awayP : awayS
+    scarves.setColorAt(i, tint.copy(base).multiplyScalar(scarfShade[i]))
+  }
+  if (scarves.instanceColor) scarves.instanceColor.needsUpdate = true
+}
+syncScarfColors()
+
 export function procession(time: number) {
+  if (syncedClubVersion !== stadiumMood.clubVersion) syncScarfColors()
   people.visible = scarves.visible = time >= 4.6
   clock.value = time
   canopy.visible = true

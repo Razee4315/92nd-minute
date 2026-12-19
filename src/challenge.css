@@ -589,3 +589,9 @@
     font-size: 21px;
   }
 }
+@media (pointer: coarse) {
+  .kick #target.locked svg,
+  .kick #bonus.locked svg {
+    filter: none;
+  }
+}

@@ -145,6 +145,7 @@ body:has(.match) canvas {
   color: var(--gold);
 }
 #scorebug {
+  position: relative;
   display: flex;
   align-items: center;
   transform: skewX(-6deg);
@@ -154,6 +155,15 @@ body:has(.match) canvas {
   box-shadow: 0 4px 13px #0418224d;
   border-radius: 5px;
   overflow: hidden;
+}
+#scorebug::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 20%, #ffda4888 50%, transparent 80%);
+  opacity: 0;
+  transform: translate3d(-120%, 0, 0);
 }
 #scorebug > * {
   padding: 10px 13px;
@@ -168,16 +178,91 @@ body:has(.match) canvas {
   min-width: 75px;
   text-align: center;
 }
+#scorebug #added {
+  font-style: normal;
+  font-size: 0.68em;
+  color: var(--mint);
+  background: #0c3b2e;
+  border: 1px solid #5eeeb14d;
+  padding: 4px 7px;
+  border-radius: 3px;
+  margin-right: 4px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transform-origin: center;
+}
 #scorebug span {
   border-bottom: 4px solid #f7345c;
   padding-bottom: 6px;
   background: #193579;
+  text-shadow: none;
 }
 #scorebug span:last-child {
   border-color: #8bace8;
   background: #f1f6ff;
   color: #0f2241;
-  text-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #scorebug.goalPulse {
+    animation: scorebugGoalPulse 1100ms cubic-bezier(0.22, 0.85, 0.32, 1) forwards;
+  }
+  #scorebug.goalPulse::after {
+    animation: scorebugGoalSheen 900ms cubic-bezier(0.22, 0.85, 0.32, 1) forwards;
+  }
+  @keyframes scorebugGoalPulse {
+    0% {
+      transform: skewX(-6deg) scale(1);
+    }
+    16% {
+      transform: skewX(-6deg) scale(1.09);
+    }
+    38% {
+      transform: skewX(-6deg) scale(0.985);
+    }
+    56% {
+      transform: skewX(-6deg) scale(1.035);
+    }
+    100% {
+      transform: skewX(-6deg) scale(1);
+    }
+  }
+  @keyframes scorebugGoalSheen {
+    0% {
+      opacity: 0;
+      transform: translate3d(-120%, 0, 0);
+    }
+    24% {
+      opacity: 0.95;
+    }
+    72% {
+      opacity: 0.7;
+    }
+    100% {
+      opacity: 0;
+      transform: translate3d(120%, 0, 0);
+    }
+  }
+  #scorebug #added.reveal {
+    animation: addedBoardReveal 480ms cubic-bezier(0.18, 0.88, 0.3, 1.15) both;
+  }
+  @keyframes addedBoardReveal {
+    0% {
+      opacity: 0;
+      transform: scaleX(0.45) translateY(-4px);
+    }
+    45% {
+      opacity: 1;
+      transform: scaleX(1.06) translateY(0);
+    }
+    72% {
+      opacity: 0.72;
+      transform: scaleX(1);
+    }
+    100% {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+  }
 }
 #scoreline {
   letter-spacing: 0.025em;
@@ -231,6 +316,20 @@ body:has(.match) canvas {
 #strength .meter {
   margin: 7px 0;
 }
+#strength .meter.sweet {
+  border-color: var(--mint);
+  box-shadow:
+    0 0 0 1px var(--mint),
+    0 0 16px #5eeeb1aa;
+}
+#strength .meter.sweet i {
+  background: var(--mint);
+}
+#strength .meter i {
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
 #hud {
   position: absolute;
   bottom: 4vh;
@@ -239,6 +338,34 @@ body:has(.match) canvas {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
+}
+#whoWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+#tacticBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 4px;
+  transform: skew(-7deg);
+  background: #061631eb;
+  border-left: 3px solid var(--gold);
+  font: italic 800 13px/1 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #e4f1ff;
+  pointer-events: none;
+}
+#tacticBadge[data-mentality='press'] {
+  border-left-color: #ff5c72;
+  color: #ffd3da;
+}
+#tacticBadge[data-mentality='counter'] {
+  border-left-color: #55d6ff;
+  color: #d6f5ff;
 }
 #who {
   position: relative;
@@ -257,6 +384,9 @@ body:has(.match) canvas {
   position: absolute;
   left: 0;
   bottom: 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(1);
   background: var(--mint);
   height: 4px;
 }
@@ -277,15 +407,26 @@ body:has(.match) canvas {
 }
 #pitchMap i {
   position: absolute;
-  transform: translate(-50%, -50%);
+  left: 0;
+  top: 0;
+  transform: translate3d(0, 0, 0) translate(-50%, -50%);
   border-radius: 50%;
   width: 4%;
   aspect-ratio: 1;
-  background: #fff;
-  box-shadow: 0 0 2px #001739;
+  background: var(--team1, #fff);
+  box-shadow:
+    0 0 0 1px #ffffff59,
+    0 0 2px #001739;
 }
+#pitchMap i.t0,
 #pitchMap i:nth-of-type(-n + 11) {
-  background: #41a1ff;
+  background: var(--team0, #41a1ff);
+  border: 1px solid #ffffff88;
+  box-shadow: 0 0 3px #001739cc;
+}
+#pitchMap i.t1 {
+  background: var(--team1, #fff);
+  border: 1px solid #04132888;
 }
 #pitchMap i.selected {
   outline: 1px solid yellow;
@@ -318,7 +459,7 @@ body:has(.match) canvas {
   align-items: end;
   justify-content: space-between;
 }
-#highlight div {
+#highlight > .hlCard {
   background: #05152bea;
   border-left: 5px solid var(--gold);
   padding: 10px 25px;
@@ -368,6 +509,89 @@ body:has(.match) canvas {
 }
 #scorers {
   color: #acc6e5;
+  margin: 8px 0 4px;
+  font-size: 14px;
+}
+#scorers:has(.scorerCol) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 18px;
+}
+#scorers:empty {
+  display: none;
+}
+.scorerCol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.scorerCol.home {
+  text-align: right;
+}
+.scorerCol.away {
+  text-align: left;
+}
+.scorerCol b {
+  color: #fff;
+  font-weight: 700;
+}
+.scorerCol .gAst {
+  color: #8fb4db;
+  font-size: 0.88em;
+}
+.scorerCol .gTag {
+  display: inline-block;
+  font: italic 800 0.78em/1 var(--display);
+  letter-spacing: 0.05em;
+  color: var(--gold);
+  background: #ffda481a;
+  border: 1px solid #ffda4844;
+  border-radius: 3px;
+  padding: 1px 4px;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+#motm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px auto 2px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #102b52e8, #081c38eb);
+  border: 1px solid #ffda4877;
+  font-size: 14px;
+}
+#motm .motmLabel {
+  font: italic 800 13px/1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+#motm .motmName {
+  color: #fff;
+  font-weight: 700;
+}
+#motm .motmClub {
+  font: 700 11px/1 Barlow, sans-serif;
+  letter-spacing: 0.08em;
+  color: #b7d5f7;
+  background: #ffffff14;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+#motm .motmStat {
+  color: #9bc0e6;
+  font-size: 12px;
+}
+#motm .motmScore {
+  font: italic 800 18px/1 var(--display);
+  color: #061329;
+  background: var(--gold);
+  padding: 3px 8px;
+  border-radius: 4px;
 }
 #report {
   margin: 16px 0 26px;
@@ -376,15 +600,24 @@ body:has(.match) canvas {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: clamp(4px, 0.91vh, 12px) 18px;
+  padding: clamp(5px, 1.05vh, 13px) 18px;
   border-bottom: 1px solid #ffffff25;
   color: #c2d0e4;
 }
+#summary #report div::before {
+  height: 3px;
+  background: var(--home-color, #69b6ff);
+}
+#summary #report div::after {
+  height: 3px;
+  background: var(--away-color, #ffcc5e);
+}
 #report b {
-  width: 24%;
+  width: 26%;
   font-size: 18px;
   color: white;
   text-align: left;
+  font-variant-numeric: tabular-nums;
 }
 #report b:last-child {
   text-align: right;
@@ -547,6 +780,14 @@ body:has(.match) canvas {
   }
   #who {
     display: none;
+  }
+  #tacticBadge {
+    position: fixed;
+    top: calc(max(var(--inset-top), clamp(17px, 3.9vh, 45px)) + 52px);
+    right: var(--edge);
+    z-index: 2;
+    font-size: 11px;
+    padding: 3px 8px;
   }
   #pitchMap {
     width: 125px;
@@ -762,5 +1003,40 @@ body:has(.match) canvas {
   }
   .match #other {
     font-size: 13px;
+  }
+}
+@media (orientation: landscape) and (max-height: 680px) {
+  .match #summary {
+    grid-template-rows: auto auto;
+    row-gap: clamp(6px, 2dvh, 14px);
+  }
+  .match #summary #resultCard {
+    padding-bottom: 0;
+  }
+  .match #summary #resultActions {
+    padding-top: 0;
+  }
+  #motm {
+    margin: 4px auto 0;
+    padding: 4px 10px;
+    gap: 6px;
+    font-size: clamp(11px, 3dvh, 14px);
+  }
+  #motm .motmScore {
+    font-size: clamp(14px, 3.8dvh, 17px);
+  }
+  #scorers:has(.scorerCol) {
+    font-size: clamp(11px, 3dvh, 14px);
+    gap: 2px 10px;
+    max-height: 12dvh;
+  }
+}
+@media (pointer: coarse) {
+  .match[data-scene='summary'] {
+    backdrop-filter: none;
+    background: #031126f7;
+  }
+  #marker b {
+    filter: none;
   }
 }

@@ -5,6 +5,14 @@ import { booking, type Phase } from './match'
 import type { Frame } from './replayMotion'
 
 export type Angle = 'Broadcast' | 'Close' | 'Wide'
+export type ReplayAngle = 'Director' | 'GoalNet' | 'BehindGoal' | 'StrikerLow' | 'TacticalHigh'
+export const REPLAY_ANGLES: readonly ReplayAngle[] = [
+  'Director',
+  'BehindGoal',
+  'GoalNet',
+  'StrikerLow',
+  'TacticalHigh',
+]
 export type CameraMode = Angle | 'foul' | 'goal' | 'save' | 'replay'
 
 export type CameraIncident = {
@@ -33,6 +41,10 @@ export type CameraInput = {
   ownerTeamDir: number
   celebrationRun: V
   incident: CameraIncident | null
+  saveReach?: number
+  replayAngle?: ReplayAngle
+  replayScorer?: number
+  replayFocusZ?: number
 }
 
 export type CameraOutput = {
@@ -222,6 +234,7 @@ export function snapShadowTarget(
 
 export type CameraRigState = {
   priorMode: CameraMode | ''
+  priorReplayAngle: ReplayAngle
   wasRestart: boolean
   lastTime: number
   restartAt: number
@@ -251,6 +264,7 @@ export type CameraRigState = {
 export function createCameraRig(): CameraRigState {
   return {
     priorMode: '',
+    priorReplayAngle: 'Director',
     wasRestart: false,
     lastTime: -Infinity,
     restartAt: -Infinity,
@@ -263,7 +277,7 @@ export function createCameraRig(): CameraRigState {
     leadZ: { x: 0, v: 0 },
     controlX: { x: 0, v: 0 },
     controlZ: { x: 0, v: 0 },
-    zoom: { x: 1.18, v: 0 },
+    zoom: { x: 1.32, v: 0 },
     focusY: { x: 0.2, v: 0 },
     fov: { x: 37.5, v: 0 },
     cutEye: { x: 52.5, y: 18, z: 24, vx: 0, vy: 0, vz: 0 },
@@ -285,6 +299,7 @@ export function createCameraRig(): CameraRigState {
 
 export function resetCameraRig(rig: CameraRigState) {
   rig.priorMode = ''
+  rig.priorReplayAngle = 'Director'
   rig.wasRestart = false
   rig.lastTime = -Infinity
   rig.restartAt = -Infinity
@@ -305,6 +320,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
   const celebrate = goal > 0.56 && !input.replay && !reduced
   const foul = !input.replay ? input.incident : null
   const ownerRunner = s.owner >= 0 ? s.runners[s.owner] : undefined
+  const dramaticSave = input.saveReach === undefined || Math.abs(input.saveReach) > 0.42
   const save =
     !input.replay &&
     !reduced &&
@@ -312,6 +328,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     input.phase === 'play' &&
     input.keeperAI &&
     input.held > 0.12 &&
+    dramaticSave &&
     Boolean(ownerRunner?.holding || input.pendingPunt)
 
   const mode: CameraMode =
@@ -493,13 +510,21 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.near = 0.2
     out.aperture = 1.6
   } else if (mode === 'replay') {
+    const replayAngle: ReplayAngle = input.replayAngle ?? 'Director'
     const enteringReplay = rig.priorMode !== 'replay'
-    const cut = enteringReplay || timeReset
+    const angleCut = !enteringReplay && rig.priorReplayAngle !== replayAngle
+    const cut = enteringReplay || angleCut || timeReset
+    rig.priorReplayAngle = replayAngle
+
     const side = s.side || 1
     const goalX = side === 1 ? 105 : 0
     if (enteringReplay) {
       // Lock camera side once per replay clip so scrubbing backward/forward never flips across the pitch.
-      rig.replaySide = ball.z < -17 ? 1 : -1
+      const focusZ =
+        input.replayFocusZ !== undefined && Number.isFinite(input.replayFocusZ)
+          ? input.replayFocusZ
+          : ball.z
+      rig.replaySide = focusZ < -17 ? 1 : -1
     }
 
     // Anchor gently to the carrier during dribbles to suppress stride-frequency camera buzz.
@@ -513,31 +538,185 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     const distToGoal = Math.abs(tmpA.x - goalX)
     const boxBlend = 1 - smooth((distToGoal - 3) / 18)
     const scored = goal >= 0 ? smooth(goal / 0.22) : 0
-
-    // Frame both the curling strike and the goalmouth / diving goalkeeper together.
-    const goalMouthWeight = boxBlend * (0.22 + 0.22 * scored)
     const mouthX = goalX - side * 1.15
     const mouthZ = cap(tmpA.z * 0.42, -3.1, 3.1)
-    const targetFocusX = T.MathUtils.lerp(tmpA.x, mouthX, goalMouthWeight)
-    const targetFocusZ = T.MathUtils.lerp(tmpA.z, mouthZ, goalMouthWeight)
-    const targetFocusY = T.MathUtils.lerp(softMax(0.86, ball.y, 0.42), 1.05, goalMouthWeight * 0.65)
 
-    // Smooth reverse-angle broadcast tracking arc; never hits hard min/max kinks or clips stands.
-    const backOffset = 4.8 + 4.9 * boxBlend + portrait * 1.35
-    const targetEyeX = cap(tmpA.x - side * backOffset, 2.2, 102.8)
-    const targetEyeY = 3.1 + boxBlend * 1.35 + smooth((ball.y - 1.6) / 4.2) * 0.65
-    const baseZ = rig.replaySide * (11.2 + portrait * 4.4) + tmpA.z * 0.56
-    const minSep = 7.2 + portrait * 3.1
-    const targetEyeZ =
-      rig.replaySide < 0
-        ? softMin(tmpA.z - minSep, baseZ, 2.2)
-        : softMax(tmpA.z + minSep, baseZ, 2.2)
+    let targetFocusX: number
+    let targetFocusY: number
+    let targetFocusZ: number
+    let desiredFov: number
+    let eyeBaseOmega: number
+    let focusBaseOmega: number
+    let fovOmega: number
+    let nearPlane = 0.25
+    let aperture = 2.35
 
-    tmpB.set(targetEyeX, targetEyeY, targetEyeZ)
-    clampInsideStadiumPerimeter(tmpB)
+    if (replayAngle === 'BehindGoal') {
+      // Low dramatic behind-the-net goal camera looking straight through the netting at the strike.
+      tmpB.set(
+        goalX + side * 3.1,
+        1.65 + smooth((ball.y - 2.4) / 4.5) * 0.25,
+        cap(tmpA.z * 0.35, -3.4, 3.4),
+      )
+      clampInsideStadiumPerimeter(tmpB)
+      tmpB.y = Math.max(0.45, tmpB.y)
 
-    // Telephoto framing stays crisp on both desktop and portrait phones without fisheye distortion.
-    const desiredFov = 32.5 + portrait * 14.5 - (reduced ? 0 : 2.2 * boxBlend + 1.4 * scored)
+      const dCam = Math.hypot(tmpA.x - tmpB.x, tmpA.z - tmpB.z)
+      const closeTaper = smooth((dCam - 1.5) / 5.5)
+      const mouthBias = boxBlend * scored * 0.14 * smooth((dCam - 3.0) / 5.0) * (1 - 0.45 * portrait)
+      const floorY = T.MathUtils.lerp(0.12, 0.86, closeTaper)
+      targetFocusX = T.MathUtils.lerp(tmpA.x, mouthX, mouthBias)
+      targetFocusZ = T.MathUtils.lerp(tmpA.z, cap(tmpA.z * 0.5, -3.1, 3.1), mouthBias)
+      targetFocusY = T.MathUtils.lerp(softMax(floorY, ball.y, 0.12), 1.12, mouthBias * 0.6)
+      // Project onto a fixed tripod-head sphere so pan/tilt springs smoothly without radial depth lag.
+      const bgDx = targetFocusX - tmpB.x
+      const bgDy = targetFocusY - tmpB.y
+      const bgDz = targetFocusZ - tmpB.z
+      const bgLen = Math.hypot(bgDx, bgDy, bgDz)
+      if (bgLen > 1e-4) {
+        const k = 10 / bgLen
+        targetFocusX = tmpB.x + bgDx * k
+        targetFocusY = tmpB.y + bgDy * k
+        targetFocusZ = tmpB.z + bgDz * k
+      }
+      desiredFov = 34 + portrait * 10
+      eyeBaseOmega = reduced ? 6.5 : 8.8
+      focusBaseOmega = (reduced ? 16 : 24) + (1 - closeTaper) * 28
+      fovOmega = 7.5
+      aperture = 1.8
+    } else if (replayAngle === 'GoalNet') {
+      // Tight stanchion/goal-line camera tucked beside the near post looking across the goalmouth.
+      const sideSign =
+        input.replayFocusZ !== undefined &&
+        Number.isFinite(input.replayFocusZ) &&
+        Math.abs(input.replayFocusZ) > 0.35
+          ? input.replayFocusZ < 0
+            ? 1
+            : -1
+          : rig.replaySide
+      tmpB.set(goalX + side * 1.45, 1.15, sideSign * 4.4)
+      clampInsideStadiumPerimeter(tmpB)
+      tmpB.y = Math.max(0.45, tmpB.y)
+
+      const dCam = Math.hypot(tmpA.x - tmpB.x, tmpA.z - tmpB.z)
+      const closeTaper = smooth((dCam - 2.0) / 8.5)
+      const acrossBias =
+        boxBlend * (0.14 + 0.12 * scored) * smooth((dCam - 3.8) / 5.5) * (1 - 0.72 * portrait)
+      const floorY = T.MathUtils.lerp(0.08, 0.84, closeTaper)
+      targetFocusX = T.MathUtils.lerp(tmpA.x, goalX - side * 0.9, acrossBias)
+      targetFocusZ = T.MathUtils.lerp(tmpA.z, -sideSign * 1.15, acrossBias)
+      targetFocusY = T.MathUtils.lerp(softMax(floorY, ball.y, 0.08 + 0.12 * closeTaper), 1.1, acrossBias * 0.7)
+      // Fixed stanchion head: smooth angular pan/tilt without radial depth lag.
+      const gnDx = targetFocusX - tmpB.x
+      const gnDy = targetFocusY - tmpB.y
+      const gnDz = targetFocusZ - tmpB.z
+      const gnLen = Math.hypot(gnDx, gnDy, gnDz)
+      if (gnLen > 1e-4) {
+        const k = 10 / gnLen
+        targetFocusX = tmpB.x + gnDx * k
+        targetFocusY = tmpB.y + gnDy * k
+        targetFocusZ = tmpB.z + gnDz * k
+      }
+      desiredFov = 38 + portrait * 16
+      eyeBaseOmega = reduced ? 6.5 : 9.0
+      focusBaseOmega = (reduced ? 22 : 30) + (1 - closeTaper) * 95
+      fovOmega = 7.5
+      aperture = 2.1
+    } else if (replayAngle === 'StrikerLow') {
+      // Low telephoto pitchside rail camera trailing slightly behind/beside the shooter.
+      const strikerIdx =
+        input.replayScorer !== undefined && input.replayScorer >= 0
+          ? input.replayScorer
+          : s.goal >= 0
+            ? s.scorer
+            : s.owner
+      const striker = (strikerIdx >= 0 ? s.runners[strikerIdx] : undefined) ?? ownerRunner
+      let anchorX = tmpA.x
+      let anchorZ = tmpA.z
+      if (striker) {
+        const ds = Math.hypot(tmpA.x - striker.at.x, tmpA.z - striker.at.z)
+        const behindFactor = smooth((15 - ds) / 9)
+        anchorX = T.MathUtils.lerp(tmpA.x, striker.at.x, 0.42 * behindFactor)
+        anchorZ = T.MathUtils.lerp(tmpA.z, striker.at.z, 0.42 * behindFactor)
+      }
+      const aimGoalZ = cap(tmpA.z * 0.25, -2.8, 2.8)
+      let dirX = goalX - anchorX
+      let dirZ = aimGoalZ - anchorZ
+      const dirLen = Math.hypot(dirX, dirZ)
+      if (dirLen > 1.5) {
+        dirX /= dirLen
+        dirZ /= dirLen
+      } else {
+        dirX = side
+        dirZ = 0
+      }
+      const backDist = 6.2 + portrait * 2.2
+      const shoulderOffset = side * rig.replaySide * (2.25 + portrait * 0.85)
+      tmpB.set(
+        anchorX - dirX * backDist - dirZ * shoulderOffset,
+        1.15,
+        anchorZ - dirZ * backDist + dirX * shoulderOffset,
+      )
+      clampInsideStadiumPerimeter(tmpB)
+      tmpB.y = Math.max(0.45, tmpB.y)
+
+      const dCam = Math.hypot(tmpA.x - tmpB.x, tmpA.z - tmpB.z)
+      const closeTaper = smooth((dCam - 2.0) / 5.5)
+      const mouthProx = 1 - smooth((Math.hypot(tmpA.x - goalX, tmpA.z) - 6) / 16)
+      const cornerBias =
+        mouthProx * (0.14 + 0.14 * scored) * smooth((dCam - 3.5) / 5.5) * (1 - 0.5 * portrait)
+      const floorY = T.MathUtils.lerp(0.2, 0.92, closeTaper)
+      targetFocusX = T.MathUtils.lerp(tmpA.x, mouthX, cornerBias)
+      targetFocusZ = T.MathUtils.lerp(tmpA.z, mouthZ, cornerBias)
+      targetFocusY = T.MathUtils.lerp(softMax(floorY, ball.y, 0.24), 1.18, cornerBias * 0.7)
+      desiredFov = 30 + portrait * 16 - (reduced ? 0 : 1.2 * scored)
+      eyeBaseOmega = reduced ? 6.2 : 8.5
+      focusBaseOmega = reduced ? 12.5 : 20.0
+      fovOmega = 7.2
+      aperture = 2.4
+    } else if (replayAngle === 'TacticalHigh') {
+      // Elevated Champions-League Spidercam / tactical wide replay showing passing build-up & runs.
+      const mouthProx = 1 - smooth((Math.hypot(tmpA.x - goalX, tmpA.z) - 6) / 18)
+      const tacBias = mouthProx * 0.16 * (1 - 0.45 * portrait)
+      targetFocusX = T.MathUtils.lerp(tmpA.x, goalX - side * 5.5, tacBias)
+      targetFocusZ = T.MathUtils.lerp(tmpA.z, tmpA.z * 0.85, 1 - 0.55 * portrait)
+      targetFocusY = softMax(0.45, ball.y * 0.45, 0.35)
+      const tacParallax = 0.08 - 0.02 * portrait
+      tmpB.set(targetFocusX + (52.5 - targetFocusX) * tacParallax, 19.5, targetFocusZ + 18.5)
+      clampInsideStadiumPerimeter(tmpB)
+      tmpB.y = Math.max(0.45, tmpB.y)
+      desiredFov = 40 + portrait * 12
+      eyeBaseOmega = reduced ? 5.8 : 7.4
+      focusBaseOmega = reduced ? 8.5 : 11.2
+      fovOmega = 6.8
+      nearPlane = 0.35
+      aperture = 0.4
+    } else {
+      // Default 'Director': reverse-angle broadcast tracking arc framing strike, keeper, and goalmouth.
+      const goalMouthWeight = boxBlend * (0.22 + 0.22 * scored)
+      targetFocusX = T.MathUtils.lerp(tmpA.x, mouthX, goalMouthWeight)
+      targetFocusZ = T.MathUtils.lerp(tmpA.z, mouthZ, goalMouthWeight)
+      targetFocusY = T.MathUtils.lerp(softMax(0.86, ball.y, 0.42), 1.05, goalMouthWeight * 0.65)
+
+      const backOffset = 4.8 + 4.9 * boxBlend + portrait * 1.35
+      const targetEyeX = cap(tmpA.x - side * backOffset, 2.2, 102.8)
+      const targetEyeY = 3.1 + boxBlend * 1.35 + smooth((ball.y - 1.6) / 4.2) * 0.65
+      const baseZ = rig.replaySide * (11.2 + portrait * 4.4) + tmpA.z * 0.56
+      const minSep = 7.2 + portrait * 3.1
+      const targetEyeZ =
+        rig.replaySide < 0
+          ? softMin(tmpA.z - minSep, baseZ, 2.2)
+          : softMax(tmpA.z + minSep, baseZ, 2.2)
+
+      tmpB.set(targetEyeX, targetEyeY, targetEyeZ)
+      clampInsideStadiumPerimeter(tmpB)
+
+      desiredFov = 32.5 + portrait * 14.5 - (reduced ? 0 : 2.2 * boxBlend + 1.4 * scored)
+      eyeBaseOmega = reduced ? 6.5 : 8.2
+      focusBaseOmega = reduced ? 9.0 : 12.2
+      fovOmega = 7.2
+      aperture = 2.35
+    }
 
     if (cut) {
       snapSpring3D(rig.cutEye, tmpB.x, tmpB.y, tmpB.z)
@@ -546,21 +725,27 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     } else {
       // Decelerate pan gracefully after net contact so the camera settles on the ripple instead of twitching.
       const settle = 1 - 0.42 * scored
-      const eyeOmega = (reduced ? 6.5 : 8.2) * settle
-      const focusOmega = (reduced ? 9.0 : 12.2) * settle
-      stepSpring3D(rig.cutEye, tmpB.x, tmpB.y, tmpB.z, eyeOmega, step)
-      stepSpring3D(rig.cutFocus, targetFocusX, targetFocusY, targetFocusZ, focusOmega, step)
-      stepSpring1D(rig.cutFov, desiredFov, 7.2, step)
+      const focusSettle = replayAngle === 'BehindGoal' || replayAngle === 'GoalNet' ? 1 : settle
+      stepSpring3D(rig.cutEye, tmpB.x, tmpB.y, tmpB.z, eyeBaseOmega * settle, step)
+      stepSpring3D(
+        rig.cutFocus,
+        targetFocusX,
+        targetFocusY,
+        targetFocusZ,
+        focusBaseOmega * focusSettle,
+        step,
+      )
+      stepSpring1D(rig.cutFov, desiredFov, fovOmega, step)
     }
 
-    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
+    eye.set(rig.cutEye.x, Math.max(0.45, rig.cutEye.y), rig.cutEye.z)
     focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
     out.fov = rig.cutFov.x
-    out.near = 0.25
-    out.aperture = 2.35
+    out.near = nearPlane
+    out.aperture = aperture
   } else {
     // Live broadcast gantry camera ('Broadcast' | 'Close' | 'Wide')
-    const baseScale = input.angle === 'Close' ? 0.905 : input.angle === 'Wide' ? 1.46 : 1.185
+    const baseScale = input.angle === 'Close' ? 0.905 : input.angle === 'Wide' ? 1.56 : 1.32
     const inRestart = input.phase === 'restart'
     const enteringLive = !isLiveAngle(rig.priorMode) || timeReset
     const enteringRestart = inRestart && !rig.wasRestart
@@ -579,7 +764,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
 
     // Taper look-ahead near the goal lines so the camera stays on the penalty box rather than empty stands.
     const edgeTaper = smooth(Math.min(anchorX, 105 - anchorX) / 14)
-    const dirLead = ownerRunner ? input.ownerTeamDir * (2.45 * (0.4 + 0.6 * edgeTaper)) : 0
+    const dirLead = ownerRunner ? input.ownerTeamDir * (1.85 * (0.4 + 0.6 * edgeTaper)) : 0
     const portraitLeadScale = 1 - portrait * 0.44
     let rawLeadX = portraitLeadScale * (cap(vx * 0.24, -4.6, 4.6) + dirLead)
     let rawLeadZ = (1 - portrait * 0.28) * cap(vz * 0.12, -2.1, 2.1)
@@ -593,9 +778,9 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       if (input.restart === 'Corner') {
         const inwardX = anchorX > 52.5 ? -1 : 1
         const inwardZ = anchorZ > 0 ? -1 : 1
-        rawLeadX = inwardX * (5.2 - portrait * 2.1)
-        rawLeadZ = inwardZ * (5.4 - portrait * 1.4)
-        contextZoom = 1.04
+        rawLeadX = inwardX * (5.8 - portrait * 2.4)
+        rawLeadZ = inwardZ * (6.6 - portrait * 2.2)
+        contextZoom = 1.09 + portrait * 0.05
       } else if (input.restart === 'Penalty') {
         const goalDir = anchorX > 52.5 ? 1 : -1
         rawLeadX = goalDir * 4.9
@@ -603,8 +788,16 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       } else if (input.restart === 'Free kick') {
         const goalDir = input.ownerTeamDir || (anchorX > 52.5 ? 1 : -1)
         const distGoal = goalDir > 0 ? 105 - anchorX : anchorX
-        rawLeadX = goalDir * (distGoal < 35 ? 4.4 - portrait * 1.6 : 2.6 - portrait * 1.0)
-        contextZoom = distGoal < 30 ? 0.95 : 1.02
+        const attackZone = 1 - smooth((distGoal - 18) / 22)
+        rawLeadX = goalDir * (2.6 + attackZone * 2.2 - portrait * (0.9 + attackZone * 0.9))
+        rawLeadZ =
+          Math.abs(anchorZ) > 5
+            ? -Math.sign(anchorZ) *
+              attackZone *
+              smooth((Math.abs(anchorZ) - 5) / 16) *
+              (3.4 - portrait * 1.4)
+            : 0
+        contextZoom = T.MathUtils.lerp(1.03, 1.0 + portrait * 0.08, attackZone)
       } else if (input.restart === 'Goal kick') {
         rawLeadX = (input.ownerTeamDir || 1) * (4.2 - portrait * 1.6)
         contextZoom = 1.07
@@ -625,12 +818,12 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       if (boxDepth > 0.01 && Math.abs(anchorZ) < 24) {
         const goalDir = anchorX > 52.5 ? 1 : -1
         rawLeadX += goalDir * boxDepth * (1.25 - portrait * 0.45)
-        contextZoom *= 1 - (reduced ? 0 : 0.055 * boxDepth)
+        contextZoom *= 1 - (reduced ? 0 : 0.035 * boxDepth)
       }
       // Shot charging: keep goalmouth and crosshair comfortably inside the viewport.
       if (input.charge >= 0) {
         rawLeadX += input.attackDir0 * (1.65 - portrait * 0.65)
-        contextZoom *= reduced ? 1 : 0.96
+        contextZoom *= reduced ? 1 : 0.975
       }
     }
 
@@ -672,7 +865,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       snapSpring1D(rig.fov, desiredFov)
     } else {
       // Smoothly filter look-ahead & player-switch offsets so turnovers and switches never whip the camera.
-      const leadOmega = s.shot ? 8.5 : 4.8
+      const leadOmega = s.shot ? 6.8 : 3.2
       stepSpring1D(rig.leadX, rawLeadX, leadOmega, step)
       stepSpring1D(rig.leadZ, rawLeadZ, 4.4, step)
       stepSpring1D(rig.controlX, rawCtrlX, 5.6, step)
@@ -684,7 +877,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       // Continuous speed-adaptive gantry tracking: silky on dribbles, locked-on for hard shots.
       const ballSpeed = s.velocity.length()
       const fastPlay = smooth((Math.max(speed, ballSpeed) - 7) / 17)
-      const pitchOmega = s.shot ? 14.5 : 8.2 + fastPlay * 5.2
+      const pitchOmega = s.shot ? 11.5 : 5.8 + fastPlay * 3.8
       stepSpring3D(rig.pitch, targetX, 0, targetZ, pitchOmega, step)
 
       // Smooth angle-switch and dynamic context zoom/elevation.

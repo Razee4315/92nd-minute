@@ -11,8 +11,21 @@ const cap = MathUtils.clamp
 const v = (x: number, z: number) => new V(x, 0, z)
 const gap = (a: V, b: V) => Math.hypot(a.x - b.x, a.z - b.z)
 
+// Module-level scratch vectors & buffers (never returned directly to callers).
+const _chase = new V()
+const _tmpA = new V()
+const _baseWorld = new V()
+const _lanePerp = new V()
+const _leadDir = new V()
+const _runSpot = new V()
+const _triCandX = new Float64Array(5)
+const _triCandZ = new Float64Array(5)
+const FB_ROLES_352 = [4, 8] as const
+const FB_ROLES_4 = [1, 4] as const
+
 export type AIShape = '4-3-3' | '4-4-2' | '3-5-2'
 export type AIAction = 'pass' | 'lob' | 'through' | 'shot'
+export type TacticalMentality = 'counter' | 'balanced' | 'press'
 
 export type AIPlayer = {
   i: number
@@ -28,6 +41,7 @@ export type AIPlayer = {
   sentOff: boolean
   yellows: number
   holding: boolean
+  passRun?: number
 }
 
 export type DifficultyProfile = {
@@ -63,6 +77,60 @@ export type DifficultyProfile = {
   slideGate: number
 }
 
+const ROOKIE_PROFILE: DifficultyProfile = Object.freeze({
+  paceScale: 0.9,
+  thinkInterval: 0.58,
+  tackleReach: 0.78,
+  keeperWindowDelta: -0.045,
+  shotScatter: 1.75,
+  shotRangeBonus: -2.0,
+  curlSkill: 0.12,
+  throughThreshold: 20.0,
+  crossThreshold: 16.5,
+  switchVision: 0.15,
+  pressTightness: 0.28,
+  pressureTrigger: 2.15,
+  maxCarryTime: 2.75,
+  tackleGate: -0.18,
+  slideGate: 0.97,
+})
+
+const REGULAR_PROFILE: DifficultyProfile = Object.freeze({
+  paceScale: 0.99,
+  thinkInterval: 0.38,
+  tackleReach: 0.93,
+  keeperWindowDelta: 0,
+  shotScatter: 1.28,
+  shotRangeBonus: 0.4,
+  curlSkill: 0.45,
+  throughThreshold: 14.2,
+  crossThreshold: 11.6,
+  switchVision: 0.4,
+  pressTightness: 0.68,
+  pressureTrigger: 2.95,
+  maxCarryTime: 2.95,
+  tackleGate: -0.62,
+  slideGate: 0.91,
+})
+
+const PRO_PROFILE: DifficultyProfile = Object.freeze({
+  paceScale: 1.025,
+  thinkInterval: 0.28,
+  tackleReach: 1.0,
+  keeperWindowDelta: 0.025,
+  shotScatter: 0.85,
+  shotRangeBonus: 2.0,
+  curlSkill: 0.78,
+  throughThreshold: 11.2,
+  crossThreshold: 9.4,
+  switchVision: 0.62,
+  pressTightness: 0.92,
+  pressureTrigger: 3.35,
+  maxCarryTime: 3.15,
+  tackleGate: -0.74,
+  slideGate: 0.935,
+})
+
 /**
  * Returns a balanced, intelligent difficulty profile.
  * Rookie (0): forgiving reactions, simpler passes, looser marking.
@@ -78,61 +146,9 @@ export function difficultyProfile(
   // When both sides are AI (auto mode), use symmetric difficulty for fair matches.
   // When human plays Team 0, Team 0's AI teammates operate at responsive Regular+ support IQ.
   const level = team === 1 || auto ? cap(difficulty, 0, 2) : 1
-  if (level <= 0) {
-    return {
-      paceScale: 0.9,
-      thinkInterval: 0.48,
-      tackleReach: 0.78,
-      keeperWindowDelta: -0.045,
-      shotScatter: 1.75,
-      shotRangeBonus: -2.0,
-      curlSkill: 0.12,
-      throughThreshold: 20.0,
-      crossThreshold: 16.5,
-      switchVision: 0.15,
-      pressTightness: 0.28,
-      pressureTrigger: 2.15,
-      maxCarryTime: 2.75,
-      tackleGate: -0.18,
-      slideGate: 0.97,
-    }
-  }
-  if (level >= 2) {
-    return {
-      paceScale: 1.025,
-      thinkInterval: 0.2,
-      tackleReach: 1.0,
-      keeperWindowDelta: 0.025,
-      shotScatter: 0.85,
-      shotRangeBonus: 2.0,
-      curlSkill: 0.78,
-      throughThreshold: 11.2,
-      crossThreshold: 9.4,
-      switchVision: 0.62,
-      pressTightness: 0.92,
-      pressureTrigger: 3.35,
-      maxCarryTime: 3.15,
-      tackleGate: -0.74,
-      slideGate: 0.935,
-    }
-  }
-  return {
-    paceScale: 0.99,
-    thinkInterval: 0.27,
-    tackleReach: 0.93,
-    keeperWindowDelta: 0,
-    shotScatter: 1.28,
-    shotRangeBonus: 0.4,
-    curlSkill: 0.45,
-    throughThreshold: 14.2,
-    crossThreshold: 11.6,
-    switchVision: 0.4,
-    pressTightness: 0.68,
-    pressureTrigger: 2.95,
-    maxCarryTime: 2.95,
-    tackleGate: -0.62,
-    slideGate: 0.91,
-  }
+  if (level <= 0) return ROOKIE_PROFILE
+  if (level >= 2) return PRO_PROFILE
+  return REGULAR_PROFILE
 }
 
 export type TacticalContext = {
@@ -227,7 +243,9 @@ export function buildTacticalContext(
     secondDeepestX(players, 1, d1),
   ]
 
-  const chase = loose ? ballPos.clone().addScaledVector(ballVel, 0.36).setY(0) : ballPos
+  const chase = loose
+    ? _chase.set(ballPos.x + ballVel.x * 0.36, 0, ballPos.z + ballVel.z * 0.36)
+    : ballPos
   const pressers: [number, number] = [
     bestPresser(players, 0, chase, loose, d0),
     bestPresser(players, 1, chase, loose, d1),
@@ -242,8 +260,8 @@ export function buildTacticalContext(
 
   const holder = owner >= 0 ? players[owner] : null
 
-  for (const team of [0, 1] as const) {
-    const d = helpers.dir(team)
+  for (let team = 0; team < 2; team++) {
+    const d = team === 0 ? d0 : d1
     const own = possession === team
     const shape = helpers.shapeOf(team)
 
@@ -308,9 +326,9 @@ export function buildTacticalContext(
       // 2. Overlapping fullback / wingback run when carrier is in wide/half-space middle-to-final third.
       if (carrierDist < 66 && carrierDist > 14 && Math.abs(holder.pos.z) > 8) {
         const ballSide = Math.sign(holder.pos.z)
-        const fbRoles = shape === '3-5-2' ? [4, 8] : [1, 4]
-        for (const role of fbRoles) {
-          const fb = players[team * 11 + role]
+        const fbRoles = shape === '3-5-2' ? FB_ROLES_352 : FB_ROLES_4
+        for (let k = 0; k < fbRoles.length; k++) {
+          const fb = players[team * 11 + fbRoles[k]]
           if (!fb || fb.sentOff || fb.i === holder.i || fb.i === runner[team]) continue
           const baseZ = helpers.base(fb)[1] * d
           if (Math.sign(baseZ) === ballSide && gap(fb.pos, holder.pos) < 34) {
@@ -321,7 +339,10 @@ export function buildTacticalContext(
       }
 
       // 3. Triangle support pockets: pick up to 2 nearest available midfield/support teammates.
-      const supportCandidates: { id: number; score: number }[] = []
+      let s1Id = -1
+      let s1Score = Infinity
+      let s2Id = -1
+      let s2Score = Infinity
       for (const p of players) {
         if (
           p.sentOff ||
@@ -336,26 +357,55 @@ export function buildTacticalContext(
         const dist = gap(p.pos, holder.pos)
         if (dist > 34) continue
         const midBonus = p.role >= 5 && p.role <= 8 ? -4 : 0
-        supportCandidates.push({ id: p.i, score: Math.abs(dist - 13) + midBonus })
+        const sc = Math.abs(dist - 13) + midBonus
+        if (sc < s1Score) {
+          s2Score = s1Score
+          s2Id = s1Id
+          s1Score = sc
+          s1Id = p.i
+        } else if (sc < s2Score) {
+          s2Score = sc
+          s2Id = p.i
+        }
       }
-      supportCandidates.sort((a, b) => a.score - b.score)
-      triangles[team] = supportCandidates.slice(0, 2).map((c) => c.id)
+      const tri = triangles[team]
+      if (s1Id >= 0) tri.push(s1Id)
+      if (s2Id >= 0) tri.push(s2Id)
 
       // 4. Crossing box runs when carrier is wide in the attacking third.
       if (carrierDist < 34 && Math.abs(holder.pos.z) > 14.5) {
         const side = Math.sign(holder.pos.z)
         const goalX = d > 0 ? 105 : 0
-        const nearPost = v(goalX - d * 7.8, side * 3.1)
-        const farPost = v(goalX - d * 8.6, -side * 4.2)
-        const cutback = v(goalX - d * 13.8, -side * 0.8)
-        const attackers = players
-          .filter((p) => !p.sentOff && p.team === team && p.role >= 6 && p.i !== holder.i)
-          .sort((a, b) => helpers.distance(team, a.pos.x) - helpers.distance(team, b.pos.x))
-          .slice(0, 3)
-        const zones = [nearPost, farPost, cutback]
-        attackers.forEach((att, idx) => {
-          boxSlots[team].set(att.i, zones[idx])
-        })
+        let a1Id = -1
+        let a1D = Infinity
+        let a2Id = -1
+        let a2D = Infinity
+        let a3Id = -1
+        let a3D = Infinity
+        for (const p of players) {
+          if (p.sentOff || p.team !== team || p.role < 6 || p.i === holder.i) continue
+          const ad = helpers.distance(team, p.pos.x)
+          if (ad < a1D) {
+            a3D = a2D
+            a3Id = a2Id
+            a2D = a1D
+            a2Id = a1Id
+            a1D = ad
+            a1Id = p.i
+          } else if (ad < a2D) {
+            a3D = a2D
+            a3Id = a2Id
+            a2D = ad
+            a2Id = p.i
+          } else if (ad < a3D) {
+            a3D = ad
+            a3Id = p.i
+          }
+        }
+        const slots = boxSlots[team]
+        if (a1Id >= 0) slots.set(a1Id, v(goalX - d * 7.8, side * 3.1))
+        if (a2Id >= 0) slots.set(a2Id, v(goalX - d * 8.6, -side * 4.2))
+        if (a3Id >= 0) slots.set(a3Id, v(goalX - d * 13.8, -side * 0.8))
       }
     }
   }
@@ -374,59 +424,77 @@ function bestTrianglePocket(
   oppLineX: number,
   baseTarget: V,
 ): V {
-  const toGoal = v(d, 0)
-  const sideSign = p.pos.z >= holder.pos.z ? 1 : -1
-  // Candidate offsets around the carrier: forward-diagonal, wide-square, and safe recycle pocket.
-  const candidates = [
-    v(holder.pos.x + d * 10.5, holder.pos.z + sideSign * 9.5),
-    v(holder.pos.x + d * 5.5, holder.pos.z + sideSign * 12.5),
-    v(holder.pos.x + d * 13.0, holder.pos.z - sideSign * 6.5),
-    v(holder.pos.x - d * 7.5, holder.pos.z + sideSign * 8.5),
-    baseTarget.clone(),
-  ]
+  const hx = holder.pos.x
+  const hz = holder.pos.z
+  const px = p.pos.x
+  const pz = p.pos.z
+  const bx = baseTarget.x
+  const bz = baseTarget.z
+  const sideSign = pz >= hz ? 1 : -1
 
-  let best = baseTarget
+  // Candidate offsets around the carrier: forward-diagonal, wide-square, and safe recycle pocket.
+  _triCandX[0] = hx + d * 10.5
+  _triCandZ[0] = hz + sideSign * 9.5
+  _triCandX[1] = hx + d * 5.5
+  _triCandZ[1] = hz + sideSign * 12.5
+  _triCandX[2] = hx + d * 13.0
+  _triCandZ[2] = hz - sideSign * 6.5
+  _triCandX[3] = hx - d * 7.5
+  _triCandZ[3] = hz + sideSign * 8.5
+  _triCandX[4] = bx
+  _triCandZ[4] = bz
+
+  const effectiveLine = d > 0 ? Math.max(oppLineX, hx) : Math.min(oppLineX, hx)
+  const offsideLimit = (effectiveLine - 52.5) * d > 0 ? effectiveLine : 52.5
+  let bestX = bx
+  let bestZ = bz
   let bestScore = -Infinity
 
-  for (const cand of candidates) {
-    cand.x = cap(cand.x, 5, 100)
-    cand.z = cap(cand.z, -30.5, 30.5)
+  for (let c = 0; c < 5; c++) {
+    let cx = cap(_triCandX[c], 5, 100)
+    const cz = cap(_triCandZ[c], -30.5, 30.5)
     // Stay onside (never stricter than the halfway line)!
-    const offsideLimit = (oppLineX - 52.5) * d > 0 ? oppLineX : 52.5
-    if ((cand.x - 52.5) * d > 0 && (cand.x - offsideLimit) * d > -0.7) {
-      cand.x = offsideLimit - d * 0.85
+    if ((cx - 52.5) * d > 0 && (cx - offsideLimit) * d > -0.7) {
+      cx = offsideLimit - d * 0.85
     }
-    const dx = cand.x - holder.pos.x
-    const dz = cand.z - holder.pos.z
-    const dist = Math.hypot(dx, dz)
-    if (dist < 6.5 || dist > 25) continue
+    const dx = cx - hx
+    const dz = cz - hz
+    const distSq = dx * dx + dz * dz
+    if (distSq < 42.25 || distSq > 625) continue
+    const dist = Math.sqrt(distSq)
+    const invDist = 1 / dist
 
-    let minOpp = Infinity
+    let minOppSq = Infinity
     let laneBlock = 0
-    for (const opp of players) {
+    for (let i = 0; i < players.length; i++) {
+      const opp = players[i]
       if (opp.sentOff || opp.team === p.team) continue
-      const od = gap(opp.pos, cand)
-      if (od < minOpp) minOpp = od
-      const ox = opp.pos.x - holder.pos.x
-      const oz = opp.pos.z - holder.pos.z
-      const along = (ox * dx + oz * dz) / dist
+      const odx = opp.pos.x - cx
+      const odz = opp.pos.z - cz
+      const odSq = odx * odx + odz * odz
+      if (odSq < minOppSq) minOppSq = odSq
+      const ox = opp.pos.x - hx
+      const oz = opp.pos.z - hz
+      const along = (ox * dx + oz * dz) * invDist
       if (along > 0.8 && along < dist - 0.8) {
-        const perp = Math.abs(ox * dz - oz * dx) / dist
+        const perp = Math.abs(ox * dz - oz * dx) * invDist
         if (perp < 1.85) laneBlock += (1.85 - perp) * 4.5
       }
     }
 
-    const forwardGain = cap((cand.x - holder.pos.x) * toGoal.x, -8, 14) * 0.35
-    const travelCost = gap(p.pos, cand) * 0.28
-    const spaceBonus = Math.min(minOpp, 7.5) * 1.65
-    const anchorPull = -gap(cand, baseTarget) * 0.12
+    const minOpp = minOppSq < 56.25 ? Math.sqrt(minOppSq) : 7.5
+    const forwardGain = cap(dx * d, -8, 14) * 0.35
+    const travelCost = Math.hypot(px - cx, pz - cz) * 0.28
+    const spaceBonus = minOpp * 1.65
+    const anchorPull = -Math.hypot(cx - bx, cz - bz) * 0.12
     const score = spaceBonus + forwardGain - laneBlock - travelCost + anchorPull
     if (score > bestScore) {
       bestScore = score
-      best = cand
+      bestX = cx
+      bestZ = cz
     }
   }
-  return best
+  return v(bestX, bestZ)
 }
 
 /**
@@ -448,6 +516,7 @@ export function computeOffBallTarget(
   fullLength = false,
   clock = 0,
   variation = 0,
+  mentality: TacticalMentality = 'balanced',
 ): { dest: V; urgency: number } {
   if (fullLength && p.role) {
     return fullLengthOffBallTarget(
@@ -464,6 +533,7 @@ export function computeOffBallTarget(
       players,
       profile,
       helpers,
+      mentality,
     )
   }
   const d = helpers.dir(p.team)
@@ -472,13 +542,34 @@ export function computeOffBallTarget(
   const holder = owner >= 0 ? players[owner] : null
   const shape = helpers.shapeOf(p.team)
 
-  // Goalkeeper positioning: angular goal-bisector with breakaway narrowing.
+  // Goalkeeper positioning: angular goal-bisector with 1v1 breakaway angle narrowing.
   if (!p.role) {
     if (!own && holder && !pending && fromGoal < 9.5 && Math.abs(ballPos.z) < 8.5) {
       const depth = cap(fromGoal - 0.45, 0.65, 4.7)
       return {
         dest: v(d > 0 ? depth : 105 - depth, ballPos.z * (depth / Math.max(1, fromGoal))),
         urgency: 1.0,
+      }
+    }
+    if (!own && holder && !pending && fromGoal < 16.5 && Math.abs(ballPos.z) < 14.5) {
+      // Check if carrier is clean through 1v1 inside the box with no covering defender goal-side.
+      let covered = false
+      for (let i = 0; i < players.length; i++) {
+        const def = players[i]
+        if (def.sentOff || def.team !== p.team || !def.role) continue
+        const defFromGoal = helpers.distance(1 - p.team, def.pos.x)
+        if (defFromGoal < fromGoal + 0.8 && Math.abs(def.pos.z - holder.pos.z) < 5.5) {
+          covered = true
+          break
+        }
+      }
+      if (!covered) {
+        const depth = cap(fromGoal * 0.3, 2.0, 4.5)
+        const lateral = cap(ballPos.z * (depth / Math.max(2, fromGoal)), -2.6, 2.6)
+        return {
+          dest: v(d > 0 ? depth : 105 - depth, lateral),
+          urgency: 1.0,
+        }
       }
     }
     const step = cap(fromGoal * 0.126, 1.05, 6.6)
@@ -494,7 +585,7 @@ export function computeOffBallTarget(
   // Pass target runs directly onto the pass.
   if (p.i === targetId) {
     return {
-      dest: ballPos.clone().setY(0).addScaledVector(ballVel, 0.15).setY(0),
+      dest: v(ballPos.x + ballVel.x * 0.15, ballPos.z + ballVel.z * 0.15),
       urgency: 1.2,
     }
   }
@@ -502,44 +593,112 @@ export function computeOffBallTarget(
   // Primary presser / loose ball chaser.
   if (p.i === ctx.pressers[p.team] && (!own || (!holder && targetId < 0))) {
     if (holder && !own) {
-      // Smart goal-side jockeying: close down along the line between carrier and own goal,
-      // tightening onto the ball foot once within challenge distance.
+      // Zone-aware goal-side containment & jockeying:
+      // - Deep in opponent's defensive third (outside touchline traps): shadow from 3.0-4.6m calmly
+      // - In midfield: hold 1.8-2.5m goal-side jockeying cushion vs slow/facing-up carriers,
+      //   closing down aggressively on sprints, turns toward goal, or final-third entries (<30m).
       const goalX = d > 0 ? 0 : 105
-      const toGoal = v(goalX - holder.pos.x, -holder.pos.z * 0.45)
-      const gLen = toGoal.length()
-      if (gLen > 0.1) toGoal.divideScalar(gLen)
+      _tmpA.set(goalX - holder.pos.x, 0, -holder.pos.z * 0.45)
+      const gLen = _tmpA.length()
+      if (gLen > 0.1) _tmpA.divideScalar(gLen)
       const dist = gap(p.pos, holder.pos)
-      // When approaching from ~1.5-5m, shade slightly goal-side to prevent easy straight-line beats;
-      // inside 1.5m step directly to the ball to contest.
+      const holderSpeed = Math.hypot(holder.vel.x, holder.vel.z)
+      const towardOwnGoal = holder.vel.x * -d
+      const facingOwnGoal = holder.face.x * -d
+      const sprintDrive = smooth((holderSpeed - 4.4) / 1.35)
+      const turnDrive =
+        holderSpeed > 2.2 && towardOwnGoal > 2.3 ? smooth((towardOwnGoal - 2.3) / 2.0) : 0
+      const closeDownDrive = Math.max(sprintDrive, turnDrive)
+      const pressTight =
+        mentality === 'balanced'
+          ? profile.pressTightness
+          : cap(profile.pressTightness + (mentality === 'press' ? 0.22 : -0.22), 0.1, 1.15)
+      const pressUrgBoost = mentality === 'press' ? 0.07 : mentality === 'counter' ? -0.05 : 0
+      const closeUrgency = 1.04 + 0.08 * pressTight + Math.max(0, pressUrgBoost)
+
+      // Zone 1: Opponent deep build-up (>66m from our goal, outside wide touchline traps)
+      const deepZoneTrigger = mentality === 'press' ? 82 : mentality === 'counter' ? 50 : 66
+      const deepBuildUp = fromGoal > deepZoneTrigger && Math.abs(holder.pos.z) < 23.5
+      if (deepBuildUp && closeDownDrive < 0.85) {
+        const baseShadow =
+          4.6 - 1.55 * pressTight + (mentality === 'counter' ? 0.85 : mentality === 'press' ? -0.45 : 0)
+        const shadowGap = Math.max(1.4, baseShadow) * (1 - closeDownDrive * 0.55)
+        const containUrgency = 0.76 + 0.08 * pressTight + pressUrgBoost
+        return {
+          dest: v(
+            cap(holder.pos.x + _tmpA.x * shadowGap, 4, 101),
+            cap(holder.pos.z + _tmpA.z * shadowGap, -32, 32),
+          ),
+          urgency: containUrgency * (1 - closeDownDrive) + closeDownDrive * closeUrgency,
+        }
+      }
+
+      // Zone 2: Midfield jockeying (>=30m from our goal)
+      if (fromGoal >= 30) {
+        const faceThreat = facingOwnGoal > 0.72 && holderSpeed > 2.7 ? 0.65 : 0
+        const midfieldDrive = Math.max(
+          smooth((holderSpeed - 4.2) / 0.9),
+          turnDrive,
+          faceThreat,
+        )
+        const calmCushion =
+          2.5 - 0.68 * pressTight + (mentality === 'counter' ? 0.45 : mentality === 'press' ? -0.35 : 0)
+        const tightJockey =
+          dist > 1.45 ? (1.1 - 0.4 * pressTight) * smooth((dist - 1.35) / 3.0) : 0
+        const jockeyOffset =
+          Math.max(0.8, calmCushion) * (1 - midfieldDrive) + Math.max(0, tightJockey) * midfieldDrive
+        const lead = 0.11 * pressTight * midfieldDrive
+        const jockeyUrgency = 0.84 + 0.08 * pressTight + pressUrgBoost
+        return {
+          dest: v(
+            ballPos.x + holder.vel.x * lead + _tmpA.x * jockeyOffset,
+            ballPos.z + holder.vel.z * lead + _tmpA.z * jockeyOffset,
+          ),
+          urgency: jockeyUrgency * (1 - midfieldDrive) + closeUrgency * midfieldDrive,
+        }
+      }
+
+      // Zone 3: Defensive third (<30m) — aggressive goal-side closing & stepping to the ball.
+      const inBoxZone = fromGoal < 24
       const jockeyOffset =
-        dist > 1.45 ? (1.15 - 0.42 * profile.pressTightness) * smooth((dist - 1.35) / 3.2) : 0
-      const dest = ballPos
-        .clone()
-        .setY(0)
-        .addScaledVector(holder.vel, 0.11 * profile.pressTightness)
-        .addScaledVector(toGoal, jockeyOffset)
-      return { dest, urgency: 1.04 + 0.08 * profile.pressTightness }
+        dist > 1.35
+          ? Math.max(0, (inBoxZone ? 0.85 : 1.15) - 0.42 * pressTight) * smooth((dist - 1.25) / 3.0)
+          : 0
+      const lead = (inBoxZone ? 0.13 : 0.11) * pressTight
+      return {
+        dest: v(
+          ballPos.x + holder.vel.x * lead + _tmpA.x * jockeyOffset,
+          ballPos.z + holder.vel.z * lead + _tmpA.z * jockeyOffset,
+        ),
+        urgency: inBoxZone ? closeUrgency + 0.04 : closeUrgency,
+      }
     }
     return {
-      dest: ballPos.clone().setY(0).addScaledVector(ballVel, 0.18).setY(0),
+      dest: v(ballPos.x + ballVel.x * 0.18, ballPos.z + ballVel.z * 0.18),
       urgency: 1.15,
     }
   }
 
   // Base tactical slot from formation.
   let [x, z] = helpers.base(p)
+  const lineShift = mentality === 'press' ? 7 : mentality === 'counter' ? -7 : 0
   const depth = own
-    ? cap(17.5 + (fromGoal - 52) * 0.73, -10, 46)
-    : cap(0.5 + (fromGoal - 52) * 0.66, -23, 28)
+    ? mentality === 'balanced'
+      ? cap(17.5 + (fromGoal - 52) * 0.73, -10, 46)
+      : cap(17.5 + (mentality === 'press' ? 4 : -2) + (fromGoal - 52) * 0.73, -10, 48)
+    : mentality === 'balanced'
+      ? cap(0.5 + (fromGoal - 52) * 0.66, -23, 28)
+      : cap(0.5 + lineShift + (fromGoal - 52) * 0.66, -28, 35)
   x = cap(x + depth, 5, 98)
 
   // Horizontal ball-side shift & compact weak-side tuck when defending.
+  // Reduced attacking ballZPull (0.18) preserves genuine weak-side width for switches of play.
   const lateralWidth = own
     ? shape === '3-5-2' && (p.role === 4 || p.role === 8)
       ? 1.06
       : 1.0
     : 0.74 - 0.08 * profile.pressTightness
-  const ballZPull = own ? 0.28 : 0.38
+  const ballZPull = own ? 0.18 : 0.38
   z = cap(z * d * lateralWidth + ballPos.z * ballZPull, -30.5, 30.5)
 
   // Subtle organic breathing motion so players never look frozen in a rigid grid.
@@ -548,20 +707,42 @@ export function computeOffBallTarget(
 
   const ownGoalX = d > 0 ? 0 : 105
   const rawOppLine = ctx.defLineX[1 - p.team]
-  const oppLineX = (rawOppLine - 52.5) * d > 0 ? rawOppLine : 52.5
-  const baseWorld = v(d > 0 ? x : 105 - x, z)
+  const refBallX = holder ? holder.pos.x : ballPos.x
+  const effectiveOppLine = d > 0 ? Math.max(rawOppLine, refBallX) : Math.min(rawOppLine, refBallX)
+  const oppLineX = (effectiveOppLine - 52.5) * d > 0 ? effectiveOppLine : 52.5
+  _baseWorld.set(d > 0 ? x : 105 - x, 0, z)
+  const distBall = gap(p.pos, ballPos)
+  const ballSpeedSq = ballVel.x * ballVel.x + ballVel.z * ballVel.z
 
   if (own) {
     // --- ATTACKING INTELLIGENCE ---
+    // 0. Give-and-go (1-2 wall pass): passer sprints forward into an open pocket behind the defense!
+    if ((p.passRun ?? 0) > 0) {
+      const anchorX =
+        holder && (holder.pos.x - p.pos.x) * d > 0 ? holder.pos.x : p.pos.x
+      const desiredX = anchorX + d * 12.5
+      const safeX =
+        (desiredX - 52.5) * d > 0 && (desiredX - oppLineX) * d > -0.7
+          ? oppLineX - d * 0.8
+          : desiredX
+      const refZ = holder ? holder.pos.z : ballPos.z
+      const pocketZ = cap(
+        p.pos.z + (Math.abs(p.pos.z - refZ) < 6 ? (p.pos.z >= refZ ? 4.2 : -4.2) : 0),
+        -25,
+        25,
+      )
+      return { dest: v(cap(safeX, 6, 99), pocketZ), urgency: 1.12 }
+    }
+
     // 1. Box crossing runs (near post, far post, cutback spot)
     const boxSlot = ctx.boxSlots[p.team].get(p.i)
     if (boxSlot) {
-      const dest = boxSlot.clone()
+      let destX = boxSlot.x
       // Respect offside line until cross is actually struck.
-      if ((dest.x - 52.5) * d > 0 && (dest.x - oppLineX) * d > -0.65) {
-        dest.x = oppLineX - d * 0.75
+      if ((destX - 52.5) * d > 0 && (destX - oppLineX) * d > -0.65) {
+        destX = oppLineX - d * 0.75
       }
-      return { dest, urgency: 1.16 }
+      return { dest: v(destX, boxSlot.z), urgency: 1.14 }
     }
 
     // 2. Penetrating diagonal run in behind the defensive line!
@@ -579,7 +760,7 @@ export function computeOffBallTarget(
         (targetX - 52.5) * d > 0 && (targetX - oppLineX) * d > -0.65
           ? oppLineX - d * 0.75
           : targetX
-      return { dest: v(cap(safeX, 6, 99), laneZ), urgency: 1.18 }
+      return { dest: v(cap(safeX, 6, 99), laneZ), urgency: mentality === 'counter' ? 1.22 : 1.14 }
     }
 
     // 3. Overlapping fullback / wingback run down the flank!
@@ -590,13 +771,15 @@ export function computeOffBallTarget(
         (overlapX - 52.5) * d > 0 && (overlapX - oppLineX) * d > -0.8
           ? oppLineX - d * 0.9
           : overlapX
-      return { dest: v(cap(clampedX, 12, 97), side * 26.5), urgency: 1.14 }
+      return { dest: v(cap(clampedX, 12, 97), side * 26.5), urgency: 1.1 }
     }
 
     // 4. Short triangle passing pockets for supporting midfielders.
-    if (holder && ctx.triangles[p.team].includes(p.i)) {
-      const pocket = bestTrianglePocket(p, holder, players, d, oppLineX, baseWorld)
-      return { dest: pocket, urgency: 1.02 }
+    const tris = ctx.triangles[p.team]
+    if (holder && tris.length > 0 && (tris[0] === p.i || tris[1] === p.i)) {
+      const pocket = bestTrianglePocket(p, holder, players, d, oppLineX, _baseWorld)
+      const pocketDist = gap(p.pos, pocket)
+      return { dest: pocket, urgency: 0.86 + 0.1 * smooth((pocketDist - 3) / 8) }
     }
 
     // 5. Formation-specific attacking behavior for remaining players.
@@ -614,15 +797,21 @@ export function computeOffBallTarget(
       // Keep genuine width on weak side to stretch the back four for diagonal switches!
       const wingSide = p.role === 8 ? -d : d
       const oppositeSide = ballPos.z * wingSide < 0
-      if (oppositeSide) z = wingSide * 24.5
+      if (oppositeSide) z = wingSide * 25.0
       x = Math.min(97, x + 3.5)
     } else if (shape === '3-5-2' && (p.role === 4 || p.role === 8)) {
       // Wingbacks hold high width in possession.
       const wbSide = p.role === 4 ? -d : d
-      z = wbSide * 25.5
+      z = wbSide * 26.0
       x = Math.min(93, x + 6)
     } else if (p.role >= 8) {
       x = Math.min(97, x + 3.5)
+    }
+
+    if (mentality === 'press' && p.role >= 5 && p.role <= 7) {
+      x = Math.min(94, x + 4)
+    } else if (mentality === 'counter' && p.role >= 8 && fromGoal < 70) {
+      x = Math.min(97.5, x + 7)
     }
 
     let worldX = d > 0 ? x : 105 - x
@@ -630,19 +819,44 @@ export function computeOffBallTarget(
     if ((worldX - 52.5) * d > 0 && (worldX - oppLineX) * d > -0.85) {
       worldX = oppLineX - d * 0.95
     }
-    return { dest: v(cap(worldX, 5, 99), z), urgency: 0.98 }
+    const clampedX = cap(worldX, 5, 99)
+    const distDest = Math.hypot(clampedX - p.pos.x, z - p.pos.z)
+    const fastTransition = ballSpeedSq > 110 && p.role >= 6
+    const inFinalThird = 105 - fromGoal < 32
+    let urgency: number
+    if (mentality === 'counter' && p.role >= 8 && fromGoal < 70) {
+      urgency = 1.12
+    } else if (fastTransition) {
+      urgency = 0.96
+    } else if (distBall > 15) {
+      // Off-ball jog/walk tier when holding shape or shifting far from the ball
+      urgency =
+        p.role <= 4
+          ? 0.62 + 0.1 * smooth((distDest - 4) / 14)
+          : 0.66 + 0.12 * smooth((distDest - 4) / 14)
+    } else if (inFinalThird && p.role >= 7) {
+      urgency = 0.84 + 0.12 * smooth((distDest - 2.5) / 8)
+    } else {
+      urgency = 0.72 + 0.12 * smooth((distDest - 3) / 10)
+    }
+    if (mentality === 'press' && p.role >= 5 && p.role <= 7) urgency = Math.min(1.08, urgency + 0.06)
+    return { dest: v(clampedX, z), urgency }
   }
 
   // --- DEFENSIVE INTELLIGENCE ---
-  // 1. Cover defender tucks 4m goal-side & central of the primary presser to stop cutbacks & dribbles.
+  // 1. Cover defender tucks goal-side & central of the primary presser to stop cutbacks & dribbles.
   if (p.i === ctx.cover[p.team]) {
     const presser = players[ctx.pressers[p.team]]
     const anchor = presser ? presser.pos : ballPos
-    const coverX = anchor.x - d * 4.4
-    const coverZ = anchor.z * 0.72
+    const coverGap = fromGoal < 24 ? 3.2 : 4.4
+    const coverX = anchor.x - d * coverGap
+    const coverZ = fromGoal < 24 ? anchor.z * 0.62 : anchor.z * 0.72
     // Don't retreat past 5m from own goal line.
     const clampedX = d > 0 ? Math.max(5.5, coverX) : Math.min(99.5, coverX)
-    return { dest: v(clampedX, cap(coverZ, -26, 26)), urgency: 1.04 }
+    return {
+      dest: v(clampedX, cap(coverZ, -26, 26)),
+      urgency: fromGoal < 24 ? 1.07 : fromGoal < 32 ? 1.02 : 0.9,
+    }
   }
 
   // 2. Midfield lane screener blocks vertical pass into the nearest opponent striker/midfielder ahead.
@@ -661,10 +875,9 @@ export function computeOffBallTarget(
       }
     }
     if (danger) {
-      const screen = holder.pos.clone().lerp(danger.pos, 0.52)
-      screen.x = cap(screen.x, 7, 98)
-      screen.z = cap(screen.z, -27, 27)
-      return { dest: screen, urgency: 1.0 }
+      const screenX = cap(holder.pos.x + (danger.pos.x - holder.pos.x) * 0.52, 7, 98)
+      const screenZ = cap(holder.pos.z + (danger.pos.z - holder.pos.z) * 0.52, -27, 27)
+      return { dest: v(screenX, screenZ), urgency: fromGoal < 32 ? 0.98 : 0.86 }
     }
   }
 
@@ -672,7 +885,12 @@ export function computeOffBallTarget(
   const isDefender = shape === '3-5-2' ? p.role <= 3 : p.role <= 4
   if (isDefender) {
     // Keep back line unified and goal-side of the ball.
-    const lineCap = Math.max(6.5, fromGoal - 4.5)
+    const lineCap =
+      mentality === 'press'
+        ? Math.max(10.5, fromGoal - 1.5)
+        : mentality === 'counter'
+          ? Math.max(5.5, fromGoal - 9.0)
+          : Math.max(6.5, fromGoal - 4.5)
     x = Math.min(x, lineCap)
 
     // In the defensive third, track the closest dangerous opposing forward inside/near the box!
@@ -683,30 +901,52 @@ export function computeOffBallTarget(
         if (opp.sentOff || opp.team === p.team || opp.i === owner || opp.role < 7) continue
         const oppFromGoal = helpers.distance(1 - p.team, opp.pos.x)
         if (oppFromGoal > 34) continue
-        const dist = gap(opp.pos, baseWorld)
+        const dist = gap(opp.pos, _baseWorld)
         if (dist < bestDist) {
           bestDist = dist
           mark = opp
         }
       }
       if (mark) {
-        // Stay tight goal-side (1.6m toward own goal, shaded slightly toward ball).
+        // Stay tight goal-side (tighter inside 24m box danger zone, shaded slightly toward ball).
         const goalDirX = Math.sign(ownGoalX - mark.pos.x) || -d
-        const mx = cap(mark.pos.x + goalDirX * (1.9 - 0.5 * profile.pressTightness), 4.5, 100.5)
+        const markGap =
+          fromGoal < 24 ? 1.45 - 0.42 * profile.pressTightness : 1.9 - 0.5 * profile.pressTightness
+        const mx = cap(mark.pos.x + goalDirX * markGap, 4.5, 100.5)
         const mz = cap(mark.pos.z * 0.86 + ballPos.z * 0.14, -25, 25)
-        return { dest: v(mx, mz), urgency: 1.04 }
+        return { dest: v(mx, mz), urgency: fromGoal < 24 ? 1.08 : 1.04 }
       }
     }
   } else if (shape === '3-5-2' && (p.role === 4 || p.role === 8)) {
     // Wingbacks track back into a back-5 when defending deep.
     if (fromGoal < 42) x = Math.min(x, Math.max(11, fromGoal - 1.5))
-  } else if (p.role > 4 && gap(p.pos, ballPos) < 12) {
-    // Nearby midfielders compactly collapse toward the ball zone.
-    x = 0.68 * x + 0.32 * (fromGoal - 3.5)
-    z = z * 0.66 + 0.34 * ballPos.z
+  } else if (p.role >= 5 && p.role <= 8 && fromGoal < 36) {
+    // Hold zonal midfield lanes outside the defensive third; only tuck gently into a central shield deep.
+    const shieldDepth = cap(fromGoal - 4.5, 13, 30)
+    x = 0.72 * x + 0.28 * shieldDepth
+    z = cap(z * 0.86 + ballPos.z * 0.14, -24, 24)
   }
 
-  return { dest: v(d > 0 ? x : 105 - x, cap(z, -29, 29)), urgency: 0.96 }
+  const defWorldX = d > 0 ? x : 105 - x
+  const defZ = cap(z, -29, 29)
+  const defDistDest = Math.hypot(defWorldX - p.pos.x, defZ - p.pos.z)
+  const caughtAhead = (p.pos.x - ballPos.x) * d > 4 && fromGoal < 58
+  let defUrgency: number
+  if (caughtAhead && (isDefender || fromGoal < 35)) {
+    // Recovery sprint when caught ahead of the ball on a defensive transition
+    defUrgency = 0.96 + 0.08 * smooth((defDistDest - 4) / 10)
+  } else if (fromGoal < 30 && isDefender) {
+    defUrgency = 0.86 + 0.1 * smooth((defDistDest - 2.5) / 8)
+  } else if (distBall > 15) {
+    // Zonal shape jogging/walking for distant players
+    defUrgency =
+      p.role >= 8
+        ? 0.62 + 0.1 * smooth((defDistDest - 5) / 15)
+        : 0.66 + 0.12 * smooth((defDistDest - 4) / 14)
+  } else {
+    defUrgency = 0.72 + 0.12 * smooth((defDistDest - 3) / 10)
+  }
+  return { dest: v(defWorldX, defZ), urgency: defUrgency }
 }
 
 /**
@@ -721,20 +961,25 @@ export function laneDanger(
 ): { laneBlock: number; receiverPressure: number; blockerSide: number } {
   const dx = to.x - from.x
   const dz = to.z - from.z
-  const dist = Math.hypot(dx, dz)
-  if (dist < 0.2) return { laneBlock: 0, receiverPressure: 0, blockerSide: 0 }
+  const distSq = dx * dx + dz * dz
+  if (distSq < 0.04) return { laneBlock: 0, receiverPressure: 0, blockerSide: 0 }
+  const dist = Math.sqrt(distSq)
+  const invDist = 1 / dist
 
-  const perp = lateralPerp(dx, dz)
+  const perp = lateralPerp(dx, dz, _lanePerp)
+  const perpX = perp.x
+  const perpZ = perp.z
   let laneBlock = 0
   let receiverPressure = 0
   let blockerSide = 0
-  for (const opp of players) {
+  for (let i = 0; i < players.length; i++) {
+    const opp = players[i]
     if (opp.sentOff || opp.team === team || opp.i === ignoreId) continue
     const ox = opp.pos.x - from.x
     const oz = opp.pos.z - from.z
-    const along = (ox * dx + oz * dz) / dist
+    const along = (ox * dx + oz * dz) * invDist
     if (along > 0.7 && along < dist - 0.4) {
-      const sideOffset = ox * perp.x + oz * perp.z
+      const sideOffset = ox * perpX + oz * perpZ
       const absCross = Math.abs(sideOffset)
       // Account for defender interception reach along the corridor.
       const corridor = 1.65 + 0.03 * along
@@ -744,8 +989,10 @@ export function laneDanger(
         blockerSide += Math.sign(sideOffset || 1) * w
       }
     }
-    const rDist = gap(opp.pos, to)
-    if (rDist < 4.2) receiverPressure += (4.2 - rDist) * 1.9
+    const rx = opp.pos.x - to.x
+    const rz = opp.pos.z - to.z
+    const rDistSq = rx * rx + rz * rz
+    if (rDistSq < 17.64) receiverPressure += (4.2 - Math.sqrt(rDistSq)) * 1.9
   }
   return { laneBlock, receiverPressure, blockerSide }
 }
@@ -774,8 +1021,9 @@ export function selectReceiver(
     if (r.sentOff || r.team !== p.team || r === p || r.stun > 0) continue
     const dx = r.pos.x - p.pos.x
     const dz = r.pos.z - p.pos.z
-    const dist = Math.hypot(dx, dz)
-    if (dist < 1.4) continue
+    const distSq = dx * dx + dz * dz
+    if (distSq < 1.96) continue
+    const dist = Math.sqrt(distSq)
 
     const align = (dx * dir.x + dz * dir.z) / dist
     const forward = d * dx
@@ -804,6 +1052,9 @@ export function selectReceiver(
       // Subtle human assist: favor open lanes & smart runners without hijacking user aim.
       const { laneBlock, receiverPressure } = laneDanger(p.pos, r.pos, p.team, players)
       score -= Math.min(4.5, laneBlock * 0.22 + receiverPressure * 0.18)
+      if ((r.passRun ?? 0) > 0 && align > 0.25 && forward > 0.5) {
+        score += 3.2
+      }
 
       if (action === 'through') {
         // Strongly reward forward runners with open space ahead who are ONSIDE!
@@ -820,10 +1071,13 @@ export function selectReceiver(
     } else {
       const { laneBlock, receiverPressure } = laneDanger(p.pos, r.pos, p.team, players)
       const offsidePenalty = !helpers.exempt && helpers.isOffside(r, p.pos) ? 65 : 0
-      // Discourage instant ping-pong back to the player who just passed to us unless under pressure.
-      const pingPongPenalty = r.i === prevPasser && timeSincePass < 2.2 ? 4.5 : 0
+      // Discourage instant ping-pong back to the player who just passed to us unless under pressure or running a 1-2!
+      const wallRun = (r.passRun ?? 0) > 0
+      const pingPongPenalty = r.i === prevPasser && timeSincePass < 4.0 && !wallRun ? 7.5 : 0
+      const wallPassBonus = wallRun && forward > 1.5 && laneBlock < 2.2 ? 4.5 : 0
       score +=
-        cap(forward, -12, 24) * 0.24 -
+        cap(forward, -12, 24) * 0.24 +
+        wallPassBonus -
         laneBlock -
         receiverPressure * 0.75 -
         offsidePenalty -
@@ -861,16 +1115,16 @@ export function planThroughBall(
   const rSpeed = receiver.vel.length()
 
   // Blend receiver's current sprint vector with forward attacking direction and user/AI aim.
-  const leadDir = v(d * 0.78 + aimDir.x * 0.22, aimDir.z * 0.35)
+  _leadDir.set(d * 0.78 + aimDir.x * 0.22, 0, aimDir.z * 0.35)
   if (rSpeed > 1.2) {
-    leadDir.addScaledVector(receiver.vel, 0.28)
+    _leadDir.addScaledVector(receiver.vel, 0.28)
   }
-  if (leadDir.lengthSq() < 1e-4) leadDir.set(d, 0, 0)
-  leadDir.normalize()
+  if (_leadDir.lengthSq() < 1e-4) _leadDir.set(d, 0, 0)
+  _leadDir.normalize()
   // Ensure through balls still progress meaningfully in the aimed/attacking sense.
-  if (leadDir.x * d < 0.25 && aimDir.x * d > 0.2) {
-    leadDir.x = d * 0.65
-    leadDir.normalize()
+  if (_leadDir.x * d < 0.25 && aimDir.x * d > 0.2) {
+    _leadDir.x = d * 0.65
+    _leadDir.normalize()
   }
 
   // Dynamic lead distance: shorter near the box so it doesn't run straight to the keeper!
@@ -879,9 +1133,10 @@ export function planThroughBall(
   const baseLead = cap(5.2 + dist * 0.14 + rSpeed * 0.32, 4.2, 10.2)
   const leadDist = Math.min(baseLead, maxSafeLead)
 
-  const spot = receiver.pos.clone().addScaledVector(leadDir, leadDist)
-  spot.x = cap(spot.x, 3, 102)
-  spot.z = cap(spot.z, -31.2, 31.2)
+  const spot = v(
+    cap(receiver.pos.x + _leadDir.x * leadDist, 3, 102),
+    cap(receiver.pos.z + _leadDir.z * leadDist, -31.2, 31.2),
+  )
 
   // Pull slightly back if the lead spot runs directly into the goalkeeper's claiming radius.
   if (oppGK && gap(spot, oppGK.pos) < 6.2) {
@@ -944,6 +1199,8 @@ export type AIDecision =
       aim?: number
       spin?: number
       targetId?: number
+      giveAndGo?: boolean
+      shotStyle?: 'normal' | 'finesse' | 'driven' | 'chip'
     }
 
 /**
@@ -986,12 +1243,16 @@ export function chooseAIDecision(
   const goalDir = v(d * distToGoal, -p.pos.z).normalize()
   const oppGK = players[(1 - p.team) * 11]
 
-  // Find closest opponent pressing the carrier.
+  // Find closest opponent pressing the carrier & count defenders positioned ahead of the ball.
   let pressure = Infinity
+  let defendersBehind = 0
   for (const opp of players) {
     if (opp.sentOff || opp.team === p.team || !opp.role) continue
-    const dd = gap(opp.pos, p.pos)
+    const dx = opp.pos.x - p.pos.x
+    const dz = opp.pos.z - p.pos.z
+    const dd = Math.hypot(dx, dz)
     if (dd < pressure) pressure = dd
+    if (dx * d > -1.5) defendersBehind++
   }
 
   // --- SET PIECES ---
@@ -1074,17 +1335,23 @@ export function chooseAIDecision(
   }
 
   // --- OPEN PLAY: 1. SHOOTING CHECK ---
-  const shotBlocked = players.some((q) => {
-    if (q.sentOff || q.team === p.team || !q.role) return false
+  let shotBlocked = false
+  const shotBlockLimit = fullLength ? distToGoal : Math.min(distToGoal, 4.2)
+  const shotBlockWidth = fullLength ? 1.32 : 0.76
+  for (const q of players) {
+    if (q.sentOff || q.team === p.team || !q.role) continue
     const x = q.pos.x - p.pos.x
     const z = q.pos.z - p.pos.z
     const depth = x * goalDir.x + z * goalDir.z
-    return (
+    if (
       depth > 0 &&
-      depth < (fullLength ? distToGoal : Math.min(distToGoal, 3.1)) &&
-      Math.abs(x * goalDir.z - z * goalDir.x) < (fullLength ? 1.2 : 0.64)
-    )
-  })
+      depth < shotBlockLimit &&
+      Math.abs(x * goalDir.z - z * goalDir.x) < shotBlockWidth
+    ) {
+      shotBlocked = true
+      break
+    }
+  }
 
   const openShot =
     (!fullLength || (distToGoal < 17 && Math.abs(p.pos.z) < 11 && pressure > 1.7)) && !shotBlocked
@@ -1096,6 +1363,7 @@ export function chooseAIDecision(
     // Aim away from the goalkeeper, with realistic scatter from pressure, distance, and difficulty
     // so shots produce a rich mix of goals, dramatic keeper saves, woodwork hits, and near-misses.
     const gkZ = oppGK ? oppGK.pos.z : 0
+    const gkOffLine = oppGK ? (d > 0 ? 105 - oppGK.pos.x : oppGK.pos.x) : 1.5
     let targetSide: number
     if (Math.abs(p.pos.z) > 5.0) {
       targetSide = -Math.sign(p.pos.z)
@@ -1117,19 +1385,50 @@ export function chooseAIDecision(
     const aimNoise = Math.sin(chance * 19.37 + p.pos.x * 0.71 + p.i * 1.9)
     const aim = cap(targetSide * baseCorner + aimNoise * totalScatter, -4.35, 4.35)
 
-    // Add realistic finesse curl from angled approaches when composure permits.
+    // Contextual shot styles for Regular & Pro CPU carriers while preserving natural scatter.
+    let shotStyle: 'normal' | 'finesse' | 'driven' | 'chip' = 'normal'
     let spin = 0
-    if (Math.abs(p.pos.z) > 4.5 && Math.abs(chance) < profile.curlSkill) {
+    const styleRoll = Math.abs(Math.sin(chance * 31.17 + p.pos.z * 1.31 + p.i * 2.7))
+    if (profile.shotScatter <= 1.4) {
+      if (
+        gkOffLine > 2.6 &&
+        distToGoal >= 8 &&
+        distToGoal <= 16 &&
+        Math.abs(p.pos.z) < 8.5 &&
+        pressure > 2.0 &&
+        styleRoll < (profile.curlSkill > 0.6 ? 0.44 : 0.24)
+      ) {
+        shotStyle = 'chip'
+      } else if (
+        distToGoal >= 14.5 &&
+        Math.abs(p.pos.z) >= 4.2 &&
+        styleRoll < profile.curlSkill * 0.75
+      ) {
+        shotStyle = 'finesse'
+        spin = -Math.sign(p.pos.z)
+      } else if (
+        distToGoal >= 8 &&
+        distToGoal <= 16.5 &&
+        Math.abs(p.pos.z) < 7.5 &&
+        pressure > 2.1 &&
+        styleRoll < (profile.curlSkill > 0.6 ? 0.5 : 0.34)
+      ) {
+        shotStyle = 'driven'
+      }
+    }
+    if (!spin && Math.abs(p.pos.z) > 4.5 && Math.abs(chance) < profile.curlSkill) {
       spin = -Math.sign(p.pos.z)
     }
     const minPow = profile.shotScatter > 1.5 ? 0.32 : profile.shotScatter > 1.0 ? 0.42 : 0.48
     const maxPow = profile.shotScatter > 1.5 ? 0.62 : profile.shotScatter > 1.0 ? 0.75 : 0.81
-    const power = cap(
+    let power = cap(
       minPow + (distToGoal / 30) * 0.2 + 0.16 * Math.abs(chance) - (pressure < 2.2 ? 0.08 : 0),
       minPow,
       maxPow,
     )
-    return { type: 'kick', action: 'shot', dir: goalDir, power, aim, spin }
+    if (shotStyle === 'chip') power = cap(0.42 + 0.32 * Math.abs(chance), 0.38, 0.8)
+    else if (shotStyle === 'driven') power = cap(power * 0.92, 0.44, 0.76)
+    return { type: 'kick', action: 'shot', dir: goalDir, power, aim, spin, shotStyle }
   }
 
   // Preserve exact 90-min blocked box recycle rule (tested in match-test.ts!).
@@ -1165,7 +1464,9 @@ export function chooseAIDecision(
   }
 
   // --- OPEN PLAY: 3. INCISIVE THROUGH BALL ---
-  if (distToGoal > 15 && distToGoal < 76 && held > 0.48) {
+  // Require composure and avoid blind long balls from own defensive third against a settled block.
+  const settledOwnThird = distToGoal > 68 && defendersBehind >= 6
+  if (distToGoal > 15 && distToGoal < 76 && held > 0.56 && !settledOwnThird) {
     let bestThroughId = -1
     let bestThroughScore = -Infinity
     for (const r of players) {
@@ -1177,11 +1478,9 @@ export function chooseAIDecision(
       const rGoalDist = helpers.distance(p.team, r.pos.x)
       if (rGoalDist < 10) continue
 
-      const runSpot = r.pos.clone().addScaledVector(v(d, 0), 6.5)
-      runSpot.x = cap(runSpot.x, 4, 101)
-      runSpot.z = cap(runSpot.z, -30, 30)
-      const { laneBlock, receiverPressure } = laneDanger(p.pos, runSpot, p.team, players)
-      const gkDist = oppGK ? gap(runSpot, oppGK.pos) : 20
+      _runSpot.set(cap(r.pos.x + d * 6.5, 4, 101), 0, cap(r.pos.z, -30, 30))
+      const { laneBlock, receiverPressure } = laneDanger(p.pos, _runSpot, p.team, players)
+      const gkDist = oppGK ? gap(_runSpot, oppGK.pos) : 20
       if (gkDist < 6.5) continue
 
       const runningBonus = cap(r.vel.x * d, 0, 7.5) * 1.1
@@ -1249,27 +1548,41 @@ export function chooseAIDecision(
     }
   }
 
+  // Composure hold buffer: don't panic-pass at held < 0.32s unless inside own box or extreme pressure.
+  const ownGoalDist = 105 - distToGoal
+  const inOwnBox = ownGoalDist < 17.5 && Math.abs(p.pos.z) < 21
+  const composureHold = held < 0.32 && !inOwnBox && pressure >= 1.6
+
   const mustPass =
-    pressure < profile.pressureTrigger ||
-    held > (fullLength ? 3.2 : profile.maxCarryTime) ||
-    (frontBlocked && held > 0.96)
+    !composureHold &&
+    (pressure < profile.pressureTrigger ||
+      held > (fullLength ? 3.2 : profile.maxCarryTime) ||
+      (frontBlocked && held > 1.25))
 
   if (!mustPass) {
     return { type: 'hold' }
   }
 
-  // Pick the best passing direction: blend progressive, wide-flank, or safe recycle depending on pressure.
+  // Pick the best passing direction: blend progressive, lateral probing, wide-flank, or safe recycle.
   const recycle =
     (fullLength && distToGoal < 75 && (distToGoal < 18 || pressure < 2.35)) ||
     (pressure < 2.2 && frontBlocked)
+  const lateralProbe =
+    defendersBehind >= 6 &&
+    distToGoal > 30 &&
+    distToGoal < 75 &&
+    (frontBlocked || Math.abs(chance) < 0.52)
 
-  // Encourage using wide channels when central corridor is congested!
+  // Encourage using wide channels & lateral circulation against a settled midfield block!
   let passDir: V
   if (recycle) {
     passDir = v(
       -d * 0.48,
       Math.abs(p.pos.z) > 16 ? -Math.sign(p.pos.z) : Math.sign(chance) || 1,
     ).normalize()
+  } else if (lateralProbe) {
+    const probeSide = Math.abs(p.pos.z) > 10 ? -Math.sign(p.pos.z) : chance >= 0 ? 1 : -1
+    passDir = v(d * 0.32, probeSide * 0.95).normalize()
   } else if (Math.abs(p.pos.z) < 12 && frontBlocked) {
     // Spread play out to an open flank rather than forcing down a crowded center!
     passDir = v(d * 0.58, (chance >= 0 ? 1 : -1) * 0.81).normalize()
@@ -1289,12 +1602,21 @@ export function chooseAIDecision(
   )
   if (bestId >= 0) {
     const r = players[bestId]
+    const aiGiveAndGo =
+      !recycle &&
+      p.role >= 6 &&
+      distToGoal < 48 &&
+      distToGoal > 16 &&
+      (r.pos.x - p.pos.x) * d > 1.5 &&
+      gap(r.pos, p.pos) < 19 &&
+      Math.abs(chance) < 0.28
     return {
       type: 'kick',
       action: 'pass',
       dir: r.pos.clone().sub(p.pos).setY(0).normalize(),
       power: 0.6,
       targetId: bestId,
+      giveAndGo: aiGiveAndGo,
     }
   }
 
@@ -1360,14 +1682,18 @@ export function computeAIDribbleWish(
 
   // Multi-defender evasion & shielding turn away from tight pressure.
   let minSpace = Infinity
+  let defendersBehind = 0
   for (const opp of players) {
     if (opp.sentOff || opp.team === p.team || !opp.role) continue
-    const space = gap(opp.pos, p.pos)
+    const dx = opp.pos.x - p.pos.x
+    const dz = opp.pos.z - p.pos.z
+    const space = Math.hypot(dx, dz)
+    if (dx * d > -1.5) defendersBehind++
     if (space < minSpace) minSpace = space
     if (space < 6.2 && space > 0.05) {
       const weight = (1 - space / 6.2) * (1.25 + 0.35 * profile.pressTightness)
-      const awayX = (p.pos.x - opp.pos.x) / space
-      const awayZ = (p.pos.z - opp.pos.z) / space
+      const awayX = -dx / space
+      const awayZ = -dz / space
       // Steer around frontal blockers smoothly rather than backpedaling unnecessarily.
       const lateral = opp.pos.z > p.pos.z ? -1 : 1
       wish.z += lateral * weight * 1.15
@@ -1386,10 +1712,23 @@ export function computeAIDribbleWish(
   if (wish.lengthSq() < 1e-4) wish.set(d, 0, 0)
   wish.normalize()
 
-  // Controlled build-up tempo in 90-min mode, energetic surge in short matches or counterattacks.
-  const buildUp = fullLength && goalDist > 20 && minSpace > 3.8
-  const sprintBurst = !buildUp && minSpace > 5.2 && goalDist < 62 ? 1.07 : 1.0
-  return wish.multiplyScalar(buildUp ? pace * 0.68 : pace * sprintBurst)
+  // Controlled build-up carry tempo vs energetic surges on open flanks, counters, and final-third drives.
+  const settledDefense = defendersBehind >= 5
+  const inBuildUpThirds = goalDist > 34
+  const openFlank = Math.abs(p.pos.z) > 15.5 && minSpace > 4.2 && goalDist < 68
+  const fastCounter = !settledDefense && minSpace > 3.6
+  let speedScale: number
+  if (settledDefense && inBuildUpThirds && !openFlank && minSpace > 3.2) {
+    // Calm, composed build-up dribble in own/midfield third (0.76-0.84 × pace)
+    speedScale = goalDist > 66 ? 0.77 : minSpace > 7 ? 0.84 : 0.81
+  } else if (fastCounter || openFlank) {
+    speedScale = minSpace > 5.2 ? 1.07 : 1.03
+  } else if (goalDist <= 34) {
+    speedScale = minSpace > 4.5 ? 1.05 : minSpace < 3.0 ? 1.02 : 0.96
+  } else {
+    speedScale = 0.9
+  }
+  return wish.multiplyScalar(pace * speedScale)
 }
 
 /**

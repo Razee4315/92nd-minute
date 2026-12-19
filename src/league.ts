@@ -102,6 +102,59 @@ export function rank(season: Season) {
   return standings(season).find(row => row.club === season.club)!.position
 }
 
+export function clubForm(season: Season, club: number): ('W' | 'D' | 'L')[] {
+  const form: ('W' | 'D' | 'L')[] = []
+  season.results.forEach((scores, round) => {
+    const games = fixtures(season, round)
+    const idx = games.findIndex((pair) => pair.includes(club))
+    if (idx < 0) return
+    const side = games[idx][1] === club ? 1 : 0
+    const diff = scores[idx][side] - scores[idx][1 - side]
+    form.push(diff > 0 ? 'W' : diff < 0 ? 'L' : 'D')
+  })
+  return form
+}
+
+export function titleStake(season: Season): string {
+  const week = season.results.length
+  if (!week) return '5-round round-robin · Every club meets once'
+  const table = standings(season)
+  const me = table.find((r) => r.club === season.club)!
+  const leader = table[0]
+  const runnerUp = table.find((r) => r.club !== me.club)!
+  const left = rounds - week
+  const ord = (n: number) => n + (['', 'st', 'nd', 'rd'][n] ?? 'th')
+  const pt = (n: number) => `${n} ${n === 1 ? 'pt' : 'pts'}`
+  const tieReason = leader.difference > me.difference ? 'GD' : 'goals'
+  if (left === 0) {
+    if (me.position === 1) {
+      return `Title clinched · ${pt(me.points)} (${me.wins}W ${me.draws}D ${me.losses}L)`
+    }
+    const gap = leader.points - me.points
+    if (gap === 0) {
+      return `Finished level on ${pt(me.points)} · behind on ${tieReason}`
+    }
+    return `Finished on ${pt(me.points)} · ${pt(gap)} behind ${teams[leader.club].name}`
+  }
+  const matchWord = left === 1 ? 'match' : 'matches'
+  if (me.position === 1) {
+    const lead = me.points - runnerUp.points
+    if (lead > 0) return `Leading by ${pt(lead)} · ${left} ${matchWord} left`
+    if (me.difference > runnerUp.difference || me.goals > runnerUp.goals) {
+      return `Top on tiebreaker · ${left} ${matchWord} left`
+    }
+    return `Joint 1st · ${left} ${matchWord} left`
+  }
+  const gap = leader.points - me.points
+  if (gap === 0) {
+    return `Level on pts · behind on ${tieReason} · ${left} ${matchWord} left`
+  }
+  if (gap <= left * 3) {
+    return `${pt(gap)} off 1st · ${left} ${matchWord} left`
+  }
+  return `Chasing ${ord(Math.max(2, me.position - 1))} place · ${left} ${matchWord} left`
+}
+
 export function readSeason(raw: string | null): Season | undefined {
   if (!raw) return
   try {
