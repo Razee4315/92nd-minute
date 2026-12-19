@@ -155,6 +155,7 @@ try {
   await el('reserve').selectOption('11')
   await el('replace').click()
   assert.equal(await p.evaluate(() => getFixture().players[9].number), 11)
+  assert.equal(await el('subToast').evaluate(node => node.hidden), true)
   await el('resume').click()
   await el('continue').click()
   assert.equal(await p.evaluate(() => getFixture().dir(0)), -1)

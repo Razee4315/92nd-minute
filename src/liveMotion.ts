@@ -553,7 +553,6 @@ function solveIKWithParent(
   hinge = false,
   soft = false,
   kneeFloor = 0.084,
-  kneeClampOnly = false,
 ): boolean {
   pStart.copy(hipWorld)
   pIkParentQ.copy(parentQ)
@@ -580,12 +579,10 @@ function solveIKWithParent(
     pVert.copy(up).addScaledVector(pAxis, -pAxis.y).normalize()
     pTang.crossVectors(pAxis, pVert)
     const rawV = (kneeFloor * scale - pStart.y - pAxis.y * x) / (radius * pVert.y)
-    if (!kneeClampOnly || rawV > pPole.dot(pVert)) {
-      const v = T.MathUtils.clamp(rawV, -1, 1)
-      const sign = pPole.dot(pTang) < 0 ? -1 : 1
-      pVert.multiplyScalar(v).addScaledVector(pTang, sign * Math.sqrt(1 - v * v))
-      pPole.lerp(pVert, plantKnee).normalize()
-    }
+    const v = T.MathUtils.clamp(rawV, -1, 1)
+    const sign = pPole.dot(pTang) < 0 ? -1 : 1
+    pVert.multiplyScalar(v).addScaledVector(pTang, sign * Math.sqrt(1 - v * v))
+    pPole.lerp(pVert, plantKnee).normalize()
   }
   pBend.copy(pAxis).multiplyScalar(x).addScaledVector(pPole, radius)
   if (hinge) {
@@ -771,11 +768,11 @@ export function animateLive(
 
   // Goalkeeper distribution throw (continuous wind-up -0.28..0 -> release & follow-through 0..+0.33).
   const send = live.distribute ?? 2
-  const tossing = smooth((send + 0.28) / 0.14) * (1 - smooth((send - 0.11) / 0.22))
+  const tossing = smooth((send + 0.28) / 0.16) * (1 - smooth((send - 0.11) / 0.22))
   const tossArc = smooth((send + 0.18) / 0.27)
   const tossWindup = tossing * (1 - tossArc)
   const tossRelease = tossing * tossArc
-  const grip = state.grip * (1 - drive) * (1 - tossing * smooth((send + 0.26) / 0.13))
+  const grip = state.grip * (1 - drive) * (1 - tossing * smooth((send + 0.28) / 0.15))
   const recovery = gk?.recovery ?? -1
   const brace = smooth((recovery - 0.18) / 0.22) * (1 - smooth((recovery - 0.49) / 0.34))
   const shift = Math.sin(2.55 * clock + p.id * 1.61) * Math.cos(1.74 * clock + p.id)
@@ -1259,7 +1256,7 @@ export function animateLive(
     pelvis.position.y += surgeBounce * cheer * Math.abs(Math.sin(strideAngle))
   }
   if (kneeSlide > 0.001) {
-    pelvis.position.y = T.MathUtils.lerp(pelvis.position.y, 0.505, kneeSlide)
+    pelvis.position.y = T.MathUtils.lerp(pelvis.position.y, 0.106 / scale + 0.368, kneeSlide)
   }
   if (celebJump > 0.001) {
     pelvis.position.y += (0.31 * celebJump) / scale
@@ -2105,10 +2102,15 @@ export function animateLive(
       if (thighTrap > 0.001 && j === kickFootIdx) {
         vPole.addScaledVector(up, 0.35 * thighTrap)
       }
-      if (drive > 0.001 && j === kickFootIdx && kickOut.volleyLift > 0.01) {
-        vPole
-          .addScaledVector(left, kickSign * 0.45 * kickOut.volleyLift * drive)
-          .addScaledVector(up, 0.24 * kickOut.volleyLift * drive)
+      if (drive > 0.001 && j === kickFootIdx && kickOut.volleyLift > 0.001) {
+        const volleyPoleW = drive * kickOut.volleyLift
+        // Keep the knee ahead of the hip as the foot swings out to the side.
+        vAux1
+          .copy(up)
+          .multiplyScalar(1.2)
+          .addScaledVector(left, side * 0.3)
+          .addScaledVector(dir, 0.65)
+        vPole.lerp(vAux1, volleyPoleW)
       }
       if (gk && gkReach > 0.001) {
         const isLead = side === diveSign
@@ -2155,8 +2157,8 @@ export function animateLive(
       if (kneeSlide > 0.001) {
         vGoal
           .copy(live.at)
-          .addScaledVector(dir, (-0.25 + (side > 0 ? 0.03 : -0.03)) * scale)
-          .addScaledVector(left, side * 0.155 * scale)
+          .addScaledVector(dir, (-0.34 + (side > 0 ? 0.03 : -0.03)) * scale)
+          .addScaledVector(left, side * 0.16 * scale)
         vGoal.y = 0.145 * scale
         vDest.lerp(vGoal, kneeSlide)
         vPole.lerp(
@@ -2191,11 +2193,9 @@ export function animateLive(
       vDest.y = Math.max(vDest.y, 0.091 * scale)
       let plantKnee = 0
       let kneeFloor = 0.084
-      let kneeClampOnly = false
       if (kneeSlide > 0.001 && grounded <= 0.001 && rising <= 0.001) {
-        plantKnee = kneeSlide
-        kneeFloor = 0.114
-        kneeClampOnly = true
+        plantKnee = smooth((kneeSlide - 0.35) / 0.55)
+        kneeFloor = Math.max(0.108 / scale, 0.106)
       }
       if (grounded > 0.001 || rising > 0.001) {
         const support = side !== fallSide
@@ -2321,7 +2321,6 @@ export function animateLive(
         !!fall,
         useSoftKnee,
         kneeFloor,
-        kneeClampOnly,
       )
       if (gk && gkReach > 0.01) {
         if (solvedLeg) qAux1.copy(pIkCalfQ).multiply(rest[sc.footIdx])

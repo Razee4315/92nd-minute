@@ -124,7 +124,10 @@ export function evaluateKick(
 
   out.drive = drive
   out.puntPrep = puntPrep
-  if (drive <= 1e-4 && puntPrep <= 1e-4) {
+  // The rig damps drive after release. Keep its elevated foot target until the
+  // follow-through has faded instead of snapping back to the ground at 0.313s.
+  const volleyRecovery = kickStyle === 4 && k > 0.118 && k < 0.5
+  if (drive <= 1e-4 && puntPrep <= 1e-4 && !volleyRecovery) {
     out.load = 0
     out.release = 0
     out.follow = 0
@@ -208,36 +211,39 @@ export function evaluateKick(
     trunkPitch = 0.26 - 0.13 * release
     hipWhip = 1.22
   } else if (kickStyle === 4) {
-    // Volley: height-matched striking-leg scissor lift with proportional torso counter-lean
-    // and opposing arm counterbalance, safely clamped inside natural hip reach.
+    // Volley: height-matched striking-leg scissor lift with extended forward-outward arc
+    // (keeping knee flexion athletic and free of hip-socket folding) plus torso counter-lean.
     const rawH = strikeHeight !== undefined && Number.isFinite(strikeHeight) ? strikeHeight : 0.45
     const volleyH = T.MathUtils.clamp(rawH, 0.38, 1.15)
     const highRatio = clamp((volleyH - 0.38) / (1.15 - 0.38))
     const contactY = Math.min(volleyH, 1.08 * scale)
-    const backYDelta = T.MathUtils.lerp(0.15, -0.1, highRatio)
-    const followYDelta = T.MathUtils.lerp(0.28, 0.06, highRatio)
-    const backFwd = T.MathUtils.lerp(-0.64, -0.48, highRatio)
-    const fwdFollow = T.MathUtils.lerp(0.48, 0.3, highRatio)
-    swingFwd = scale * (k < 0 ? backFwd * backPhase : fwdFollow * fwdPhase)
+    const backYDelta = T.MathUtils.lerp(0.14, -0.18, highRatio)
+    const followYDelta = T.MathUtils.lerp(0.24, 0.04, highRatio)
+    const contactFwdOffset = 0.25 * highRatio
+    const backFwd = T.MathUtils.lerp(-0.62, -0.22, highRatio)
+    const fwdFollow = T.MathUtils.lerp(0.46, 0.16, highRatio)
+    swingFwd = scale * (contactFwdOffset + (k < 0 ? backFwd * backPhase : fwdFollow * fwdPhase))
+    // Outward side-volley scissor arc keeps the striking leg extended at waist/chest heights.
+    const scissorBulge = (1 - 0.35 * fwdPhase) * (0.37 * highRatio)
     swingLat =
       scale *
       kickSign *
-      (0.045 + 0.13 * highRatio + (0.2 + 0.05 * highRatio) * backPhase - (0.24 - 0.04 * highRatio) * fwdPhase)
+      (0.045 + scissorBulge + (0.2 + 0.1 * highRatio) * backPhase - (0.24 - 0.06 * highRatio) * fwdPhase)
     swingY = T.MathUtils.clamp(
       contactY + scale * (backYDelta * backLift + followYDelta * followLift),
-      0.14 * scale,
-      1.14 * scale,
+      0.16 * scale,
+      1.12 * scale,
     )
     swingPitch =
-      T.MathUtils.lerp(-0.24, -0.34, highRatio) +
-      T.MathUtils.lerp(0.92, 0.68, highRatio) * backPhase -
+      T.MathUtils.lerp(-0.24, -0.32, highRatio) +
+      T.MathUtils.lerp(0.92, 0.56, highRatio) * backPhase -
       0.2 * fwdPhase
-    swingYaw = kickSign * (0.28 + 0.16 * highRatio - 0.32 * fwdPhase + 0.14 * backPhase)
-    plantFwd = scale * T.MathUtils.lerp(0.02, 0.13, plantStep)
-    plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.23 + 0.03 * highRatio, plantStep)
+    swingYaw = kickSign * (0.28 + 0.18 * highRatio - 0.32 * fwdPhase + 0.14 * backPhase)
+    plantFwd = scale * T.MathUtils.lerp(0.02, 0.12, plantStep)
+    plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.23 + 0.025 * highRatio, plantStep)
     dipScale = T.MathUtils.lerp(0.75, 0.58, highRatio)
     trunkLean = T.MathUtils.lerp(0.28, 0.52, highRatio) + (0.06 + 0.04 * highRatio) * follow
-    trunkPitch = T.MathUtils.lerp(0.1, -0.05, highRatio) - (0.18 + 0.08 * highRatio) * release
+    trunkPitch = T.MathUtils.lerp(0.1, -0.06, highRatio) - (0.18 + 0.08 * highRatio) * release
     hipWhip = 1.16 + 0.08 * highRatio
     volleyLift = 0.6 + 0.4 * highRatio
   } else {

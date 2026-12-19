@@ -571,6 +571,26 @@ function buildRig(playerId: number) {
     )
     assert.ok(Math.abs(footAtContact.y - 0.143) < 0.035, `#${id} boot height mismatch: ${footAtContact.y}`)
     assert.ok(plantAtContact.y < 0.135, `#${id} plant foot floating at contact: ${plantAtContact.y}`)
+
+    // A high volley used to fold the knee back through the hip during the swing.
+    for (const strikeHeight of [0.65, 0.9, 1, 1.15]) {
+      const actor = buildRig(id)
+      const leg = ['Thigh', 'Calf', 'Foot'].map(name => actor.rig.lookup['_' + kickSideName + name])
+      const prior = leg.map(bone => bone.quaternion.clone())
+      let peak = 0
+      for (let i = -24; i <= 24; i++) {
+        actor.step({
+          at: new V(), heading: Math.PI / 2, clock: 1 + i * dt, idle: 1, pace: 0,
+          kicking: i * dt, kickStyle: 4, strikeHeight,
+        })
+        leg.forEach((bone, j) => {
+          if (i > -24) peak = Math.max(peak, bone.quaternion.angleTo(prior[j]) / dt)
+          prior[j].copy(bone.quaternion)
+        })
+        if (i === 0) assert.ok(actor.pos(plantSideName + 'Foot').y < 0.135)
+      }
+      assert.ok(peak < 45, `#${id} volley at ${strikeHeight}m spiked to ${peak} rad/s`)
+    }
   }
 
   // Standing tackle lunge vs post-slide cooldown
@@ -707,7 +727,7 @@ function buildRig(playerId: number) {
 // --- 6. Celebrations (All Hero & Teammate Styles) & Facial Expressions ---
 {
   const dt = 1 / 60
-  for (const style of [0, 1, 2]) {
+  for (const style of [0, 1, 2, 3, 4]) {
     const celeb = buildRig(10)
     let x = 90
     let cycle = 0
@@ -729,6 +749,12 @@ function buildRig(playerId: number) {
         celebrate: t,
         celebrationStyle: style,
       })
+      if (style === 3 && t >= 0.9 && t <= 1.8) {
+        for (const side of ['L_', 'R_']) {
+          const height = celeb.pos(side + 'Calf').y
+          assert.ok(height > 0.1 && height < 0.12, `Knee slide lost turf contact at ${t}s: ${height}`)
+        }
+      }
       if (i > 0) {
         for (let b = 0; b < celeb.rig.bones.length; b++) {
           maxVel = Math.max(maxVel, celeb.rig.bones[b].quaternion.angleTo(prevQ[b]) / dt)

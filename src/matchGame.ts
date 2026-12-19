@@ -239,40 +239,6 @@ const REPLAY_BUG_LABELS: Record<ReplayAngle, string> = {
   StrikerLow: 'LOW CAM',
   TacticalHigh: 'TACTICAL',
 }
-type ExtendedClipAnalysis = ClipAnalysis & { goalZ?: number }
-type MatchAudioTelemetry = Match & {
-  lastSaveSpeed?: number
-  lastBounceSpeed?: number
-  lastNetSpeed?: number
-  lastNearMissCloseness?: number
-}
-function drawPitch(
-  match: Match,
-  frame: Frame,
-  camAngle: Angle,
-  keys: Input,
-  isReplay = false,
-  rAngle: ReplayAngle = 'Director',
-  codes?: readonly [string, string],
-  goalBanner?: string,
-  replayScorer?: number,
-  replayFocusZ?: number,
-) {
-  return (
-    pitch.drawMatch as (
-      m: Match,
-      s: Frame,
-      angle: Angle,
-      input: Input,
-      replay?: boolean,
-      replayAngle?: ReplayAngle,
-      clubCodes?: readonly [string, string],
-      goalBanner?: string,
-      replayScorer?: number,
-      replayFocusZ?: number,
-    ) => { x: number; y: number }
-  )(match, frame, camAngle, keys, isReplay, rAngle, codes, goalBanner, replayScorer, replayFocusZ)
-}
 const MENTALITY_ORDER: readonly TacticalMentality[] = ['balanced', 'press', 'counter']
 const MENTALITY_LABELS: Record<TacticalMentality, string> = {
   counter: 'Counter',
@@ -321,7 +287,7 @@ let frames: Frame[] = [],
   pendingReplayAngle: ReplayAngle | null = null,
   reviewAuto = false,
   reviewPass = 1,
-  reviewClipInfo: ExtendedClipAnalysis | null = null,
+  reviewClipInfo: ClipAnalysis | null = null,
   reviewGoalSounded = false,
   wipeTimer = 0,
   wipeSwapTimer = 0,
@@ -728,12 +694,8 @@ async function start() {
     setup.away,
     Math.random() * Math.PI * 2,
   )
-  ;(pitch.setKits as (ours: number, theirs: number, isAway?: boolean) => void)(
-    ours,
-    theirs,
-    m.away,
-  )
-  ;(pitch as typeof pitch & { resetPitchEffects?: () => void }).resetPitchEffects?.()
+  pitch.setKits(ours, theirs, m.away)
+  pitch.resetPitchEffects()
   pitch.setScoringClub?.(null)
   pitch.setLateDrama?.(0)
   const homeCodeKit = m.away ? theirs : ours
@@ -873,7 +835,7 @@ $('replace').onclick = () => {
     m.substitute(selected, resNum)
     if (m.changes.has(selected) && inName) {
       pendingSubLog.set(selected, { outName, inName, inNumber: resNum })
-    } else if (m.players[selected]?.number === resNum && inName) {
+    } else if (!summary && m.phase !== 'interval' && m.players[selected]?.number === resNum && inName) {
       showSubToast([{ inName, outName }])
     }
   }
@@ -1129,7 +1091,7 @@ function replay(fromGoal = false, corner?: Frame[], recent = false) {
   reviewFromGoal = fromGoal
   reviewPass = 1
   reviewGoalSounded = false
-  reviewClipInfo = pitch?.analyzeClip ? (pitch.analyzeClip(clip) as ExtendedClipAnalysis) : null
+  reviewClipInfo = pitch?.analyzeClip ? pitch.analyzeClip(clip) : null
   const isGoalReplay = !corner && !recent
   reviewAuto =
     isGoalReplay && !prefersReduced.matches && reviewClipInfo !== null && reviewClipInfo.tGoal >= 0
@@ -1215,7 +1177,7 @@ function input(): Input {
     x: Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')) + sx + axisX,
     z: Number(held.has('ArrowDown')) - Number(held.has('ArrowUp')) + sz + axisY,
     sprint: sprint || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
-    press: held.has('KeyE'),
+    press: held.has('KeyE') || (padShield && m.holder?.team !== 0),
     giveAndGo: held.has('KeyQ') || padFinesse,
     shield: held.has('KeyC') || padShield,
   }
@@ -1613,34 +1575,21 @@ function sounds() {
       case 'header':
         audio.header(m.lastKickSpeed || m.ball.v.length(), pan)
         break
-      case 'net': {
-        const mt = m as MatchAudioTelemetry
-        audio.net(mt.lastNetSpeed || m.lastImpactSpeed || m.ball.v.length(), pan)
+      case 'net':
+        audio.net(m.lastNetSpeed || m.lastImpactSpeed || m.ball.v.length(), pan)
         break
-      }
-      case 'bounce': {
-        const mt = m as MatchAudioTelemetry
-        audio.bounce(mt.lastBounceSpeed || m.lastImpactSpeed || Math.abs(m.ball.v.y), pan)
+      case 'bounce':
+        audio.bounce(m.lastBounceSpeed || m.lastImpactSpeed || Math.abs(m.ball.v.y), pan)
         break
-      }
-      case 'nearmiss': {
-        const mt = m as MatchAudioTelemetry
-        audio.nearMiss(
-          mt.lastNearMissCloseness && mt.lastNearMissCloseness > 0
-            ? mt.lastNearMissCloseness
-            : 0.75,
-          pan,
-        )
+      case 'nearmiss':
+        audio.nearMiss(m.lastNearMissCloseness > 0 ? m.lastNearMissCloseness : 0.75, pan)
         break
-      }
       case 'scuff':
         audio.scuff(pan)
         break
-      case 'save': {
-        const mt = m as MatchAudioTelemetry
-        audio.save((mt.lastSaveSpeed || m.lastImpactSpeed) > 18, pan)
+      case 'save':
+        audio.save((m.lastSaveSpeed || m.lastImpactSpeed) > 18, pan)
         break
-      }
       case 'post':
         audio.post(pan)
         haptic([24, 30, 18])
@@ -1752,7 +1701,7 @@ function play(dt: number) {
   const lastGoalRow = m.phase === 'goal' ? m.scoreLog.at(-1) : undefined
   const goalBanner =
     m.phase === 'goal' && lastGoalRow ? 'GOAL · ' + lastGoalRow.name.toUpperCase() : undefined
-  hud(drawPitch(m, s, angle, keys, false, 'Director', clubCodes, goalBanner))
+  hud(pitch.drawMatch(m, s, angle, keys, false, 'Director', clubCodes, goalBanner))
   if (m.phase === 'goal' && m.timer > 3.12) {
     if (prefersReduced.matches || lastGoal.length < 2) skip()
     else replay(true)
@@ -1945,7 +1894,7 @@ function tick(now: number) {
         const replayLastRow =
           !returnToPause && reviewClipInfo && reviewClipInfo.tGoal >= 0 ? m.scoreLog.at(-1) : undefined
         const replayBanner = replayLastRow ? 'GOAL · ' + replayLastRow.name.toUpperCase() : undefined
-        drawPitch(
+        pitch.drawMatch(
           m,
           replayFrame,
           angle,

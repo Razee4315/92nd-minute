@@ -800,6 +800,12 @@
     padding: 3px 7px;
     gap: 5px;
   }
+  #tacticBadge {
+    top: calc(max(var(--inset-top), 10px) + 42px);
+  }
+  #subToast {
+    top: calc(max(var(--inset-top), 10px) + 66px);
+  }
   #notice {
     top: 17%;
   }
