@@ -81,3 +81,39 @@ for (const behind of [false, true]) {
 }
 
 console.log('Pass direction, power, pressure, momentum, throw range and contested touches passed')
+
+function loft(kind: 'Corner' | 'Goal kick' | 'play', power: number, x: number, z: number) {
+  const m = kind === 'play' ? setup() : new Match()
+  if (kind !== 'play') {
+    m.phase = 'play'
+    m.owner = -1
+    m.lastTouch = 12
+    m.ball.p.set(kind === 'Corner' ? 105.2 : -0.2, R, 15)
+    m.tick(1 / 90)
+    assert.equal(m.restart, kind)
+  }
+  m.press('lob', { ...neutral, x, z }, 'normal', power)
+  return m
+}
+
+for (const kind of ['Corner', 'Goal kick', 'play'] as const) {
+  const [x, z] = kind === 'Corner' ? [-0.35, -1] : [1, 0]
+  const short = loft(kind, 0.25, x, z)
+  const long = loft(kind, 1, x, z)
+  const distance = (m: Match) => m.aerialSpot!.distanceTo(m.holder.pos)
+  assert.ok(distance(long) > distance(short) + 7, kind)
+  const aim = loft(kind, 1, x, kind === 'Corner' ? -0.2 : 1)
+  assert.ok(aim.aerialSpot!.distanceTo(long.aerialSpot!) > 6, kind)
+}
+const defaultCorner = loft('Corner', 0.65, 0, 0)
+assert.ok(defaultCorner.aerialSpot!.x > 85 && Math.abs(defaultCorner.aerialSpot!.z) < 12)
+
+const wide = loft('play', 0.65, 0, 1)
+assert.equal(wide.target, -1)
+for (let i = 0; i < 24; i++) wide.tick(1 / 90)
+wide.ball.p.set(44, R, 7)
+wide.ball.v.set(0, 0, 3)
+wide.players[8].pos.set(44, 0, 7.4)
+wide.tick(1 / 90)
+assert.equal(wide.owner, 8)
+console.log('Lob weight, restart aim, default corner and loose-ball recovery passed')

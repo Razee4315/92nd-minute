@@ -772,7 +772,8 @@ export class Match {
         p.pos.z = cap(p.pos.z, -33, 33)
       }
     }
-    this.control = team === 0 && this.holder.role ? taker : this.nearest(0, spot)
+    if (kind === 'Goal kick' && team === 0 && !this.auto) this.manualKeeper = taker
+    this.control = team === 0 && (this.holder.role || this.manualKeeper === taker) ? taker : this.nearest(0, spot)
     this.switchTime = 0
     this.referee.pos.set(cap(x - d * 9, 5, 100), 0, z > 0 ? z - 7 : z + 7)
     this.referee.vel.setScalar(0)
@@ -1055,9 +1056,11 @@ export class Match {
       this.stats[p.team].shots++
       this.stats[p.team].xg += this.computeShotXG(p, spot, shotType, set === 'Penalty')
     } else {
-      if (set === 'Corner' && action === 'lob') dir = unit(-d * 0.36, -Math.sign(spot.z))
+      if (set === 'Corner' && action === 'lob' && !aimed) dir = unit(-d * 0.36, -Math.sign(spot.z))
       power = cap(power, 0, 1)
-      const manualDelivery = !cpu && !p.holding && set !== 'Kick-off' && (action === 'pass' || throwIn)
+      const fieldLob = action === 'lob' && !throwIn
+      const manualDelivery = !cpu && !p.holding && set !== 'Kick-off' &&
+        (action === 'pass' || fieldLob || throwIn)
       const kickoff = set === 'Kick-off' && action === 'pass' ? this.kickoffTarget(p) : -1
       this.target =
         kickoff >= 0
@@ -1099,6 +1102,12 @@ export class Match {
           bearing.z = inward * Math.max(0.16, bearing.z * inward)
           bearing.normalize()
         }
+        if (fieldLob && set === 'Corner') {
+          const inward = -Math.sign(spot.z)
+          bearing.z = inward * Math.max(0.1, bearing.z * inward)
+          bearing.x = -d * Math.max(0.08, -d * bearing.x)
+          bearing.normalize()
+        }
         const lateral = lateralPerp(bearing.x, bearing.z)
         let pressure = 0
         let away = 0
@@ -1116,17 +1125,30 @@ export class Match {
           Math.abs(crossSpeed) * 0.2 + hurried * 0.38) / this.traits(p).technique, 0, 1)
         const angle = Math.atan2(line.dot(lateral), line.dot(bearing))
         const assist = Math.min(Math.abs(angle) * (0.85 - qualityLoss * 0.48),
-          (throwIn ? 0.48 : 0.39) * (1 - qualityLoss * 0.65))
+          (throwIn ? 0.48 : fieldLob ? 0.23 : 0.39) * (1 - qualityLoss * 0.65))
         const drift = crossSpeed * 0.074 + away * pressure * 0.052
         const turn = Math.sign(angle) * assist + drift
         bearing.multiplyScalar(Math.cos(turn)).addScaledVector(lateral, Math.sin(turn))
-        const reach = throwIn ? Math.min(range * (0.74 + power * 0.4),
-          (action === 'lob' ? 12 : 6) + 19 * power) : range
+        let reach = range
+        if (throwIn) {
+          reach = Math.min(range * (0.74 + power * 0.4), (action === 'lob' ? 12 : 6) + 19 * power)
+        } else if (fieldLob) {
+          // Aim into space sets the range directly. Only a runner close to
+          // the requested bearing can help judge the weight of the ball.
+          const corner = set === 'Corner'
+          const goalKick = set === 'Goal kick'
+          const nominal = corner ? 15 + power * 30 : 6 + power * (goalKick ? 51 : 38)
+          const guidance = (aimed ? 0.55 * (1 - smooth(Math.abs(angle) / 0.6)) : 0.8)
+          const weighted = range * (1 + (power - 0.65) * 0.64)
+          reach = cap(MathUtils.lerp(nominal, weighted, guidance) * (1 - qualityLoss * 0.14),
+            3, nominal * 1.24)
+        }
         to.copy(p.pos).addScaledVector(bearing, reach).setY(0)
         if (throwIn) to.z = cap(to.z, -33, 33)
         // A ball played into empty space is live for everyone. Don't switch
         // control to a distant teammate and pull them off their run.
-        if (gap(to, r.pos) > 3 + Math.min(5, reach * 0.23)) this.target = -1
+        const catchment = fieldLob ? 2.5 + Math.min(4, reach * 0.12) : 3 + Math.min(5, reach * 0.23)
+        if (gap(to, r.pos) > catchment) this.target = -1
       }
       if (this.fullLength && cpu && !set && !p.holding) {
         fullLengthPassScatter(p, r, to, action, this.players, this.time, this.variation)
@@ -1158,9 +1180,11 @@ export class Match {
           ? 13.8 + 2.2 * smooth((length - 10) / 22)
           : 13.6 + shortTap + 2.6 * smooth((length - 10) / 22)) * powerMod
       const duration = loft
-        ? loftInfo.whippedCross && !set
-          ? cap(length / 16.8, 0.86, 2.15)
-          : cap(length / 14.8, 0.84, 2.75)
+        ? manualDelivery && fieldLob
+          ? cap(length / ((loftInfo.whippedCross ? 16.8 : 14.8) + (power - 0.65) * 5), 0.78, 2.95)
+          : loftInfo.whippedCross && !set
+            ? cap(length / 16.8, 0.86, 2.15)
+            : cap(length / 14.8, 0.84, 2.75)
         : cap(length / groundSpeed, 0.3, 2.05)
       const hSpeed = manualDelivery && !loft
         ? Math.min(launchHorizontalSpeed(length, duration, true), groundSpeed + 2.3)
