@@ -25,7 +25,7 @@ try {
   })
   p.setDefaultTimeout(process.env.CI ? 90000 : 20000)
   const errors = []
-  p.on('pageerror', e => errors.push(e.message))
+  p.on('pageerror', e => errors.push(e.stack || e.message))
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)) })
   await p.route('**/*', async route => {
     const url = new URL(route.request().url())
@@ -60,8 +60,9 @@ try {
   const el = id => p.locator('#'+id)
   const visit = async (search = '') => {
     await p.goto(origin + '/' + search)
-    await el('boot').waitFor({state:'detached'})
+    await p.waitForFunction(() => !document.getElementById('boot') || document.querySelector('#boot button'))
     assert.deepEqual(errors, [])
+    assert.equal(await el('boot').count(), 0, 'The game showed its loading error')
     await p.waitForFunction(() => typeof window.minuteBack === 'function')
   }
   const snapshot = async name => {

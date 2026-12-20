@@ -28,7 +28,11 @@ Finishing a match saves the table on this device. Leaving mid-match keeps the fi
 
 [Match Night](http://localhost:4339/) is a single-player exhibition. Select **Play match**, choose two of six clubs, select Home or Away, then set the match length and difficulty. The next screen lets you pick a formation and swap starters before kickoff. Home kicks off and attacks right in the first half. Teams swap ends and Away kicks off at half-time. Starting the match opens a skippable walkout, club anthem and formation graphic. Reduced-motion mode goes straight to kick-off. The match clock scales the chosen length to 90 minutes and stops for restarts and celebrations. The 90-minute option uses real-time halves and a more patient opponent that looks for clear shooting lanes.
 
-Pass with **S** or tap **Pass** when it's your kick-off. Follow the gold star and check the white ring for your next pass. The mini-map shows the full teams. The green bar under the player name shows stamina.
+Choose a **Ground** alongside match length and difficulty. Match Night is the original floodlit stadium. Skardu is an interpretation of the valley's terraces and mountain skyline with a chalked soil pitch. Balls roll farther and bounce higher there. Valley Park shares the mountain setting with grass and warmer light. Exhibitions remember your choice. The Night league stays under the lights.
+
+Start with **S** or tap **Pass** at kick-off. During play, tap for a nearby teammate or hold for more power. Adjust the arrow until you release. The white ring suggests a receiver and turns amber for offside. Pressure, sprinting and rushed first touches can send the ball wide. A defender can intercept it or take a heavy touch away from you. The mini-map shows both teams during open play.
+
+At corners, goal kicks, free kicks and throws, movement and aim follow the camera as it turns back toward midfield. Reduced motion keeps the main view. Use **S** to play short, **A** to cross or throw long and **D** to shoot from a direct free kick. **D** also plays the long option on goal kicks, corners and throws. Hold longer to reach the far side of the box.
 
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |
@@ -38,7 +42,7 @@ Pass with **S** or tap **Pass** when it's your kick-off. Follow the gold star an
 | Lob or slide | A | Top face button |
 | Through ball or press | E | Right face button |
 | Shoot or standing tackle | D or Space | Bottom face button |
-| Toggle curl | Z or C | Shoulder buttons |
+| Finesse, driven or chip shot | Hold Q, C or Z while shooting | LB for finesse, RB for driven |
 | Camera | V | Camera button on screen |
 | Pause and settings | P or Escape | Start |
 | Replay the last goal | R | Last goal on the results screen |
@@ -52,7 +56,7 @@ Open **Manage team** from pause or half-time to switch formation or replace up t
 
 Pause during play and select **Replay last play** to inspect a move. Freeze the replay, drag the timeline or change the speed. Skipping returns to pause. The **Movement stick** option swaps the stick and action buttons for right-thumb movement. Auto graphics lowers detail after sustained slow frames. Pick a fixed level to keep the same detail throughout.
 
-On touchscreens, drag the left stick and use the buttons on the right. They switch to defensive actions when the opponent has possession. Use **Throw** for a short throw-in or **Long** to reach a more distant teammate. Aim a corner with the stick and pass short or lob into the box. Pause to adjust the camera, graphics and stadium volume. The game mixes [recorded stadium sound and effects](public/audio/CREDITS.txt) with local audio cues. The menus and walkout feature [music by Scott Buckley](public/music/CREDITS.txt) under CC BY 4.0.
+On touchscreens, drag the left stick and use the buttons on the right. They switch to defensive actions when the opponent has possession. Use **Throw** for a short throw-in or **Long** to reach a more distant teammate. At a corner, hold **Cross** or tap **Pass** for the player coming short. Choose **Controls → Graphics → Performance** before kick-off or pause during play to change it. The game mixes [recorded stadium sound and effects](public/audio/CREDITS.txt) with local audio cues. The menus and walkout feature [music by Scott Buckley](public/music/CREDITS.txt) under CC BY 4.0.
 
 Keep your body between a defender and the ball to shield it. A standing tackle needs a clear reach. A slide sweeps the extended boot through the ball and nearby players. A well-timed tackle can knock the ball loose. Late slides can cause a fall, a direct free kick or a penalty. Direction, speed and contact order affect discipline. A second yellow or a straight red removes the player for the rest of the match. During free kicks and penalties, hold Shoot, aim, then release.
 
