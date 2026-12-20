@@ -1,7 +1,8 @@
 import { teams } from './clubs'
 import { crest, shirtSvg } from './crests'
 import { honoursKey, levels, readHonours } from './league'
-import { formations, names, numbers, type Match } from './match'
+import { formations, numbers, type Match } from './match'
+import { clubReserves, clubStarterNames } from './rosterIdentities'
 
 const clubKey = '92.club'
 
@@ -37,13 +38,7 @@ function readClubHonours(): number[] {
   }
 }
 
-const squads = [
-  ...names,
-  ['Reyes', 'Toro', 'Félix', 'Díaz', 'Correa', 'Dante', 'Ramiro', 'Lino', 'Mesa', 'Bravo', 'Peña'],
-  ['Neto', 'Carlo', 'Serra', 'Rocha', 'Tavares', 'Sousa', 'Luz', 'Vitor', 'Jota', 'Davi', 'Lima'],
-  ['Morel', 'Lux', 'Faure', 'Gallo', 'Bassi', 'Lupo', 'Elio', 'Leone', 'Faro', 'Flori', 'Enzo'],
-  ['Reed', 'West', 'Khan', 'Park', 'Finch', 'Dale', 'Cole', 'Ellis', 'Shaw', 'Gray', 'Hayes'],
-]
+const squads = teams.map((_, i) => clubStarterNames(i))
 
 export function fixture(root: HTMLElement) {
   const selects = Array.from(root.querySelectorAll<HTMLSelectElement>('.club select'))
@@ -175,11 +170,14 @@ export function fixture(root: HTMLElement) {
       return teams[picked[0]].name + ' v ' + teams[picked[1]].name
     },
     setRoster(m: Match, order: number[]) {
+      const userClub = picked[side]
+      const rivalClub = picked[1 - side]
       for (const p of m.players) {
         const role = p.team ? p.role : order[p.role]
         p.number = numbers[p.team][role]
-        p.name = squads[picked[p.team === 0 ? side : 1 - side]][role]
+        p.name = squads[p.team === 0 ? userClub : rivalClub][role]
       }
+      m.bench = clubReserves(userClub).map((r) => ({ number: r.number, name: r.name }))
     },
     lineup(m: Match) {
       const team = teams[picked[side]]

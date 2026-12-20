@@ -7,7 +7,10 @@ export type Team = {
   secondary: string
   ground: string
   kitStyle: KitStyle
+  kitName: string
   tagline: string
+  keeperPrimary: string
+  keeperSecondary: string
 }
 
 // The order also selects the shirt pattern in the athlete material.
@@ -19,7 +22,10 @@ export const teams: Team[] = [
     secondary: '#aa1033',
     ground: 'Estadio del Puerto',
     kitStyle: 'stripes',
+    kitName: 'Harbour Stripes',
     tagline: 'Harbour Claret & Blue',
+    keeperPrimary: '#24cbb6',
+    keeperSecondary: '#141929',
   },
   {
     name: 'Norte CF',
@@ -28,7 +34,10 @@ export const teams: Team[] = [
     secondary: '#283764',
     ground: 'Estadio Cumbre',
     kitStyle: 'piping',
+    kitName: 'Summit White',
     tagline: 'Alpine Royals',
+    keeperPrimary: '#ff8127',
+    keeperSecondary: '#141929',
   },
   {
     name: 'Sol Atlético',
@@ -37,7 +46,10 @@ export const teams: Team[] = [
     secondary: '#251939',
     ground: 'Arena del Sol',
     kitStyle: 'sash',
+    kitName: 'Solar Sash',
     tagline: 'Golden Peregrines',
+    keeperPrimary: '#2a7df2',
+    keeperSecondary: '#141929',
   },
   {
     name: 'Bosque SC',
@@ -46,7 +58,10 @@ export const teams: Team[] = [
     secondary: '#baf4cd',
     ground: 'Parque Verde',
     kitStyle: 'hoops',
+    kitName: 'Timber Hoops',
     tagline: 'Forest Stags',
+    keeperPrimary: '#ff6e3a',
+    keeperSecondary: '#141929',
   },
   {
     name: 'Ferro Unión',
@@ -55,7 +70,10 @@ export const teams: Team[] = [
     secondary: '#fff3db',
     ground: 'Estadio Fundición',
     kitStyle: 'yoke',
+    kitName: 'Foundry Yoke',
     tagline: 'Ironworks Express',
+    keeperPrimary: '#21c79a',
+    keeperSecondary: '#141929',
   },
   {
     name: 'Aurora City',
@@ -64,6 +82,9 @@ export const teams: Team[] = [
     secondary: '#5be6f4',
     ground: 'Northern Bowl',
     kitStyle: 'chevron',
+    kitName: 'Borealis Chevron',
     tagline: 'Skyline Lights',
+    keeperPrimary: '#f2a829',
+    keeperSecondary: '#141929',
   },
 ]

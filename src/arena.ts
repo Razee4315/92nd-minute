@@ -46,27 +46,24 @@ import {
   solveChallengeKeeper,
   type ChallengeKeeperContext,
 } from './challengeKeeper'
+import {
+  headToneHex,
+  identityForRosterSlot,
+  officialIdentity,
+  rosterHead,
+} from './rosterIdentities'
+import { applyPlayerLook, attachPlayerLook, findSharedFaceNormal } from './playerLook'
 
 matchNight.value = true
-const heads = ['m301', 'm021', 'm019', 'm007', 'm010', 'm026', 'm001', 'm300']
-const tones: Record<string, number> = {
-  m007: 0x935f49,
-  m300: 0xb7896b,
-  m019: 0xfff5ee,
-  m026: 0xffede4,
-}
 const attack = new URLSearchParams(location.search).has('break')
 const fullMatch = !attack && !new URLSearchParams(location.search).has('kick')
-for (let i = heads.length - 1; i > 0; i--) {
-  const j = Math.floor(Math.random() * (i + 1))
-  ;[heads[i], heads[j]] = [heads[j], heads[i]]
-}
 const turf = attack || fullMatch ? null : cutGrass()
 const roster = fullMatch
   ? [...numbers.flat(), ...reserves.map((r) => r.number)]
   : attack
     ? [10, -1, -8, -6, 20, 21]
     : [10, -1, -8, -6, -2, -16, -19]
+const rosterHeads = roster.map((id) => rosterHead(id))
 export const squad = await Promise.all(
   roster.map((id, i) =>
     athlete(
@@ -76,17 +73,29 @@ export const squad = await Promise.all(
         id,
         height: playerHeight(id),
       },
-      heads[i % heads.length],
-      tones[heads[i % heads.length]],
+      rosterHeads[i],
+      headToneHex(rosterHeads[i]),
     ),
   ),
+)
+const sharedFaceNormal = findSharedFaceNormal(squad.map((actor) => actor.group))
+const squadLooks = squad.map((actor, i) =>
+  attachPlayerLook(actor.group, roster[i], rosterHeads[i], sharedFaceNormal),
 )
 export const [striker, keeper, ...line] = squad
 export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
 export function setKits(homeKit: number, awayKit: number, isAway = false) {
-  squad.forEach((actor, i) => actor.setClub(roster[i] > 0 ? homeKit : awayKit))
+  squad.forEach((actor, i) => {
+    const id = roster[i]
+    const club = id > 0 ? homeKit : awayKit
+    const identity = identityForRosterSlot(club, id)
+    actor.setClub(club)
+    actor.setName(identity.name)
+    applyPlayerLook(squadLooks[i], identity, teams[club]?.secondary)
+  })
   setStadiumClubs(isAway ? awayKit : homeKit, isAway ? homeKit : awayKit)
 }
+setKits(0, Math.min(1, teams.length - 1))
 
 function validClub(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < teams.length
@@ -168,9 +177,10 @@ export function applySavedKits(): [number, number] {
   return [ours, theirs]
 }
 
-setStadiumClubs(0, Math.min(1, teams.length - 1))
-
-export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, 'm019', tones.m019)
+const refHead = rosterHead(0)
+export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, refHead, headToneHex(refHead))
+const refereeLook = attachPlayerLook(referee.group, 0, refHead, sharedFaceNormal)
+applyPlayerLook(refereeLook, officialIdentity)
 referee.group.visible = false
 const card = new T.Mesh(
   new T.BoxGeometry(0.137, 0.003, 0.091),

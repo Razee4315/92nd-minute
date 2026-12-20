@@ -30,9 +30,20 @@ export function sculpt(geo: T.BufferGeometry, upperLip: number) {
       }
       const socket = bell((a - 0.033) / 0.018)
       const lid = socket * bell((y - 1.685) / 0.012)
-      blink.setXYZ(i, 0, (1.683 - y) * lid * 1.35, 0.0025 * lid)
+      // Upper lid travels farther than lower lid, curving forward over the cornea.
+      const lidPull = y >= 1.682 ? 1.48 : 0.42
+      blink.setXYZ(i, 0, (1.682 - y) * lid * lidPull, 0.0028 * lid)
       const arch = front * bell((y - 1.705) / 0.014) * bell((a - 0.024) / 0.029)
-      brow.setXYZ(i, -Math.sign(x) * 0.002 * arch, -0.007 * arch, 0.001 * arch)
+      const inner = front * bell((y - 1.703) / 0.013) * bell((a - 0.014) / 0.015)
+      brow.setXYZ(
+        i,
+        -Math.sign(x) * (0.002 * arch + 0.0018 * inner),
+        -0.0068 * arch - 0.0022 * inner,
+        0.0011 * arch + 0.0008 * inner,
+      )
+      // Gentle Duchenne outer-eye / lower-lid lift during joyful smiles.
+      const crow = front * bell((a - 0.044) / 0.017) * bell((y - 1.673) / 0.011)
+      if (crow > 0.01) smile.setXYZ(i, Math.sign(x) * 0.0012 * crow, 0.0024 * crow, 0.0008 * crow)
     }
     if (y < 1.52 || y > 1.685 || z < 0.04) continue
     const corner = smooth(a, 0.008, 0.029)
@@ -41,14 +52,19 @@ export function sculpt(geo: T.BufferGeometry, upperLip: number) {
     smile.setXYZ(
       i,
       Math.sign(x) * 0.009 * mouth * smooth(a, 0, 0.021),
-      0.01 * corner * mouth + 0.004 * cheek,
-      0.002 * cheek - 0.005 * corner * mouth,
+      0.01 * corner * mouth + 0.0044 * cheek,
+      0.0024 * cheek - 0.005 * corner * mouth,
     )
-    // Lift the upper lip independently from the jaw's weighted arc.
+    // Lift the upper lip independently from the jaw's weighted arc, with subtle nostril flare.
     const indices = geo.getAttribute('skinIndex'),
       weights = geo.getAttribute('skinWeight')
+    let lipLift = 0
     for (let j = 0; j < 4; j++) {
-      if (indices.getComponent(i, j) === upperLip) open.setY(i, 0.006 * weights.getComponent(i, j))
+      if (indices.getComponent(i, j) === upperLip) lipLift = 0.006 * weights.getComponent(i, j)
+    }
+    const flare = front * smooth(z, 0.095, 0.125) * bell((a - 0.016) / 0.011) * bell((y - 1.638) / 0.011)
+    if (lipLift > 0 || flare > 0.01) {
+      open.setXYZ(i, Math.sign(x) * 0.0018 * flare, lipLift + 0.0012 * flare, 0.0006 * flare)
     }
   }
   geo.morphTargetsRelative = true
@@ -128,8 +144,10 @@ export function expression(
     shieldGrit,
   )
   const singing = live?.anthem ?? 0
+  const temper = Math.sin(id * 3.17)
   const voice = (live?.reactionTime ?? time) + id * 1.73
-  const speech = 0.52 + 0.29 * Math.sin(voice * 12) + 0.18 * Math.sin(voice * 21.3)
+  const speech = 0.52 + 0.29 * Math.sin(voice * (11.4 + 1.1 * temper)) + 0.18 * Math.sin(voice * 21.3)
+  const anthemBreath = 0.72 + 0.28 * Math.sin(time * 2.1 + id * 2.31)
   const protest = r === 'protest' || r === 'warn' || r === 'dismiss'
   const surprise = r === 'appeal' || r === 'disbelief'
   const shock = r === 'disbelief' ? onset : 0
@@ -148,8 +166,13 @@ export function expression(
           : r === 'dismiss'
             ? 0.42
             : 0.73
-  const period = 3.8 + 0.83 * Math.sin(id * 9)
-  const rawBlink = bell(((((phase % period) + period) % period) - 0.25) / 0.065)
+  const period = 3.6 + 0.92 * Math.sin(id * 9)
+  const cyclePos = ((phase % period) + period) % period
+  const primaryBlink = bell((cyclePos - 0.25) / 0.062)
+  // Occasional natural double-blink on alternating cycles to avoid metronomic stares.
+  const doubleCycle = Math.sin(Math.floor(phase / period) * 2.4 + id * 1.9) > 0.45 ? 1 : 0
+  const secondaryBlink = doubleCycle * 0.72 * bell((cyclePos - 0.54) / 0.058)
+  const rawBlink = Math.max(primaryBlink, secondaryBlink)
   // Suppress involuntary idle blinks at peak kick/header contact, mid-dive, or red-card shock.
   const focusLock = Math.max(
     gkFocus * 0.9,
@@ -161,8 +184,8 @@ export function expression(
   const blink = rawBlink * (1 - focusLock)
 
   const openW = Math.max(
-    0.035 + 0.03 * Math.sin(phase * 3),
-    singing * speech * 0.56,
+    0.032 + 0.026 * Math.sin(phase * 3),
+    singing * speech * anthemBreath * 0.58,
     running * (0.17 + 0.14 * breath),
     tired * (0.12 + 0.16 * breath),
     effort * 0.39 + pain * (0.21 * flinch + 0.13 * breath),
@@ -176,7 +199,8 @@ export function expression(
   )
   const smileW =
     cheer * (1.02 + 0.13 * heroCheer) +
-    0.24 * relief -
+    0.24 * relief +
+    0.09 * singing * (0.6 + 0.4 * temper) -
     0.44 * pain -
     0.46 * defeat -
     0.42 * frust -
@@ -186,6 +210,7 @@ export function expression(
     (protest ? 0.21 * onset : 0)
   const browW =
     0.14 +
+    0.04 * temper +
     0.56 * effort +
     0.18 * gkHold +
     0.52 * frust +
@@ -194,7 +219,7 @@ export function expression(
     0.22 * cheer -
     0.12 * heroCheer +
     (protest ? 0.51 + 0.25 * phrase : surprise ? -0.54 - 0.44 * first : 0) * onset -
-    0.24 * singing
+    0.22 * singing
   const blinkW = Math.max(
     blink,
     flinch,

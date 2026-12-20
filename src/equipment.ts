@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
-import { canvas, mesh, scene, camera, detail, renderer } from './stage'
+import { canvas, mesh, scene, camera, detail, renderer, mobileGpu } from './stage'
 import { crush } from './strike'
 import { R } from './play'
 
@@ -13,7 +13,7 @@ const ballRand = () =>
 
 // A repeating, staggered emboss. Store the slope so it softens naturally
 // through the mip levels, without paying for height derivatives per pixel.
-const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy())
+const maxAniso = Math.min(mobileGpu ? 1 : 4, renderer.capabilities.getMaxAnisotropy())
 const leather = (() => {
   const { ctx, tex } = canvas(256, 256)
   const data = ctx.createImageData(256, 256)
