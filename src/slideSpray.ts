@@ -1,6 +1,6 @@
 import { Color, InstancedMesh, MeshBasicMaterial, Object3D, TetrahedronGeometry } from 'three'
 import type { Frame } from './matchView'
-import { mobileGpu, scene } from './stage'
+import { mobileGpu, scene, soil } from './stage'
 import { clamp, slideDuration } from './play'
 
 export type TurfBurstKind = 'kick' | 'cut' | 'net'
@@ -23,6 +23,7 @@ const reduced =
     ? matchMedia('(prefers-reduced-motion: reduce)')
     : { matches: false }
 
+const clayColors = [0x9a6e4c, 0xd2aa7d, 0x795338, 0xb78e64].map(hex => new Color(hex))
 const slideColors = [
   new Color(0x8ca756),
   new Color(0x4f6d29),
@@ -173,7 +174,7 @@ export function slideSpray(frame?: Frame) {
       shard.rotation.set(j + t * 22, j * 2, -t * 19)
       shard.scale.set(0.023, 0.012, 0.035 + 0.022 * Math.cos(j))
       shard.updateMatrix()
-      flecks.setColorAt(n, slideColors[j % 4])
+      flecks.setColorAt(n, (soil.value ? clayColors : slideColors)[j % 4])
       flecks.setMatrixAt(n++, shard.matrix)
     }
   }
@@ -196,7 +197,7 @@ export function slideSpray(frame?: Frame) {
     const dragK = isNet ? 3.2 : isCut ? 2.9 : 2.3
     const drag = (1 - Math.exp(-dragK * age)) / dragK
     const fade = clamp(1 - (age - b.duration * 0.56) / (b.duration * 0.44))
-    const palette = isNet ? netDewColors : isCut ? cutColors : kickColors
+    const palette = soil.value ? clayColors : isNet ? netDewColors : isCut ? cutColors : kickColors
     const grav = isNet ? 4.2 : 4.905
     const speedScale = (isNet ? 1.15 : isCut ? 0.72 : 1.05) * b.intensity
     const upScale = (isNet ? 0.62 : isCut ? 0.56 : 0.96) * b.intensity

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { canvas, detail, matchNight, mobileGpu, renderer, scene } from './stage'
+import { canvas, detail, matchNight, mobileGpu, nightStands, renderer, scene } from './stage'
 import { teams } from './clubs'
 import { stadiumMood, stadiumUniforms } from './stadiumAtmosphere'
 
@@ -1543,7 +1543,7 @@ function createInstancedRaisedScarves(rim: RimFn, N: number) {
 export function buildStadiumDetails(rim: RimFn, N: number): StadiumDetailLayer {
   const matchNightGroup = new T.Group()
   matchNightGroup.name = 'stadium-night-details'
-  scene.add(matchNightGroup)
+  nightStands.add(matchNightGroup)
 
   const { apronMesh, techMesh } = createApronAndTechAreas(rim, N)
   const { archMesh, glassMesh, screenMeta } = createBatchedArchitecture(rim, N)

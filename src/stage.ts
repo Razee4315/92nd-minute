@@ -10,6 +10,11 @@ export const preserveBuffer =
   /[?&](film|real|t|view)(=|&|$)/.test(location.search) || location.pathname.endsWith('realism.html')
 export const throttleShadows = mobileGpu && !preserveBuffer
 export const scene = new T.Scene()
+// Match venues share the scene, floodlights, goals and player rigs.
+export const nightStands = new T.Group()
+scene.add(nightStands)
+export const soil = { value: false }
+export const daylight = { value: false }
 export const camera = new T.PerspectiveCamera(36, 1, 0.05, 300)
 export const renderer = new T.WebGLRenderer({
   antialias: false,
@@ -42,7 +47,8 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
 })
 scene.background = new T.Color(0x030509)
 scene.fog = new T.FogExp2(0x192233, 0.0053)
-scene.add(new T.HemisphereLight(0xe5edff, 0x867968, 0.53))
+export const skylight = new T.HemisphereLight(0xe5edff, 0x867968, 0.53)
+scene.add(skylight)
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 if (throttleShadows) {
@@ -157,9 +163,11 @@ turf.onBeforeCompile = (shader) => {
   shader.uniforms.detail = detail
   shader.uniforms.mobile = { value: mobileGpu ? 1 : 0 }
   shader.uniforms.matchNight = matchNight
+  shader.uniforms.soil = soil
+  shader.uniforms.daylight = daylight
   shader.uniforms.grass = { value: grass }
   shader.fragmentShader =
-    'uniform float detail, mobile; uniform bool matchNight; uniform sampler2D grass;\n' +
+    'uniform float detail, mobile; uniform bool matchNight, soil, daylight; uniform sampler2D grass;\n' +
     shader.fragmentShader
       .replace(
         '#include <map_fragment>',
@@ -172,13 +180,27 @@ turf.onBeforeCompile = (shader) => {
  diffuseColor.rgb*=vec3(1.08,.98,.93)*clamp(1.+(g-.41)*2.2+(m-.41)*.85,.32,1.68);
  // Elliptical spill from four banks, with a separate central overlap.
  vec2 field=uvG-vec2(60.,37.5);
+ if(soil){
+    // Compact sand, patches of exposed clay and pale, scuffed goalmouths.
+    // Sample at oblique angles so earth never inherits the lawn's cut lines.
+    vec2 q=mat2(.8,.6,-.6,.8)*uvG;
+    float grit=texture2D(grass,q*.72).r;
+    float clay=texture2D(grass,q*.062).g;
+    float dust=texture2D(grass,uvG.yx*.019+clay*.024).g;
+    vec2 boot=vec2((abs(field.x)-49.)*.2,field.y*.145);
+    float wear=exp(-dot(boot,boot))+.52*exp(-dot(field,field)*.013);
+    float patch=clamp((dust-.31)*3.2+(clay-.41)*1.8+.42*wear,0.,1.);
+    vec3 sand=mix(vec3(.225,.126,.078),vec3(.415,.286,.181),patch);
+    sand*=clamp(1.+(grit-.41)*1.85+(g-.41)*.92,.54,1.5);
+    diffuseColor.rgb=mix(sand,vec3(.94,.904,.8)*(.86+.32*grit),white);
+ }else{
  vec2 bank=(abs(field)-vec2(34.,16.))/vec2(19.,14.);
  float flood=.46+.72*exp(-dot(bank,bank))+.45*exp(-dot(field,field)*.00165);
  float endBand=(abs(field.x)-42.)/12.;
  flood+=.19*exp(-(endBand*endBand+field.y*field.y*.003));
  // Directional nap reverses on either side of the halfway line.
  float lane=smoothstep(-.12,.12,field.x);
- diffuseColor.rgb*=flood*mix(1.,mix(.96,1.04,lane),1.-white);
+ diffuseColor.rgb*=(daylight ? 1.05 : flood)*mix(1.,mix(.96,1.04,lane),1.-white);
  if(matchNight){
     // Two cuts of grass, fine scuff marks, and wear in the goalmouth.
     float cut=g;
@@ -195,6 +217,7 @@ turf.onBeforeCompile = (shader) => {
     vec3 green=vec3(1.18,1.55,.83)*clamp(1.+(cut-.41)*1.54+(nap-.41)*.69,.48,1.48);
     green=mix(green,vec3(1.88,1.16,.68),wear*.7+recess*.29);
     diffuseColor.rgb*=mix(green,vec3(.85+cut*.23),white);
+ }
  }
  `,
       )

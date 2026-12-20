@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {
   matchNight,
+  nightStands,
   scene,
   mesh,
   canvas,
@@ -508,7 +509,7 @@ function finish({ pts, uv, ids, col, phase }: ReturnType<typeof batch>, map?: T.
     vertexColors: true,
     side: T.DoubleSide,
   })
-  mesh(g, map === crowd ? stands(material) : map ? ledRibbon(material) : material)
+  mesh(g, map === crowd ? stands(material) : map ? ledRibbon(material) : material, 0, 0, 0, nightStands)
   pts.length = uv.length = ids.length = col.length = phase.length = 0
 }
 
@@ -575,7 +576,7 @@ for (let i = 0; i < N; i += 4) {
 const rg = new T.BufferGeometry()
 rg.setAttribute('position', new T.Float32BufferAttribute(rails, 3))
 rg.setAttribute('color', new T.Float32BufferAttribute(railColors, 3))
-scene.add(new T.LineSegments(rg, new T.LineBasicMaterial({ vertexColors: true })))
+nightStands.add(new T.LineSegments(rg, new T.LineBasicMaterial({ vertexColors: true })))
 
 const glow = canvas(128, 128),
   gradient = glow.ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
@@ -617,7 +618,7 @@ haloMaterial.onBeforeCompile = (shader) => {
     )
 }
 const halos = new T.InstancedMesh(new T.PlaneGeometry(31, 19), haloMaterial, N / 6)
-scene.add(halos)
+nightStands.add(halos)
 const bulbs: number[] = [],
   flashes: number[] = []
 for (let i = 0; i < N; i += 6) {
@@ -743,7 +744,7 @@ for (const a of [bulbs, flashes]) {
     g.setAttribute('kind', new T.Float32BufferAttribute(flashKind, 1))
     flashGeo = g
   }
-  scene.add(
+  nightStands.add(
     new T.Points(
       g,
       a === flashes
@@ -801,7 +802,7 @@ lawnMat.onBeforeCompile = (shader) => {
       `,
     )
 }
-export const lawn = mesh(bg, lawnMat)
+export const lawn = mesh(bg, lawnMat, 0, 0, 0, nightStands)
 
 // Build Match Night living stadium architecture, apron, dugouts, goal hardware, animated corner flags,
 // sky dome, mist beams and instanced 3D waving supporter flags & raised pitch-front scarves.

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { scene, mesh, camera, detail, pitchMarkings, matchNight, mobileGpu } from './stage'
+import { scene, mesh, camera, detail, pitchMarkings, matchNight, mobileGpu, soil } from './stage'
 import { football } from './equipment'
 import { clamp } from './play'
 import { stadiumUniforms } from './stadiumAtmosphere'
@@ -116,7 +116,7 @@ export function cutGrass() {
   return (spot?: T.Vector3) => {
     const q = detail.value
     const blades = mobileGpu ? [0, 12000, count][q] : [6000, 32000, count][q]
-    if (!spot || blades <= 0) {
+    if (soil.value || !spot || blades <= 0) {
       strip.visible = false
       return
     }

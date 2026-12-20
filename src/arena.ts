@@ -9,6 +9,7 @@ import {
   camera,
   scene,
   matchNight,
+  nightStands,
   shadow,
   renderer,
   moveLights,
@@ -283,7 +284,7 @@ for (const x of [122.8, -17.8]) {
   }
 }
 overhangGlows.instanceMatrix.needsUpdate = true
-scene.add(overhangGlows)
+nightStands.add(overhangGlows)
 lights[1].color.setHex(0xbfdeff)
 lights[1].intensity = 1.94
 lights[2].intensity = 0.87
