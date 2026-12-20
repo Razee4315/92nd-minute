@@ -1239,8 +1239,7 @@ export class Match {
         }
       : undefined
     if (set && !throwIn && !approach) p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
-    if (set && throwIn) p.face.copy(facing)
-    else {
+    if (!throwIn) {
       // Smoothly initiate turning toward the kick direction without a single-frame yaw snap.
       const curYaw = Math.atan2(p.face.x, p.face.z)
       const targetYaw = Math.atan2(facing.x, facing.z)
@@ -1248,7 +1247,8 @@ export class Match {
       const yaw = curYaw + cap(diff, -0.32, 0.32)
       p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
     }
-    const at = this.time + (approach?.duration ?? (punt ? 0.54 : throwIn || distribute ? 0.28 : this.shot ? 0.145 : 0.112))
+    const windup = punt ? 0.54 : throwIn || distribute ? 0.28 : this.shot ? 0.145 : 0.112
+    const at = this.time + (approach?.duration ?? windup)
     if (set === 'Free kick') this.wallJump = this.shot ? at : -1
     if (throwIn) p.throwing = at
     else if (distribute) {
@@ -3307,6 +3307,14 @@ export class Match {
     const cpu = this.holder && (this.holder.team === 1 || this.auto || this.keeperAI)
     if (this.charge >= 0) this.aim = cap(this.aim + input.z * h * 5.6, -3.24, 3.24)
     if (this.phase === 'restart') {
+      if (this.restart === 'Throw-in' && !cpu && Math.hypot(input.x, input.z) > 0.15) {
+        // Turn with the aim while keeping both hands and the ball together.
+        const p = this.holder
+        const inward = -Math.sign(p.pos.z)
+        const z = inward * Math.max(.16, input.z * inward)
+        p.face.lerp(_wish.set(input.x, 0, z).normalize(), 1 - Math.exp(-h * 12)).normalize()
+        throwCenter(this.ball.p, p.pos, p.face, playerHeight(p.number) / 1.821, -.3)
+      }
       if (this.restart === 'Corner') {
         for (const { p, target, delay } of this.cornerRuns) {
           if (this.timer < delay || p.sentOff) continue
@@ -3355,6 +3363,11 @@ export class Match {
       }
       this.ball.p.lerpVectors(k.from, k.spot, smooth(1 - (k.at - this.time) / 0.12))
       if (k.throwIn) {
+        const face = this.holder.face
+        const delta = Math.atan2(k.velocity.x, k.velocity.z) - Math.atan2(face.x, face.z)
+        const turn = Math.atan2(Math.sin(delta), Math.cos(delta))
+        const yaw = Math.atan2(face.x, face.z) + turn * Math.min(1, h / Math.max(h, k.at - this.time - .08))
+        face.set(Math.sin(yaw), 0, Math.cos(yaw))
         throwCenter(
           this.ball.p,
           this.holder.pos,

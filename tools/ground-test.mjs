@@ -46,6 +46,25 @@ try {
   await page.click('#skip')
   await page.waitForTimeout(500)
   await snap('soil-start')
+  assert.equal(await page.evaluate(() => fixture().surface), 'soil')
+  // A disconnected controller must not fire a pass when the key-up edge is lost.
+  await page.evaluate(() => {
+    fixture().begin('Goal kick', 0, 5.5, 6)
+    window.pad = {
+      connected: true, mapping: 'standard', axes: [0, 0],
+      buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === 2 })),
+    }
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [window.pad] })
+  })
+  await page.locator('#strength.passing').waitFor()
+  await page.evaluate(() => { window.pad.connected = false })
+  await page.locator('#strength.passing').waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => fixture().phase), 'restart')
+  await page.evaluate(() => { window.pad.connected = true })
+  await page.locator('#strength.passing').waitFor()
+  await page.evaluate(() => { window.pad.buttons[2].pressed = false })
+  await page.waitForFunction(() => fixture().owner === -1)
+  await page.evaluate(() => { window.pad.connected = false })
   for (const [kind, x, z] of [
     ['Corner', 104.8, 33.7],
     ['Corner', 104.8, -33.7],
