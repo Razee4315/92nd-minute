@@ -123,6 +123,8 @@ export type LivePose = {
   pace?: number
   cycle?: number
   kicking?: number
+  shotLoad?: number
+  approach?: number
   celebrate?: number
   celebrationStyle?: number
   lead?: boolean
@@ -205,6 +207,8 @@ export type LiveState = {
   walkBlend: number
   standBlend: number
   kickDrive: number
+  shotLoad: number
+  approach: number
   bank: number
   headYaw: number
   headPitch: number
@@ -240,6 +244,8 @@ export function createLiveState(): LiveState {
     walkBlend: 1,
     standBlend: 1,
     kickDrive: 0,
+    shotLoad: 0,
+    approach: 0,
     bank: 0,
     headYaw: 0,
     headPitch: 0,
@@ -759,7 +765,11 @@ export function animateLive(
       dampAlpha(dt, rawDrive >= state.kickDrive ? 0.03 : 0.036),
     )
   }
-  const drive = Math.max(state.kickDrive, rawDrive * smooth((k + 0.078) / 0.06))
+  // A moving player takes the next stride sooner. Leave the contact frame
+  // untouched, then give the run cycle the limbs back as the body travels on.
+  const runThrough = gk || live.kickStyle === 4 ? 0 : smooth(((live.pace ?? 0) - 1.5) / 3.3)
+  const drive = Math.max(state.kickDrive, rawDrive * smooth((k + 0.078) / 0.06)) *
+    (1 - runThrough * smooth((k - 0.052) / 0.185))
   const puntPrep = kickOut.puntPrep
   const follow = kickOut.follow
 
@@ -1135,6 +1145,29 @@ export function animateLive(
   const thighTrap =
     trapEnv > 0.001 ? trapEnv * smooth((trapH - 0.35) / 0.3) * (1 - smooth((trapH - 1.05) / 0.35)) : 0
   const chestTrap = trapEnv > 0.001 ? trapEnv * smooth((trapH - 0.95) / 0.35) : 0
+  // Let the upper body start the wind-up while both legs still run. A set
+  // piece also supplies a known contact time before the final plant step.
+  const ready = live.wall || gk || live.reaction ? 0 :
+    nonSpecial * (1 - throwWeight) * (1 - headerEnv) * (1 - cheer) * (1 - stop) *
+      (1 - trapEnv) * (1 - tackleLunge)
+  const runUp = smooth((k + 0.41) / 0.24) * (1 - smooth((k + 0.165) / 0.05))
+  const winding = Math.max(smooth((live.shotLoad ?? 0) / 0.71), runUp)
+  const closing = clamp(live.approach ?? 0)
+  if (jumped) {
+    state.shotLoad = winding
+    state.approach = closing
+  } else if (dt > 1e-5) {
+    state.shotLoad += (winding - state.shotLoad) * dampAlpha(dt, 0.072)
+    state.approach += (closing - state.approach) * dampAlpha(dt, 0.105)
+  }
+  const coil = state.shotLoad * ready
+  const chase = state.approach * ready * (1 - coil)
+  // Change from a forward push to an open, balanced receiving stance as
+  // the pass arrives. Follow actual ball distance as the runner cuts across it.
+  const meet = chase > 0.001 && live.watch
+    ? chase * (1 - smooth((Math.hypot(live.watch.x - live.at.x, live.watch.z - live.at.z) - 1.2) / 3.6))
+    : 0
+  const pursuit = (chase - meet) * (1 - backpedal) * (1 - 0.6 * shuffle)
   const frustEnv =
     state.frustratedBlend > 1e-4 && !live.wall
       ? state.frustratedBlend *
@@ -1229,10 +1262,11 @@ export function animateLive(
       (0.014 - 0.006 * sprint) * Math.cos(strideAngle) * run * nonSpecial * (1 - shuffle) -
       0.038 * receiveSide * footTrap -
       0.032 * shieldSide * shieldEnv -
-      0.036 * kickSign * drive) *
+      kickSign * (0.036 * drive + 0.031 * coil)) *
     scale
   root.position.addScaledVector(left, sway)
   pelvis.position.y -= standing * (0.016 + 0.008 * weightShift + pain * 0.1)
+  pelvis.position.y -= 0.032 * coil + 0.023 * pursuit + 0.041 * meet
   if (expression > 0.001) {
     const pitch =
       acting === 'hurt'
@@ -1443,6 +1477,15 @@ export function animateLive(
     turn(lookup._Spine2, up, kickSign * 0.22 * tackleLunge)
   }
 
+  if (coil > 0.001) {
+    turn(pelvis, up, -kickSign * 0.16 * coil)
+    turn(lookup._Spine1, up, kickSign * 0.31 * coil)
+    turn(lookup._Spine1, dir, kickSign * 0.11 * coil)
+    turn(lookup._Spine1, left, 0.095 * coil)
+  }
+  if (chase > 0.001) {
+    turn(lookup._Spine1, left, (0.11 + 0.055 * burst) * pursuit + 0.045 * meet)
+  }
   // Kicking torso mechanics (hip-leads-chest torque whip, mirrored cleanly by kickSign, styled per kickStyle!).
   if (drive > 0.001) {
     turn(pelvis, up, drive * kickSign * (-0.38 + 0.78 * follow) * kickOut.hipWhip)
@@ -1594,6 +1637,8 @@ export function animateLive(
   }
 
   // Action-specific head gaze blending.
+  targetHeadPitch = T.MathUtils.lerp(targetHeadPitch, 0.29, coil)
+  targetHeadYaw *= 1 - 0.55 * coil
   if (drive > 0.001) {
     targetHeadPitch = T.MathUtils.lerp(
       targetHeadPitch,
@@ -2030,11 +2075,15 @@ export function animateLive(
         vDest.y += (0.037 * smooth((live.at.y - 0.16) / 0.15) - 0.034 * airborne) * scale
       }
 
-      const stanceYaw = lock.locked
-        ? lock.yaw
-        : rb > 0.001
-          ? wrapAngle(heading + wrapAngle(lock.releaseYaw - heading) * rb)
-          : heading
+      // A runner launching in a different direction pivots on the ball
+      // of the foot. Don't let a stale foot lock twist the knee backwards.
+      let stanceYaw = heading
+      if (lock.locked || rb > 0.001) {
+        const key = lock.locked ? 'yaw' : 'releaseYaw'
+        const twist = T.MathUtils.clamp(wrapAngle(lock[key] - heading), -0.78, 0.78)
+        lock[key] = heading + twist
+        stanceYaw += twist * (lock.locked ? 1 : rb)
+      }
       qFlat
         .setFromEuler(
           eAux.set(
@@ -2077,11 +2126,20 @@ export function animateLive(
           .addScaledVector(dir, swing ? 0.56 + impactX + kickOut.swingFwd : kickOut.plantFwd)
           .addScaledVector(left, swing ? kickOut.swingLat : kickOut.plantLat)
         vGoal.y = swing ? kickOut.swingY : -level * scale
+        // Through impact the stance boot stays on the turf as the hip
+        // advances over it. Roll off the toe into the next running step.
+        const pushOff = runThrough * smooth((k - 0.033) / 0.108)
+        if (!swing && runThrough > 0) {
+          const plantedTime = T.MathUtils.clamp(k, -0.034, 0.084)
+          vGoal.addScaledVector(dir, (0.09 * scale - kickOut.plantFwd) * runThrough)
+          vGoal.addScaledVector(moveVel, -plantedTime * runThrough)
+          vGoal.y += 0.19 * scale * pushOff
+        }
         vDest.lerp(vGoal, drive)
         qAux1
           .setFromEuler(
             eAux.set(
-              swing ? kickOut.swingPitch : 0,
+              swing ? kickOut.swingPitch : 0.62 * pushOff,
               heading + (swing ? kickOut.swingYaw : 0.06 * -kickSign),
               0,
               'YXZ',
@@ -2572,6 +2630,24 @@ export function animateLive(
       aim(fore, hand, vAux2, walking)
     }
 
+    if (chase > 0.001) {
+      // Pump the arms with the accelerating stride, then open the elbows
+      // for balance just before the first touch.
+      const pump = -side * Math.sin(strideAngle) * pursuit
+      turn(upper, left, 0.22 * pump)
+      turn(clavicle, dir, 0.1 * side * meet)
+      if (meet > 0.001) {
+        vAux1.copy(left).multiplyScalar(0.76 * side).addScaledVector(up, -0.62).addScaledVector(dir, -0.12)
+        aim(upper, fore, vAux1, 0.58 * meet)
+      }
+    }
+    if (coil > 0.001) {
+      const balance = side === -kickSign
+      turn(clavicle, dir, side * (balance ? 0.13 : 0.064) * coil)
+      vAux1.copy(left).multiplyScalar(0.8 * side).addScaledVector(up, -0.62)
+        .addScaledVector(dir, balance ? 0.68 : -0.59)
+      aim(upper, fore, vAux1, (balance ? 0.75 : 0.48) * coil)
+    }
     // 3. Kicking counter-balance arms (mirrored by kickSign, natural bent elbows & clavicle lift, volley lift!).
     if (drive > 0.001) {
       const reach = side * kickSign * (1.38 * follow - 0.94)

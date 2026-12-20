@@ -524,7 +524,7 @@ function buildRig(playerId: number) {
     for (let i = 0; i < 180; i++) {
       const t = i * dt
       const k = t - 1.5
-      // Mimics match.ts freezing velocity at k = -0.145..0.08
+      // Check an abrupt stop for a stationary shot as well as the running strike below.
       const speed = k > -0.145 && k < 0.08 ? 0 : 6.2
       x += speed * dt
       cycle += dt * (0.62 + 0.536 * Math.sqrt(speed))
@@ -572,6 +572,37 @@ function buildRig(playerId: number) {
     assert.ok(Math.abs(footAtContact.y - 0.143) < 0.035, `#${id} boot height mismatch: ${footAtContact.y}`)
     assert.ok(plantAtContact.y < 0.135, `#${id} plant foot floating at contact: ${plantAtContact.y}`)
 
+    // The runner continues at 7 m/s while charging, planting and following
+    // through. A boot attached to the root would slide 35 cm in these 50 ms.
+    const moving = buildRig(id)
+    const normal = buildRig(id)
+    for (let i = -42; i <= 18; i++) {
+      const k = i * dt
+      const base = {
+        at: new V(60 + 7 * k, 0, 0), heading: Math.PI / 2, idle: 0, pace: 7, clock: 1 + k,
+        cycle: 2 + 2.04 * k, lead: true, watch: new V(60.56 + 7 * k, 0.11, 0),
+      }
+      moving.step({
+        ...base, shotLoad: k < -0.145 ? k + 0.7 : 0,
+        kicking: k >= -0.145 ? k : 3, kickStyle: 1,
+      })
+      const support = moving.pos(plantSideName + 'Foot')
+      if (i === -10) {
+        normal.step(base)
+        const coil = moving.rig.lookup._Spine1.quaternion.angleTo(normal.rig.lookup._Spine1.quaternion)
+        assert.ok(coil > 0.12, `#${id} did not wind up before releasing shoot: ${coil}`)
+      }
+      if (i >= -1 && i <= 2) {
+        assert.ok(Math.abs(support.x - (60 + 0.09 * moving.rig.scale)) < 0.04, `#${id} support foot slipped: ${support.x}`)
+        assert.ok(support.y < 0.135, `#${id} airborne support foot: ${support.y}`)
+      }
+      if (i === 0) {
+        const boot = moving.pos(kickSideName + 'Foot')
+        assert.ok(Math.abs(boot.x - (60.56 + moving.rig.impactX)) < 0.04)
+      }
+      if (i === 9) assert.ok(support.y > 0.16, `#${id} did not push off into the next step`)
+    }
+
     // A high volley used to fold the knee back through the hip during the swing.
     for (const strikeHeight of [0.65, 0.9, 1, 1.15]) {
       const actor = buildRig(id)
@@ -592,6 +623,23 @@ function buildRig(playerId: number) {
       assert.ok(peak < 45, `#${id} volley at ${strikeHeight}m spiked to ${peak} rad/s`)
     }
   }
+
+  // The receiver leans into the run, then drops their hips and opens
+  // the shoulders before the pass arrives, without changing stride phase.
+  const receiver = buildRig(9)
+  const runner = buildRig(9)
+  for (let i = 0; i <= 36; i++) {
+    const pose = {
+      at: new V(30 + 6 * i * dt, 0, 0), heading: Math.PI / 2, idle: 0, pace: 6,
+      cycle: i * dt * 2, clock: i * dt, watch: new V(42 - 12 * i * dt, 0.11, 0),
+    }
+    receiver.step({ ...pose, approach: i > 0 ? 1 : 0 })
+    runner.step(pose)
+    if (i === 20) assert.ok(receiver.pos('Head').x > runner.pos('Head').x + 0.03)
+  }
+  assert.ok(receiver.rig.bones[0].position.y < runner.rig.bones[0].position.y - 0.035)
+  assert.ok(receiver.rig.lookup._L_UpperArm.quaternion.angleTo(runner.rig.lookup._L_UpperArm.quaternion) > 0.1)
+  assert.equal(receiver.state.cycle, runner.state.cycle)
 
   // Standing tackle lunge vs post-slide cooldown
   const tackler = buildRig(9)
@@ -922,6 +970,8 @@ function buildRig(playerId: number) {
         watch: m.ball.p,
         idle: 1 - Math.min(1, p.vel.length() / 2.9),
         lead: i === m.owner,
+        approach: m.owner < 0 && i === m.target ? 1 : 0,
+        kickStyle: p.kickStyle,
         ballTarget: p.holding ? m.ball.p : undefined,
         goalkeeping: keeper ? { dive: p.dive, height: p.height, recovery: p.recovery } : undefined,
         load: p.tackle * 0.7,
