@@ -126,8 +126,8 @@ export function evaluateKick(
   out.puntPrep = puntPrep
   // The rig damps drive after release. Keep its elevated foot target until the
   // follow-through has faded instead of snapping back to the ground at 0.313s.
-  const volleyRecovery = kickStyle === 4 && k > 0.118 && k < 0.5
-  if (drive <= 1e-4 && puntPrep <= 1e-4 && !volleyRecovery) {
+  const recovering = k > 0.118 && k < 0.55
+  if (drive <= 1e-4 && puntPrep <= 1e-4 && !recovering) {
     out.load = 0
     out.release = 0
     out.follow = 0
@@ -148,7 +148,10 @@ export function evaluateKick(
   }
 
   // Peak-velocity strike progression through k = 0 (non-zero slope at contact!).
-  const strikeU = Math.tanh(k / 0.068)
+  // A push pass has a shorter swing. Keep its speed through the ball by
+  // shortening the time to full extension as well as the travel.
+  const push = kickStyle === 0 && !isKeeper
+  const strikeU = Math.tanh(k / (push ? 0.056 : 0.068))
   const backPhase = clamp(-strikeU)
   const fwdPhase = clamp(strikeU)
   const load = smooth((-k + 0.008) / 0.138)
@@ -253,6 +256,25 @@ export function evaluateKick(
     swingY = 0.143 + scale * (0.42 * backLift + 0.43 * followLift)
     swingPitch = -0.11 + 1.16 * backPhase - 0.24 * fwdPhase
     swingYaw = kickSign * (0.39 - 0.34 * fwdPhase + 0.08 * backPhase)
+  }
+
+  if (push) {
+    swingFwd *= 0.83
+    swingY = 0.143 + (swingY - 0.143) * 0.62
+    swingPitch -= 0.26 * backPhase
+    swingYaw += kickSign * 0.16 * (1 - backLift) * (1 - followLift)
+    hipWhip = 0.76
+    trunkLean *= 0.78
+    dipScale = 0.85
+  }
+  // Fold the knee as the foot descends, before locomotion takes over.
+  if (k > 0.095 && kickStyle !== 4) {
+    const recoil = smooth((k - 0.095) / (push ? 0.155 : 0.21))
+    swingFwd *= 1 - 0.66 * recoil
+    swingLat *= 1 - 0.8 * recoil
+    swingY += (0.16 - swingY) * recoil
+    swingPitch += (0.22 - swingPitch) * recoil
+    swingYaw *= 1 - recoil
   }
 
   // Athletic knee-absorption dip on plant, rebounding cleanly into follow-through.

@@ -217,6 +217,7 @@ export type LiveState = {
   shieldBlend: number
   shieldSide: number
   trapBlend: number
+  trapSide: number
   frustratedBlend: number
   reliefBlend: number
   feet: [FootLock, FootLock]
@@ -251,6 +252,7 @@ export function createLiveState(): LiveState {
     shieldBlend: 0,
     shieldSide: 1,
     trapBlend: 0,
+    trapSide: 0,
     frustratedBlend: 0,
     reliefBlend: 0,
     feet: [
@@ -740,6 +742,15 @@ export function animateLive(
   const kickSign = kickFootIdx === 0 ? 1 : -1
   evaluateKick(k, Boolean(gk), scale, kickSign, kickOut, live.kickStyle ?? 0, live.strikeHeight)
   const rawDrive = kickOut.drive
+  // Remember the incoming side until the cushion ends, even if the ball
+  // crosses the body on the next frame. Central balls favour the strong foot.
+  if (jumped || state.trapBlend < 0.001) state.trapSide = 0
+  if (!state.trapSide && live.trap && live.watch) {
+    const lateral = (live.watch.x - live.at.x) * Math.cos(rawHeading) -
+      (live.watch.z - live.at.z) * Math.sin(rawHeading)
+    state.trapSide = Math.abs(lateral) > 0.115 ? Math.sign(lateral) : kickSign
+  }
+  const receiveSide = state.trapSide || kickSign
   if (jumped) state.kickDrive = rawDrive
   else if (dt > 1e-5) {
     state.kickDrive = T.MathUtils.lerp(
@@ -748,7 +759,7 @@ export function animateLive(
       dampAlpha(dt, rawDrive >= state.kickDrive ? 0.03 : 0.036),
     )
   }
-  const drive = state.kickDrive
+  const drive = Math.max(state.kickDrive, rawDrive * smooth((k + 0.078) / 0.06))
   const puntPrep = kickOut.puntPrep
   const follow = kickOut.follow
 
@@ -919,7 +930,7 @@ export function animateLive(
       state.shieldSide = T.MathUtils.lerp(state.shieldSide, rawShieldSide, dampAlpha(dt, 0.075))
     }
     if (rawTrap > 0 || state.trapBlend > 1e-4) {
-      state.trapBlend = T.MathUtils.lerp(state.trapBlend, rawTrap, dampAlpha(dt, 0.085))
+      state.trapBlend = T.MathUtils.lerp(state.trapBlend, rawTrap, dampAlpha(dt, rawTrap > state.trapBlend ? 0.038 : 0.085))
     } else state.trapBlend = 0
     if (rawFrustrated > 0 || state.frustratedBlend > 1e-4) {
       state.frustratedBlend = T.MathUtils.lerp(state.frustratedBlend, rawFrustrated, dampAlpha(dt, 0.1))
@@ -1119,6 +1130,7 @@ export function animateLive(
         (1 - stop)
       : 0
   const trapH = trapEnv > 0.001 ? T.MathUtils.clamp(live.trapHeight ?? 0.3, 0, 2) : 0.3
+  const cushion = smooth((1 - rawTrap) / 0.78)
   const footTrap = trapEnv > 0.001 ? trapEnv * (1 - smooth((trapH - 0.55) / 0.35)) : 0
   const thighTrap =
     trapEnv > 0.001 ? trapEnv * smooth((trapH - 0.35) / 0.3) * (1 - smooth((trapH - 1.05) / 0.35)) : 0
@@ -1213,7 +1225,11 @@ export function animateLive(
   const sway =
     (0.023 * walking * Math.cos(strideAngle) +
       standing * (0.024 * weightShift + fallSide * (0.012 - 0.065 * pain)) +
-      cutShift) *
+      cutShift +
+      (0.014 - 0.006 * sprint) * Math.cos(strideAngle) * run * nonSpecial * (1 - shuffle) -
+      0.038 * receiveSide * footTrap -
+      0.032 * shieldSide * shieldEnv -
+      0.036 * kickSign * drive) *
     scale
   root.position.addScaledVector(left, sway)
   pelvis.position.y -= standing * (0.016 + 0.008 * weightShift + pain * 0.1)
@@ -1316,6 +1332,8 @@ export function animateLive(
   }
   if (stumble > 0.001) turn(lookup._Spine2, left, 0.32 * stumble)
   if (throwWeight > 0.001) {
+    // Load both knees, extend through release and absorb the follow-through.
+    pelvis.position.y -= throwWeight * (0.045 * (1 - release) + 0.055 * smooth(throwing / 0.16))
     // Athletic back-arch on cocking -> crisp snap forward on throw-in release.
     const throwPitch = (release * 0.64 - 0.24) * throwWeight
     turn(lookup._Spine, left, throwPitch * 0.65)
@@ -1329,10 +1347,11 @@ export function animateLive(
     turn(lookup._Spine1, dir, -bank * 0.66 * turnWeight)
   }
   // Transfer weight onto the stance leg and counter-rotate the shoulders cleanly.
-  const strideTwist = Math.sin(strideAngle) * turnWeight * (1 - cheer) * (1 - gkReady)
-  if (Math.abs(strideTwist) > 0.001) {
+  const strideWeight = turnWeight * (1 - cheer) * (1 - gkReady) * (1 - 0.7 * shuffle)
+  const strideTwist = Math.sin(strideAngle) * strideWeight
+  if (strideWeight > 0.001) {
     turn(pelvis, up, -(0.032 + 0.025 * sprint) * strideTwist * (1 - walk))
-    turn(lookup._Spine1, up, (0.048 + 0.036 * sprint) * strideTwist)
+    turn(lookup._Spine1, up, (0.048 + 0.036 * sprint) * Math.sin(strideAngle - 0.32) * strideWeight)
     turn(lookup._Spine2, dir, -0.028 * strideTwist)
   }
   // Shoulder/chest anticipation lead into cuts & sudden turns (head -> chest -> hips chain!).
@@ -1384,12 +1403,14 @@ export function animateLive(
     )
   }
 
+  // Track lateral travel with the lead shoulder and keep the chest facing play.
+  const jockeyLead = jockeyEnv > 0.001 ? T.MathUtils.clamp(moveVel.dot(left) / 2.6, -1, 1) : 0
   // Defensive jockey / contain posture: side-angled hips, athletic forward torso readiness.
   if (jockeyEnv > 0.001) {
-    turn(pelvis, up, fallSide * 0.14 * jockeyEnv)
+    turn(pelvis, up, (fallSide * 0.08 + 0.21 * jockeyLead) * jockeyEnv)
     turn(lookup._Spine, left, 0.16 * jockeyEnv)
     turn(lookup._Spine1, left, 0.12 * jockeyEnv)
-    turn(lookup._Spine2, up, -fallSide * 0.08 * jockeyEnv)
+    turn(lookup._Spine2, up, -(fallSide * 0.06 + 0.16 * jockeyLead) * jockeyEnv)
   }
 
   // Ball-shielding posture: side-angled torso leaning subtly away from shieldSide challenger.
@@ -1406,12 +1427,12 @@ export function animateLive(
   if (trapEnv > 0.001) {
     const lowTrap = footTrap + thighTrap
     if (lowTrap > 0.001) {
-      turn(pelvis, up, kickSign * 0.17 * lowTrap)
-      turn(lookup._Spine1, left, 0.13 * lowTrap)
+      turn(pelvis, up, receiveSide * 0.17 * lowTrap)
+      turn(lookup._Spine1, left, (0.08 + 0.12 * cushion) * lowTrap)
     }
     if (chestTrap > 0.001) {
       turn(lookup._Spine, left, -0.18 * chestTrap)
-      turn(lookup._Spine1, left, -0.22 * chestTrap)
+      turn(lookup._Spine1, left, (-0.22 + 0.32 * cushion) * chestTrap)
     }
   }
 
@@ -1425,7 +1446,7 @@ export function animateLive(
   // Kicking torso mechanics (hip-leads-chest torque whip, mirrored cleanly by kickSign, styled per kickStyle!).
   if (drive > 0.001) {
     turn(pelvis, up, drive * kickSign * (-0.38 + 0.78 * follow) * kickOut.hipWhip)
-    turn(lookup._Spine1, up, drive * kickSign * (0.62 - 0.88 * follow) * kickOut.hipWhip)
+    turn(lookup._Spine1, up, drive * kickSign * (0.62 - 0.88 * smooth((k + 0.082) / 0.21)) * kickOut.hipWhip)
     turn(lookup._Spine1, left, kickOut.trunkPitch * drive)
     turn(lookup._Spine, dir, kickSign * kickOut.trunkLean * 0.65 * drive)
     turn(lookup._Spine1, dir, kickSign * kickOut.trunkLean * 0.35 * drive)
@@ -2071,13 +2092,13 @@ export function animateLive(
       }
 
       // First-touch trap cushion leg (lifts/withdraws proportionally to trapHeight on receiving leg).
-      if (trapEnv > 0.001 && j === kickFootIdx) {
+      if (trapEnv > 0.001 && side === receiveSide) {
         if (footTrap > 0.001) {
           vGoal
             .copy(live.at)
-            .addScaledVector(dir, (0.28 - 0.08 * footTrap) * scale)
+            .addScaledVector(dir, (0.37 - 0.17 * cushion) * scale)
             .addScaledVector(left, side * 0.14 * scale)
-          vGoal.y = sole + T.MathUtils.clamp(trapH * 0.62, 0.13, 0.42) * scale
+          vGoal.y = sole + T.MathUtils.clamp(trapH * 0.62, 0.055, 0.42) * (1 - 0.54 * cushion) * scale
           vDest.lerp(vGoal, footTrap)
           qAux1.setFromEuler(eAux.set(-0.14, heading + side * 0.62, 0, 'YXZ')).multiply(q)
           qFoot.slerp(qAux1, footTrap)
@@ -2466,13 +2487,13 @@ export function animateLive(
         aim(fore, hand, vAux1, standWeight * (0.28 + 0.16 * alert))
       }
       // Defensive jockey / contain wide balance arms for lateral agility.
-      if (jockeyEnv > 0.01 && !drive && !cheer && !stop && !gk && down < 0.01) {
+      if (jockeyEnv > 0.01 && !cheer && !stop && !gk && down < 0.01) {
         turn(clavicle, dir, side * jockeyEnv * 0.07)
         vAux1
           .copy(left)
-          .multiplyScalar(side * 0.68)
-          .addScaledVector(up, -0.58)
-          .addScaledVector(dir, 0.26)
+          .multiplyScalar(side * (0.68 + 0.12 * side * jockeyLead))
+          .addScaledVector(up, -0.58 + 0.13 * side * jockeyLead)
+          .addScaledVector(dir, 0.26 - 0.18 * side * jockeyLead)
         aim(upper, fore, vAux1, jockeyEnv * 0.72)
         vAux2
           .copy(left)
@@ -2483,7 +2504,7 @@ export function animateLive(
         handSpread = Math.max(handSpread, jockeyEnv * 0.65)
       }
       // Ball-shielding protective arm-bar on shieldSide (toward challenger), compact balance on far side.
-      if (shieldEnv > 0.01 && !drive && !cheer && !stop && !gk && down < 0.01) {
+      if (shieldEnv > 0.01 && !cheer && !stop && !gk && down < 0.01) {
         const armBarW = clamp(side * shieldSide) * shieldEnv
         const offArmW = clamp(-side * shieldSide) * shieldEnv
         if (armBarW > 0.005) {
@@ -2518,7 +2539,7 @@ export function animateLive(
         }
       }
       // First-touch trap open balance arms.
-      if (trapEnv > 0.01 && !drive && !cheer && !stop && !gk && down < 0.01) {
+      if (trapEnv > 0.01 && !cheer && !stop && !gk && down < 0.01) {
         vAux1
           .copy(left)
           .multiplyScalar(side * (0.68 + 0.18 * chestTrap))
@@ -3037,15 +3058,17 @@ export function animateLive(
     }
 
     if (throwWeight > 0.001) {
+      // Palms peel away after release and the elbows drop ahead of recovery.
+      const peel = smooth(throwing / 0.17)
       throwCenter(vAux1, live.at, dir, scale, throwing)
       vGoal
         .copy(vAux1)
-        .addScaledVector(left, side * 0.136)
-        .addScaledVector(up, -0.112 + 0.03 * release)
+        .addScaledVector(left, side * (0.136 + 0.18 * peel))
+        .addScaledVector(up, -0.112 + 0.03 * release - 0.29 * peel)
         .addScaledVector(dir, -0.07 * release)
-      vPole.copy(left).multiplyScalar(side).addScaledVector(up, 0.32)
+      vPole.copy(left).multiplyScalar(side).addScaledVector(up, 0.42 - 0.76 * release)
       solveBlendedArmIK(upper, fore, hand, vGoal, vPole, throwWeight)
-      vFingers.copy(up).addScaledVector(dir, 0.12 + release)
+      vFingers.copy(up).addScaledVector(dir, 0.12 + release + 1.4 * peel)
       vInward.copy(left).multiplyScalar(-side)
       orientPalm(hand, vFingers, vInward, throwWeight)
       handSpread = throwWeight

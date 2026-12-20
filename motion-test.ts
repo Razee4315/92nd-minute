@@ -9,7 +9,7 @@ import {
   type LivePose,
   type LiveRig,
 } from './src/liveMotion'
-import { dominantFoot, shareForearmTwist, softClampReach } from './src/motionHelpers'
+import { createKickKinematics, evaluateKick, dominantFoot, shareForearmTwist, softClampReach } from './src/motionHelpers'
 import { expression } from './src/expressions'
 import { Match } from './src/match'
 import { players, slideDuration, smooth, throwCenter } from './src/play'
@@ -608,6 +608,49 @@ function buildRig(playerId: number) {
   slider.step({ at: new V(40.1, 0, 0), heading: Math.PI / 2, clock: 1.05, idle: 0.5, pace: 1, slide: 0, load: 0.32 })
   assert.ok(slider.state.slideCooldown > 0.4, 'Expected post-slide cooldown active')
   assert.ok(slider.pos('R_Foot').x - 40.1 < 0.35, 'False standing lunge fired during post-slide cooldown')
+}
+
+// Check the continuous targets as well as the sampled rig at ball contact.
+{
+  const pass = createKickKinematics()
+  const shot = createKickKinematics()
+  for (const sign of [-1, 1]) {
+    evaluateKick(0.09, false, 1, sign, pass)
+    evaluateKick(0.09, false, 1, sign, shot, 1)
+    assert.ok(pass.swingY < shot.swingY - 0.12, 'Short pass should stay low')
+    const peak = pass.swingY
+    evaluateKick(0.23, false, 1, sign, pass)
+    assert.ok(pass.swingY < peak - 0.1, 'Pass should recover before the running blend')
+    for (const style of [0, 1, 2, 3, 4]) {
+      evaluateKick(0.312, false, 1, sign, pass, style)
+      evaluateKick(0.314, false, 1, sign, shot, style)
+      assert.ok(Math.abs(pass.swingFwd - shot.swingFwd) < 0.01)
+      assert.ok(Math.abs(pass.follow - shot.follow) < 0.01)
+    }
+
+    const actor = buildRig(9)
+    const at = new V()
+    for (let i = 0; i <= 6; i++) {
+      actor.step({
+        at, heading: 0, clock: i / 60, idle: 1, pace: 0, cycle: 0,
+        trap: 1 - i / 20, trapHeight: 0.28,
+        watch: new V((i < 4 ? sign : -sign) * 0.25, 0.28, 0.42),
+      })
+      assert.equal(actor.state.trapSide, sign, 'Receiving leg switched mid-touch')
+    }
+    assert.ok(sign * (actor.pos('L_Foot').y - actor.pos('R_Foot').y) > 0.05)
+  }
+
+  const thrower = buildRig(10)
+  let gripWidth = 0
+  for (let i = -12; i <= 10; i++) {
+    thrower.step({
+      at: new V(), heading: 0, clock: 1 + i / 60, idle: 1, pace: 0, cycle: 0, throwing: i / 60,
+    })
+    const gap = thrower.pos('L_Hand').distanceTo(thrower.pos('R_Hand'))
+    if (i === 0) gripWidth = gap
+    if (i === 10) assert.ok(gap > gripWidth + 0.15, 'Thrower still cradling released ball')
+  }
 }
 
 // --- 5. Goalkeeper Dive Reach Compatibility, Recovery, Distribution & Punt ---
