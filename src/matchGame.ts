@@ -694,6 +694,8 @@ async function start() {
     setup.away,
     Math.random() * Math.PI * 2,
   )
+  const ground = flow.league.current ? 'night' : select('ground').value
+  pitch.setGround(ground)
   pitch.setKits(ours, theirs, m.away)
   pitch.resetPitchEffects()
   pitch.setScoringClub?.(null)
@@ -720,7 +722,7 @@ async function start() {
   intro = prefersReduced.matches ? -1 : 0
   clip = []
   $('formationBoard').innerHTML = setup.lineup(m)
-  caption('Match night', setup.title)
+  caption(ground === 'skardu' ? 'Skardu · Baltistan' : ground === 'valley' ? 'Valley Park' : 'Match night', setup.title)
   prev = performance.now()
   layout()
   wake()

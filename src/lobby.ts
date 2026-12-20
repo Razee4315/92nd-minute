@@ -67,6 +67,7 @@ export const lobby = `
     <div id="matchSettings">
       <label class="settingCard"><span>Match length</span><select id="duration">${[2, 4, 6, 10, 90].map((n) => `<option value="${n}" ${n === 4 ? 'selected' : ''}>${n} minutes</option>`).join('')}</select>${chevronDown}</label>
       <label class="settingCard"><span>Difficulty</span><select id="difficulty"><option value="0">Rookie</option><option selected value="1">Regular</option><option value="2">Pro</option></select>${chevronDown}</label>
+      <label class="settingCard"><span>Ground</span><select id="ground"><option value="night">Match Night</option><option value="skardu">Skardu · Soil</option><option value="valley">Valley Park</option></select>${chevronDown}</label>
       <button type="button" id="next" class="primary">Formation ${arrow}</button>
     </div>
   </section>
@@ -99,6 +100,14 @@ export function lobbyControls(
   prepare: () => void,
 ) {
   const el = (id: string) => root.querySelector<HTMLElement>('#' + id)!
+  const ground = el('ground') as HTMLSelectElement
+  try {
+    const saved = localStorage.getItem('92.ground')
+    if (saved === 'skardu' || saved === 'valley') ground.value = saved
+  } catch { /* Use the stadium when storage is unavailable. */ }
+  ground.onchange = () => {
+    try { localStorage.setItem('92.ground', ground.value) } catch { /* Session only. */ }
+  }
   const defaultOrder = () => numbers[0].map((_, i) => i)
   const orders = new Map<number, number[]>()
   const currentOrder = () => {

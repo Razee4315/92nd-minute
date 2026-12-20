@@ -643,7 +643,7 @@
   align-items: stretch;
   gap: 10px;
   margin: auto;
-  max-width: min(100%, 96dvh);
+  max-width: min(100%, 112dvh);
 }
 
 .settingCard {
@@ -1214,7 +1214,7 @@
     gap: 8px;
   }
   #lobby #next {
-    grid-column: 1/-1;
+    grid-column: auto;
     height: clamp(46px, 7dvh, 72px);
   }
   #tactics {
