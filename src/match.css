@@ -650,6 +650,16 @@ body:has(.match) canvas {
 #teamSheet label {
   margin: 14px 0;
 }
+#playerDetails {
+  margin-top: 8px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--mint);
+}
+#teamSheet #reserve {
+  min-width: 0;
+  max-width: 65%;
+}
 #lineup {
   position: relative;
   height: clamp(202px, 30vh, 305px);

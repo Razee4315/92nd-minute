@@ -8,6 +8,7 @@ import './passPower.css'
 import './broadcast.css'
 import { sweet } from './freekick'
 import { teams } from './clubs'
+import { identityForRosterSlot } from './rosterIdentities'
 import { crest } from './crests'
 import { fixture } from './fixture'
 import { lobby, backButton, menuTools, lobbyControls } from './lobby'
@@ -99,13 +100,14 @@ ${lobby}
 <section id="teamSheet" hidden>
  <label>Formation<select id="shape"><option>4-3-3</option><option>4-4-2</option><option>3-5-2</option></select></label>
  <div id="lineup"></div>
+ <div id="playerDetails" aria-live="polite"></div>
  <label>Coming on<select id="reserve"></select></label>
  <button id="replace" class="gold"></button>
  <p id="changes" aria-live="polite"></p>
 </section>
 <dl><dt>Touch</dt><dd>Drag the stick to move or aim. Hold Sprint while running. Hold Shoot and release in green for a Star Strike. Slide your shooting thumb up or down to add curl.</dd>
 <dt>Restarts</dt><dd>Use Pass for a short throw or corner, Lob or Shoot (A or D) for a long throw or cross. Hold for more distance. Aim and hold Shoot for penalties and direct free kicks.</dd>
-<dt>Keeper</dt><dd>Keepers save and distribute automatically. Pass back to take control at their feet.</dd>
+<dt>Keeper</dt><dd>Keepers distribute automatically after saves. On a goal kick, use Pass to build from the back or hold Long to clear. Pass back to control the keeper at their feet.</dd>
 <dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
 <dt>Pass</dt><dd>S or Enter passes, A lobs. Tap for a nearby teammate or hold for more power. Aim until release. The arrow shows direction and the white ring marks the intended receiver (amber warns of offside). Hold Q with S for a 1–2. E plays into space.</dd>
 <dt>Shoot</dt><dd>Hold D or Space and aim up or down; release in green. Hold Q finesse, C driven, or Z chip.</dd>
@@ -709,9 +711,6 @@ async function start() {
   const awayCodeKit = m.away ? ours : theirs
   clubCodes = [teams[homeCodeKit].code, teams[awayCodeKit].code]
   setup.setRoster(m, flow.order)
-  for (const player of [...m.players, ...m.bench]) {
-    pitch.byNumber.get(player.number)?.setName(player.name)
-  }
   const chosenMentality = select('mentality').value as TacticalMentality
   applyMentality(
     MENTALITY_ORDER.includes(chosenMentality) ? chosenMentality : 'balanced',
@@ -787,6 +786,9 @@ function teamScreen(show: boolean) {
 }
 function teamSheet() {
   const team = m.players.slice(1, 11)
+  const rosterName = (number: number) => identityForRosterSlot(matchKits[0], number).fullName
+  const player = m.players[selected]
+  setText($('playerDetails'), rosterName(player.number) + ' · ' + Math.round(100 * player.energy) + '% stamina')
   const shape = formations[m.shape]
   const available = m.bench.filter((r) => ![...m.changes.values()].includes(r.number))
   $('lineup').replaceChildren(
@@ -800,7 +802,7 @@ function teamSheet() {
       el.setAttribute('aria-pressed', String(p.i === selected))
       el.innerHTML =
         '<b>' + p.number + '</b>' + p.name + '<i style="width:' + 100 * p.energy + '%"></i>'
-      el.setAttribute('aria-label', p.name + ', ' + Math.round(p.energy * 100) + '% stamina')
+      el.setAttribute('aria-label', rosterName(p.number) + ', ' + Math.round(p.energy * 100) + '% stamina')
       el.disabled = p.sentOff
       if (p.sentOff || p.yellows) el.dataset.booked = p.sentOff ? 'red' : 'yellow'
       el.onclick = () => {
@@ -815,7 +817,7 @@ function teamSheet() {
   )
   const choice = select('reserve').value
   select('reserve').replaceChildren(
-    ...available.map((r) => new Option(r.number + '  ' + r.name, String(r.number))),
+    ...available.map((r) => new Option(r.number + '  ' + rosterName(r.number), String(r.number))),
   )
   if (available.some((r) => String(r.number) === choice)) select('reserve').value = choice
   const queued = m.changes.has(selected)

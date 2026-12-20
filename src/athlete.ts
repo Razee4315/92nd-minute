@@ -115,9 +115,11 @@ function kit(p: Player, tint: T.Color) {
     const club = teams[index]
     if (!club) return
     design.value = official ? -2 : keeper ? -1 : index
-    jersey.set(official ? '#ddff19' : keeper ? (p.id < 0 ? '#ff8127' : '#24cbb6') : club.primary)
-    trim.set(official || keeper ? '#141929' : club.secondary)
-    const darkPrint = official || keeper || index === 1 || index === 2
+    jersey.set(official ? '#ddff19' : keeper ? club.keeperPrimary : club.primary)
+    trim.set(official ? '#141929' : keeper ? club.keeperSecondary : club.secondary)
+    const darkPrint = keeper
+      ? 0.2126 * jersey.r + 0.7152 * jersey.g + 0.0722 * jersey.b > 0.22
+      : official || index === 1 || index === 2
     ink.set(darkPrint ? '#141929' : index === 0 ? '#ffdd52' : '#ffffff')
   }
   setClub(p.id < 0 ? 1 : 0)
