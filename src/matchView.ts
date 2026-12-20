@@ -358,6 +358,7 @@ export function drawMatch(
   goalBanner?: string,
   replayScorer = -1,
   replayFocusZ?: number,
+  delivery?: { action: 'pass' | 'lob'; power: number },
 ) {
   const { ball, time, goal } = s
   const foul = !replay ? m.incident : null
@@ -718,7 +719,9 @@ export function drawMatch(
     if (inputLen > 0.15) {
       aimDir.set(input.x / inputLen, 0, input.z / inputLen)
     } else {
-      aimDir.copy(m.active.face)
+      if (delivery?.action === 'lob' && m.phase === 'restart' && m.restart === 'Corner')
+        aimDir.set(-m.dir(0) * 0.36, 0, -Math.sign(ball.z)).normalize()
+      else aimDir.copy(m.active.face)
     }
     direction = aimDir
     kickoffId =
@@ -749,6 +752,9 @@ export function drawMatch(
     let id: number
     if (kickoffId >= 0) {
       id = kickoffId
+    } else if (delivery) {
+      cachedReceiverOwner = -1
+      id = m.receiver(m.active, direction, delivery.action, false, delivery.power)
     } else {
       const dirDot = direction.x * cachedReceiverDirX + direction.z * cachedReceiverDirZ
       const stale =

@@ -4,6 +4,7 @@ import '@fontsource/barlow/latin-600.css'
 import '@fontsource/barlow/latin-700.css'
 import './game.css'
 import './match.css'
+import './passPower.css'
 import './broadcast.css'
 import { sweet } from './freekick'
 import { teams } from './clubs'
@@ -102,10 +103,10 @@ ${lobby}
  <p id="changes" aria-live="polite"></p>
 </section>
 <dl><dt>Touch</dt><dd>Drag the stick to move or aim. Hold Sprint while running. Hold Shoot and release in green for a Star Strike. Slide your shooting thumb up or down to add curl.</dd>
-<dt>Restarts</dt><dd>Pass for a short throw or corner. Lob for a long throw or cross. Aim and hold Shoot for penalties and direct free kicks.</dd>
+<dt>Restarts</dt><dd>Use Pass for a short throw or corner, Lob or Shoot (A or D) for a long throw or cross. Hold for more distance. Aim and hold Shoot for penalties and direct free kicks.</dd>
 <dt>Keeper</dt><dd>Keepers save and distribute automatically. Pass back to take control at their feet.</dd>
 <dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
-<dt>Pass</dt><dd>S passes to the white ring (hold Q+S for 1–2 wall pass). A lobs and E plays into space.</dd>
+<dt>Pass</dt><dd>S or Enter passes, A lobs. Tap for a nearby teammate or hold for more power. Aim until release. The arrow shows direction and the white ring marks the intended receiver (amber warns of offside). Hold Q with S for a 1–2. E plays into space.</dd>
 <dt>Shoot</dt><dd>Hold D or Space and aim up or down; release in green. Hold Q finesse, C driven, or Z chip.</dd>
 <dt>Defend</dt><dd>S or Q switches players. Hold E to press. D tackles. A slides and can give away a foul.</dd>
 <dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Hold LB for finesse or 1–2, RB for driven shots, LT to shield or jockey; bumpers switch replay cam.</dd>
@@ -571,6 +572,7 @@ function setGoalBanner(teamIndex: number | null, meta?: GoalMeta | null) {
   if (metaText) setText(hlMetaEl, metaText)
 }
 function clear() {
+  cancelPass()
   held.clear()
   sprint = padRun = padFinesse = padDriven = padShield = false
   sx = sz = axisX = axisY = 0
@@ -1190,7 +1192,48 @@ function input(): Input {
     shield: held.has('KeyC') || padShield,
   }
 }
-function action(k: string) {
+type Delivery = 'pass' | 'lob'
+let delivery: {
+  source: string
+  action: Delivery
+  start: number
+  owner: number
+  phase: string
+  wall: boolean
+} | undefined
+
+function cancelPass() {
+  if (!delivery) return
+  delivery = undefined
+  strengthEl.hidden = true
+  strengthEl.classList.remove('passing')
+  meterEl.removeAttribute('role')
+  meterEl.removeAttribute('aria-label')
+  meterEl.removeAttribute('aria-valuenow')
+  lastPowerKey = -1
+}
+
+function validatePass() {
+  if (delivery && (!live() || m.owner !== delivery.owner || m.phase !== delivery.phase ||
+      m.pending || m.keeperAI || m.charge >= 0)) cancelPass()
+}
+
+function passPower() {
+  if (!delivery) return 0.65
+  // Allow a short grace period so tap weight is consistent across devices.
+  return 0.35 + 0.65 * Math.min(1, Math.max(0, (performance.now() - delivery.start - 80) / 780))
+}
+
+function releasePass(source: string) {
+  validatePass()
+  if (delivery?.source !== source) return
+  const keys = input()
+  if (delivery.wall) keys.giveAndGo = true
+  m.press(delivery.action, keys, 'normal', passPower())
+  cancelPass()
+}
+
+function action(k: string, source = k) {
   if (menu.open || starting) return
   if (home && k === 'Escape' && flow.page) {
     flow.back()
@@ -1230,8 +1273,25 @@ function action(k: string) {
     applyMentality(next, true)
   }
   if (k === 'KeyQ') m.switchPlayer()
-  if (k === 'KeyS' || k === 'Enter') m.press('pass', input())
-  if (k === 'KeyA') m.press('lob', input())
+  const restart = m.phase === 'restart' ? m.restart : ''
+  const shoot = k === 'KeyD' || k === 'Space'
+  const kind = k === 'KeyS' || k === 'Enter' ? 'pass' :
+    k === 'KeyA' || (shoot && (restart === 'Throw-in' || restart === 'Corner')) ? 'lob' : null
+  if (kind) {
+    cancelPass()
+    if (m.holder?.team !== 0 || m.pending || m.keeperAI || m.charge >= 0 ||
+        restart === 'Kick-off' || restart === 'Penalty') {
+      m.press(kind, input())
+      return
+    }
+    delivery = { source, action: kind, start: performance.now(), owner: m.owner,
+      phase: m.phase, wall: Boolean(input().giveAndGo) }
+    strengthEl.classList.add('passing')
+    meterEl.setAttribute('role', 'meter')
+    meterEl.setAttribute('aria-label', kind === 'lob' ? 'Lob power' : 'Pass power')
+    return
+  }
+  if (shoot || k === 'KeyE') cancelPass()
   if (k === 'KeyE' && (m.holder?.team === 0 || m.receiving)) m.press('through', input())
   if (k === 'KeyD' || k === 'Space') m.press('shot', input(), currentShotStyle())
 }
@@ -1271,6 +1331,7 @@ window.onkeydown = (e) => {
 }
 window.onkeyup = (e) => {
   held.delete(e.code)
+  releasePass(e.code)
   if (live() && (e.code === 'KeyD' || e.code === 'Space')) {
     const style = currentShotStyle()
     m.release(style === 'normal' ? undefined : style)
@@ -1359,7 +1420,7 @@ for (const [id, key] of [
     if (id === 'dash') sprint = true
     else {
       if (id === 'shoot') m.spin = 0
-      action(key)
+      action(key, id)
     }
   }
   if (id === 'shoot') {
@@ -1373,12 +1434,14 @@ for (const [id, key] of [
     if (contacts.get(id) !== e.pointerId) return
     contacts.delete(id)
     if (id === 'dash') sprint = false
+    releasePass(id)
     if (id === 'shoot' && live()) m.release()
   }
   el.onpointercancel = el.onlostpointercapture = (e) => {
     if (contacts.get(id) !== e.pointerId) return
     contacts.delete(id)
     if (id === 'dash') sprint = false
+    if (delivery?.source === id) cancelPass()
     if (id === 'shoot') {
       m.cancelInput()
       m.spin = 0
@@ -1516,7 +1579,16 @@ function hud(point: { x: number; y: number }) {
   meterEl.classList.toggle('sweet', inSweet)
   if (inSweet && !wasSweet) haptic(14)
   wasSweet = inSweet
-  strengthEl.hidden = bullEl.hidden = !aiming
+  bullEl.hidden = !aiming
+  strengthEl.hidden = !aiming && !delivery
+  if (delivery) {
+    const power = passPower()
+    const percent = Math.round(power * 100)
+    const label = delivery.action === 'lob' ? 'LOB' : 'PASS'
+    setText(strengthLabelEl, label + ' ' + percent + '%')
+    meterEl.setAttribute('aria-valuenow', String(percent))
+    powerEl.style.transform = 'scaleX(' + power + ')'
+  }
   if (aiming) {
     const style = currentShotStyle()
     const bullY =
@@ -1642,6 +1714,7 @@ function play(dt: number) {
   let steps = 0
   while (accumulator >= FIXED_DT && steps < 3) {
     m.tick(FIXED_DT, keys)
+    validatePass()
     accumulator -= FIXED_DT
     steps++
   }
@@ -1709,7 +1782,10 @@ function play(dt: number) {
   const lastGoalRow = m.phase === 'goal' ? m.scoreLog.at(-1) : undefined
   const goalBanner =
     m.phase === 'goal' && lastGoalRow ? 'GOAL · ' + lastGoalRow.name.toUpperCase() : undefined
-  hud(pitch.drawMatch(m, s, angle, keys, false, 'Director', clubCodes, goalBanner))
+  const preview = delivery && { action: delivery.action, power: passPower() }
+  hud(
+    pitch.drawMatch(m, s, angle, keys, false, 'Director', clubCodes, goalBanner, -1, undefined, preview),
+  )
   if (m.phase === 'goal' && m.timer > 3.12) {
     if (prefersReduced.matches || lastGoal.length < 2) skip()
     else replay(true)
@@ -1782,6 +1858,7 @@ function tick(now: number) {
   const dt = Math.min(0.095, elapsed)
   prev = now
   const pad = controller()
+  if (!pad.connected && delivery?.source.startsWith('pad')) cancelPass()
   const usingMenu = home || menu.open || summary
   if (pad.connected && usingMenu && !document.hidden && !starting) menuPad(pad)
   if (pad.press(9)) menu.open ? closeMenu() : !summary && pause()
@@ -1811,13 +1888,16 @@ function tick(now: number) {
       if (pad.release(5)) padDriven = false
       if (pad.press(6)) padShield = true
       if (pad.release(6)) padShield = false
-      if (pad.press(0)) action(intro >= 0 || m.phase === 'goal' ? 'Enter' : 'KeyD')
+      if (pad.press(0)) action(intro >= 0 || m.phase === 'goal' ? 'Enter' : 'KeyD', 'pad0')
       if (pad.release(0) && live()) {
+        releasePass('pad0')
         const style = currentShotStyle()
         m.release(style === 'normal' ? undefined : style)
       }
-      if (pad.press(2)) action('KeyS')
-      if (pad.press(3)) action('KeyA')
+      if (pad.press(2)) action('KeyS', 'pad2')
+      if (pad.release(2)) releasePass('pad2')
+      if (pad.press(3)) action('KeyA', 'pad3')
+      if (pad.release(3)) releasePass('pad3')
       if (pad.press(1) && live()) {
         held.add('KeyE')
         action('KeyE')
