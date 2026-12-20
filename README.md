@@ -15,7 +15,7 @@ For the web game, use Node 24 and npm. Run `npm ci` once and `npm run dev` to se
 | `npm test` | Physics, tactics, player motion, camera tracking, replay interpolation, league results, challenges and graphics pacing |
 | `npm run build` | Type checking and production bundling |
 | `npm run test:browser` | League, match, ceremony, skinned poses, challenges and film in installed Chrome. The command starts and closes its own Vite fixture. |
-| `npm run test:browser -- frames` | Optional Chrome frame timing at each detail level. Set `GRAPHICS_TIERS=-1` to exercise Auto. |
+| `npm run test:browser -- frames` | Optional Chrome frame timing at each detail level. Set `GRAPHICS_TIERS=-1` to exercise Auto and `MATCH_GROUND=skardu` to measure the soil venue. |
 | `npm run test:endurance -- --minutes=90 --seed=94` | AI against AI through both halves without clock jumps. Add `--realtime` to include real timer jitter and pauses for restarts. |
 
 ## Play Night league
@@ -29,6 +29,10 @@ Finishing a match saves the table on this device. Leaving mid-match keeps the fi
 [Match Night](http://localhost:4339/) is a single-player exhibition. Select **Play match**, choose two of six clubs, select Home or Away, then set the match length and difficulty. The next screen lets you pick a formation and swap starters before kickoff. Home kicks off and attacks right in the first half. Teams swap ends and Away kicks off at half-time. Starting the match opens a skippable walkout, club anthem and formation graphic. Reduced-motion mode goes straight to kick-off. The match clock scales the chosen length to 90 minutes and stops for restarts and celebrations. The 90-minute option uses real-time halves and a more patient opponent that looks for clear shooting lanes.
 
 Choose a **Ground** alongside match length and difficulty. Match Night is the original floodlit stadium. Skardu is an interpretation of the valley's terraces and mountain skyline with a chalked soil pitch. Balls roll farther and bounce higher there. Valley Park shares the mountain setting with grass and warmer light. Exhibitions remember your choice. The Night league stays under the lights.
+
+The Skardu scenery is original 3D geometry inspired by [this photograph of the Skardu sports ground](https://www.geo.tv/latest/314540-skardu-becomes-worlds-highest-baseball-field). The game bundles no photos of the venue.
+
+Each of the six clubs has 11 starters and five substitutes. Open **Manage team** and select an outfield player to see their full name and remaining stamina. The surname on their shirt matches the lineup and the in-game marker.
 
 Start with **S** or tap **Pass** at kick-off. During play, tap for a nearby teammate or hold for more power. Adjust the arrow until you release. The white ring suggests a receiver and turns amber for offside. Pressure, sprinting and rushed first touches can send the ball wide. A defender can intercept it or take a heavy touch away from you. The mini-map shows both teams during open play.
 

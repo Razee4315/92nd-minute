@@ -25,6 +25,8 @@ try {
   })
   await p.goto(process.env.MATCH_URL ?? 'http://localhost:4339/')
   await p.locator('#playMatch').click()
+  const ground = process.env.MATCH_GROUND ?? 'night'
+  await p.locator('#ground').selectOption(ground)
   await p.locator('#duration').selectOption('2')
   await p.locator('#next').click()
   await p.locator('#start').click()
@@ -81,7 +83,7 @@ try {
         contextLost:renderer.getContext().isContextLost(),
       }
     }, seconds)
-    console.log(JSON.stringify({tier,seconds,...sample}))
+    console.log(JSON.stringify({ground,tier,seconds,...sample}))
     assert.equal(sample.contextLost,false)
     assert.ok(sample.frames > 1)
     assert.deepEqual(errors, [])
