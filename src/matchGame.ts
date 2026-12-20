@@ -749,8 +749,8 @@ function pause() {
   $('resume').textContent = home ? 'Got it' : 'Resume'
   $('manage').hidden = intro >= 0 || home || !m.live || review >= 0
   teamScreen(false)
-  menu.querySelector('.menuBody')!.scrollTop = 0
   menu.showModal()
+  menu.querySelector('.menuBody')!.scrollTop = 0
   audio.quiet(true)
   suspendIfIdle()
 }
@@ -1173,9 +1173,15 @@ function currentShotStyle(): ShotStyle {
   return 'normal'
 }
 function input(): Input {
+  const x = Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')) + sx + axisX
+  const z = Number(held.has('ArrowDown')) - Number(held.has('ArrowUp')) + sz + axisY
+  // Rotate the same stick vector for movement, receiver selection and the arrow,
+  // including the pan back to broadcast coverage after a dead ball.
+  const yaw = pitch?.cameraInputYaw() ?? 0
+  const cos = Math.cos(yaw), sin = Math.sin(yaw)
   return {
-    x: Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')) + sx + axisX,
-    z: Number(held.has('ArrowDown')) - Number(held.has('ArrowUp')) + sz + axisY,
+    x: x * cos - z * sin,
+    z: x * sin + z * cos,
     sprint: sprint || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
     press: held.has('KeyE') || (padShield && m.holder?.team !== 0),
     giveAndGo: held.has('KeyQ') || padFinesse,
