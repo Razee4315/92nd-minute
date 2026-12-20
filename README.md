@@ -36,7 +36,19 @@ Each of the six clubs has 11 starters and five substitutes. Open **Manage team**
 
 Start with **S** or tap **Pass** at kick-off. During play, tap for a nearby teammate or hold for more power. Adjust the arrow until you release. The white ring suggests a receiver and turns amber for offside. Pressure, sprinting and rushed first touches can send the ball wide. A defender can intercept it or take a heavy touch away from you. The mini-map shows both teams during open play.
 
-At corners, goal kicks, free kicks and throws, movement and aim follow the camera as it turns back toward midfield. Reduced motion keeps the main view. Use **S** to play short, **A** to cross or throw long and **D** to shoot from a direct free kick. **D** also plays the long option on goal kicks, corners and throws. Hold longer to reach the far side of the box.
+In open play, you can run in one direction and pass in another. Hold **Pass** or **Lob**, slide your thumb from the button in the direction you want, then release. With a keyboard, hold **S** or **A** and turn the arrow with **J** or **L**. This bypasses receiver assistance. A rushed strike under pressure can still drift.
+
+### Aim a restart
+
+Corners, free kicks, goal kicks, throw-ins and penalties have a flight guide. The dots show the expected path before anyone touches the ball. An amber ring warns that the path reaches the boundary. Reduced motion keeps the main camera.
+
+| Adjustment | Keyboard | Touch or mouse | Controller |
+| --- | --- | --- | --- |
+| Direction | Left / right | Drag across the pitch or steer the stick sideways | Left stick or D-pad sideways |
+| Launch angle | Up / down | Drag vertically or use Height | Left stick or D-pad up / down |
+| Speed | − / + | Speed slider | LB / RB |
+
+Release the stick to keep your aim. Tap **S** for a short delivery, **A** for a lob or **D** to shoot. On corners, throws and goal kicks, **D** takes the long option. Holding adds speed until you set a specific speed yourself. Once set, the selected speed stays fixed through release.
 
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |

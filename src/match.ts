@@ -154,6 +154,7 @@ export type Sound =
 export type Input = {
   x: number
   z: number
+  freePass?: boolean
   sprint: boolean
   press: boolean
   giveAndGo?: boolean
@@ -951,6 +952,8 @@ export class Match {
         shotStyle,
         Boolean(input.giveAndGo),
         Math.hypot(input.x, input.z) > 0.15,
+        0,
+        input.freePass,
       )
   }
   release(shotStyle?: ShotStyle) {
@@ -979,6 +982,7 @@ export class Match {
     giveAndGo = false,
     aimed = false,
     firstTimeSpeed = 0,
+    freePass = false,
   ) {
     const p = this.holder
     if (!p || this.pending) return
@@ -1196,7 +1200,7 @@ export class Match {
         qualityLoss = cap((pressure * 0.42 + running * running * 0.32 +
           Math.abs(crossSpeed) * 0.2 + hurried * 0.38) / this.traits(p).technique, 0, 1)
         const angle = Math.atan2(line.dot(lateral), line.dot(bearing))
-        const assist = Math.min(Math.abs(angle) * (0.85 - qualityLoss * 0.48),
+        const assist = freePass ? 0 : Math.min(Math.abs(angle) * (0.85 - qualityLoss * 0.48),
           (throwIn ? 0.48 : fieldLob ? 0.23 : 0.39) * (1 - qualityLoss * 0.65))
         const drift = crossSpeed * 0.074 + away * pressure * 0.052
         const turn = Math.sign(angle) * assist + drift

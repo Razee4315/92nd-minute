@@ -37,8 +37,8 @@ const arrow = new T.Mesh(arrowGeometry, new T.ShaderMaterial({
     void main() {
       float edge = abs(shape.x * 2. - 1.);
       float aa = max(fwidth(edge), .015);
-      vec3 gold = mix(vec3(.98,.63,.16), vec3(1.,.96,.75), shape.y);
-      vec3 color = mix(gold, vec3(.08,.065,.035), smoothstep(.72-aa,.82+aa,edge));
+      vec3 gold = mix(vec3(.99,.54,.04), vec3(1.,.94,.42), shape.y);
+      vec3 color = mix(gold, vec3(.035,.07,.12), smoothstep(.60-aa,.77+aa,edge));
       float alpha = (1. - smoothstep(1.-aa, 1., edge)) * smoothstep(0., .30, shape.y);
       gl_FragColor = vec4(color, alpha);
     }
@@ -72,7 +72,7 @@ const dotMaterial = new T.ShaderMaterial({
     varying float alpha;
     void main() {
       float radius = length(gl_PointCoord - .5);
-      vec3 color = mix(vec3(1.,.95,.78), vec3(.09,.08,.05), smoothstep(.26,.34,radius));
+      vec3 color = mix(vec3(1.,.96,.64), vec3(.035,.07,.12), smoothstep(.22,.33,radius));
       gl_FragColor = vec4(color, alpha * (1. - smoothstep(.37,.5,radius)));
     }
   `,
@@ -84,10 +84,10 @@ guide.add(dots)
 
 const marker = new T.Group()
 const markerFill = new T.Mesh(new T.RingGeometry(0.33, 0.39, 40), new T.MeshBasicMaterial({
-  color: 0xffedb6, transparent: true, opacity: 0.95, depthWrite: false,
+  color: 0xffedb6, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false,
 }))
 const markerRim = new T.Mesh(new T.RingGeometry(0.29, 0.43, 40), new T.MeshBasicMaterial({
-  color: 0x211908, transparent: true, opacity: 0.72, depthWrite: false,
+  color: 0x07132b, transparent: true, opacity: 0.82, depthWrite: false, depthTest: false,
 }))
 markerRim.renderOrder = 3
 markerFill.renderOrder = 4
@@ -150,9 +150,22 @@ export function drawFlightGuide(origin: T.Vector3, aim: RestartAim, surface: 'gr
   dotPositions.needsUpdate = true
   dotOpacity.needsUpdate = true
   dotGeometry.setDrawRange(0, count)
-  dotMaterial.uniforms.size.value = (mobileGpu ? 5.5 : 5) * renderer.getPixelRatio()
+  dotMaterial.uniforms.size.value = (mobileGpu ? 6.5 : 6) * renderer.getPixelRatio()
 
-  marker.position.copy(path.points[path.count - 1]).y = 0.066
-  marker.scale.setScalar(scale)
-  markerFill.material.color.setHex(path.out ? 0xffb25c : 0xffedb6)
+  // A shot crossing the goal line must show its height at the net. Keep the
+  // target legible even when viewed almost edge-on from the corner flag.
+  const end = path.points[path.count - 1]
+  marker.position.copy(end)
+  const atGoal = path.out && Math.abs(end.z) < 3.66 && end.y < 2.5
+  const distance = camera.position.distanceTo(end)
+  const unitsPerPixel = 2 * distance * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, innerHeight)
+  if (path.out) {
+    marker.quaternion.copy(camera.quaternion)
+    marker.scale.setScalar(26 * unitsPerPixel)
+  } else {
+    marker.position.y = 0.066
+    marker.rotation.set(-Math.PI / 2, 0, 0)
+    marker.scale.setScalar(Math.max(scale * 1.45, 33 * unitsPerPixel))
+  }
+  markerFill.material.color.setHex(atGoal ? 0x5effcf : path.out ? 0xff9d36 : 0xffdf57)
 }

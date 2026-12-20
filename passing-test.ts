@@ -27,6 +27,12 @@ function delivery(power: number, z = 0, run = 0, pressure = false) {
 
 const clean = delivery(0.65)
 assert.ok(Math.abs(clean.z) < 0.001)
+for (const z of [-0.27, -0.08, 0.12, 0.33]) {
+  const m = setup()
+  m.press('pass', { ...neutral, x: 1, z, freePass: true })
+  const v = m.pending!.velocity
+  assert.ok(Math.abs(v.z / v.x - z) < 1e-6, 'Manual passes must not bend toward a receiver')
+}
 assert.ok(delivery(1).x > delivery(0.25).x + 4)
 assert.ok(delivery(0.65, 1).z > 4, 'Wide aim should play into space')
 assert.ok(delivery(0.65, 0, 8).z > 0.5)

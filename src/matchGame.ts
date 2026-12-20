@@ -117,7 +117,7 @@ ${lobby}
 <dt>Restarts</dt><dd>Drag the pitch or steer left and right to aim. Move up and down for height. Set speed with the slider, − / + or the controller bumpers. Tap Pass for a short delivery or Shoot for a cross, clearance or shot. Hold for extra speed unless you set it manually.</dd>
 <dt>Keeper</dt><dd>Keepers distribute automatically after saves. On a goal kick, use Pass to build from the back or hold Long to clear. Pass back to control the keeper at their feet.</dd>
 <dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
-<dt>Pass</dt><dd>S or Enter passes, A lobs. Tap for a nearby teammate or hold for more power. Aim until release. The arrow shows direction and the white ring marks the intended receiver (amber warns of offside). Hold Q with S for a 1–2. E plays into space.</dd>
+<dt>Pass</dt><dd>S or Enter passes, A lobs. Hold for power. For manual aim, drag from Pass or Lob, or hold S or A and turn with J or L. The white ring suggests a receiver. Amber warns of offside. Hold Q with S for a 1–2. E plays into space.</dd>
 <dt>Shoot</dt><dd>Hold D or Space and aim up or down; release in green. Hold Q finesse, C driven, or Z chip.</dd>
 <dt>Defend</dt><dd>S or Q switches players. Hold E to press. D tackles. A slides and can give away a foul.</dd>
 <dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Hold LB for finesse or 1–2, RB for driven shots, LT to shield or jockey; bumpers switch replay cam.</dd>
@@ -1219,7 +1219,24 @@ let delivery: {
   owner: number
   phase: string
   wall: boolean
+  heading?: number
 } | undefined
+
+// Separate a deliberately aimed pass from the runner's movement. The same
+// heading drives the preview and the kick, even after releasing the stick.
+function passDirection(keys: Input): Input {
+  const angle = delivery?.heading
+  return angle === undefined ? keys : { ...keys, x: Math.cos(angle), z: Math.sin(angle), freePass: true }
+}
+
+function turnPass(radians: number) {
+  if (!delivery || m.phase !== 'play' || !radians) return
+  if (delivery.heading === undefined) {
+    const dir = m.aimDirection(input())
+    delivery.heading = Math.atan2(dir.z, dir.x)
+  }
+  delivery.heading += radians
+}
 
 function cancelPass() {
   if (!delivery) return
@@ -1257,7 +1274,7 @@ function releasePass(source: string) {
   validatePass()
   if (delivery?.source !== source) return
   steerFlight(0)
-  const keys = input()
+  const keys = passDirection(input())
   if (delivery.wall) keys.giveAndGo = true
   m.press(delivery.action, keys, 'normal', passPower())
   cancelPass()
@@ -1296,6 +1313,7 @@ function action(k: string, source = k) {
     }
   }
   if (!live()) return
+  if (k === 'KeyJ' || k === 'KeyL') turnPass(k === 'KeyJ' ? -0.015 : 0.015)
   if (k === 'KeyV') changeCamera()
   if (k === 'KeyT') {
     const cur = m.mentality[0]
@@ -1445,7 +1463,7 @@ for (const [id, key] of [
   ['dash', 'KeyW'],
 ]) {
   const el = $(id)
-  let pressY = 0
+  let pressY = 0, pressX = 0
   el.onpointerdown = (e) => {
     e.preventDefault()
     if (!live() || contacts.has(id)) return
@@ -1453,13 +1471,21 @@ for (const [id, key] of [
     el.classList.add('held')
     el.setPointerCapture(e.pointerId)
     pressY = e.clientY
+    pressX = e.clientX
     if (id === 'dash') sprint = true
     else {
       if (id === 'shoot') m.spin = 0
       action(key, id)
     }
   }
-  if (id === 'shoot') {
+  if (id === 'pass' || id === 'lob') {
+    el.onpointermove = (e) => {
+      if (contacts.get(id) !== e.pointerId || delivery?.source !== id || m.phase !== 'play') return
+      const dx = e.clientX - pressX, dy = e.clientY - pressY
+      if (Math.hypot(dx, dy) < 15) return
+      delivery.heading = Math.atan2(dy, dx) + (pitch?.cameraInputYaw() ?? 0)
+    }
+  } else if (id === 'shoot') {
     el.onpointermove = (e) => {
       if (m.charge < 0 || contacts.get(id) !== e.pointerId) return
       const dy = e.clientY - pressY
@@ -1645,7 +1671,7 @@ function hud(point: { x: number; y: number }) {
     const percent = Math.round(power * 100)
     const label = throwing ? (delivery.action === 'lob' ? 'LONG THROW' : 'THROW') :
       delivery.action === 'lob' ? (corner ? 'CROSS' : goalKick ? 'LONG KICK' : 'LOB') : 'PASS'
-    setText(strengthLabelEl, label + ' ' + percent + '%')
+    setText(strengthLabelEl, (delivery.heading === undefined ? label : 'MANUAL ' + label) + ' ' + percent + '%')
     meterEl.setAttribute('aria-valuenow', String(percent))
     powerEl.style.transform = 'scaleX(' + power + ')'
   }
@@ -1767,6 +1793,7 @@ let spareFrame: Frame | undefined
 let replayFrame: Frame | undefined
 function play(dt: number) {
   steerFlight(dt)
+  turnPass((Number(held.has('KeyL')) - Number(held.has('KeyJ'))) * 2.65 * dt)
   const before = m.phase,
     incident = m.incident,
     keys = input()
@@ -1846,7 +1873,7 @@ function play(dt: number) {
     m.phase === 'goal' && lastGoalRow ? 'GOAL · ' + lastGoalRow.name.toUpperCase() : undefined
   const preview = delivery && { action: delivery.action, power: passPower() }
   hud(
-    pitch.drawMatch(m, s, angle, keys, false, 'Director', clubCodes, goalBanner, -1, undefined, preview),
+    pitch.drawMatch(m, s, angle, passDirection(keys), false, 'Director', clubCodes, goalBanner, -1, undefined, preview),
   )
   if (m.phase === 'goal' && m.timer > 3.12) {
     if (prefersReduced.matches || lastGoal.length < 2) skip()
