@@ -1010,6 +1010,7 @@ export function selectReceiver(
   helpers: ContextHelpers,
   prevPasser = -1,
   timeSincePass = 99,
+  power = 0.65,
 ): number {
   let best = -Infinity
   let id = -1
@@ -1029,19 +1030,19 @@ export function selectReceiver(
     const forward = d * dx
 
     // Human aiming respects direction strongly so passes go where the stick points.
-    const alignWeight = cpu ? 15 : 27
+    const alignWeight = cpu ? 15 : 38
     const coneBonus = !cpu && align > 0.78 ? (align - 0.78) * 18 : 0
     const behindPenalty = !cpu && align < 0.1 ? (0.1 - align) * 14 : 0
 
     const idealDist =
       action === 'pass'
-        ? 13
+        ? cpu ? 13 : 4 + 21 * power * power
         : action === 'through'
           ? 21
           : crossingZone
             ? 24
             : 28
-    const distPenalty = Math.abs(dist - idealDist) * (action === 'pass' ? 0.34 : 0.25)
+    const distPenalty = Math.abs(dist - idealDist) * (action === 'pass' ? (cpu ? 0.34 : 0.52) : 0.25)
 
     // Keep backpass to GK reliable when directly aimed at GK (align > 0.85), while avoiding accidental GK passes.
     const gkPenalty = r.role ? 0 : !cpu && align > 0.86 ? 2.5 : 6.5

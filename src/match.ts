@@ -354,6 +354,7 @@ export class Match {
     until: number
     shotStyle?: ShotStyle
     giveAndGo?: boolean
+    aimed?: boolean
   } | null = null
   private pendingShotStyle: ShotStyle = 'normal'
   private lastInput = neutral
@@ -806,7 +807,7 @@ export class Match {
     if (p.i !== partner && !this.players[partner].sentOff) return partner
     return this.nearest(p.team, p.pos, p.i)
   }
-  receiver(p: Footballer, dir: V, action: Action = 'pass', cpu = false) {
+  receiver(p: Footballer, dir: V, action: Action = 'pass', cpu = false, power = 0.65) {
     return selectReceiver(
       p,
       dir,
@@ -816,6 +817,7 @@ export class Match {
       this.contextHelpers(),
       this.prevPasser,
       this.time - this.lastPassTime,
+      power,
     )
   }
   private get exempt() {
@@ -888,6 +890,7 @@ export class Match {
       this.firstTouch = {
         action,
         dir: this.aimDirection(input),
+        aimed: Math.hypot(input.x, input.z) > 0.15,
         power: passPower,
         until: this.time + 0.45,
         giveAndGo: Boolean(input.giveAndGo),
@@ -918,6 +921,7 @@ export class Match {
         -1,
         shotStyle,
         Boolean(input.giveAndGo),
+        Math.hypot(input.x, input.z) > 0.15,
       )
   }
   release(shotStyle?: ShotStyle) {
@@ -944,6 +948,8 @@ export class Match {
     forcedTarget = -1,
     shotStyle: ShotStyle = 'normal',
     giveAndGo = false,
+    aimed = false,
+    firstTimeSpeed = 0,
   ) {
     const p = this.holder
     if (!p || this.pending) return
@@ -1050,13 +1056,15 @@ export class Match {
       this.stats[p.team].xg += this.computeShotXG(p, spot, shotType, set === 'Penalty')
     } else {
       if (set === 'Corner' && action === 'lob') dir = unit(-d * 0.36, -Math.sign(spot.z))
+      power = cap(power, 0, 1)
+      const manualDelivery = !cpu && !p.holding && set !== 'Kick-off' && (action === 'pass' || throwIn)
       const kickoff = set === 'Kick-off' && action === 'pass' ? this.kickoffTarget(p) : -1
       this.target =
         kickoff >= 0
           ? kickoff
           : forcedTarget >= 0
             ? forcedTarget
-            : this.receiver(p, dir, action, cpu)
+            : this.receiver(p, dir, action, cpu, power)
       const r = this.players[this.target]
       if (!r) return
       const dist = gap(spot, r.pos)
@@ -1078,6 +1086,48 @@ export class Match {
         to.z = cap(to.z, -32, 32)
         to.x = cap(to.x, 2, 103)
       }
+      let qualityLoss = 0
+      if (manualDelivery) {
+        // Preserve the requested bearing outside a small assistance cone. A balanced
+        // player can guide a pass more accurately than one cutting across a sprint.
+        const line = to.clone().sub(p.pos).setY(0)
+        const range = Math.max(1, line.length())
+        line.normalize()
+        const bearing = aimed ? dir.clone() : line.clone()
+        if (throwIn) {
+          const inward = -Math.sign(spot.z)
+          bearing.z = inward * Math.max(0.16, bearing.z * inward)
+          bearing.normalize()
+        }
+        const lateral = lateralPerp(bearing.x, bearing.z)
+        let pressure = 0
+        let away = 0
+        for (const q of this.players) {
+          if (q.team === p.team || q.sentOff || q.stun) continue
+          const proximity = cap((3.6 - gap(q.pos, p.pos)) / 2.8, 0, 1)
+          if (proximity <= pressure) continue
+          pressure = proximity
+          away = cap(p.pos.clone().sub(q.pos).dot(lateral), -1, 1)
+        }
+        const crossSpeed = p.vel.dot(lateral) / 8
+        const running = cap(p.vel.length() / 8, 0, 1)
+        const hurried = set ? 0 : Math.max(cap(firstTimeSpeed / 22, 0, 1), this.touchSettle / 0.3)
+        qualityLoss = cap((pressure * 0.42 + running * running * 0.32 +
+          Math.abs(crossSpeed) * 0.2 + hurried * 0.38) / this.traits(p).technique, 0, 1)
+        const angle = Math.atan2(line.dot(lateral), line.dot(bearing))
+        const assist = Math.min(Math.abs(angle) * (0.85 - qualityLoss * 0.48),
+          (throwIn ? 0.48 : 0.39) * (1 - qualityLoss * 0.65))
+        const drift = crossSpeed * 0.074 + away * pressure * 0.052
+        const turn = Math.sign(angle) * assist + drift
+        bearing.multiplyScalar(Math.cos(turn)).addScaledVector(lateral, Math.sin(turn))
+        const reach = throwIn ? Math.min(range * (0.74 + power * 0.4),
+          (action === 'lob' ? 12 : 6) + 19 * power) : range
+        to.copy(p.pos).addScaledVector(bearing, reach).setY(0)
+        if (throwIn) to.z = cap(to.z, -33, 33)
+        // A ball played into empty space is live for everyone. Don't switch
+        // control to a distant teammate and pull them off their run.
+        if (gap(to, r.pos) > 3 + Math.min(5, reach * 0.23)) this.target = -1
+      }
       if (this.fullLength && cpu && !set && !p.holding) {
         fullLengthPassScatter(p, r, to, action, this.players, this.time, this.variation)
       }
@@ -1091,7 +1141,7 @@ export class Match {
       } else alignBoot(to)
       this.passSpot = to.clone()
       const length = Math.max(1, gap(spot, to))
-      const loft = action === 'lob' || throwIn || distribute || length > 30
+      const loft = action === 'lob' || throwIn || distribute || (!manualDelivery && length > 30)
       const loftInfo = loft
         ? classifyLoft(spot, to, d, set, action)
         : { whippedCross: false, curve: 0, backspin: 0 }
@@ -1100,7 +1150,9 @@ export class Match {
         topSpin = punt ? -0.55 : throwIn || distribute ? -0.25 : loftInfo.backspin
       }
       const shortTap = action === 'pass' ? 1.2 * (1 - smooth((length - 4) / 5)) : 0
-      const powerMod = 1 + cap((power - 0.65) / 0.35, -1, 1) * 0.16
+      const powerMod = manualDelivery
+        ? (0.58 + power * 0.65) * (1 - 0.16 * qualityLoss)
+        : 1 + cap((power - 0.65) / 0.35, -1, 1) * 0.16
       const groundSpeed =
         (action === 'through'
           ? 13.8 + 2.2 * smooth((length - 10) / 22)
@@ -1110,7 +1162,9 @@ export class Match {
           ? cap(length / 16.8, 0.86, 2.15)
           : cap(length / 14.8, 0.84, 2.75)
         : cap(length / groundSpeed, 0.3, 2.05)
-      const hSpeed = launchHorizontalSpeed(length, duration, !loft)
+      const hSpeed = manualDelivery && !loft
+        ? Math.min(launchHorizontalSpeed(length, duration, true), groundSpeed + 2.3)
+        : launchHorizontalSpeed(length, duration, !loft)
       const line = to.clone().sub(spot).setY(0)
       const perp = lateralPerp(line.x, line.z)
       velocity = line.normalize().multiplyScalar(hSpeed)
@@ -1290,6 +1344,8 @@ export class Match {
           -1,
           action.shotStyle ?? 'normal',
           Boolean(action.giveAndGo),
+          action.aimed,
+          incomingSpeed,
         )
       return
     }
