@@ -487,6 +487,68 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
     }
   }
 
+  // Restart compositions mirror at both ends. Track the delivery into the live gantry.
+  for (const aspect of [390 / 844, 16 / 9, 844 / 390]) {
+    for (const angle of angles) {
+      for (const d of [-1, 1]) {
+        for (const side of [-1, 1]) {
+          for (const [restart, depth, width, targetDepth, targetWidth] of [
+            ['Corner', 0.3, 33.67, 9, 0],
+            ['Throw-in', 45, 34, 39, 28],
+            ['Goal kick', 99.5, 6, 72, 0],
+            ['Free kick', 23, 8, 0, 3.66],
+            ['Free kick', 5, 33, 0, 3.66],
+            ['Free kick', 102, 29, 79, 21],
+            ['Free kick', 104, 2, 99, 2],
+          ] as const) {
+            const label = [restart, depth, side, d, angle, aspect].join('/')
+            const rig = createCameraRig()
+            const m = new Match()
+            const f = createEmptyFrame(22)
+            const goalX = d > 0 ? 105 : 0
+            const start = new V(goalX - depth * d, restart === 'Throw-in' ? 2 : R, width * side)
+            const target = new V(goalX - targetDepth * d, 1, targetWidth * side)
+            const input = makeInput(m, f, { angle, aspect, phase: 'restart', restart, ownerTeamDir: d })
+            f.ball.copy(start)
+            f.time = 1
+            f.owner = 9
+            const shot = updateCameraRig(rig, input)
+            assert.ok(shot.eye.y < 37 && Math.abs(shot.eye.z) < 52, label + ' outside bowl')
+            if (depth === 104) assert.ok((shot.eye.x - (105 - goalX)) * d > 0, label + ' behind net')
+            if (shot.eye.z > 40.6) {
+              const t = (40.6 - start.z) / (shot.eye.z - start.z)
+              assert.ok(T.MathUtils.lerp(start.y, shot.eye.y, t) > 2.2, label + ' boards')
+            }
+            assert.ok(shot.fov < 85, label + ' excessive fov ' + shot.fov)
+            for (const point of [start, start.clone().setY(0), target]) {
+              const ndc = projectPoint(shot.eye, shot.focus, shot.fov, aspect, shot.near, point)
+              assert.ok(Math.abs(ndc.x) < 0.94 && Math.abs(ndc.y) < 0.9 && ndc.z < 1,
+                label + ' lost subject ' + ndc.toArray())
+            }
+            input.phase = 'play'
+            f.owner = -1
+            f.velocity.subVectors(target, start).setY(0).divideScalar(1.5)
+            const forward = shot.focus.clone().sub(shot.eye).normalize()
+            for (let i = 1; i <= 90; i++) {
+              f.time = 1 + i / 60
+              f.ball.lerpVectors(start, target, i / 90)
+              f.ball.y += Math.sin(Math.PI * i / 90) * 5
+              const out = updateCameraRig(rig, input)
+              const ndc = projectPoint(out.eye, out.focus, out.fov, aspect, out.near, f.ball)
+              assert.ok(Math.abs(ndc.x) < 0.93 && Math.abs(ndc.y) < 0.93 && ndc.z < 1,
+                label + ' lost delivery at ' + i + ' ' + ndc.toArray())
+              const next = out.focus.clone().sub(out.eye).normalize()
+              assert.ok(forward.angleTo(next) < 0.08, label + ' rotation at ' + i)
+              forward.copy(next)
+            }
+            assert.equal(rig.inputYaw, 0)
+            assert.equal(rig.out.mode, angle)
+          }
+        }
+      }
+    }
+  }
+
   // Smooth angle switching (Broadcast -> Close -> Wide) and possession turnover: zero teleport jumps!
   {
     const m = new Match()

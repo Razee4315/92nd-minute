@@ -347,13 +347,23 @@ function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, p
   const x = ball.x
   const z = ball.z
   let fov = 44 + portrait * 10
-  if (restart === 'Corner') {
+  const wideDelivery = restart === 'Free kick' && Math.abs(z) > 8 &&
+    (d > 0 ? 105 - x : x) < Math.abs(z) * 0.9
+  if (restart === 'Corner' || wideDelivery) {
     // Look down the goal line. On the far side keep the six-yard box in the foreground
     // so a cross never requires reversing the view through 180 degrees.
     const end = x > 52.5 ? 1 : -1
     eye.set(x - end * (10 - portrait * 6), 17 * scale, side > 0 ? 46 : 12 + 6 * scale)
     focus.set(x - end * 4, 0.6, side > 0 ? 24 : -9)
-    fov = Math.max(fov, fitPoint(eye, focus, aspect, x - end * 8, 0, -side * 4))
+    if (wideDelivery) {
+      const goalX = end > 0 ? 105 : 0
+      eye.x = side > 0 ? x - end * 5 : goalX + end * 4
+      focus.x = (goalX + x) / 2
+      focus.z = z * (side > 0 ? 0.67 : 0.28)
+      fov = Math.max(fov, fitPoint(eye, focus, aspect, goalX, 2.44, -side * 3.66))
+    } else {
+      fov = Math.max(fov, fitPoint(eye, focus, aspect, x - end * 8, 0, -side * 4))
+    }
   } else if (restart === 'Throw-in') {
     // Higher touchline two-shot with room for the short outlet and a runner down the line.
     const forward = cap(x + d * 4, 5, 100) - x
@@ -371,10 +381,17 @@ function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, p
     eye.set(cap(x - d * reach, -7, 112), (goalKick ? 11 : 7) * scale,
       cap(z - inward * reach + (3 - portrait * 2), -38, 38))
     focus.set(x + d * lead, 0.65, z + inward * lead)
+    if (!goalKick && Math.abs(x - (105 - goalX)) < 6 && Math.abs(z) < 10) {
+      // A defensive free kick inside the six-yard box must clear the goal frame.
+      eye.set(x, 13 * scale, z + 17)
+      focus.set(x + d * 4, 0.6, z)
+    }
     if (attacking) {
-      for (const post of [-3.66, 3.66]) {
-        fov = Math.max(fov, fitPoint(eye, focus, aspect, goalX, 2.44, post))
-      }
+      fov = Math.max(
+        fov,
+        fitPoint(eye, focus, aspect, goalX, 2.44, -3.66),
+        fitPoint(eye, focus, aspect, goalX, 2.44, 3.66),
+      )
     }
   } else return
 
