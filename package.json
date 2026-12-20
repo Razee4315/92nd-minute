@@ -1,6 +1,6 @@
 {
   "name": "goal-92",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "",
   "scripts": {
     "test": "tsx test.ts && tsx game-test.ts && tsx match-test.ts && tsx simulation-test.ts && tsx keeper-test.ts && tsx league-test.ts && tsx challenge-test.ts && tsx gameplay-test.ts && tsx passing-test.ts && tsx indicator-test.ts && tsx player-look-test.ts && tsx motion-test.ts && tsx camera-replay-test.ts && tsx frame-budget-test.ts",
