@@ -96,6 +96,9 @@ const aimDir = new V()
 const markerPos = new V()
 
 const rig = createCameraRig()
+export function cameraInputYaw(): number {
+  return rig.inputYaw
+}
 export function cameraFocusX(): number {
   return rig.out.focus.x
 }
