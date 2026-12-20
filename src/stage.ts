@@ -189,8 +189,8 @@ turf.onBeforeCompile = (shader) => {
     float dust=texture2D(grass,uvG.yx*.019+clay*.024).g;
     vec2 boot=vec2((abs(field.x)-49.)*.2,field.y*.145);
     float wear=exp(-dot(boot,boot))+.52*exp(-dot(field,field)*.013);
-    float patch=clamp((dust-.31)*3.2+(clay-.41)*1.8+.42*wear,0.,1.);
-    vec3 sand=mix(vec3(.225,.126,.078),vec3(.415,.286,.181),patch);
+    float clayMix=clamp((dust-.31)*3.2+(clay-.41)*1.8+.42*wear,0.,1.);
+    vec3 sand=mix(vec3(.225,.126,.078),vec3(.415,.286,.181),clayMix);
     sand*=clamp(1.+(grit-.41)*1.85+(g-.41)*.92,.54,1.5);
     diffuseColor.rgb=mix(sand,vec3(.94,.904,.8)*(.86+.32*grit),white);
  }else{

@@ -1401,6 +1401,7 @@
   }
   .settingCard select {
     font-size: 14px;
+    padding-right: 1.1em;
   }
   .settingCard .selectChevron {
     width: 14px;

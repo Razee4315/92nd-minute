@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 
 const suites = {
+  menu: 'tools/menu-test.mjs',
+  ground: 'tools/ground-test.mjs',
   league: 'tools/league-test.mjs',
   match: 'tools/match-test.mjs',
   broadcast: 'tools/broadcast-test.mjs',
