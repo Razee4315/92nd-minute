@@ -12,6 +12,7 @@ import {
 } from './stage'
 import { buildRange } from './karakoram'
 import { buildTrees } from './skarduTrees'
+import { buildBuildings } from './skarduBuildings'
 
 // Arena finishes setting up the floodlights after its asynchronous model load.
 function captureStadium() {
@@ -84,7 +85,6 @@ function buildValley() {
   const block = batch(new T.BoxGeometry(), 3200)
   const fan = batch(new T.IcosahedronGeometry(1), 4800)
   const stone = [0x948479, 0x827871, 0x726759, 0x87786b, 0x6f665d]
-  const walls = [0xc6b19a, 0xd2c2a9, 0x9a866e, 0x946352, 0x778d86, 0xa59888]
   const clothes = [0x212531, 0x455462, 0xe4dfcd, 0x584a46, 0x933331, 0x355577, 0x332d2c, 0x216652]
   const people = [0xa96c4a, 0xbc855e, 0x7c513c, 0xce946a]
   block(52.5, -0.57, 0, 235, 1, 195, 0x97795d)
@@ -165,34 +165,7 @@ function buildValley() {
       block(52.5 + 62 * s, 2.2, i * 5, 0.83, 0.15, 0.66, 0x73685d)
     }
   }
-  function house(x: number, z: number, w: number, floors: number, color: number) {
-    const side = Math.sign(z),
-      h = floors * 3.25
-    block(x, h / 2, z, w, h, 7, color)
-    block(x, h, z, w + 0.9, 0.28, 7.9, 0x51483b)
-    for (let f = 0; f < floors; f++) {
-      const y = 1.6 + 3.25 * f
-      block(x, y - 1.37, z - 3.65 * side, w + 0.25, 0.19, 0.62, 0xe2d4bd)
-      for (let j = 1; j < w - 1; j += 2.3) {
-        block(x - w * 0.5 + j, y, z - 3.53 * side, 1.33, 1.68, 0.15, 0x2b353d)
-        block(x - w * 0.5 + j, y + 0.76, z - 3.7 * side, 1.54, 0.14, 0.6, 0x645848)
-      }
-    }
-  }
-  for (const s of [-1, 1]) {
-    for (let i = -6; i <= 6; i++) {
-      const x = 52.5 + i * 11.4
-      if (i === -2 && s === -1) house(x, -54, 16, 5, 0x24734f)
-      else
-        house(
-          x,
-          s * (56 + random() * 10),
-          8 + random() * 5,
-          1 + Math.floor(random() * 3),
-          pick(walls),
-        )
-    }
-  }
+  buildBuildings(root)
   buildTrees(root)
   // Painted pitch-side boards. The two outdoor surfaces share the skyline.
   function boards(label: string, color: string) {

@@ -145,8 +145,14 @@ function makeRockMap() {
     const slab = noise(12 * u + 8 * v + 0.9 * bend, 26 * v + bend, 12)
     const split = noise(36 * u - 25 * v + 1.3 * slab, 22 * v, 36)
     const grain = noise(103 * u + 71 * v, 89 * v, 103)
-    const seams = smoothstep(Math.abs(split - 0.46), 0.007, 0.09)
-    const value = 0.54 + 0.25 * slab + 0.09 * grain + 0.12 * seams
+    // Diagonal fault lines interrupt the vertical gullies. Light one lip and
+    // darken its opposite so the cliff reads as fractured stone from pitch level.
+    const fault = split + 0.21 * (grain - 0.5) - 0.46
+    const shadow = 1 - smoothstep(Math.abs(fault), 0.008, 0.096)
+    const lip = 1 - smoothstep(Math.abs(fault - 0.11), 0, 0.085)
+    const strata = noise(55 * u - 98 * v + 2 * slab, 53 * v + 2 * split, 55)
+    const value = Math.min(1, 0.49 + 0.34 * slab + 0.21 * grain + 0.17 * strata
+      - 0.31 * shadow + 0.16 * lip)
     tint.setRGB(value, value, value)
   }, T.NoColorSpace)
   // Only horizontal UVs repeat. Elevation and runout span one tile vertically.
@@ -154,10 +160,10 @@ function makeRockMap() {
 }
 
 function buildRock(parent: T.Group) {
-  const sun = new T.Vector3(-0.54, 0.54, 0.64).normalize()
+  const sun = new T.Vector3(-0.84, 0.43, 0.38).normalize()
   const normal = new T.Vector3()
-  const rockShade = new T.Color(0x64534c)
-  const rockSun = new T.Color(0xecc9a4)
+  const rockShade = new T.Color(0x584951)
+  const rockSun = new T.Color(0xffd8b2)
   const scree = new T.Color(0xba9d80)
   const distantShade = new T.Color(0x747b8c)
   const distantSun = new T.Color(0xc3b7a7)
@@ -233,7 +239,7 @@ function buildRock(parent: T.Group) {
     const y = positions[3 * i + 1]
     const z = positions[3 * i + 2]
     normal.fromBufferAttribute(normals, i)
-    const lit = smoothstep(normal.dot(sun), -0.25, 0.85)
+    const lit = smoothstep(normal.dot(sun), -0.09, 0.82)
     const sediment = 0.65 * noise(x * 0.18 + y * 0.22, z * 0.18 - y * 0.14)
       + 0.35 * noise(x * 0.34 + y * 0.28, z * 0.34 + y * 0.27)
     if (distant) {
