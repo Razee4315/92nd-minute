@@ -68,7 +68,7 @@ function texture(name: string) {
     )
   return texCache.get(name)!
 }
-const [bodyGeo, cloth, normal, faceNormal, { rig, clips }] = await Promise.all([
+const bodyAssets = Promise.all([
   geometry('m301_body'),
   texture('fabric'),
   texture('body_normal'),
@@ -104,7 +104,7 @@ function kitPrint(number: number) {
   setName('')
   return { tex, setName }
 }
-function kit(p: Player, tint: T.Color) {
+function kit(p: Player, tint: T.Color, cloth: T.Texture, normal: T.Texture) {
   const keeper = Math.abs(p.id) === 1
   const official = p.id === 0
   const jersey = new T.Color(),
@@ -293,7 +293,7 @@ function kit(p: Player, tint: T.Color) {
   return { material: m, setClub, setName }
 }
 const up = new V(0, 1, 0)
-function actorBones() {
+function actorBones(rig: Rig[]) {
   const bones = rig.map(([name, , x, y, z, ...q]) => {
     const b = new T.Bone()
     b.name = name
@@ -387,7 +387,7 @@ function personalize(source: T.BufferGeometry, id: number) {
 }
 // Every actor uses the same boot mesh and unscaled bind pose.
 const soles: { points: V[]; level: number; support: V[] }[] = []
-function sole(index: number, foot: T.Bone) {
+function sole(index: number, foot: T.Bone, bodyGeo: T.BufferGeometry) {
   if (soles[index]) return soles[index]
   const base = world(foot)
   const points: V[] = []
@@ -412,8 +412,17 @@ function sole(index: number, foot: T.Bone) {
 }
 
 export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
+  // Request each distinct face while the shared rig and kit download. All
+  // players with the same head reuse the cached geometry and texture promises.
+  const [[bodyGeo, cloth, normal, faceNormal, { rig, clips }], face, faceMap, hair] =
+    await Promise.all([
+      bodyAssets,
+      geometry(head + '_head'),
+      texture(head + '_head'),
+      head === 'm300' ? Promise.all([geometry('m300_opacity'), texture('m300_opacity')]) : null,
+    ])
   const root = new T.Group(),
-    bones = actorBones(),
+    bones = actorBones(rig),
     lookup = Object.fromEntries(bones.map((b) => [b.name, b]))
   root.add(bones[0])
   root.updateMatrixWorld(true)
@@ -426,7 +435,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       s,
       foot,
       q: rot(foot),
-      ...sole(i, foot),
+      ...sole(i, foot, bodyGeo),
       occlusion: shadow(0.54),
       thigh: lookup[s + 'Thigh'],
       calf: lookup[s + 'Calf'],
@@ -445,10 +454,9 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     m.boundingSphere = new T.Sphere(new V(0, 0.91, 0), 1.42)
     return m
   }
-  const { material, setClub, setName } = kit(p, skinTint)
+  const { material, setClub, setName } = kit(p, skinTint, cloth, normal)
   const body = part(bodyGeo, material)
   body.name = 'kit-' + p.id
-  const [face, faceMap] = await Promise.all([geometry(head + '_head'), texture(head + '_head')])
   const skin = new T.MeshStandardMaterial({
     color: complexion,
     map: faceMap,
@@ -553,11 +561,11 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   if (Math.abs(p.id) === 1) {
     for (const s of ['_L_', '_R_']) lookup[s + 'Hand'].scale.set(1.14, 1.45, 1.28)
   }
-  if (head === 'm300')
+  if (hair)
     part(
-      personalize(await geometry('m300_opacity'), p.id),
+      personalize(hair[0], p.id),
       new T.MeshStandardMaterial({
-        map: await texture('m300_opacity'),
+        map: hair[1],
         alphaTest: 0.39,
         side: T.DoubleSide,
         roughness: 0.85,
