@@ -11,6 +11,7 @@ import {
   soil,
 } from './stage'
 import { buildRange } from './karakoram'
+import { buildTrees } from './skarduTrees'
 
 // Arena finishes setting up the floodlights after its asynchronous model load.
 function captureStadium() {
@@ -81,24 +82,68 @@ function buildValley() {
     }
   }
   const block = batch(new T.BoxGeometry(), 3200)
-  const foliage = batch(new T.IcosahedronGeometry(1), 1200)
   const fan = batch(new T.IcosahedronGeometry(1), 4800)
   const stone = [0x948479, 0x827871, 0x726759, 0x87786b, 0x6f665d]
-  const apricot = [0x524d22, 0x949044, 0x887029, 0xa79235, 0x536230, 0x354a23]
   const walls = [0xc6b19a, 0xd2c2a9, 0x9a866e, 0x946352, 0x778d86, 0xa59888]
   const clothes = [0x212531, 0x455462, 0xe4dfcd, 0x584a46, 0x933331, 0x355577, 0x332d2c, 0x216652]
   const people = [0xa96c4a, 0xbc855e, 0x7c513c, 0xce946a]
   block(52.5, -0.57, 0, 235, 1, 195, 0x97795d)
+  // The boundary is limewashed masonry. Keep the texture in world units so
+  // the stone courses line up at both ends and along the lower terraces.
+  const { ctx: wall, tex: masonry } = canvas(1024, 256)
+  wall.fillStyle = '#948f84'
+  wall.fillRect(0, 0, 1024, 256)
+  for (let row = 0; row < 8; row++) {
+    const y = row * 32
+    for (let x = row % 2 ? -42 : 0; x < 1024;) {
+      const w = Math.round(46 + random() * 66)
+      const shade = Math.round(193 + random() * 43 - row * 3)
+      wall.fillStyle = 'rgb(' + shade + ',' + (shade - 3) + ',' + (shade - 13) + ')'
+      wall.fillRect(x + 1, y, w - 2, 30)
+      wall.fillStyle = '#fff5'
+      wall.fillRect(x + 1, y, w - 2, 2)
+      x += w
+    }
+  }
+  for (let i = 0; i < 4600; i++) {
+    wall.fillStyle = random() < 0.45 ? '#574e4222' : '#fff4e326'
+    wall.fillRect(random() * 1024, random() * 256, 1 + random() * 6, random() * 4)
+  }
+  const weathering = wall.createLinearGradient(0, 0, 0, 256)
+  weathering.addColorStop(0, '#443f3866')
+  weathering.addColorStop(0.09, '#443f3800')
+  weathering.addColorStop(0.73, '#443f3800')
+  weathering.addColorStop(1, '#4b3f33aa')
+  wall.fillStyle = weathering
+  wall.fillRect(0, 0, 1024, 256)
+  masonry.wrapS = T.RepeatWrapping
+  const wallMaterial = new T.MeshLambertMaterial({ map: masonry })
+  function facade(width: number, height: number) {
+    const g = new T.PlaneGeometry(width, height)
+    const uv = g.attributes.uv
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * width / (height * 4))
+    return g
+  }
+  const front = facade(57, 1)
+  const endWall = facade(82, 2)
   // Whitewashed stone terraces have a central walkway at the tunnel.
   for (const s of [-1, 1]) {
     for (const end of [-1, 1]) {
       const mid = 52.5 + end * 32
       block(mid, 0.5, 40.4 * s, 57, 1, 1, 0xd9d2bb)
+      mesh(front, wallMaterial, mid, 0.5, 39.87 * s, root).rotation.y = s > 0 ? Math.PI : 0
+      for (let post = -28; post <= 28; post += 4)
+        block(mid + post, 1.58, 40.12 * s, 0.055, 1.18, 0.055, 0x464948)
+      block(mid, 2.13, 40.12 * s, 56, 0.055, 0.055, 0x575855)
       for (let row = 0; row < 8; row++) {
         const y = 1 + row * 0.45,
           z = s * (41.3 + 0.9 * row)
         block(mid, y * 0.5, z, 57, y, 0.97, pick(stone))
         block(mid, y, z, 57, 0.08, 1, 0xb1a89a)
+        for (const lane of [-27.2, -13.6, 0, 13.6, 27.2]) {
+          block(mid + lane, y + 0.06, z, 1.18, 0.1, 0.9, 0xbebbb1)
+          block(mid + lane, y + 0.2, z + 0.22 * s, 1.18, 0.21, 0.44, 0x958f84)
+        }
         for (let j = 0; j < 69; j++) {
           if (j % 17 < 2 || random() < (mobileGpu ? 0.59 : 0.36)) continue
           const x = mid - 27.6 + j * 0.8 + random() * 0.22
@@ -113,7 +158,12 @@ function buildValley() {
       for (let j = -3; j <= 3; j++) block(mid + j * 9, 4.94, s * 48.6, 0.5, 1.2, 0.57, 0xbab098)
     }
     block(52.5 + 62 * s, 0.98, 0, 0.5, 2, 82, 0xd5cbb8)
-    for (let i = -8; i <= 8; i++) block(52.5 + 62 * s, 1.04, i * 5, 0.71, 2.28, 0.7, 0x9b9081)
+    mesh(endWall, wallMaterial, 52.5 + 61.72 * s, 0.98, 0, root).rotation.y = -s * Math.PI / 2
+    block(52.5 + 62 * s, 2, 0, 0.64, 0.11, 82, 0x817467)
+    for (let i = -8; i <= 8; i++) {
+      block(52.5 + 62 * s, 1.04, i * 5, 0.71, 2.28, 0.54, 0xbdb59f)
+      block(52.5 + 62 * s, 2.2, i * 5, 0.83, 0.15, 0.66, 0x73685d)
+    }
   }
   function house(x: number, z: number, w: number, floors: number, color: number) {
     const side = Math.sign(z),
@@ -142,29 +192,8 @@ function buildValley() {
           pick(walls),
         )
     }
-    for (let i = 0; i < 95; i++) {
-      const along = i < 65
-      const x = along ? random() * 148 - 21.5 : 52.5 + s * (67 + random() * 12)
-      const z = along ? s * (50 + random() * 9) : random() * 94 - 47
-      if (z < 0 && Math.abs(x - 30) < 8) continue
-      const h = 5 + random() * (along ? 11 : 6)
-      block(x, h * 0.35, z, 0.19, h * 0.7, 0.18, 0x4c3927)
-      const base = random() > 0.4 ? 1.1 : 1.9
-      for (let k = 0; k < 5; k++) {
-        const r = base * (1 - 0.14 * k)
-        foliage(
-          x + random() - 0.5,
-          h * (0.4 + 0.129 * k),
-          z + random() - 0.5,
-          r,
-          h * 0.18,
-          r,
-          pick(apricot),
-          random() * 0.2 - 0.1,
-        )
-      }
-    }
   }
+  buildTrees(root)
   // Painted pitch-side boards. The two outdoor surfaces share the skyline.
   function boards(label: string, color: string) {
     const group = new T.Group()
