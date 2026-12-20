@@ -353,8 +353,15 @@ function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, p
     // Look down the goal line. On the far side keep the six-yard box in the foreground
     // so a cross never requires reversing the view through 180 degrees.
     const end = x > 52.5 ? 1 : -1
-    eye.set(x - end * (10 - portrait * 6), 17 * scale, side > 0 ? 46 : 12 + 6 * scale)
+    const nearFlag = side > 0 && !wideDelivery
+    eye.set(x - end * (nearFlag ? 4 - portrait * 2 : 10 - portrait * 6),
+      (nearFlag ? 6.6 : 17) * scale, side > 0 ? 46 : 12 + 6 * scale)
     focus.set(x - end * 4, 0.6, side > 0 ? 24 : -9)
+    if (nearFlag) {
+      // Look over the taker's shoulder towards the penalty spot and far post.
+      focus.set(x - end * 6, 1.25, 25)
+      fov = 51 + portrait * 6
+    }
     if (wideDelivery) {
       const goalX = end > 0 ? 105 : 0
       eye.x = side > 0 ? x - end * 5 : goalX + end * 4
@@ -378,9 +385,10 @@ function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, p
     const inward = attacking ? cap(-z / Math.max(10, Math.abs(goalX - x)), -1, 1) : -z / 42
     const reach = (goalKick ? 12 : 10) * scale
     // Offset the lens from the taker's shoulder to separate the ball, wall and keeper.
-    eye.set(cap(x - d * reach, -7, 112), (goalKick ? 11 : 7) * scale,
+    eye.set(cap(x - d * reach, -7, 112), (goalKick ? 8.7 : attacking ? 5.3 : 7) * scale,
       cap(z - inward * reach + (3 - portrait * 2), -38, 38))
     focus.set(x + d * lead, 0.65, z + inward * lead)
+    if (attacking) focus.y = 1.08
     if (!goalKick && Math.abs(x - (105 - goalX)) < 6 && Math.abs(z) < 10) {
       // A defensive free kick inside the six-yard box must clear the goal frame.
       eye.set(x, 13 * scale, z + 17)

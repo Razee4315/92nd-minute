@@ -104,6 +104,23 @@
 #tag {
   margin-top: 14px;
 }
+#carrierName {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  font: italic 800 clamp(12px, 1.2vw, 16px)/1 'Barlow Condensed', sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .045em;
+  background: #071831cf;
+  padding: 3px 7px;
+  border-radius: 3px;
+  white-space: nowrap;
+  color: white;
+}
+@media (min-width: 891px) and (pointer: fine) {
+  .match:not(.setPiece) #carrierName { display: none; }
+}
 #marker svg {
   fill: var(--gold);
   stroke: #734610;
@@ -832,6 +849,48 @@
   }
 }
 
+/* Keep the middle of the frame clear from the flag to the far post. */
+.match.setPiece #pitchMap {
+  visibility: hidden;
+}
+.match.setPiece #notice {
+  top: max(12%, calc(var(--inset-top) + 66px));
+  left: var(--edge);
+  transform: none;
+  max-width: 31vw;
+  font-size: clamp(14px, 1.45vw, 19px);
+  line-height: 1.12;
+  padding: 6px 10px;
+  text-align: left;
+}
+.match.setPiece #strength {
+  top: max(12%, calc(var(--inset-top) + 66px));
+  right: var(--edge);
+  bottom: auto;
+  left: auto;
+  transform: none;
+  width: min(25vw, 250px);
+}
+.match.setPiece #strength small {
+  font-size: clamp(13px, 1.45vw, 18px);
+  padding: 3px 7px;
+}
+@media (max-height: 520px) {
+  .match.setPiece #notice, .match.setPiece #strength {
+    top: max(53px, calc(var(--inset-top) + 45px));
+  }
+  .match.setPiece #notice {
+    font-size: 12px;
+    padding: 4px 7px;
+  }
+}
+@media (orientation: portrait) {
+  .match.setPiece #notice, .match.setPiece #strength {
+    top: max(78px, calc(var(--inset-top) + 60px));
+    max-width: 44vw;
+  }
+  .match.setPiece #strength { width: 39vw; }
+}
 /* Keep the carrier's face clear during the save cutaway. */
 .match #notice.keeper {
   top: max(80px, calc(var(--inset-top) + 70px));

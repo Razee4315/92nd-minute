@@ -49,6 +49,7 @@ main.innerHTML = `
 </header>
 ${lobby}
 <div id="onPitch" hidden>
+ <span id="carrierName"></span>
  <section id="notice" hidden></section>
  <div id="subToast" hidden role="status" aria-live="polite"></div>
  <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>⊕</div>
@@ -170,6 +171,7 @@ const clockEl = $('clock')
 const addedEl = $('added')
 const scorelineEl = $('scoreline')
 const markerEl = $('marker')
+const carrierName = $('carrierName')
 const bullEl = $('bull')
 const whoEl = $('who')
 const whoNumEl = whoEl.querySelector('b')!
@@ -1276,7 +1278,7 @@ function action(k: string, source = k) {
   const restart = m.phase === 'restart' ? m.restart : ''
   const shoot = k === 'KeyD' || k === 'Space'
   const kind = k === 'KeyS' || k === 'Enter' ? 'pass' :
-    k === 'KeyA' || (shoot && (restart === 'Throw-in' || restart === 'Corner')) ? 'lob' : null
+    k === 'KeyA' || (shoot && (restart === 'Throw-in' || restart === 'Corner' || restart === 'Goal kick')) ? 'lob' : null
   if (kind) {
     cancelPass()
     if (m.holder?.team !== 0 || m.pending || m.keeperAI || m.charge >= 0 ||
@@ -1497,6 +1499,10 @@ function hud(point: { x: number; y: number }) {
     markerEl.style.transform = 'translate3d(' + mx + 'px,' + my + 'px,0) translate(-50%,-100%)'
   }
   markerEl.hidden = point.x < 0 || point.x > innerWidth
+  setText(carrierName, p.name)
+  carrierName.hidden = markerEl.hidden || my < 92 || mx < 40 || mx > innerWidth - 40
+  if (!carrierName.hidden) carrierName.style.transform =
+    'translate3d(' + mx + 'px,' + (my - 20) + 'px,0) translate(-50%,-100%)'
   setText(whoNumEl, String(p.number))
   setText(whoNameEl, p.name)
   const energyPct = Math.round(p.energy * 100)
@@ -1512,8 +1518,12 @@ function hud(point: { x: number; y: number }) {
   const offence = m.possession === 0
   const throwing = m.phase === 'restart' && m.restart === 'Throw-in' && offence
   const penalty = m.phase === 'restart' && m.restart === 'Penalty' && offence
+  const goalKick = m.phase === 'restart' && m.restart === 'Goal kick' && offence
+  const corner = m.phase === 'restart' && m.restart === 'Corner' && offence
   const tip = penalty ? 'D Hold to shoot' : throwing
     ? 'S Throw|A Long throw'
+    : corner ? 'S Short|A Cross'
+    : goalKick ? 'S Pass|A Long kick'
     : offence
       ? 'W Sprint|S Pass|A Lob|E Through|D Shoot|T Tactics'
       : 'Q Switch|E Press|D Tackle|A Slide|T Tactics'
@@ -1523,11 +1533,11 @@ function hud(point: { x: number; y: number }) {
       .split('|')
       .map((t) => '<span><kbd>' + t[0] + '</kbd>' + t.slice(1) + '</span>')
       .join('')
-    $('through').hidden = !offence || throwing || penalty
-    $('lob').hidden = $('dash').hidden = throwing || penalty
+    $('through').hidden = !offence || throwing || penalty || corner || goalKick
+    $('lob').hidden = $('dash').hidden = throwing || penalty || corner || goalKick
     $('pass').hidden = penalty
     $('pass').textContent = throwing ? 'Throw' : offence ? 'Pass' : 'Switch'
-    $('shoot').textContent = throwing ? 'Long' : offence ? 'Shoot' : 'Tackle'
+    $('shoot').textContent = corner ? 'Cross' : throwing || goalKick ? 'Long' : offence ? 'Shoot' : 'Tackle'
     $('dash').textContent = 'Sprint'
     $('lob').textContent = offence ? 'Lob' : 'Slide'
   }
@@ -1550,15 +1560,18 @@ function hud(point: { x: number; y: number }) {
     }
   }
   const restart = m.phase === 'restart'
+  main.classList.toggle('setPiece', restart && m.restart !== 'Kick-off' && m.restart !== 'Offside')
   const instruction = throwing
     ? 'Aim and throw'
     : m.restart === 'Penalty'
       ? 'Hold shoot'
       : m.restart === 'Corner'
-        ? 'Pass or lob'
-        : m.restart === 'Free kick'
-          ? 'Pass or shoot'
-          : 'Pass to play'
+        ? 'Short pass or cross'
+        : m.restart === 'Goal kick'
+          ? 'Pass or kick long'
+          : m.restart === 'Free kick'
+            ? 'Pass or shoot'
+            : 'Pass to play'
   const note = m.keeperAI
     ? clubs[m.possession] + '  ·  Keeper distributing'
     : restart
@@ -1584,7 +1597,8 @@ function hud(point: { x: number; y: number }) {
   if (delivery) {
     const power = passPower()
     const percent = Math.round(power * 100)
-    const label = delivery.action === 'lob' ? 'LOB' : 'PASS'
+    const label = throwing ? (delivery.action === 'lob' ? 'LONG THROW' : 'THROW') :
+      delivery.action === 'lob' ? (corner ? 'CROSS' : goalKick ? 'LONG KICK' : 'LOB') : 'PASS'
     setText(strengthLabelEl, label + ' ' + percent + '%')
     meterEl.setAttribute('aria-valuenow', String(percent))
     powerEl.style.transform = 'scaleX(' + power + ')'

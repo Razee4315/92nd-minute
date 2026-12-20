@@ -342,6 +342,7 @@ export class Match {
   } | null = null
   private flight = 0
   private passSpot: V | null = null
+  private cornerRuns: { p: Footballer; target: V; delay: number }[] = []
   private postGrace = 0
   private nextAI = 0
   private blockedUntil = 0
@@ -662,6 +663,7 @@ export class Match {
       p.header = -5
     }
     this.passSpot = null
+    this.cornerRuns.length = 0
     this.postGrace = 0
     this.hasWall = false
     this.tacticalCtx = null
@@ -714,18 +716,33 @@ export class Match {
     }
     if (kind === 'Corner') {
       this.stats[team].corners++
-      for (const p of this.players) {
-        if (p.sentOff) continue
-        if (p.i === taker || !p.role) continue
-        if (p.team === team ? p.role >= 6 : p.role <= 5) {
-          const k = p.team === team ? p.role - 6 : p.role - 1
-          this.place(
-            p,
-            x - d * (p.team === team ? 10 + (k % 2) * 4 : 7 + (k % 2) * 3),
-            -9 + k * 4.5,
-          )
+      const side = Math.sign(z) || 1
+      const outfield = this.players.filter(p => !p.sentOff && p.role && p.i !== taker)
+      const attack = outfield.filter(p => p.team === team).reverse()
+      const defence = outfield.filter(p => p.team !== team)
+      // Near-post dart, penalty-spot check, far post, second ball and short option.
+      // Markers start goal side and react a fraction later than their runners.
+      const routes = [
+        [10.2, 6.4, 6.1, 4.3], [12.6, -1.4, 10.1, .5], [9.3, -8.4, 7.1, -5.8],
+        [18, 4.5, 16.4, 2.9], [7.3, 24.8, 4.9, 26.4],
+      ]
+      routes.forEach(([depth, width, toDepth, toWidth], i) => {
+        for (const marking of [false, true]) {
+          const p = (marking ? defence : attack)[i]
+          if (!p) continue
+          const offset = marking ? 1.65 : 0
+          const lane = marking ? (i === 4 ? -4.1 : -.8) : 0
+          this.place(p, x - d * (depth - offset), side * (width + lane))
+          p.face.copy(spot).sub(p.pos).setY(0).normalize()
+          this.cornerRuns.push({
+            p, target: v(x - d * (toDepth - offset), side * (toWidth + lane)),
+            delay: .13 + (i % 3) * .19 + (marking ? .22 : 0),
+          })
         }
-      }
+      })
+      const keeper = this.players[(1 - team) * 11]
+      this.place(keeper, x - d * 1.25, side * 1.3)
+      keeper.face.copy(spot).sub(keeper.pos).setY(0).normalize()
     }
     if (kind === 'Free kick') {
       const goal = v(d > 0 ? 105 : 0, 0)
@@ -3276,6 +3293,14 @@ export class Match {
     const cpu = this.holder && (this.holder.team === 1 || this.auto || this.keeperAI)
     if (this.charge >= 0) this.aim = cap(this.aim + input.z * h * 5.6, -3.24, 3.24)
     if (this.phase === 'restart') {
+      if (this.restart === 'Corner') {
+        for (const { p, target, delay } of this.cornerRuns) {
+          if (this.timer < delay || p.sentOff) continue
+          _wish.subVectors(target, p.pos).multiplyScalar(2.2).clampLength(0, 3.4)
+          this.run(p, _wish, h, false, false, true)
+          p.face.copy(this.ball.p).sub(p.pos).setY(0).normalize()
+        }
+      }
       const restartDelay =
         this.restart === 'Kick-off' ||
         this.restart === 'Penalty' ||

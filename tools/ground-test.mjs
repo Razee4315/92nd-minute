@@ -44,6 +44,15 @@ try {
     })
     await page.keyboard.up('ArrowRight')
     assert.ok(alignment>.99,kind+' screen right '+alignment)
+    const key = kind==='Corner' || kind==='Goal kick' ? 'd' : 's'
+    await page.keyboard.down(key)
+    await page.waitForFunction(()=>Number(document.querySelector('#strength .meter').getAttribute('aria-valuenow'))>=48)
+    assert.ok(await page.locator('#strength').isVisible())
+    await snap('power-'+kind.replace(' ','-')+Math.sign(z))
+    await page.keyboard.up(key)
+    await page.waitForFunction(()=>fixture().phase==='play')
+    await page.waitForFunction(()=>fixture().owner===-1)
+    assert.ok(await page.locator('#strength').isHidden())
   }
   await page.evaluate(async()=>{
     const {setGround}=await import('/src/ground.ts')
