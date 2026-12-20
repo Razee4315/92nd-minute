@@ -54,6 +54,21 @@ try {
     await page.waitForFunction(()=>fixture().owner===-1)
     assert.ok(await page.locator('#strength').isHidden())
   }
+  for (const [width,height] of [[844,390],[390,844]]) {
+    await page.setViewportSize({width,height})
+    await page.evaluate(()=>fixture().begin('Corner',0,104.7,33.67))
+    await page.waitForFunction(()=>document.querySelector('#shoot').textContent==='Cross')
+    const box = await page.locator('#shoot').boundingBox()
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+    await page.mouse.down()
+    await page.locator('#strength.passing').waitFor()
+    await page.waitForTimeout(250)
+    await snap('touch-cross'+width)
+    await page.mouse.up()
+    await page.waitForFunction(()=>fixture().owner===-1)
+  }
+  await page.setViewportSize({width:1200,height:675})
+  await page.evaluate(()=>fixture().begin('Free kick',0,82,-3))
   await page.evaluate(async()=>{
     const {setGround}=await import('/src/ground.ts')
     const {nightStands,daylight,soil,scene}=await import('/src/stage.ts')

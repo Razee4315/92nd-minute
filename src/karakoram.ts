@@ -28,8 +28,8 @@ export function buildRange(parent: T.Group) {
     const y = sky.attributes.position.getY(i) / 275
     tint
       .copy(horizon)
-      .lerp(lowSky, T.MathUtils.smoothstep(y, -0.1, 0.32))
-      .lerp(zenith, T.MathUtils.smoothstep(y, 0.21, 0.88))
+      .lerp(lowSky, T.MathUtils.smoothstep(y, -0.1, 0.19))
+      .lerp(zenith, T.MathUtils.smoothstep(y, 0.16, 0.59))
     skyTint.push(tint.r, tint.g, tint.b)
   }
   sky.setAttribute('color', new T.Float32BufferAttribute(skyTint, 3))
@@ -74,8 +74,8 @@ export function buildRange(parent: T.Group) {
       const phase = 77 * layer
       const ridge = (s: number) => 1 - Math.abs(2 * noise(x * s + phase, z * s) - 1)
       const height =
-        [47, 23, 9][layer] +
-        [55, 44, 22][layer] *
+        [26, 15, 7][layer] +
+        [34, 25, 12][layer] *
           (0.54 * ridge(4) + 0.29 * ridge(13) + 0.12 * ridge(34) + 0.05 * ridge(91))
       for (let j = 0; j <= rows; j++) {
         const t = j / rows,
@@ -106,14 +106,14 @@ export function buildRange(parent: T.Group) {
     normal.fromBufferAttribute(rock.attributes.normal, i)
     const y = positions[3 * i + 1]
     const lit = T.MathUtils.smoothstep(normal.dot(sun), -0.14, 0.72)
-    const cap = T.MathUtils.smoothstep(y + normal.y * 11 + hash(i, 71) * 7, 63, 73)
+    const cap = T.MathUtils.smoothstep(y + normal.y * 7 + hash(i, 71) * 5, 38, 44)
     tint
       .copy(shade)
       .lerp(stone, lit)
       .multiplyScalar(0.7 + 0.44 * hash(i, 17))
       .lerp(ice, cap)
       .lerp(snow, cap * lit)
-      .lerp(haze, [0.31, 0.14, 0.03][layer] + 0.24 * (1 - T.MathUtils.smoothstep(y, 0, 56)))
+      .lerp(haze, [0.29, 0.13, 0.03][layer] + 0.2 * (1 - T.MathUtils.smoothstep(y, 0, 34)))
     colors.push(tint.r, tint.g, tint.b)
   }
   rock.setAttribute('color', new T.Float32BufferAttribute(colors, 3))

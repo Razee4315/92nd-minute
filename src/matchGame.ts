@@ -708,6 +708,9 @@ async function start() {
   const awayCodeKit = m.away ? ours : theirs
   clubCodes = [teams[homeCodeKit].code, teams[awayCodeKit].code]
   setup.setRoster(m, flow.order)
+  for (const player of [...m.players, ...m.bench]) {
+    pitch.byNumber.get(player.number)?.setName(player.name)
+  }
   const chosenMentality = select('mentality').value as TacticalMentality
   applyMentality(
     MENTALITY_ORDER.includes(chosenMentality) ? chosenMentality : 'balanced',

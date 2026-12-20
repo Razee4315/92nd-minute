@@ -147,7 +147,7 @@ function buildValley() {
       const x = along ? random() * 148 - 21.5 : 52.5 + s * (67 + random() * 12)
       const z = along ? s * (50 + random() * 9) : random() * 94 - 47
       if (z < 0 && Math.abs(x - 30) < 8) continue
-      const h = 7 + random() * 14
+      const h = 5 + random() * (along ? 11 : 6)
       block(x, h * 0.35, z, 0.19, h * 0.7, 0.18, 0x4c3927)
       const base = random() > 0.4 ? 1.1 : 1.9
       for (let k = 0; k < 5; k++) {
@@ -192,7 +192,7 @@ function buildValley() {
         mesh(face, material, x, 0.56, 39.8 * s, group).rotation.y = s > 0 ? Math.PI : 0
       }
       for (const z of [-16, 16]) {
-        mesh(face, material, 52.5 + 61.7 * s, 1, z, group).rotation.y = (-s * Math.PI) / 2
+        mesh(face, material, 52.5 + 61.62 * s, 1, z, group).rotation.y = (-s * Math.PI) / 2
       }
     }
     return group

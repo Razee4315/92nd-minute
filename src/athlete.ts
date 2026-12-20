@@ -75,20 +75,34 @@ const [bodyGeo, cloth, normal, faceNormal, { rig, clips }] = await Promise.all([
   texture('head_normal'),
   motion,
 ])
-const numbers = new Map<number, T.Texture>()
-function digits(number: number) {
-  const cached = numbers.get(number)
-  if (cached) return cached
+// Keep one atlas per actor so opposite teams can share a number but have
+// independent lettering. Red is the shorts number, green is the shirt print.
+function kitPrint(number: number) {
   const { tex, ctx } = canvas(256, 256)
   ctx.scale(0.5, 0.5)
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, 512, 512)
-  ctx.fillStyle = 'white'
-  ctx.font = 'bold 420px Arial'
   ctx.textAlign = 'center'
-  ctx.fillText(String(number), 256, 404, 485)
-  numbers.set(number, tex)
-  return tex
+  let current: string | undefined
+  function setName(name: string) {
+    if (name === current) return
+    current = name
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.fillStyle = 'black'
+    ctx.fillRect(0, 0, 512, 512)
+    ctx.fillStyle = name ? '#f00' : 'white'
+    ctx.font = 'bold 420px Arial'
+    ctx.fillText(String(number), 256, 404, 485)
+    if (name) {
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.fillStyle = '#0f0'
+      ctx.font = 'italic 800 88px "Barlow Condensed", sans-serif'
+      ctx.fillText(name.toUpperCase(), 256, 102, 456)
+      ctx.font = 'bold 376px Arial'
+      ctx.fillText(String(number), 256, 425, 448)
+    }
+    tex.needsUpdate = true
+  }
+  setName('')
+  return { tex, setName }
 }
 function kit(p: Player, tint: T.Color) {
   const keeper = Math.abs(p.id) === 1
@@ -107,7 +121,7 @@ function kit(p: Player, tint: T.Color) {
     ink.set(darkPrint ? '#141929' : index === 0 ? '#ffdd52' : '#ffffff')
   }
   setClub(p.id < 0 ? 1 : 0)
-  const tex = digits(Math.abs(p.id))
+  const { tex, setName } = kitPrint(Math.abs(p.id))
   const m = new T.MeshStandardMaterial({
     map: cloth,
     normalMap: normal,
@@ -190,7 +204,7 @@ function kit(p: Player, tint: T.Color) {
      }
      if(rest.z<-.02&&design!=-2.){
        vec2 q=vec2(.5-rest.x/.30,(h-1.005)/.407);
-       if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=texture2D(digits,q).r;
+       if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=texture2D(digits,q).g;
      }
    }
    if(x>=.209&&h>1.1){
@@ -274,7 +288,7 @@ function kit(p: Player, tint: T.Color) {
    }`,
         )
   }
-  return { material: m, setClub }
+  return { material: m, setClub, setName }
 }
 const up = new V(0, 1, 0)
 function actorBones() {
@@ -429,7 +443,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     m.boundingSphere = new T.Sphere(new V(0, 0.91, 0), 1.42)
     return m
   }
-  const { material, setClub } = kit(p, skinTint)
+  const { material, setClub, setName } = kit(p, skinTint)
   const body = part(bodyGeo, material)
   body.name = 'kit-' + p.id
   const [face, faceMap] = await Promise.all([geometry(head + '_head'), texture(head + '_head')])
@@ -964,5 +978,5 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       lookup[s + 'Finger0'].rotateZ(0.46 * fist)
     }
   }
-  return Object.assign(animate, { group, setClub })
+  return Object.assign(animate, { group, setClub, setName })
 }
