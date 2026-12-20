@@ -11,8 +11,9 @@ import {
 } from './stadium'
 import { stadiumMood, updateBallTelemetry } from './stadiumAtmosphere'
 import { render, quality } from './lens'
-import { indicators, liveTrail, type TrailStyle } from './indicators'
+import { indicators, liveTrail, resetIndicators, type TrailStyle } from './indicators'
 import { smooth } from './play'
+import { sweet } from './freekick'
 import { booking, type Match, type Input } from './match'
 import type { LivePose, GoalkeepingPose } from './liveMotion'
 import { clearTurfBursts, emitTurfBurst, slideSpray } from './slideSpray'
@@ -224,6 +225,7 @@ const camInput: CameraInput = {
 }
 
 export function resetPitchEffects() {
+  resetIndicators()
   spot.visible = false
   dropZone.visible = false
   slideSpray()
@@ -372,7 +374,7 @@ export function drawMatch(
   cCamInput.replayScorer = replay ? replayScorer : -1
   cCamInput.replayFocusZ = replay ? replayFocusZ : undefined
   camInput.reducedMotion = noMotion.matches
-  camInput.phase = m.phase
+  camInput.phase = m.pending?.fromSet && !replay ? 'restart' : m.phase
   camInput.restart = m.restart
   camInput.live = m.live
   camInput.control = m.control
@@ -630,6 +632,10 @@ export function drawMatch(
     s.trailAge > 0 ? s.trailAge : isCrossTrail || isPowerTrail ? freeAge : 0
 
   if (!noMotion.matches) {
+    if (m.surface === 'soil' && freeAge === 0 && time > lastBurstFrameTime &&
+        goal < 0 && s.owner < 0 && ball.y < .55 && ballSpeed > 6 && !isPowerTrail) {
+      emitTurfBurst('kick', ball.x, .02, ball.z, s.velocity.x, s.velocity.z, cap(ballSpeed / 18, .45, 1.2), time)
+    }
     if (
       ((s.trailAge > 0 && s.trailAge < 0.08 && lastTrailAge <= 0) ||
         (isPowerTrail && effectiveTrailAge > 0 && effectiveTrailAge < 0.08 && lastTrailAge <= 0)) &&
@@ -734,19 +740,11 @@ export function drawMatch(
       aimDir.set((m.dir(0) > 0 ? 105 : 0) - m.active.pos.x, 0, m.aim - m.active.pos.z).normalize()
       direction = aimDir
     }
+    if (ours && m.pending) {
+      direction = aimDir.copy(m.pending.velocity).setY(0).normalize()
+    }
   }
-  indicators(
-    ours ? ball : m.active.pos,
-    direction,
-    -1,
-    null,
-    time,
-    m.active.pos,
-    !show,
-    m.active.energy,
-  )
-  liveTrail(ball, s.velocity, effectiveTrailAge, trailStyle, frameBend)
-
+  let offside = false
   spot.visible = show && ours && m.owner === m.control && !m.pending && m.charge < 0
   if (spot.visible) {
     let id: number
@@ -776,7 +774,7 @@ export function drawMatch(
     if (id !== -1) {
       spot.position.copy(m.players[id].pos).y = 0.053
       const originX = m.holder ? m.holder.pos.x : ball.x
-      const offside = isReceiverOffside(m, id, originX)
+      offside = isReceiverOffside(m, id, originX)
       spot.material.color.setHex(offside ? 0xffb84d : 0xf6faff)
       spot.material.opacity = offside ? 0.88 : 0.82
     } else {
@@ -785,6 +783,28 @@ export function drawMatch(
   } else {
     cachedReceiverOwner = -1
   }
+
+  indicators(
+    ours ? ball : m.active.pos,
+    direction,
+    -1,
+    null,
+    time,
+    m.active.pos,
+    !show,
+    m.active.energy,
+    {
+      onBall: ours,
+      charging: m.charge >= 0,
+      chargePower: m.power,
+      sweetSpot: m.charge >= 0 && sweet(m.power),
+      spin: m.spin,
+      restart: m.phase === 'restart' ? m.restart : m.pending?.fromSet ?? null,
+      offside,
+      snap: Boolean(m.pending),
+    },
+  )
+  liveTrail(ball, s.velocity, effectiveTrailAge, trailStyle, frameBend)
 
   // Subtle aerial drop-zone ring when a lofted pass, cross, goal kick, or high ball is in flight.
   const passSpot = m.aerialSpot

@@ -294,6 +294,7 @@ export class Match {
   }[] = []
   ball = { p: new V(), v: new V(), q: new Quaternion() }
   phase: Phase = 'restart'
+  surface: 'grass' | 'soil' = 'grass'
   restart: Restart = 'Kick-off'
   reason = ''
   timer = 0
@@ -339,6 +340,7 @@ export class Match {
     shotType?: ShotType
     knuckle?: number
     fromSet?: Restart | null
+    approach?: { start: V; plant: V; duration: number }
   } | null = null
   private flight = 0
   private passSpot: V | null = null
@@ -705,7 +707,10 @@ export class Match {
         : kind === 'Corner'
           ? unit(-d * 0.38, -Math.sign(z))
           : v(d, 0)
-    this.place(this.holder, x - 0.54 * facing.x, z - 0.54 * facing.z)
+    const runUp = kind === 'Goal kick' ? 1.88 : kind === 'Free kick' ? 1.58 : kind === 'Corner' ? 1.25 : 0.54
+    this.place(this.holder, x - runUp * facing.x, z - runUp * facing.z)
+    // Set up on the field side of the flag, leaving a clear path to the ball.
+    if (kind === 'Corner') this.holder.pos.x -= d * 1.05
     this.holder.face.copy(facing)
     if (kind === 'Throw-in') {
       this.holder.pos.z = Math.sign(z) * 34.02
@@ -1226,7 +1231,14 @@ export class Match {
       this.stats[p.team].passes++
     }
     const facing = velocity.clone().setY(0).normalize()
-    if (set && !throwIn) p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
+    const approach = set === 'Corner' || set === 'Goal kick' || set === 'Free kick'
+      ? {
+          start: p.pos.clone(),
+          plant: spot.clone().setY(0).addScaledVector(facing, -0.56),
+          duration: set === 'Goal kick' ? 0.45 : set === 'Free kick' ? 0.39 : 0.34,
+        }
+      : undefined
+    if (set && !throwIn && !approach) p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
     if (set && throwIn) p.face.copy(facing)
     else {
       // Smoothly initiate turning toward the kick direction without a single-frame yaw snap.
@@ -1236,7 +1248,7 @@ export class Match {
       const yaw = curYaw + cap(diff, -0.32, 0.32)
       p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
     }
-    const at = this.time + (punt ? 0.54 : throwIn || distribute ? 0.28 : this.shot ? 0.145 : 0.112)
+    const at = this.time + (approach?.duration ?? (punt ? 0.54 : throwIn || distribute ? 0.28 : this.shot ? 0.145 : 0.112))
     if (set === 'Free kick') this.wallJump = this.shot ? at : -1
     if (throwIn) p.throwing = at
     else if (distribute) {
@@ -1258,6 +1270,7 @@ export class Match {
       shotType: this.shot ? shotType : undefined,
       knuckle,
       fromSet: set,
+      approach,
     }
     this.charge = -1
     this.phase = 'play'
@@ -1963,6 +1976,7 @@ export class Match {
           const yaw = curYaw + cap(diff, -20 * h, 20 * h)
           p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
         }
+        if (k.approach) continue
         if (!k.throwIn && !k.punt && !p.holding && p.vel.lengthSq() > 0.04) {
           _carryStep.copy(p.vel).multiplyScalar(h * 0.28)
           p.pos.add(_carryStep)
@@ -2535,7 +2549,7 @@ export class Match {
     let hitPost = false
     for (let s = 0; s < subSteps; s++) {
       _prevBallPos.copy(b.p)
-      const stepRes = stepBallPhysics(b, this.ballSpin, subH, false)
+      const stepRes = stepBallPhysics(b, this.ballSpin, subH, false, this.surface)
       if (stepRes.bounced && stepRes.impactSpeed > maxBounceImpact) {
         bounced = true
         maxBounceImpact = stepRes.impactSpeed
@@ -3329,6 +3343,16 @@ export class Match {
     this.stats[this.possession].possessionTime += h
     if (this.pending) {
       const k = this.pending
+      // During a run-up only the player moves. Decelerate into the plant
+      // before contact, keeping the restart spot fixed through the wind-up.
+      if (k.approach) {
+        const { start, plant, duration } = k.approach
+        const t = cap((this.time - k.at + duration) / (duration - 0.045), 0, 1)
+        const p = this.holder
+        p.pos.lerpVectors(start, plant, smooth(t))
+        p.vel.subVectors(plant, start).multiplyScalar(6 * t * (1 - t) / (duration - 0.045))
+        p.cycle += p.vel.length() * h / 1.85
+      }
       this.ball.p.lerpVectors(k.from, k.spot, smooth(1 - (k.at - this.time) / 0.12))
       if (k.throwIn) {
         throwCenter(

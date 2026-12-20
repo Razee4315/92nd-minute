@@ -699,6 +699,7 @@ async function start() {
     Math.random() * Math.PI * 2,
   )
   const ground = flow.league.current ? 'night' : select('ground').value
+  m.surface = ground === 'skardu' ? 'soil' : 'grass'
   pitch.setGround(ground)
   pitch.setKits(ours, theirs, m.away)
   pitch.resetPitchEffects()
@@ -1563,7 +1564,8 @@ function hud(point: { x: number; y: number }) {
     }
   }
   const restart = m.phase === 'restart'
-  main.classList.toggle('setPiece', restart && m.restart !== 'Kick-off' && m.restart !== 'Offside')
+  main.classList.toggle('setPiece', (restart || Boolean(m.pending?.fromSet)) &&
+    m.restart !== 'Kick-off' && m.restart !== 'Offside')
   const instruction = throwing
     ? 'Aim and throw'
     : m.restart === 'Penalty'

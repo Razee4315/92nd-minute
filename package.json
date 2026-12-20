@@ -3,7 +3,7 @@
   "version": "1.1.1",
   "description": "",
   "scripts": {
-    "test": "tsx test.ts && tsx game-test.ts && tsx match-test.ts && tsx simulation-test.ts && tsx keeper-test.ts && tsx league-test.ts && tsx challenge-test.ts && tsx gameplay-test.ts && tsx passing-test.ts && tsx motion-test.ts && tsx camera-replay-test.ts && tsx frame-budget-test.ts",
+    "test": "tsx test.ts && tsx game-test.ts && tsx match-test.ts && tsx simulation-test.ts && tsx keeper-test.ts && tsx league-test.ts && tsx challenge-test.ts && tsx gameplay-test.ts && tsx passing-test.ts && tsx indicator-test.ts && tsx motion-test.ts && tsx camera-replay-test.ts && tsx frame-budget-test.ts",
     "test:browser": "node tools/browser-tests.mjs",
     "test:endurance": "tsx tools/endurance.ts",
     "tauri": "tauri",

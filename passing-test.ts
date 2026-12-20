@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { Match, neutral } from './src/match'
 import { R } from './src/play'
+import { stepBallPhysics } from './src/matchPhysics'
 
 function setup() {
   const m = new Match()
@@ -117,3 +118,26 @@ wide.players[8].pos.set(44, 0, 7.4)
 wide.tick(1 / 90)
 assert.equal(wide.owner, 8)
 console.log('Lob weight, restart aim, default corner and loose-ball recovery passed')
+
+for (const kind of ['Corner', 'Goal kick'] as const) {
+  const m = loft(kind, 0.65, 0, 0)
+  const atRest = m.ball.p.clone()
+  const from = m.holder.pos.clone()
+  for (let i = 0; i < 20; i++) {
+    m.tick(1 / 90)
+    assert.ok(m.ball.p.distanceTo(atRest) < 1e-6, 'Ball moved before contact')
+  }
+  assert.ok(from.distanceTo(m.holder.pos) > 0.25, 'Taker must step into the delivery')
+  for (let i = 0; i < 25; i++) m.tick(1 / 90)
+  assert.ok(m.ball.v.length() > 5)
+}
+
+function surfaceBall(surface: Match['surface'], vertical: number) {
+  const ball = setup().ball
+  ball.v.set(8, vertical, 0)
+  const spin = { side: 0, top: 0, rate: 0 }
+  for (let i = 0; i < 24; i++) stepBallPhysics(ball, spin, 1 / 90, false, surface)
+  return ball.p
+}
+assert.ok(surfaceBall('soil', 0).x > surfaceBall('grass', 0).x)
+assert.ok(surfaceBall('soil', -6).y > surfaceBall('grass', -6).y)

@@ -63,6 +63,7 @@ export function stepBallPhysics(
   spin: SpinState,
   h: number,
   net = false,
+  surface: 'grass' | 'soil' = 'grass',
 ): { bounced: boolean; impactSpeed: number } {
   const { p, v, q } = ball
   const ground = p.y <= R + 1e-4 && v.y <= 0.01
@@ -76,7 +77,8 @@ export function stepBallPhysics(
       // Slightly higher turf resistance at low rolling speeds so gentle passes settle crisply.
       const lowFactor = 1 - smooth((hSpeed - 1.2) / 3.4)
       const mu = TURF_FRICTION + (SLOW_TURF_FRICTION - TURF_FRICTION) * lowFactor
-      const decel = Math.min(mu, hSpeed / h)
+      // Firm packed earth carries a rolling ball farther than cut turf.
+      const decel = Math.min(mu * (surface === 'soil' ? 0.84 : 1), hSpeed / h)
       a.x -= (v.x / hSpeed) * decel
       a.z -= (v.z / hSpeed) * decel
       // Grass-skid lateral swerve so curled ground through balls bend around defenders back onto target.
@@ -138,7 +140,7 @@ export function stepBallPhysics(
       bounced = true
       // Lively pitch restitution, slightly more damped on heavy slams.
       const restitution = cap(0.55 - 0.011 * impactSpeed, 0.41, 0.55)
-      v.y = impactSpeed * restitution
+      v.y = impactSpeed * (restitution + (surface === 'soil' ? 0.055 : 0))
 
       // Wet-turf spin bite: backspin checks up harder, topspin skids forward faster.
       const steepness = cap(impactSpeed / Math.max(1.5, hSpeed), 0, 1.4)
