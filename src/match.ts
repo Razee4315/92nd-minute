@@ -1167,7 +1167,7 @@ export class Match {
         : launchHorizontalSpeed(length, duration, !loft)
       const line = to.clone().sub(spot).setY(0)
       const perp = lateralPerp(line.x, line.z)
-      velocity = line.normalize().multiplyScalar(hSpeed)
+      velocity = line.normalize().multiplyScalar(kickoff >= 0 ? hSpeed * 1.14 : hSpeed)
       const speedScale = loft
         ? Math.pow(cap((hSpeed * 0.85) / 22, 0.2, 1.35), 0.62)
         : cap(hSpeed / 18, 0.25, 1)
@@ -1323,7 +1323,9 @@ export class Match {
     this.bend = 0
     clearSpin(this.ballSpin)
     this.target = -1
-    this.blockedUntil = this.time + 0.54
+    // Brief protection against instant tackle loops. A hard reception is
+    // vulnerable sooner than a controlled turnover.
+    this.blockedUntil = this.time + (hands ? 0.54 : incomingSpeed > 10 ? 0.11 : 0.23)
     this.control =
       p.team === 0 && (p.role || p.i === this.manualKeeper) ? p.i : this.nearest(0, p.pos)
     this.switchTime = 0.7
@@ -1358,9 +1360,12 @@ export class Match {
     if (manualControl && stickMag > 0.22) {
       const stickDir = unit(this.lastInput.x, this.lastInput.z)
       p.face.lerp(stickDir, 0.58).normalize()
-      const knock = this.lastInput.sprint ? 0.36 : 0.12
+      const pace = cap(incomingSpeed / 19, 0, 1)
+      const knock = this.lastInput.sprint ? 0.34 + pace * 0.22 : 0.1 + pace * 0.07
       const sprintBump = this.lastInput.sprint ? 0.045 : 0
       this.touchKick.copy(stickDir).multiplyScalar(knock)
+      // A driven ball keeps some of its original travel through the trap.
+      this.touchKick.addScaledVector(incomingVel.setY(0), pace * 0.012 / traits.technique)
       this.touchSettle = cap(
         (0.11 +
           incomingSpeed * 0.0085 +
@@ -1427,7 +1432,9 @@ export class Match {
       p.stun = Math.max(p.stun, 0.24)
       return
     }
-    if (dist > 1.24 || dir.dot(toward) < 0.28 || this.ball.p.y > 0.62) {
+    const exposed = gap(other.pos, this.ball.p) > 0.72 && along > dist
+    const reach = exposed ? 1.32 : 1.24 - 0.14 * other.shield
+    if (dist > reach || (dist > 0.39 && dir.dot(toward) < 0.28) || this.ball.p.y > 0.62) {
       p.vel.addScaledVector(dir.clone().setY(0).normalize(), 1.35)
       p.stun = Math.max(p.stun, 0.24)
       return
@@ -2226,7 +2233,7 @@ export class Match {
         p.tackle === 0 &&
         this.time >= this.blockedUntil
       ) {
-        if (this.holder.holding || this.held < 0.4 || (manual && !input.press)) continue
+        if (this.holder.holding || (!manual && this.held < 0.48) || (manual && !input.press)) continue
         if (!p.role) {
           const exposed = gap(this.holder.pos, p.pos) > gap(b, p.pos) + 0.24
           if (
@@ -2293,7 +2300,7 @@ export class Match {
           p.vel.length() > 4.2 &&
           faceDotBall > 0.85 &&
           aggressiveness > slideThreshold
-        const reach = manual ? 1.22 : profile.tackleReach
+        const reach = manual ? (ballExposed ? 1.3 : 1.1) : profile.tackleReach
         if (slide || (range < reach && (manual || aggressiveness > profile.tackleGate)))
           this.challenge(p, slide)
       }
@@ -2322,7 +2329,7 @@ export class Match {
     // Close control glues the ball tighter to the boots; sprint dribbling pushes rhythmic knock-on touches.
     const push = closeControl
       ? 0.43 + pace * (0.24 - 0.09 * Math.cos(2 * stride + 2.14))
-      : 0.48 + pace * (0.42 - 0.18 * Math.cos(2 * stride + 2.14))
+      : 0.48 + pace * (0.53 - 0.23 * Math.cos(2 * stride + 2.14))
 
     // Organic body-shielding: tuck the ball subtly onto the far foot away from a close challenger.
     let shieldOffset = 0
@@ -2361,7 +2368,17 @@ export class Match {
         : closeControl
           ? 30
           : 23
-    b.p.lerp(to, 1 - Math.exp(-h * tetherRate))
+    // Carry momentum through a cut before the next boot correction. Limit
+    // horizontal recovery so an outstretched trap cannot teleport across the body.
+    const blend = 1 - Math.exp(-h * tetherRate)
+    const coast = this.touchSettle > 0 ? 0.54 : closeControl ? 0.48 : 0.78
+    b.p.x += b.v.x * h * coast
+    b.p.z += b.v.z * h * coast
+    const maxStep = h * (this.touchSettle > 0 ? 8.5 : 11)
+    const correction = Math.min(blend, maxStep / Math.max(0.001, gap(b.p, to)))
+    b.p.x += (to.x - b.p.x) * correction
+    b.p.z += (to.z - b.p.z) * correction
+    b.p.y += (to.y - b.p.y) * blend
     if (this.time < this.blockedUntil - 0.2) b.p.y = Math.max(R, b.p.y)
     if (!p.role) {
       b.p.x = cap(b.p.x, 0.12, 104.88)
@@ -2621,7 +2638,7 @@ export class Match {
           const posScore = (1.55 - cDist) * 1.15
           const strengthScore = tr.strength * 2.4
           const momentumScore = Math.min(5.5, approach) * 0.24
-          const targetBonus = c.i === this.target ? 0.35 : 0
+          const targetBonus = c.i === this.target ? 0.08 : 0
           const poise = Math.sin(this.time * 13.7 + c.i * 4.3 + this.variation) * 0.18
           return strengthScore + momentumScore + posScore + targetBonus + poise
         }
@@ -2817,9 +2834,12 @@ export class Match {
         this.take(actor, true)
         return
       }
+      const facingBall = ((p.x - actor.pos.x) * actor.face.x +
+        (p.z - actor.pos.z) * actor.face.z) / Math.max(0.01, dist)
+      const reach = 0.87 + 0.12 * facingBall + (actor.i === this.target ? 0.09 : 0)
       if (
         !gk &&
-        dist < (this.shot ? 0.43 : actor.i === this.target ? 1.4 : 0.87) &&
+        dist < (this.shot ? 0.43 : reach) &&
         p.y < (this.shot ? 1.75 + actor.pos.y : 2.12) &&
         (!actor.wall || p.y + R > actor.pos.y)
       ) {
