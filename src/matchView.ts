@@ -555,6 +555,8 @@ export function drawMatch(
         : ball
     livePose.idle = 1 - smooth(r.pace / 2.9)
     livePose.lead = goal >= 0 ? i === s.scorer : i === s.owner
+    livePose.shotLoad = !replay && i === s.owner && m.charge >= 0 ? m.power : 0
+    livePose.approach = !replay && s.owner < 0 && (i === m.target || (i === m.control && m.receiving)) ? 1 : 0
     livePose.celebrationStyle = s.celebrationStyle
     livePose.frustrated = s.emoteKind === 1 ? emoteOn : 0
     livePose.relief = s.emoteKind === 2 ? emoteOn : 0
