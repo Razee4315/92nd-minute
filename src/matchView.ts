@@ -13,7 +13,7 @@ import { stadiumMood, updateBallTelemetry } from './stadiumAtmosphere'
 import { render, quality } from './lens'
 import { indicators, liveTrail, resetIndicators, type TrailStyle } from './indicators'
 import { drawFlightGuide } from './flightGuide'
-import { smooth } from './play'
+import { playerHeight, smooth, throwCenter } from './play'
 import { sweet } from './freekick'
 import { booking, type Match, type Input } from './match'
 import type { LivePose, GoalkeepingPose } from './liveMotion'
@@ -95,6 +95,7 @@ const boxTest = new T.Sphere(new V(), 2.85)
 const zero = new V()
 const idleDir = new V(1, 0, 0)
 const aimDir = new V()
+const releasePoint = new V()
 const markerPos = new V()
 
 const rig = createCameraRig()
@@ -812,7 +813,13 @@ export function drawMatch(
       snap: Boolean(m.pending),
     },
   )
-  if (manualAim) drawFlightGuide(ball, manualAim, m.surface)
+  if (manualAim) {
+    // Preview the release above the forehead, before the thrower swings forward.
+    const origin = m.restart === 'Throw-in'
+      ? throwCenter(releasePoint, m.holder.pos, aimDir, playerHeight(m.holder.number) / 1.821, 0)
+      : ball
+    drawFlightGuide(origin, manualAim, m.surface)
+  }
   liveTrail(ball, s.velocity, effectiveTrailAge, trailStyle, frameBend)
 
   // Subtle aerial drop-zone ring when a lofted pass, cross, goal kick, or high ball is in flight.

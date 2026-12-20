@@ -159,13 +159,16 @@ export function drawFlightGuide(origin: T.Vector3, aim: RestartAim, surface: 'gr
   const atGoal = path.out && Math.abs(end.z) < 3.66 && end.y < 2.5
   const distance = camera.position.distanceTo(end)
   const unitsPerPixel = 2 * distance * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, innerHeight)
+  marker.quaternion.copy(camera.quaternion)
   if (path.out) {
-    marker.quaternion.copy(camera.quaternion)
     marker.scale.setScalar(26 * unitsPerPixel)
   } else {
     marker.position.y = 0.066
-    marker.rotation.set(-Math.PI / 2, 0, 0)
-    marker.scale.setScalar(Math.max(scale * 1.45, 33 * unitsPerPixel))
+    // A true horizontal ring collapses to a hairline behind the corner flag.
+    // Keep its apparent pitch angle, with a minimum readable height.
+    const tilt = T.MathUtils.clamp((camera.position.y - marker.position.y) / distance, 0.43, 1)
+    const diameter = Math.max(scale * 1.45, 37 * unitsPerPixel)
+    marker.scale.set(diameter, diameter * tilt, 1)
   }
   markerFill.material.color.setHex(atGoal ? 0x5effcf : path.out ? 0xff9d36 : 0xffdf57)
 }
