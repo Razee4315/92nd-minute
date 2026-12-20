@@ -1,5 +1,6 @@
-import { MathUtils, Vector3 as V } from 'three'
+import { MathUtils, Quaternion, Vector3 as V } from 'three'
 import { clamp, R, smooth } from './play'
+import { clearSpin, stepBallPhysics } from './matchPhysics'
 
 const cap = MathUtils.clamp
 const TWO_PI = Math.PI * 2
@@ -15,6 +16,7 @@ export type IndicatorRestart =
   | 'Penalty'
 
 export type IndicatorOptions = {
+  suppressGroundArrow?: boolean
   /** True when the user's team has possession (false when defending/off-ball). */
   onBall?: boolean
   /** True while charging a shot (`m.charge >= 0`). */
@@ -31,6 +33,80 @@ export type IndicatorOptions = {
   offside?: boolean
   /** Force immediate angle snap (e.g. after instant target lock or release). */
   snap?: boolean
+}
+
+const FLIGHT_DT = 1 / 180
+const FLIGHT_STEPS = 12 * 180
+
+export function createFlightPath() {
+  return {
+    points: Array.from({ length: FLIGHT_STEPS + 1 }, () => new V()),
+    distances: new Float32Array(FLIGHT_STEPS + 1),
+    count: 1,
+    length: 0,
+    out: false,
+    body: { p: new V(), v: new V(), q: new Quaternion() },
+    spin: { side: 0, top: 0, rate: 0 },
+  }
+}
+
+export function traceFlightPath(
+  path: ReturnType<typeof createFlightPath>,
+  origin: V,
+  velocity: V,
+  surface: 'grass' | 'soil',
+) {
+  const { body, spin, points, distances } = path
+  body.p.copy(origin)
+  body.v.copy(velocity)
+  body.q.identity()
+  clearSpin(spin)
+  points[0].copy(origin)
+  path.count = 1
+  path.length = 0
+  path.out = false
+  // A flat kick starts in contact and previews the roll to rest.
+  const airborne = origin.y > R + 1e-4 || velocity.y > 0.01
+  for (let i = 1; i <= FLIGHT_STEPS; i++) {
+    const before = points[i - 1]
+    const previousVy = body.v.y
+    const { impactSpeed } = stepBallPhysics(body, spin, FLIGHT_DT, false, surface)
+    const { p, v } = body
+    const limitX = p.x > 105 + R ? 105 + R : p.x < -R ? -R : null
+    const limitZ = Math.abs(p.z) > 34 + R ? Math.sign(p.z) * (34 + R) : null
+    // A throw or corner can start outside the line and travel inward.
+    const tx = limitX !== null && (p.x - before.x) * (p.x - limitX) > 0
+      ? Math.max(0, (limitX - before.x) / (p.x - before.x)) : 1
+    const tz = limitZ !== null && (p.z - before.z) * (p.z - limitZ) > 0
+      ? Math.max(0, (limitZ - before.z) / (p.z - before.z)) : 1
+    // Recover the unclamped step height to place the marker at the contact,
+    // even when the integrator already applied the bounce to this sample.
+    const hitGround = airborne && p.y <= R
+    const stepY = impactSpeed > 0 ? before.y + (previousVy - impactSpeed) * FLIGHT_DT * 0.5 : p.y
+    const groundT = hitGround && stepY < before.y ? cap((before.y - R) / (before.y - stepY), 0, 1) : 1
+    const t = Math.min(tx, tz, groundT)
+    path.out = Math.min(tx, tz) < 1 && Math.min(tx, tz) <= groundT
+    const point = points[i].copy(before).lerp(p, t)
+    point.y = Math.max(R, MathUtils.lerp(before.y, stepY, t))
+    path.length += point.distanceTo(before)
+    distances[i] = path.length
+    path.count = i + 1
+    if (path.out || hitGround || (!airborne && v.lengthSq() < 0.0025)) break
+  }
+}
+
+export function sampleFlightPath(path: ReturnType<typeof createFlightPath>, distance: number, out: V) {
+  if (distance <= 0) return out.copy(path.points[0])
+  if (distance >= path.length) return out.copy(path.points[path.count - 1])
+  let low = 0
+  let high = path.count - 1
+  while (high - low > 1) {
+    const mid = (low + high) >>> 1
+    if (path.distances[mid] < distance) low = mid
+    else high = mid
+  }
+  return out.copy(path.points[low]).lerp(path.points[high],
+    (distance - path.distances[low]) / (path.distances[high] - path.distances[low]))
 }
 
 export type ReleaseKind = 'pass' | 'cross' | 'shot' | 'star'

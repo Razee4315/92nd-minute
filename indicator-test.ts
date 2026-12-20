@@ -6,17 +6,41 @@ import {
   computeRibbonSideVectors,
   computeViewScale,
   createAimTrackerState,
+  createFlightPath,
   createReleasePulseState,
   createTrailHistoryState,
   sampleLiveTrail,
+  sampleFlightPath,
   sampleReleasePulse,
   shortestAngleDelta,
   stepAimTracker,
   triggerReleasePulse,
+  traceFlightPath,
   wrapAngle,
 } from './src/indicatorMath'
 import { stepBallPhysics, type BallBody, type SpinState } from './src/matchPhysics'
 import { R } from './src/play'
+import { restartVelocity } from './src/restartStrike'
+
+const flight = createFlightPath()
+const flightOrigin = new V(40, R, 0)
+const heading = { x: 0.8, z: 0.6, elevation: 24, speed: 62 }
+traceFlightPath(flight, flightOrigin, restartVelocity(heading), 'grass')
+const landing = sampleFlightPath(flight, flight.length, new V())
+assert.equal(flight.out, false)
+assert.ok(Math.abs(landing.y - R) < 1e-6)
+assert.ok(Math.abs((landing.x - 40) * heading.z - landing.z * heading.x) < 1e-6)
+assert.ok(sampleFlightPath(flight, flight.length / 2, new V()).y > R + 1)
+
+traceFlightPath(flight, new V(40, 2, 34.4), new V(0, 5, -10), 'grass')
+assert.equal(flight.out, false)
+assert.ok(flight.length > 5)
+traceFlightPath(flight, new V(40, 2, 33.9), new V(0, 5, 10), 'grass')
+assert.equal(flight.out, true)
+assert.ok(Math.abs(sampleFlightPath(flight, flight.length, new V()).z - (34 + R)) < 1e-6)
+traceFlightPath(flight, flightOrigin, new V(6, 0, 0), 'grass')
+assert.ok(flight.length > 5)
+assert.equal(sampleFlightPath(flight, flight.length / 2, new V()).y, R)
 
 // 1. Angle wrapping & shortest-delta seam handling.
 assert.ok(Math.abs(wrapAngle(Math.PI * 3) - Math.PI) < 1e-6)

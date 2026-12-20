@@ -12,6 +12,7 @@ import {
 import { stadiumMood, updateBallTelemetry } from './stadiumAtmosphere'
 import { render, quality } from './lens'
 import { indicators, liveTrail, resetIndicators, type TrailStyle } from './indicators'
+import { drawFlightGuide } from './flightGuide'
 import { smooth } from './play'
 import { sweet } from './freekick'
 import { booking, type Match, type Input } from './match'
@@ -720,6 +721,8 @@ export function drawMatch(
 
   const show = m.live && !replay
   const ours = show && m.holder?.team === 0 && !m.keeperAI
+  const manualAim = ours && !m.auto && !m.pending && m.phase === 'restart' &&
+    m.restart !== 'Kick-off' ? m.manualAim : null
   let direction = idleDir
   let kickoffId = -1
   if (show) {
@@ -738,7 +741,9 @@ export function drawMatch(
       aimDir.copy(m.players[kickoffId].pos).sub(ball).setY(0).normalize()
       direction = aimDir
     }
-    if (m.charge >= 0) {
+    if (manualAim) {
+      aimDir.set(manualAim.x, 0, manualAim.z)
+    } else if (m.charge >= 0) {
       aimDir.set((m.dir(0) > 0 ? 105 : 0) - m.active.pos.x, 0, m.aim - m.active.pos.z).normalize()
       direction = aimDir
     }
@@ -747,7 +752,7 @@ export function drawMatch(
     }
   }
   let offside = false
-  spot.visible = show && ours && m.owner === m.control && !m.pending && m.charge < 0
+  spot.visible = show && ours && !manualAim && m.owner === m.control && !m.pending && m.charge < 0
   if (spot.visible) {
     let id: number
     if (kickoffId >= 0) {
@@ -797,6 +802,7 @@ export function drawMatch(
     m.active.energy,
     {
       onBall: ours,
+      suppressGroundArrow: Boolean(manualAim),
       charging: m.charge >= 0,
       chargePower: m.power,
       sweetSpot: m.charge >= 0 && sweet(m.power),
@@ -806,6 +812,7 @@ export function drawMatch(
       snap: Boolean(m.pending),
     },
   )
+  if (manualAim) drawFlightGuide(ball, manualAim, m.surface)
   liveTrail(ball, s.velocity, effectiveTrailAge, trailStyle, frameBend)
 
   // Subtle aerial drop-zone ring when a lofted pass, cross, goal kick, or high ball is in flight.

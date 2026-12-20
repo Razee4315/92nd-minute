@@ -3,6 +3,7 @@ import { Vector3 as V } from 'three'
 import { scene, mesh, canvas, camera, mobileGpu } from './stage'
 import { sampleShot, sweet, type Shot } from './freekick'
 import { turfSpray } from './grass'
+import { hideFlightGuide } from './flightGuide'
 import { clamp } from './play'
 import {
   classifyMatchContext,
@@ -470,6 +471,7 @@ let lastIndicatorClock = -Infinity
 
 /** Resets internal aim smoothing, release pulse, and ball trail history immediately. */
 export function resetIndicators() {
+  hideFlightGuide()
   resetAimTrackerState(aimState)
   resetReleasePulseState(pulseState)
   resetTrailHistoryState(trailHistory)
@@ -636,6 +638,7 @@ export function indicators(
   energy?: number,
   options?: IndicatorOptions,
 ) {
+  hideFlightGuide()
   turfSpray(reduce.matches ? -1 : time, shot)
 
   // Reset transient feedback if clock jumps backward or we hide the overlay (replay/walkout/pause).
@@ -754,7 +757,7 @@ export function indicators(
       !reduce.matches && (ctx.isCorner || ctx.isThrowIn) ? 0.025 * Math.sin(clock * 4.2) : 0
     const centerDist = step.arrowStart + step.arrowLength * 0.5 + subtleBreath
 
-    groundArrow.visible = true
+    groundArrow.visible = !options?.suppressGroundArrow
     groundArrow.rotation.set(Math.PI / 2, step.yaw, 0, 'YXZ')
     groundArrow.scale.set(quadWidth, step.arrowLength, 1)
     groundArrow.position.set(
