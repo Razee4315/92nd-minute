@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Match, neutral } from './src/match'
 import { R } from './src/play'
 import { stepBallPhysics } from './src/matchPhysics'
+import { restartVelocity } from './src/restartStrike'
 
 function setup() {
   const m = new Match()
@@ -141,3 +142,48 @@ function surfaceBall(surface: Match['surface'], vertical: number) {
 }
 assert.ok(surfaceBall('soil', 0).x > surfaceBall('grass', 0).x)
 assert.ok(surfaceBall('soil', -6).y > surfaceBall('grass', -6).y)
+
+const manual = { x: 0.6, z: -0.8, speed: 72, elevation: 30 }
+const launch = restartVelocity(manual)
+assert.ok(Math.abs(launch.x - 6 * Math.sqrt(3)) < 1e-10)
+assert.ok(Math.abs(launch.y - 10) < 1e-10)
+assert.ok(Math.abs(launch.z + 8 * Math.sqrt(3)) < 1e-10)
+for (const [kind, action, x, z] of [
+  ['Corner', 'lob', 105, 34],
+  ['Goal kick', 'pass', 5.5, 9],
+  ['Free kick', 'shot', 83, 0],
+  ['Free kick', 'through', 60, 0],
+  ['Penalty', 'shot', 94, 0],
+  ['Throw-in', 'pass', 52, 34],
+] as const) {
+  const m = setup()
+  m.manualAim = manual
+  m['begin'](kind, 0, x, z)
+  assert.equal(m.manualAim, null)
+  const aim = { ...manual, x: kind === 'Corner' ? -0.6 : 0.6 }
+  m.manualAim = aim
+  m.timer = 10
+  m.tick(1 / 90)
+  assert.equal(m.phase, 'restart')
+  m.press(action, { ...neutral, z: 1 }, 'finesse', 0.1)
+  if (action === 'shot') m.release()
+  const k = m.pending!
+  assert.ok(k.velocity.distanceTo(restartVelocity(aim)) < 1e-10, kind)
+  assert.equal(k.curve, 0)
+  assert.equal(m.manualAim, null)
+  assert.ok(Math.abs(m.holder.face.x - aim.x) < 1e-10)
+  assert.ok(Math.abs(m.holder.face.z - aim.z) < 1e-10)
+  assert.equal(k.throwIn, kind === 'Throw-in')
+  if (k.throwIn) assert.ok(k.spot.y > 1.5)
+  if (k.approach) {
+    m.tick(1 / 90)
+    assert.ok(m.ball.p.distanceTo(k.spot) < 1e-8)
+  }
+}
+const cpuRestart = setup()
+cpuRestart['begin']('Penalty', 1, 11, 0)
+cpuRestart.manualAim = manual
+cpuRestart.timer = 10
+cpuRestart.tick(1 / 90)
+assert.ok(cpuRestart.pending!.velocity.x < 0)
+console.log('Manual restart velocity, facing, timeout and CPU isolation passed')

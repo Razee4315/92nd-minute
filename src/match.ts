@@ -1,4 +1,5 @@
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
+import { restartVelocity, type RestartAim } from './restartStrike'
 import { advance, R, smooth, slideDuration, playerHeight, throwCenter } from './play'
 import { jump, sweet } from './freekick'
 import {
@@ -296,6 +297,7 @@ export class Match {
   phase: Phase = 'restart'
   surface: 'grass' | 'soil' = 'grass'
   restart: Restart = 'Kick-off'
+  manualAim: RestartAim | null = null
   reason = ''
   timer = 0
   half = 1
@@ -641,6 +643,7 @@ export class Match {
     return result
   }
   private begin(kind: Restart, team: number, x: number, z: number, reason = '') {
+    this.manualAim = null
     if (this.elapsed >= this.minutes * 30 && this.checkTime()) return
     this.applyChanges()
     this.incident = null
@@ -980,6 +983,8 @@ export class Match {
       spot = this.ball.p.clone()
     const set = this.phase === 'restart' ? this.restart : null
     const throwIn = set === 'Throw-in'
+    const manual = set && set !== 'Kick-off' && !cpu && p.team === 0 && !this.auto &&
+      !this.keeperAI ? this.manualAim : null
     const distribute = p.holding && action === 'pass'
     const punt = p.holding && action === 'lob'
     if (set === 'Kick-off' && action === 'shot') action = 'pass'
@@ -1003,7 +1008,37 @@ export class Match {
         spot.copy(p.pos).addScaledVector(forward, 0.56).setY(keepHeight ? strikeHeight : R)
       }
     }
-    if (this.shot) {
+    if (manual) {
+      dir = unit(manual.x, manual.z)
+      velocity = restartVelocity(manual)
+      p.face.copy(dir)
+      if (this.shot) {
+        p.kickStyle = shotStyle === 'chip' ? 2 : shotStyle === 'finesse' ? 3 : 1
+        this.stats[p.team].shots++
+        this.stats[p.team].xg += this.computeShotXG(p, spot, shotType, set === 'Penalty')
+      } else {
+        if (throwIn) throwCenter(spot, p.pos, dir, playerHeight(p.number) / 1.821, 0)
+        p.kickStyle = action === 'lob' || throwIn ? 2 : 0
+        this.stats[p.team].passes++
+        // Receiver intent follows the flight without steering the ball toward a teammate.
+        this.target = this.receiver(p, dir, action, false, power)
+        const receiver = this.players[this.target]
+        if (receiver) {
+          const along = receiver.pos.clone().sub(spot).dot(dir)
+          const projected = { p: spot.clone(), v: velocity.clone(), q: new Quaternion() }
+          const spin = { side: 0, top: 0, rate: 1 }
+          for (let i = 0; i < 540; i++) {
+            stepBallPhysics(projected, spin, 1 / 90, false, this.surface)
+            if (projected.p.y < 1.35 && projected.v.y <= 0 && gap(spot, projected.p) >= along)
+              break
+            if (projected.v.lengthSq() < 0.01) break
+          }
+          this.passSpot = projected.p.setY(0)
+          if (along <= 0 || gap(this.passSpot, receiver.pos) > 3 + Math.min(4, along * 0.12))
+            this.target = -1
+        }
+      }
+    } else if (this.shot) {
       const aim = v(d > 0 ? 105 : 0, this.aim)
       alignBoot(aim, isVolley)
       let speed: number
@@ -1273,6 +1308,7 @@ export class Match {
       approach,
     }
     this.charge = -1
+    if (set) this.manualAim = null
     this.phase = 'play'
     this.timer = 0
     this.reason = ''
@@ -3307,7 +3343,13 @@ export class Match {
     const cpu = this.holder && (this.holder.team === 1 || this.auto || this.keeperAI)
     if (this.charge >= 0) this.aim = cap(this.aim + input.z * h * 5.6, -3.24, 3.24)
     if (this.phase === 'restart') {
-      if (this.restart === 'Throw-in' && !cpu && Math.hypot(input.x, input.z) > 0.15) {
+      const manual = !cpu && this.restart !== 'Kick-off' ? this.manualAim : null
+      if (manual) {
+        const p = this.holder
+        p.face.set(manual.x, 0, manual.z).normalize()
+        if (this.restart === 'Throw-in')
+          throwCenter(this.ball.p, p.pos, p.face, playerHeight(p.number) / 1.821, -.3)
+      } else if (this.restart === 'Throw-in' && !cpu && Math.hypot(input.x, input.z) > 0.15) {
         // Turn with the aim while keeping both hands and the ball together.
         const p = this.holder
         const inward = -Math.sign(p.pos.z)
@@ -3330,7 +3372,7 @@ export class Match {
           ? 1.14
           : 1.55
       if (cpu && this.timer > restartDelay) this.think(this.holder)
-      else if (!cpu && this.timer > 9 && !this.pending) {
+      else if (!cpu && !manual && this.timer > 9 && !this.pending) {
         if (this.charge >= 0) {
           if (this.power >= 1) this.release()
         } else if (this.restart === 'Penalty') {
