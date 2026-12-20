@@ -14,6 +14,9 @@ import { fixture } from './fixture'
 import { lobby, backButton, menuTools, lobbyControls } from './lobby'
 import './lobby.css'
 import './league.css'
+import './touchControls.css'
+import './aimControls.css'
+import { aimControls } from './aimControls'
 import { Vector3 as V } from 'three'
 import {
   Match,
@@ -55,6 +58,11 @@ ${lobby}
  <div id="subToast" hidden role="status" aria-live="polite"></div>
  <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>⊕</div>
  <div id="strength" hidden><small></small><div class="meter"><i id="power"></i><em></em><b id="needle"></b></div></div>
+ <section id="flightControls" hidden aria-label="Set piece">
+  <label>Height<input type="range" id="lift" min="0" max="60" step="0.1" aria-label="Launch angle in degrees"><output id="degrees" for="lift"></output></label>
+  <label>Speed<input type="range" id="pace" min="8" max="125" step="1" aria-label="Speed in kilometres per hour"><output id="kmh" for="pace"></output></label>
+  <small>← → Aim　 ↑ ↓ Height　 − + Speed</small>
+ </section>
  <div id="hud">
   <div id="whoWrap"><div id="tacticBadge" hidden></div><div id="who"><b></b><span></span><i></i></div></div>
   <div id="pitchMap"><svg viewBox="0 0 210 136"><path d="M1 1h208v134H1z M105 1v134M1 28h32v80H1 M209 28h-32v80h32 M1 50h11v36H1 M209 50h-11v36h11"/><circle cx="105" cy="68" r="18"/></svg>${'<i class="t0"></i>'.repeat(11)}${'<i class="t1"></i>'.repeat(11)}<i></i></div>
@@ -106,7 +114,7 @@ ${lobby}
  <p id="changes" aria-live="polite"></p>
 </section>
 <dl><dt>Touch</dt><dd>Drag the stick to move or aim. Hold Sprint while running. Hold Shoot and release in green for a Star Strike. Slide your shooting thumb up or down to add curl.</dd>
-<dt>Restarts</dt><dd>Use Pass for a short throw or corner, Lob or Shoot (A or D) for a long throw or cross. Hold for more distance. Aim and hold Shoot for penalties and direct free kicks.</dd>
+<dt>Restarts</dt><dd>Drag the pitch or steer left and right to aim. Move up and down for height. Set speed with the slider, − / + or the controller bumpers. Tap Pass for a short delivery or Shoot for a cross, clearance or shot. Hold for extra speed unless you set it manually.</dd>
 <dt>Keeper</dt><dd>Keepers distribute automatically after saves. On a goal kick, use Pass to build from the back or hold Long to clear. Pass back to control the keeper at their feet.</dd>
 <dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
 <dt>Pass</dt><dd>S or Enter passes, A lobs. Tap for a nearby teammate or hold for more power. Aim until release. The arrow shows direction and the white ring marks the intended receiver (amber warns of offside). Hold Q with S for a 1–2. E plays into space.</dd>
@@ -124,6 +132,7 @@ ${lobby}
 <div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
 
 const setup = fixture(main)
+const flight = aimControls(main)
 let pitch: typeof import('./pitch')
 let loading: Promise<void> | undefined
 let starting = false
@@ -576,11 +585,13 @@ function setGoalBanner(teamIndex: number | null, meta?: GoalMeta | null) {
   if (metaText) setText(hlMetaEl, metaText)
 }
 function clear() {
+  flight.clear()
   cancelPass()
   held.clear()
   sprint = padRun = padFinesse = padDriven = padShield = false
   sx = sz = axisX = axisY = 0
   stickId = -1
+  for (const id of contacts.keys()) $(id).classList.remove('held')
   contacts.clear()
   if (m.charge >= 0) m.spin = 0
   m.cancelInput()
@@ -1232,9 +1243,20 @@ function passPower() {
   return 0.35 + 0.65 * Math.min(1, Math.max(0, (performance.now() - delivery.start - 80) / 780))
 }
 
+function steerFlight(dt: number) {
+  const key = (name: string) => Number(held.has(name))
+  const speed = key('Equal') + key('NumpadAdd') - key('Minus') - key('NumpadSubtract') +
+    Number(padDriven) - Number(padFinesse)
+  flight.sync(m, dt, key('ArrowRight') - key('ArrowLeft') + sx + axisX,
+    key('ArrowUp') - key('ArrowDown') - sz - axisY, Math.sign(speed),
+    delivery?.action === 'pass', delivery ? (performance.now() - delivery.start) / 1000 :
+      m.charge >= 0 ? m.time - m.charge : 0)
+}
+
 function releasePass(source: string) {
   validatePass()
   if (delivery?.source !== source) return
+  steerFlight(0)
   const keys = input()
   if (delivery.wall) keys.giveAndGo = true
   m.press(delivery.action, keys, 'normal', passPower())
@@ -1282,6 +1304,11 @@ function action(k: string, source = k) {
   }
   if (k === 'KeyQ') m.switchPlayer()
   const restart = m.phase === 'restart' ? m.restart : ''
+  if (restart) {
+    steerFlight(0)
+    flight.nudge(k)
+    if (m.manualAim && k === 'KeyE') return
+  }
   const shoot = k === 'KeyD' || k === 'Space'
   const kind = k === 'KeyS' || k === 'Enter' ? 'pass' :
     k === 'KeyA' || (shoot && (restart === 'Throw-in' || restart === 'Corner' || restart === 'Goal kick')) ? 'lob' : null
@@ -1423,6 +1450,7 @@ for (const [id, key] of [
     e.preventDefault()
     if (!live() || contacts.has(id)) return
     contacts.set(id, e.pointerId)
+    el.classList.add('held')
     el.setPointerCapture(e.pointerId)
     pressY = e.clientY
     if (id === 'dash') sprint = true
@@ -1441,6 +1469,7 @@ for (const [id, key] of [
   el.onpointerup = (e) => {
     if (contacts.get(id) !== e.pointerId) return
     contacts.delete(id)
+    el.classList.remove('held')
     if (id === 'dash') sprint = false
     releasePass(id)
     if (id === 'shoot' && live()) m.release()
@@ -1448,6 +1477,7 @@ for (const [id, key] of [
   el.onpointercancel = el.onlostpointercapture = (e) => {
     if (contacts.get(id) !== e.pointerId) return
     contacts.delete(id)
+    el.classList.remove('held')
     if (id === 'dash') sprint = false
     if (delivery?.source === id) cancelPass()
     if (id === 'shoot') {
@@ -1526,7 +1556,8 @@ function hud(point: { x: number; y: number }) {
   const penalty = m.phase === 'restart' && m.restart === 'Penalty' && offence
   const goalKick = m.phase === 'restart' && m.restart === 'Goal kick' && offence
   const corner = m.phase === 'restart' && m.restart === 'Corner' && offence
-  const tip = penalty ? 'D Hold to shoot' : throwing
+  const free = m.phase === 'restart' && m.restart === 'Free kick' && offence
+  const tip = penalty ? 'D Shoot' : free ? 'S Pass|D Shoot' : throwing
     ? 'S Throw|A Long throw'
     : corner ? 'S Short|A Cross'
     : goalKick ? 'S Pass|A Long kick'
@@ -1539,8 +1570,8 @@ function hud(point: { x: number; y: number }) {
       .split('|')
       .map((t) => '<span><kbd>' + t[0] + '</kbd>' + t.slice(1) + '</span>')
       .join('')
-    $('through').hidden = !offence || throwing || penalty || corner || goalKick
-    $('lob').hidden = $('dash').hidden = throwing || penalty || corner || goalKick
+    $('through').hidden = !offence || throwing || penalty || corner || goalKick || free
+    $('lob').hidden = $('dash').hidden = throwing || penalty || corner || goalKick || free
     $('pass').hidden = penalty
     $('pass').textContent = throwing ? 'Throw' : offence ? 'Pass' : 'Switch'
     $('shoot').textContent = corner ? 'Cross' : throwing || goalKick ? 'Long' : offence ? 'Shoot' : 'Tackle'
@@ -1594,13 +1625,21 @@ function hud(point: { x: number; y: number }) {
   noticeEl.hidden = !note
   setText(noticeEl, note)
   const aiming = m.charge >= 0
-  const inSweet = aiming && sweet(m.power)
+  const inSweet = aiming && !m.manualAim && sweet(m.power)
   markerEl.classList.toggle('hot', inSweet)
   meterEl.classList.toggle('sweet', inSweet)
   if (inSweet && !wasSweet) haptic(14)
   wasSweet = inSweet
-  bullEl.hidden = !aiming
+  bullEl.hidden = !aiming || !!m.manualAim
   strengthEl.hidden = !aiming && !delivery
+  if (m.manualAim) {
+    if (delivery || aiming) {
+      const ratio = m.manualAim.speed / (throwing ? 58 : 125)
+      meterEl.setAttribute('aria-valuenow', String(Math.round(ratio * 100)))
+      powerEl.style.transform = 'scaleX(' + ratio + ')'
+    }
+    return
+  }
   if (delivery) {
     const power = passPower()
     const percent = Math.round(power * 100)
@@ -1727,6 +1766,7 @@ function sounds() {
 let spareFrame: Frame | undefined
 let replayFrame: Frame | undefined
 function play(dt: number) {
+  steerFlight(dt)
   const before = m.phase,
     incident = m.incident,
     keys = input()
@@ -1740,6 +1780,7 @@ function play(dt: number) {
     steps++
   }
   if (accumulator > FIXED_DT * 2) accumulator = 0
+  if (before !== m.phase) steerFlight(0)
   checkExecutedSubs()
   if (m.incident !== incident) {
     clear()
@@ -1902,7 +1943,7 @@ function tick(now: number) {
     } else if (!usingMenu) {
       if (pad.press(4)) {
         padFinesse = true
-        if (live()) m.switchPlayer()
+        if (live() && !m.manualAim) m.switchPlayer()
       }
       if (pad.release(4)) padFinesse = false
       if (pad.press(5)) padDriven = true

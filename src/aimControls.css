@@ -1,0 +1,95 @@
+/* Echo the scorebug and leave the flight path through the middle open. */
+.match {
+  --dial-top: max(12%, calc(var(--inset-top) + 66px));
+  --dial-width: clamp(224px, 23vw, 300px);
+  --dial-row: 35px;
+}
+#flightControls {
+  position: absolute;
+  right: var(--edge);
+  top: var(--dial-top);
+  width: var(--dial-width);
+  padding: 0 12px;
+  background: #071934e6;
+  border-radius: 5px;
+  font: 600 16px var(--display);
+  pointer-events: auto;
+  z-index: 2;
+  touch-action: none;
+  font-variant-numeric: tabular-nums;
+}
+#flightControls label {
+  display: grid;
+  grid-template-columns: 2.55em minmax(0,1fr) 3.75em;
+  align-items: center;
+  gap: 6px;
+  height: var(--dial-row);
+  color: #eff6ff;
+}
+#flightControls output {
+  color: var(--gold);
+  text-align: right;
+  white-space: nowrap;
+}
+#flightControls label:first-child output {
+  color: #89f2da;
+}
+#flightControls input {
+  accent-color: var(--gold);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+#flightControls #lift { accent-color: #77e5cc }
+#flightControls input:focus-visible { outline: 2px solid white }
+#flightControls small {
+  display: block;
+  text-align: center;
+  font-size: 14px;
+  border-top: 1px solid #ffffff38;
+  color: #cedff8;
+  padding: 6px 0;
+}
+.match.setPiece:has(#flightControls:not([hidden])) #strength {
+  top: calc(var(--dial-top) + 2 * var(--dial-row) + 32px);
+  width: var(--dial-width);
+  pointer-events: none;
+}
+#onPitch:has(#flightControls:not([hidden])) #strength :is(small,em,b) { display:none }
+#onPitch:has(#flightControls:not([hidden])) #strength .meter { height: 6px; margin: 0 }
+@media (any-pointer:coarse), (max-width:890px), (max-height:520px) {
+  .match { --dial-width: clamp(160px, 32vw, 222px); --dial-row: 34px }
+  #flightControls { padding: 0 8px; font-size: 14px }
+  #flightControls small { display: none }
+  #flightControls label { gap: 3px }
+  .match.setPiece:has(#flightControls:not([hidden])) #strength {
+    top: calc(var(--dial-top) + 2 * var(--dial-row) + 2px);
+  }
+}
+@media (max-height:520px) {
+  .match { --dial-top: max(53px, calc(var(--inset-top) + 45px)) }
+}
+@media (orientation:portrait) {
+  .match { --dial-top: max(78px, calc(var(--inset-top) + 60px)); --dial-width: min(49vw,218px) }
+  .match.setPiece #notice { max-width: 39vw; font-size: 12px }
+  #flightControls { padding: 0 5px; font-size: 13px }
+}
+@media (any-pointer:coarse), (max-width:890px) {
+  .match.setPiece #stick::after {
+    content: "↔ Aim   ↕ Height";
+    position: absolute;
+    white-space: pre;
+    left: 50%;
+    bottom: calc(100% + 5px);
+    transform: translateX(-50%);
+    font: 600 13px var(--display);
+    background: #071934d9;
+    color: white;
+    padding: 2px 6px;
+    border-radius: 3px;
+  }
+}
