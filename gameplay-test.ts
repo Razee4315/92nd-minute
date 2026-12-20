@@ -82,6 +82,58 @@ function step(m: Match, seconds: number, hz = 90, input = neutral) {
   assert.ok(sprint.energy < close.energy, 'Sprinting must drain stamina relative to close control')
 }
 
+// A running kick uses the boot position at contact, with no pause in the
+// approach or follow-through. Test both attack directions and tick rates.
+for (const hz of [90, 120]) {
+  for (const action of ['shot', 'pass'] as const) {
+    for (const sprint of [false, true]) {
+      const m = new Match()
+      m.phase = 'play'
+      m.time = 2
+      m.half = hz === 90 ? 1 : 2
+      const d = m.dir(0)
+      const input = { ...neutral, x: d, sprint }
+      m.owner = m.control = 9
+      for (const p of m.players) p.pos.set(d > 0 ? 8 : 97, 0, p.i - 10)
+      const runner = m.holder
+      runner.pos.set(52.5, 0, 0)
+      runner.face.set(d, 0, 0)
+      m.ball.p.set(52.5 + 0.5 * d, R, 0)
+      step(m, 1, hz, input)
+      const pace = d * runner.vel.x
+      assert.ok(pace > (sprint ? 6.5 : 4))
+      if (action === 'shot') {
+        m.press('shot', input)
+        step(m, 0.55, hz, input)
+        assert.ok(d * runner.vel.x > pace * 0.88, 'Charging should preserve running pace')
+        m.release()
+      } else {
+        m.players[6].pos.set(runner.pos.x + 13 * d, 0, 0)
+        m.players[6].vel.set(0, 0, 0)
+        m.press('pass', input)
+      }
+      const kick = m.pending!
+      const start = runner.pos.x
+      const cycle = runner.cycle
+      const duration = kick.at - m.time
+      const foot = kick.spot.x
+      assert.ok((foot - start) * d > 0.55 + pace * duration * 0.8)
+      while (m.time < kick.at + 0.066) {
+        const before = runner.pos.x
+        m.tick(1 / hz, input)
+        assert.ok((runner.pos.x - before) * d * hz > 0.62 * pace, 'Stride stalled during a kick')
+        if (m.pending)
+          assert.ok(Math.abs(runner.pos.x - m.ball.p.x) < 1.45, 'Ball left boot before impact')
+        else if (m.time - kick.at < 1 / hz)
+          assert.ok(Math.abs((foot - runner.pos.x) * d - 0.56) < 0.1, 'Contact missed boot')
+      }
+      assert.ok(runner.cycle > cycle + 0.2)
+      assert.equal(m.pending, null)
+      assert.ok(m.ball.v.x * d > 8)
+    }
+  }
+}
+
 // 2. Organic shielding tucks the carried ball away from a nearby pressing defender
 {
   function carriedBallZ(defenderZ: number) {

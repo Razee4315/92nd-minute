@@ -185,6 +185,8 @@ const _carryTo = new V()
 const _carryOld = new V()
 const _carryAxis = new V()
 const _carryQ = new Quaternion()
+const strideBrake = 0.16
+const meanStrideSpeed = 1 - strideBrake / 2
 const _refTarget = new V()
 const _refLane = new V()
 const _refSide = new V()
@@ -343,6 +345,7 @@ export class Match {
     knuckle?: number
     fromSet?: Restart | null
     approach?: { start: V; plant: V; duration: number }
+    stride?: { start: V; travel: V; duration: number }
   } | null = null
   private flight = 0
   private passSpot: V | null = null
@@ -1001,11 +1004,23 @@ export class Match {
     const strikeHeight = isVolley ? this.ball.p.y : R
     p.strikeHeight = strikeHeight
     let shotType: ShotType = isVolley ? 'volley' : shotStyle
+    const windup = punt ? 0.54 : throwIn || distribute ? 0.28 : this.shot ? 0.145 : 0.112
+    // Aim from the end of the last stride. A runner gives up 16% of their
+    // speed through the plant, so the average speed is 92% of entry speed.
+    const moving = !set && !cpu && !this.auto && !p.team && p.role && p.vel.lengthSq() > 0.04
+    const plant = moving ? p.pos.clone().addScaledVector(p.vel, windup * meanStrideSpeed) : p.pos
+    if (moving) {
+      plant.x = cap(plant.x, 0, 105)
+      plant.z = cap(plant.z, -34, 34)
+    }
+    const stride = moving
+      ? { start: p.pos.clone(), travel: plant.clone().sub(p.pos), duration: windup }
+      : undefined
     // Aim from the boot at impact, independent of the previous dribble direction.
     const alignBoot = (destination: V, keepHeight = false) => {
       if (!set) {
-        const forward = destination.clone().sub(p.pos).setY(0).normalize()
-        spot.copy(p.pos).addScaledVector(forward, 0.56).setY(keepHeight ? strikeHeight : R)
+        const forward = destination.clone().sub(plant).setY(0).normalize()
+        spot.copy(plant).addScaledVector(forward, 0.56).setY(keepHeight ? strikeHeight : R)
       }
     }
     if (manual) {
@@ -1086,9 +1101,9 @@ export class Match {
       const speedScale = Math.pow(cap((speed * 0.87) / 22, 0.2, 1.35), 0.62)
       const travelTime = () => dragFlightTime(Math.max(2.2, gap(aim, spot)), speed)
       if (curve && !set) {
-        const initDir = aim.clone().sub(p.pos).setY(0)
+        const initDir = aim.clone().sub(plant).setY(0)
         const perp = lateralPerp(initDir.x, initDir.z)
-        const offset = (curve * speedScale * travelTime() * 0.49 * gap(aim, p.pos)) / speed
+        const offset = (curve * speedScale * travelTime() * 0.49 * gap(aim, plant)) / speed
         alignBoot(aim.clone().addScaledVector(perp, -offset), isVolley)
       }
       const duration = travelTime()
@@ -1150,7 +1165,7 @@ export class Match {
       if (manualDelivery) {
         // Preserve the requested bearing outside a small assistance cone. A balanced
         // player can guide a pass more accurately than one cutting across a sprint.
-        const line = to.clone().sub(p.pos).setY(0)
+        const line = to.clone().sub(plant).setY(0)
         const range = Math.max(1, line.length())
         line.normalize()
         const bearing = aimed ? dir.clone() : line.clone()
@@ -1200,7 +1215,7 @@ export class Match {
           reach = cap(MathUtils.lerp(nominal, weighted, guidance) * (1 - qualityLoss * 0.14),
             3, nominal * 1.24)
         }
-        to.copy(p.pos).addScaledVector(bearing, reach).setY(0)
+        to.copy(plant).addScaledVector(bearing, reach).setY(0)
         if (throwIn) to.z = cap(to.z, -33, 33)
         // A ball played into empty space is live for everyone. Don't switch
         // control to a distant teammate and pull them off their run.
@@ -1282,7 +1297,6 @@ export class Match {
       const yaw = curYaw + cap(diff, -0.32, 0.32)
       p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
     }
-    const windup = punt ? 0.54 : throwIn || distribute ? 0.28 : this.shot ? 0.145 : 0.112
     const at = this.time + (approach?.duration ?? windup)
     if (set === 'Free kick') this.wallJump = this.shot ? at : -1
     if (throwIn) p.throwing = at
@@ -1306,6 +1320,7 @@ export class Match {
       knuckle,
       fromSet: set,
       approach,
+      stride,
     }
     this.charge = -1
     if (set) this.manualAim = null
@@ -2012,7 +2027,7 @@ export class Match {
           const yaw = curYaw + cap(diff, -20 * h, 20 * h)
           p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
         }
-        if (k.approach) continue
+        if (k.approach || k.stride) continue
         if (!k.throwIn && !k.punt && !p.holding && p.vel.lengthSq() > 0.04) {
           _carryStep.copy(p.vel).multiplyScalar(h * 0.28)
           p.pos.add(_carryStep)
@@ -2025,9 +2040,12 @@ export class Match {
         continue
       }
       if (this.time - p.kick < 0.08) {
-        // Brief natural follow-through deceleration after impact.
-        p.vel.multiplyScalar(Math.exp(-h * 11))
-        p.pos.addScaledVector(p.vel, h * 0.45)
+        // Finish the planted stride before returning steering to the runner.
+        const running = !p.team && !this.auto && p.role && p.vel.lengthSq() > 0.04
+        const dt = running ? cap(this.time - p.kick, 0, h) : h
+        p.vel.multiplyScalar(Math.exp(-dt * (running ? 1.25 : 11)))
+        p.pos.addScaledVector(p.vel, dt * (running ? 1 : 0.45))
+        if (running) p.cycle += dt * (0.62 + 0.536 * Math.sqrt(p.vel.length()))
         p.pos.x = cap(p.pos.x, -0.75, 105.75)
         p.pos.z = cap(p.pos.z, -34.65, 34.65)
         continue
@@ -2056,7 +2074,7 @@ export class Match {
           .sub(p.pos)
           .multiplyScalar(3.6)
           .clampLength(0, 7.1 * traits.pace * chaseEnergy)
-      } else if (!this.holder && p.i === this.target) {
+      } else if ((!this.holder || this.pending?.stride) && p.i === this.target) {
         const intercept = _intercept
           .copy(b)
           .addScaledVector(this.ball.v, Math.min(0.18, gap(b, p.pos) / 19))
@@ -2081,7 +2099,9 @@ export class Match {
           .set(input.x, 0, input.z)
           .clampLength(0, 1)
           .multiplyScalar((input.sprint && !activeShield ? sprintMove : baseMove) * traits.pace)
-        if (this.charge >= 0) wish.multiplyScalar(0.36)
+        // Keep steering through the backswing. Releasing sprint still lets
+        // the player shorten their stride for a tight finish.
+        if (this.charge >= 0 && own) wish.multiplyScalar(0.96)
       } else if (own && cpu && p.role) {
         wish = computeAIDribbleWish(
           p,
@@ -2475,18 +2495,20 @@ export class Match {
       b.p.x = cap(b.p.x, 0.12, 104.88)
       b.p.y = Math.min(b.p.y, 0.28)
     }
-    b.v
-      .copy(b.p)
-      .sub(old)
-      .multiplyScalar(1 / h)
+    this.rollWithPlayer(old, h)
+    if (pace > 0.42 && this.time > this.nextStep) {
+      this.nextStep = this.time + 0.55 - 0.24 * pace
+      this.tickSounds.push('touch')
+    }
+  }
+  private rollWithPlayer(old: V, h: number) {
+    if (h <= 0) return
+    const b = this.ball
+    b.v.subVectors(b.p, old).multiplyScalar(1 / h)
     _carryAxis.crossVectors(up, b.v)
     const axisLen = _carryAxis.length()
     if (axisLen > 1e-4) {
       b.q.premultiply(_carryQ.setFromAxisAngle(_carryAxis.divideScalar(axisLen), (axisLen * h) / R))
-    }
-    if (pace > 0.42 && this.time > this.nextStep) {
-      this.nextStep = this.time + 0.55 - 0.24 * pace
-      this.tickSounds.push('touch')
     }
   }
   private executeHeaderOnGoal(actor: Footballer) {
@@ -3403,7 +3425,22 @@ export class Match {
         p.vel.subVectors(plant, start).multiplyScalar(6 * t * (1 - t) / (duration - 0.045))
         p.cycle += p.vel.length() * h / 1.85
       }
-      this.ball.p.lerpVectors(k.from, k.spot, smooth(1 - (k.at - this.time) / 0.12))
+      if (k.stride) {
+        const { start, travel, duration } = k.stride
+        const t = cap(1 - (k.at - this.time) / duration, 0, 1)
+        const progress = t * (1 - strideBrake * t / 2) / meanStrideSpeed
+        const p = this.holder
+        p.pos.copy(start).addScaledVector(travel, progress)
+        p.vel.copy(travel).multiplyScalar((1 - strideBrake * t) / (duration * meanStrideSpeed))
+        const dt = cap(h + k.at - this.time, 0, h)
+        p.cycle += dt * (0.62 + 0.536 * Math.sqrt(p.vel.length()))
+        // Transport the dribble with the stride, easing only the relative
+        // offset to the instep. The ball must keep rolling until impact.
+        const settle = smooth(t)
+        _carryOld.copy(this.ball.p)
+        this.ball.p.lerpVectors(k.from, k.spot, settle).addScaledVector(travel, progress - settle)
+        this.rollWithPlayer(_carryOld, h)
+      } else this.ball.p.lerpVectors(k.from, k.spot, smooth(1 - (k.at - this.time) / 0.12))
       if (k.throwIn) {
         const face = this.holder.face
         const delta = Math.atan2(k.velocity.x, k.velocity.z) - Math.atan2(face.x, face.z)
