@@ -238,6 +238,12 @@ export type CameraRigState = {
   wasRestart: boolean
   lastTime: number
   restartAt: number
+  inputYaw: number
+  releaseAt: number
+  restartEye: V
+  restartFocus: V
+  restartSpot: V
+  restartFov: number
   foulPhase: number
   foulSide: number
   saveSide: number
@@ -268,6 +274,12 @@ export function createCameraRig(): CameraRigState {
     wasRestart: false,
     lastTime: -Infinity,
     restartAt: -Infinity,
+    inputYaw: 0,
+    releaseAt: -Infinity,
+    restartEye: new V(),
+    restartFocus: new V(),
+    restartSpot: new V(),
+    restartFov: 0,
     foulPhase: -1,
     foulSide: 1,
     saveSide: 1,
@@ -303,10 +315,76 @@ export function resetCameraRig(rig: CameraRigState) {
   rig.wasRestart = false
   rig.lastTime = -Infinity
   rig.restartAt = -Infinity
+  rig.releaseAt = -Infinity
+  rig.inputYaw = 0
   rig.foulPhase = -1
   rig.foulSide = 1
   rig.saveSide = 1
   rig.replaySide = -1
+}
+
+// Minimum vertical field of view for a point, with space for the HUD on both axes.
+function fitPoint(eye: V, focus: V, aspect: number, x: number, y: number, z: number) {
+  const dx = focus.x - eye.x
+  const dz = focus.z - eye.z
+  const dy = focus.y - eye.y
+  const span = Math.hypot(dx, dz)
+  const length = Math.hypot(span, dy)
+  const along = ((x - eye.x) * dx + (z - eye.z) * dz) / span
+  const across = ((z - eye.z) * dx - (x - eye.x) * dz) / span
+  const up = ((y - eye.y) * span - along * dy) / length
+  const depth = (along * span + (y - eye.y) * dy) / length
+  return T.MathUtils.radToDeg(2 * Math.atan2(Math.max(Math.abs(across) / aspect, Math.abs(up)), depth * 0.78))
+}
+
+function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, portrait: number) {
+  const { eye, focus } = rig.out
+  const { ball, time } = input.frame
+  const { restart, angle } = input
+  const d = input.ownerTeamDir || (ball.x < 52.5 ? 1 : -1)
+  const side = Math.sign(ball.z) || 1
+  const scale = (angle === 'Close' ? 0.9 : angle === 'Wide' ? 1.22 : 1) + portrait * 0.22
+  const x = ball.x
+  const z = ball.z
+  let fov = 44 + portrait * 10
+  if (restart === 'Corner') {
+    // Look down the goal line. On the far side keep the six-yard box in the foreground
+    // so a cross never requires reversing the view through 180 degrees.
+    const end = x > 52.5 ? 1 : -1
+    eye.set(x - end * (10 - portrait * 6), 17 * scale, side > 0 ? 46 : 12 + 6 * scale)
+    focus.set(x - end * 4, 0.6, side > 0 ? 24 : -9)
+    fov = Math.max(fov, fitPoint(eye, focus, aspect, x - end * 8, 0, -side * 4))
+  } else if (restart === 'Throw-in') {
+    // Higher touchline two-shot with room for the short outlet and a runner down the line.
+    const forward = cap(x + d * 4, 5, 100) - x
+    eye.set(x - forward * 0.7, 15 * scale, side > 0 ? 46 : -13)
+    focus.set(x + forward * 0.65, 0.9, side * 29)
+    fov = Math.max(fov, fitPoint(eye, focus, aspect, cap(x + d * 6, 3, 102), 1, side * 28))
+  } else if (restart === 'Goal kick' || restart === 'Free kick') {
+    const goalKick = restart === 'Goal kick'
+    const goalX = d > 0 ? 105 : 0
+    const attacking = !goalKick && Math.abs(goalX - x) < 36
+    const lead = goalKick ? 12 : 7
+    const inward = attacking ? cap(-z / Math.max(10, Math.abs(goalX - x)), -1, 1) : -z / 42
+    const reach = (goalKick ? 12 : 10) * scale
+    // Offset the lens from the taker's shoulder to separate the ball, wall and keeper.
+    eye.set(cap(x - d * reach, -7, 112), (goalKick ? 11 : 7) * scale,
+      cap(z - inward * reach + (3 - portrait * 2), -38, 38))
+    focus.set(x + d * lead, 0.65, z + inward * lead)
+    if (attacking) {
+      for (const post of [-3.66, 3.66]) {
+        fov = Math.max(fov, fitPoint(eye, focus, aspect, goalX, 2.44, post))
+      }
+    }
+  } else return
+
+  rig.out.fov = Math.max(fov, fitPoint(eye, focus, aspect, x, 0, z),
+    fitPoint(eye, focus, aspect, x - d * 0.6, 2.1, z))
+  rig.restartEye.copy(eye)
+  rig.restartFocus.copy(focus)
+  rig.restartSpot.copy(ball)
+  rig.restartFov = rig.out.fov
+  rig.releaseAt = time
 }
 
 export function updateCameraRig(rig: CameraRigState, input: CameraInput): CameraOutput {
@@ -354,6 +432,9 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
   const tmpA = rig.tmpA
   const tmpB = rig.tmpB
   const hero = s.runners[s.scorer] ?? s.runners[input.control] ?? s.runners[0]
+
+  rig.inputYaw = 0
+  if (timeReset || reduced || !isLiveAngle(mode)) rig.releaseAt = -Infinity
 
   if (mode === 'foul' && foul) {
     const a = s.runners[foul.offender].at
@@ -901,6 +982,27 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.fov = rig.fov.x
     out.near = 0.35
     out.aperture = 0.64
+
+    // Keep the live springs tracking underneath the shot, then ease back to the selected angle.
+    if (inRestart) {
+      rig.releaseAt = -Infinity
+      if (!reduced) frameRestart(rig, input, aspect, portrait)
+    }
+    const mix = smooth((time - rig.releaseAt) / 1.35)
+    if (mix < 1) {
+      if (!inRestart) {
+        tmpA.subVectors(ball, rig.restartSpot)
+        tmpA.y *= 0.48
+        tmpB.copy(rig.restartEye).add(tmpA)
+        tmpB.z = cap(tmpB.z, -45, 47)
+        tmpB.x = cap(tmpB.x, -7, 112)
+        eye.lerp(tmpB, 1 - mix)
+        focus.lerp(tmpA.add(rig.restartFocus), 1 - mix)
+        out.fov = Math.max(T.MathUtils.lerp(rig.restartFov, out.fov, mix),
+          fitPoint(eye, focus, aspect, ball.x, ball.y, ball.z))
+      }
+      rig.inputYaw = Math.atan2(focus.x - eye.x, eye.z - focus.z) * (1 - smooth((mix - 0.75) * 4))
+    }
   }
 
   // Preserve foul-to-restart crossfade timing.
