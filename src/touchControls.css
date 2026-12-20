@@ -1,0 +1,126 @@
+/* Fixed positions keep Pass, Shoot and their defensive actions under the
+   same part of the thumb when possession changes or a restart hides keys. */
+@media (any-pointer: coarse), (max-width: 890px) {
+  .match #onPitch {
+    --key: clamp(46px, min(14.5dvh, 9vw), 74px);
+    --grip: max(5dvh, calc(var(--inset-bottom) + 8px));
+  }
+  @media (orientation: portrait) {
+    .match #onPitch {
+      --key: clamp(46px, 14vw, 70px);
+    }
+  }
+  @media (orientation: landscape) {
+    /* Leave the ends of the power bar visible beside either thumb. */
+    .match:not(.setPiece) #strength {
+      max-width: max(112px, calc(100vw - 2 * var(--edge) - 6 * var(--key) - 12px));
+    }
+  }
+  .match #touch {
+    display: block;
+    width: calc(3 * var(--key));
+    height: calc(3.1 * var(--key));
+    bottom: var(--grip);
+    pointer-events: none;
+  }
+  .match #touch button {
+    --size: 1;
+    position: absolute;
+    right: calc(var(--x) * var(--key));
+    bottom: calc(var(--y) * var(--key));
+    width: calc(var(--size) * var(--key));
+    height: calc(var(--size) * var(--key));
+    border-radius: 50%;
+    font: italic 800 calc(var(--key) * 0.31)/1 var(--display);
+    white-space: nowrap;
+    pointer-events: auto;
+    box-shadow: 0 2px 5px #020e284a, inset 0 1px 4px #d2ebff42;
+    transition: none;
+  }
+  .match[data-stick='right'] #touch button {
+    left: calc(var(--x) * var(--key));
+    right: auto;
+  }
+  .match #touch button:not(.gold) {
+    background: linear-gradient(#183859b0, #04152ed9);
+    border: 1.5px solid #e1f3ffc9;
+    text-shadow: 0 1px 3px #03122a;
+  }
+  .match #touch #shoot {
+    --x: 0.02;
+    --y: 0.06;
+    --size: 1.32;
+    background: linear-gradient(#ffe879f5, #ffcb32ed);
+    border: 2px solid #fff3b2;
+    box-shadow: 0 2px 5px #020e2859, inset 0 0 0 3px #ffda48, inset 0 0 0 4px #99702075;
+    font-size: calc(var(--key) * 0.35);
+    text-transform: none;
+  }
+  #touch #pass {
+    --x: 1.45;
+    --y: 0.05;
+    --size: 1.14;
+    font-size: calc(var(--key) * 0.34);
+  }
+  #touch #dash {
+    --x: 0.08;
+    --y: 1.49;
+  }
+  #touch #through {
+    --x: 1.8;
+    --y: 1.24;
+    --size: 1.12;
+    font-size: calc(var(--key) * 0.28);
+  }
+  #touch #lob {
+    --x: 1.02;
+    --y: 2.1;
+  }
+  .match #touch button:is(:active, .held) {
+    transform: scale(0.94);
+    filter: none;
+    border-color: var(--gold);
+    background: #092443e6;
+    box-shadow: 0 0 0 3px #ffda485c, inset 0 2px 8px #020d22;
+  }
+  .match #touch #shoot:is(:active, .held) {
+    background: #fff3a7;
+    box-shadow: 0 0 0 4px #ffda4866, inset 0 0 0 3px #ffda48;
+  }
+
+  /* The stick's travel in steer() is 35% of its diameter. */
+  .match #stick {
+    width: calc(2.24 * var(--key));
+    bottom: calc(var(--grip) + 0.17 * var(--key));
+    border: 1.5px solid #e2f2ffb8;
+    color: #eff8ffcc;
+    background: radial-gradient(circle, #0613298c 0 44%, #0718314d 45% 65%, #0c224a66 66%);
+    box-shadow: inset 0 0 12px #040e2473, 0 1px 3px #020e284d;
+  }
+  .match #stick::before {
+    content: '';
+    position: absolute;
+    inset: 4%;
+    border-radius: 50%;
+    background:
+      linear-gradient(currentColor 0 0) center top / 2px 7%,
+      linear-gradient(currentColor 0 0) center bottom / 2px 7%,
+      linear-gradient(currentColor 0 0) left center / 7% 2px,
+      linear-gradient(currentColor 0 0) right center / 7% 2px;
+    background-repeat: no-repeat;
+  }
+  .match #stick i {
+    inset: 33%;
+    border: 1.5px solid #fff;
+    background: linear-gradient(#f6faffe8, #bcd8f1ce);
+    box-shadow: 0 2px 6px #04122b99, inset 0 -2px 3px #203f623b;
+  }
+  .match #stick.steering {
+    color: var(--gold);
+    border-color: currentColor;
+  }
+  .match #stick.steering i {
+    background: var(--gold);
+    border-color: #fff4b5;
+  }
+}
