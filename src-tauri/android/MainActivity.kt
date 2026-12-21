@@ -42,8 +42,9 @@ import kotlin.math.ceil
  *    Wry pauses the WebView, halts runaway background audio and timers, and
  *    never auto-resumes gameplay on return.
  * 4. Keeps the screen awake while actively focused in foreground (no permissions).
- * 5. Hardware Back routed to window.minuteBack?.() with timeout/re-entrancy
- *    guards and native root fallback when the return value is not true.
+ * 5. Hardware Back routed to window.minuteBack?.() with re-entrancy guards and
+ *    native root fallback when the return value is not true. A busy page keeps the
+ *    request; a second Back after the timeout leaves the app.
  * 6. WebView renderer-gone recovery via recreate() with a 60s crash-loop guard.
  * 7. Minimal, hardened offline game WebView (no extra JS bridges or permissions).
  */
@@ -61,6 +62,7 @@ class MainActivity : TauriActivity() {
   private var pendingRecreate = false
 
   private var backPending = false
+  private var backStalled = false
   private var backRequestId = 0
 
   private var thermalListener: Any? = null
@@ -92,16 +94,21 @@ class MainActivity : TauriActivity() {
   }
 
   private val backTimeout = Runnable {
-    if (!backPending || destroyed || isFinishing || isDestroyed) return@Runnable
-    backPending = false
-    backRequestId++
-    fallbackBack()
+    // The page is busy, for example preparing the pitch on a slow phone. It still answers this
+    // Back when it is free. Leave only if the player asks a second time.
+    if (backPending) backStalled = true
   }
 
   private val backCallback = object : OnBackPressedCallback(true) {
     override fun handleOnBackPressed() {
       if (destroyed || isFinishing || isDestroyed) return
-      if (backPending) return
+      if (backPending) {
+        if (backStalled) {
+          cancelPendingBack()
+          fallbackBack()
+        }
+        return
+      }
       val view = currentWebView()
       if (view == null || !isAppOrigin(view.url)) {
         fallbackBack()
@@ -117,6 +124,7 @@ class MainActivity : TauriActivity() {
             return@evaluateJavascript
           }
           backPending = false
+          backStalled = false
           main.removeCallbacks(backTimeout)
           if (result != "true") {
             fallbackBack()
@@ -600,6 +608,7 @@ class MainActivity : TauriActivity() {
 
   private fun cancelPendingBack() {
     backPending = false
+    backStalled = false
     backRequestId++
     main.removeCallbacks(backTimeout)
   }
