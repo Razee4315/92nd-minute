@@ -57,7 +57,7 @@ try {
     assert.deepEqual(await p.evaluate(() => {
       const m = window.getFixture()
       return [m.players[0].name,m.difficulty,m.minutes]
-    }), ['Neto',2,2])
+    }), ['Baig',2,2])
     if (!i) {
       await p.evaluate(() => window.dispatchEvent(new Event('minute-pause')))
       await el('resume').waitFor()
@@ -86,12 +86,12 @@ try {
     }
   }
   await snap('champions')
-  assert.match(await el('leagueStatus').innerText(), /Champions/)
-  assert.equal(await el('honours').innerText(), '1/6 clubs')
+  assert.match(await el('leagueStatus').innerText(), /are champions/)
+  assert.equal(await el('honours').innerText(), '1 of 6 titles won')
   await p.reload()
   await el('playLeague').tap()
   await el('leagueAction').tap()
-  assert.match(await el('leagueStatus').innerText(), /Best title · Pro/)
+  assert.match(await el('leagueStake').innerText(), /Best title: Pro/)
   assert.equal(await p.locator('#leagueClubs .winner').count(), 1)
   assert.deepEqual(errors, [])
   console.log('All five league weeks, mobile setup, standings, reload, Back and suspend passed')

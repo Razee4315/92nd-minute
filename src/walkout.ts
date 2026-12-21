@@ -6,6 +6,7 @@ import { quality, render } from './lens'
 import { smooth, R } from './play'
 import { indicators } from './indicators'
 import { resetPitchEffects } from './matchView'
+import type { Performance } from './liveMotion'
 import { canopy, procession } from './processional'
 import { setWalkoutAtmosphere } from './stadiumAtmosphere'
 
@@ -23,6 +24,11 @@ const centre = 52.5
 const row = -18
 const pace = 1.65
 const reverseCut = 4.6
+const captainsTime = 11.6
+// Role 3 wears the armband (see rosterIdentities).
+const captain = 3
+const gaze = new V()
+const from = new V()
 
 let lastWalkoutMatch: Match | null = null
 let lastWalkoutTime = Infinity
@@ -78,20 +84,27 @@ export function walkout(m: Match, time: number) {
     target.set(centre, 1.15 - 0.14 * t, z - 0.38)
     camera.fov = 35 + 14 * narrow - 3 * t
     aperture = 3.5 + 0.35 * tunnelFlare
-  } else if (time < 10.3) {
-    const t = (time - anthemTime) / 2.3
+  } else if (time < 10.1) {
+    const t = (time - anthemTime) / 2.1
     eye.set(centre - 9 + 10 * t, 2.7 - 1.6 * t, row + 18 - 5 * t)
     target.set(centre - 2 + 2 * t, 1.1, row)
     camera.fov = 42 - 10 * t + 9 * narrow
     aperture = 2
-  } else if (!lineup) {
-    const t = (time - 10.3) / 2.7
+  } else if (time < captainsTime) {
+    const t = (time - 10.1) / (captainsTime - 10.1)
     const d = m.dir(0)
-    const x = centre - d * (7.8 - 4.32 * t + narrow * 2.16 * t)
+    const x = centre - d * (7.8 - 3.1 * t + narrow * 1.5 * t)
     eye.set(x + d * (2.18 + 0.65 * narrow), 1.49 + 0.1 * t, row + 2.45 - 0.68 * narrow)
     target.set(x, 1.54 - 0.09 * narrow, row)
     camera.fov = 21 + 8 * narrow - 1.5 * t
     aperture = 6
+  } else if (!lineup) {
+    // The captains meet in front of their teams.
+    const t = (time - captainsTime) / (lineupTime - captainsTime)
+    eye.set(centre - 1.5 + 0.9 * t, 1.34 - 0.06 * t, row + 6.4 + 0.9 * narrow - 0.3 * t)
+    target.set(centre, 1.24, row + 2.3)
+    camera.fov = 27 + 10 * narrow - 1.6 * t
+    aperture = 4.5
   } else {
     const t = (time - lineupTime) / 5
     eye.set(centre - 12 + 22 * t, 39 + 12 * t, 49 - 9 * t)
@@ -112,21 +125,73 @@ export function walkout(m: Match, time: number) {
       const actor = byNumber.get(p.number)!
       const d = m.dir(p.team)
       const at = bounds.center
-      if (entry)
-        at.set(centre - d * (1.06 - 0.2 * narrow), 0, z - p.role * 1.11 + 0.08 * Math.sin(i))
-      else if (!lineup) at.set(centre - d * (1.32 + p.role * 1.08), 0, row)
-      else at.copy(p.pos)
+      const leads = p.role === captain
+      let heading = 0
+      let speed = 0
+      let perform: Performance | undefined
+      let performTime = 0
+      gaze.set(centre + 2.5 * Math.sin(i * 1.7), 1.7, row + 30)
+      if (entry) {
+        // Nobody marches in step: each man keeps his own line, pace and thoughts.
+        const drift = 0.075 * Math.sin(time * 0.62 + i * 2.1)
+        at.set(
+          centre - d * (1.06 - 0.2 * narrow) + 0.07 * Math.sin(i * 5.3 + time * 0.4),
+          0, z - p.role * 1.11 + drift,
+        )
+        speed = pace + 0.0465 * Math.cos(time * 0.62 + i * 2.1)
+        heading = 0.03 * Math.sin(time * 0.5 + i)
+        const mood = (i * 7) % 5
+        const turn = Math.sin(time * (0.55 + 0.08 * mood) + i * 1.9)
+        if (mood === 0) gaze.set(at.x, 0.4, at.z + 3)
+        else if (mood === 1) gaze.set(at.x + d * 1.9, 1.7, at.z + 0.9)
+        else gaze.set(at.x + turn * 9, 1.8 + 3.2 * Math.max(0, turn), at.z + 9)
+        if (time > 5.2 && mood === 3) {
+          perform = 'clap'
+          performTime = Math.min(time - 5.2 - 0.12 * (i % 3), Math.max(0, 7.7 - time))
+        }
+      } else if (!lineup) {
+        at.set(centre - d * (1.32 + p.role * 1.08), 0, row)
+        if (time >= captainsTime - 0.02 && leads) {
+          at.set(centre - d * 0.44, 0, row + 2.3)
+          heading = (d * Math.PI) / 2
+          gaze.set(centre + d * 0.44, 1.68, row + 2.3)
+          perform = 'shake'
+          performTime = time - captainsTime + 0.32
+        } else if (time >= captainsTime) {
+          perform = i % 3 ? 'clap' : undefined
+          performTime = time - captainsTime + 0.5
+          gaze.set(centre, 1.4, row + 2.3)
+        } else gaze.set(centre + 3 * Math.sin(i), 2.6, row + 24)
+      } else {
+        // Break from the huddle and jog out into the shape.
+        const reach = time - lineupTime
+        const huddle = from.set(centre - d * 21, 0, 0).sub(p.pos)
+        const away = Math.min(huddle.length(), 13.5)
+        const u = Math.min(1, Math.max(0, (reach - 0.05 * (i % 5)) / 3.9))
+        const left = 1 - u * u * (3 - 2 * u)
+        at.copy(p.pos).addScaledVector(huddle.normalize(), away * left)
+        speed = (away * 6 * u * (1 - u)) / 3.9
+        const facing = (d * Math.PI) / 2
+        heading = speed > 0.7 ? Math.atan2(-huddle.x, -huddle.z) : facing
+        gaze.set(centre, 0.11, 0)
+        if (speed < 0.5 && u > 0.5 && i % 4 === 1) {
+          perform = 'clap'
+          performTime = reach - 3.4
+        }
+      }
       if (at.z < -40.1 || !visible.intersectsSphere(bounds)) continue
       actor.group.visible = true
       actor(-1.3, {
         at,
         clock: time,
-        heading: lineup ? (d * Math.PI) / 2 : 0,
-        idle: entry ? 0 : 1,
+        heading,
+        idle: speed > 0.2 ? 0 : 1,
         walk: entry,
-        pace: entry ? pace : 0,
-        cycle: p.cycle + (entry ? time * 0.94 : 0),
-        anthem: entry || lineup ? 0 : smooth((time - anthemTime - (i % 4) * 0.065) / 0.46),
+        pace: speed,
+        watch: gaze,
+        perform,
+        performTime: Math.max(0, performTime),
+        anthem: entry || lineup || time >= captainsTime ? 0 : smooth((time - anthemTime - (i % 4) * 0.065) / 0.46),
         light: quality === 0 && eye.distanceToSquared(at) > 140,
       })
     }
@@ -134,11 +199,12 @@ export function walkout(m: Match, time: number) {
   showCard(null)
   if (!aerial)
     referee(-1.3, {
-      at: lineup ? m.referee.pos : bounds.center.set(centre, 0, entry ? z + 1.45 : row),
+      at: lineup
+        ? m.referee.pos
+        : bounds.center.set(centre, 0, entry ? z + 1.45 : time >= captainsTime ? row + 1.75 : row),
       heading: 0,
       pace: entry ? pace : 0,
       walk: entry,
-      cycle: entry ? time * 0.94 : 0,
       clock: time,
       idle: entry ? 0 : 1,
     })

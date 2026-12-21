@@ -1,0 +1,64 @@
+# Shirt names and club calls, in the order of src/clubs.ts. Clip ids of names use the plain spelling.
+# Recorded for each captain, winger, striker and central midfielder; others are called without a name.
+
+@lead name name
+Karim!
+Haidri!
+Askari!
+Zaidi!
+Raza!
+Jafri!
+Murtaza!
+Malik!
+Kazim!
+Haider!
+Musa!
+Mir!
+Yaqoob!
+Hameed!
+Nawaz!
+Wahab!
+Ishaq!
+Khaliq!
+Rafiq!
+Hayat!
+Mahmood!
+Nazar!
+Zaman!
+Murad!
+Baqir!
+Kazmi!
+Qasim!
+Asghar!
+Sajjad!
+Shabbir!
+Sulaiman!
+Mujtaba!
+Nazim!
+Imran!
+Irfan!
+Tahir!
+
+@lead clubgoal hot
+Goal for Skardu!
+Goal for Shigar!
+Goal for Khaplu!
+Goal for Hunza!
+Goal for Olding!
+Goal for Sundus!
+
+@lead clublead hot
+Skardu are in front!
+Shigar are in front!
+Khaplu are in front!
+Hunza are in front!
+Olding are in front!
+Sundus are in front!
+
+@lead clubwin hot
+Skardu win it!
+Shigar win it!
+Khaplu win it!
+Hunza win it!
+Olding win it!
+Sundus win it!

@@ -8,3 +8,4 @@ artifacts/
 *.keystore
 *.jks
 keystore.properties
+__pycache__/

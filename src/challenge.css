@@ -1,597 +1,315 @@
-/* Challenge-specific broadcast UI, progression cards, contextual feedback, and touch polish.
-   Imported only by Free Kick (?kick) and Counterattack (?break) modes; src/game.css stays untouched. */
-
+/* Goals, streaks and records for Free kick and Counterattack. */
 .challenge-brief {
   position: absolute;
-  pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: min(260px, 42vw);
   z-index: 1;
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  max-width: min(300px, 46vw);
+  pointer-events: none;
 }
-
 .challenge-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 11px;
-  background: #04132de0;
-  border: 1px solid #bddbff3d;
-  border-left: 3px solid var(--gold);
-  border-radius: 5px;
-  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 8px;
+  padding: 6px 12px 7px;
+  border-radius: var(--radius);
+  background: var(--plate);
+  font-size: 14px;
   line-height: 1.25;
-  color: #edf4ff;
-  box-shadow: 0 4px 14px #0009;
-  width: fit-content;
 }
-
 .challenge-pill b {
-  font: italic 800 13px/1 var(--display);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--gold);
+  font-weight: 800;
   white-space: nowrap;
 }
-
-.challenge-pill span {
-  color: #f0f6ff;
-}
-
 .challenge-pill em {
   font-style: normal;
-  color: var(--mint);
-  font-weight: 700;
+  font-weight: 750;
+  color: var(--saffron);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-
 .challenge-pill.done {
-  border-left-color: var(--mint);
-  background: #062134e8;
+  color: var(--ink);
+  background: var(--good);
 }
-
-.challenge-pill.done b {
-  color: var(--mint);
+.challenge-pill.done em {
+  color: inherit;
 }
-
-.challenge-streak {
-  border-left-color: var(--mint);
-  padding: 4px 10px;
-  font-size: 12px;
-}
-
-.challenge-streak b {
-  color: var(--mint);
-}
-
 .challenge-pb {
-  border-left-color: #448dff;
-  padding: 5px 10px;
-  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-
 .challenge-pb strong {
-  font: italic 800 18px/1 var(--display);
-  color: var(--gold);
-  margin-left: 2px;
+  font-size: 20px;
+  font-weight: 850;
+  font-stretch: 112%;
+  line-height: 1;
 }
-
-.challenge-pb small {
-  color: #bed3ef;
-  font-size: 12px;
-}
-
-/* Free kick brief placement */
 .kick #kickBrief {
+  top: calc(var(--under-bar) + 84px);
   left: var(--pad);
-  top: clamp(166px, 25vh, 258px);
-  transition: opacity 0.18s ease;
+  transition: opacity 0.18s;
 }
-
 .kick #aiming.is-charging #kickBrief {
   opacity: 0.35;
 }
 
-/* Target lock-on & touch aiming polish for Free kicks */
-.kick #target {
-  transition: filter 0.14s ease;
+/* Aim */
+.kick #target.locked {
+  color: var(--good);
 }
-
-.kick #target.locked svg {
-  color: var(--mint);
-  filter: drop-shadow(0 0 8px #5eeeb1a8);
-}
-
-.kick #target.locked:after {
-  background: var(--mint);
-}
-
-.kick #target.dragging:before {
+.kick #target.dragging::before {
   content: '';
   position: absolute;
   inset: -14px;
+  border: 3px solid var(--saffron);
   border-radius: 50%;
-  border: 2px solid #ffda48c4;
-  background: #ffda4814;
-  pointer-events: none;
 }
-
 .kick #bonus.locked svg {
-  stroke: var(--mint);
-  filter: drop-shadow(0 0 12px #5eeeb1b8);
+  stroke: var(--good);
 }
 
-/* Sweet-spot glow on power meter in both challenge modes */
-.kick .meter.sweet,
-.attack .meter.sweet {
-  box-shadow:
-    0 0 0 1px #5eeeb1c2,
-    0 0 16px #5eeeb15e;
+/* Calls during play */
+.kick #kickCallout,
+.attack #cue {
+  width: max-content;
+  padding: 6px 14px 7px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--limewash);
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.15;
 }
-
-.kick .meter.sweet i,
-.attack .meter.sweet i {
-  background: var(--mint);
-}
-
-/* Flight callout badge in Free kick */
 .kick #kickCallout {
-  display: inline-block;
-  padding: 4px 12px;
-  margin-bottom: 4px;
-  background: #04142de8;
-  border: 1px solid #ffda4880;
-  border-radius: 4px;
-  transform: skew(-9deg);
-  font: italic 800 16px/1.1 var(--display);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--gold);
+  margin: 0 auto 6px;
 }
-
-.kick #kickCallout.mint {
-  border-color: #5eeeb199;
-  color: var(--mint);
+.kick #kickCallout.mint,
+.attack #cue[data-tone='mint'] {
+  background: var(--good);
 }
-
-/* Live pitchside contextual cue in Counterattack (separate from #call) */
+.attack #cue[data-tone='gold'] {
+  background: var(--saffron);
+}
 .attack #cue {
   position: absolute;
+  top: calc(var(--under-bar) + 8px);
   left: 50%;
-  top: clamp(82px, 13vh, 128px);
-  transform: translateX(-50%) skew(-8deg);
-  padding: 5px 14px;
-  background: #04142de8;
-  border: 1px solid #bddbff4a;
-  border-left: 3px solid var(--gold);
-  border-radius: 4px;
-  font: italic 800 17px/1.15 var(--display);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--white);
-  pointer-events: none;
   z-index: 2;
+  transform: translateX(-50%);
   white-space: nowrap;
+  pointer-events: none;
 }
 
-.attack #cue[data-tone='mint'] {
-  border-left-color: var(--mint);
-  color: var(--mint);
-}
-
-.attack #cue[data-tone='gold'] {
-  border-left-color: var(--gold);
-  color: var(--gold);
-}
-
-/* Result screen skill badges & Full-Time progression card (shared by both challenge modes) */
+/* Result sheet */
 .challenge-tags {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
-  margin: 0 0 10px;
+  gap: 5px;
+  margin-bottom: 12px;
 }
-
 .challenge-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 13px;
+  padding: 3px 10px 4px;
+  border-radius: 3px;
+  background: var(--plaster);
+  font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.015em;
-  background: #091d3ae0;
-  border: 1px solid #9dc4f54a;
-  color: #e2eeff;
 }
-
 .challenge-tag.gold {
-  background: #ffda4822;
-  border-color: #ffda4888;
-  color: var(--gold);
+  background: var(--saffron);
+  font-weight: 700;
+  font-stretch: 100%;
 }
-
 .challenge-tag.mint {
-  background: #5eeeb120;
-  border-color: #5eeeb188;
-  color: var(--mint);
+  background: #8fd9ad;
 }
-
 .challenge-summary {
-  margin: 0 auto 14px;
-  padding: 11px 14px;
-  max-width: 420px;
-  background: #061731e8;
-  border: 1px solid #bddbff3d;
-  border-radius: 10px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--plaster);
   text-align: left;
 }
-
 .challenge-summary-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: 9px;
 }
-
 .challenge-tier {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  font: italic 800 20px/1 var(--display);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 850;
+  font-stretch: 112%;
 }
-
 .challenge-tier i {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: #7c97ba;
+  background: var(--stone);
+  box-shadow: 0 0 0 2px var(--ink);
 }
-
 .challenge-tier[data-medal='bronze'] i {
-  background: #e29558;
+  background: #c97a3e;
 }
 .challenge-tier[data-medal='silver'] i {
-  background: #d7e4f5;
+  background: #dfe4e6;
 }
 .challenge-tier[data-medal='gold'] i {
-  background: var(--gold);
-  box-shadow: 0 0 8px #ffda4899;
+  background: var(--saffron);
 }
 .challenge-tier[data-medal='elite'] i {
-  background: var(--mint);
-  box-shadow: 0 0 10px #5eeeb1bb;
+  background: var(--turquoise);
 }
-
 .challenge-delta {
-  font-size: 12px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: #102646;
-  color: #cde0f7;
+  font-size: 14px;
+  font-weight: 650;
   white-space: nowrap;
 }
-
 .challenge-delta.new {
-  background: var(--gold);
-  color: #061329;
-  text-shadow: none;
+  padding: 3px 9px 4px;
+  border-radius: 3px;
+  background: var(--saffron);
 }
-
 .challenge-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
-
-.challenge-stat {
-  background: #091d3a99;
-  border-radius: 6px;
-  padding: 6px 8px;
-  text-align: center;
-}
-
-.challenge-stat span {
+.challenge-stat span,
+.challenge-record-card :is(span, small) {
   display: block;
-  font-size: 11px;
-  color: #b7cde8;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 13px;
+  line-height: 1.25;
+  color: var(--ink-soft);
 }
-
 .challenge-stat b {
-  display: block;
-  font: italic 800 20px/1.15 var(--display);
-  color: var(--white);
+  font-size: 20px;
+  font-weight: 850;
   font-variant-numeric: tabular-nums;
 }
-
 .challenge-progress {
   margin-top: 9px;
 }
-
 .challenge-progress-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
-  color: #c5d8f0;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
+  font-size: 13px;
 }
-
 .challenge-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: #132a4a;
+  height: 8px;
   overflow: hidden;
+  border-radius: 2px;
+  background: #cbbfa8;
 }
-
 .challenge-bar i {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #448dff, var(--gold));
-  border-radius: inherit;
+  background: #1f7f9c;
 }
 
-/* Career Records panel inside the pause dialog */
+/* Records in the pause sheet */
 .challenge-records {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin: 0 0 14px;
+  margin-bottom: 16px;
 }
-
 .challenge-record-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #0e2442;
-  border: 1px solid #bddbff28;
+  padding: 10px 14px 12px;
+  border-radius: var(--radius);
+  background: var(--plaster);
 }
-
-.challenge-record-card span {
-  display: block;
-  font-size: 12px;
-  color: #b8cee9;
-}
-
 .challenge-record-card strong {
   display: block;
-  margin-top: 2px;
-  font: italic 800 26px/1.05 var(--display);
-  color: var(--gold);
+  font-size: 28px;
+  font-weight: 880;
+  font-stretch: 116%;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
-
-.challenge-record-card small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: #d6e4f7;
-}
-
 .challenge-records-title {
   margin: 14px 0 8px;
-  font: italic 800 18px/1 var(--display);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: #cde0f7;
+  font-size: 18px;
+  font-weight: 800;
 }
 
-/* Purposeful motion gated behind no-preference */
 @media (prefers-reduced-motion: no-preference) {
-  /* #aiming has no intrinsic height. Transforming it would position the
-     footer and reticle relative to a zero-height containing block. */
-  .kick #kickBrief,
-  .kick #kickCallout,
-  .challenge-tag,
-  .challenge-summary {
-    animation: challengeIn 0.24s ease-out both;
-  }
-
-  .challenge-tag:nth-child(2) {
-    animation-delay: 0.04s;
-  }
-  .challenge-tag:nth-child(3) {
-    animation-delay: 0.08s;
-  }
-  .challenge-tag:nth-child(4) {
-    animation-delay: 0.12s;
-  }
-
   .challenge-pill.pulse {
-    animation: challengePop 0.32s ease-out;
+    animation: challengePop 0.3s var(--ease);
   }
-
-  @keyframes challengeIn {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-  }
-
   @keyframes challengePop {
-    0% {
-      transform: scale(0.96);
-    }
-    50% {
-      transform: scale(1.03);
-    }
-    100% {
-      transform: scale(1);
-    }
+    50% { transform: scale(1.05); }
   }
-
   .attack #cue {
-    animation: cueIn 0.22s ease-out both;
+    animation: cueIn 0.2s var(--ease);
   }
-
   @keyframes cueIn {
-    from {
-      opacity: 0;
-      transform: translate(-50%, -6px) skew(-8deg);
-    }
+    from { opacity: 0; transform: translate(-50%, -8px); }
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .challenge-brief,
-  .challenge-pill,
-  .challenge-tag,
-  .challenge-summary,
-  .attack #cue,
-  .kick #kickCallout,
-  .kick #target {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
-/* Responsive adjustments — Portrait & Narrow */
-@media (max-width: 760px) {
-  .kick #kickBrief {
-    top: 128px;
-    max-width: min(215px, 52vw);
+@media (max-width: 760px), (max-height: 540px) {
+  .challenge-brief {
+    max-width: min(240px, 58vw);
   }
   .challenge-pill {
-    padding: 4px 8px;
-    font-size: 12px;
-    gap: 5px;
+    padding: 4px 9px 5px;
+    font-size: 13px;
   }
-  .challenge-pill b {
-    font-size: 12px;
-  }
-  .challenge-summary {
-    padding: 9px 11px;
+  .kick #kickBrief {
+    top: calc(var(--under-bar) + 62px);
   }
   .challenge-stat b {
-    font-size: 18px;
+    font-size: 17px;
   }
 }
-
-@media (max-aspect-ratio: 1/1), (max-width: 580px) and (orientation: portrait) {
+@media (max-aspect-ratio: 1/1) {
   .kick #kickBrief {
-    top: 132px;
+    top: calc(var(--under-bar) + 108px);
   }
+}
+@media (max-width: 420px) {
   .challenge-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-
-/* Compact landscape phones including 568x320 */
-@media (max-height: 540px) and (orientation: landscape) {
-  .kick #kickBrief {
-    top: 98px;
-    left: var(--pad);
-    max-width: 162px;
-    gap: 4px;
-  }
-  .kick #kickBrief .challenge-pill {
-    padding: 3px 7px;
-    font-size: 11px;
-    gap: 4px;
-  }
-  .kick #kickBrief .challenge-pill b {
-    font-size: 11px;
-  }
-  .kick #kickBrief .challenge-pill em {
+@media (max-height: 540px) and (min-aspect-ratio: 1/1) {
+  .kick #kickBrief .challenge-pill em,
+  .challenge-progress {
     display: none;
   }
-  .kick #kickCallout {
-    font-size: 13px;
-    padding: 2px 8px;
-  }
-  .attack #cue {
-    top: 58px;
-    font-size: 13px;
-    padding: 3px 10px;
-  }
-  .kick #result,
-  .attack #result {
-    bottom: 10px;
-  }
-  .kick #result #outcome,
-  .attack #result #outcome {
-    font-size: 13px;
-  }
-  .kick #result #title,
-  .attack #result #title {
-    font-size: 34px;
-    margin: 2px 0 5px;
-  }
-  .kick #result #detail,
-  .attack #result #detail {
-    font-size: 13px;
-    margin: 0 0 9px;
-  }
-  .kick #result .actions button,
-  .attack #result .actions button {
-    height: 38px;
-    min-width: 112px;
-    font-size: 14px;
-  }
   .challenge-tags {
-    margin-bottom: 6px;
-    gap: 4px;
+    margin-bottom: 7px;
   }
   .challenge-tag {
-    padding: 2px 7px;
-    font-size: 11px;
+    padding: 2px 8px 3px;
+    font-size: 12px;
   }
   .challenge-summary {
     margin-bottom: 8px;
-    padding: 6px 10px;
+    padding: 6px 11px;
   }
   .challenge-summary-head {
-    margin-bottom: 5px;
+    margin-bottom: 3px;
   }
   .challenge-tier {
     font-size: 15px;
   }
-  .challenge-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-  }
-  .challenge-stat {
-    padding: 3px 5px;
-  }
   .challenge-stat span {
-    font-size: 9px;
-  }
-  .challenge-stat b {
-    font-size: 15px;
-  }
-  .challenge-progress {
-    display: none;
+    font-size: 11px;
   }
   .kick[data-phase='result'][data-final='true'] #scores {
     display: none;
   }
 }
-
-/* Extra-tight vertical protection for 568x320 */
-@media (max-height: 360px) and (orientation: landscape) {
+@media (max-height: 360px) {
   .kick #kickBrief .challenge-streak {
     display: none;
-  }
-  .kick #result #title,
-  .attack #result #title {
-    font-size: 30px;
-  }
-  .challenge-record-card strong {
-    font-size: 21px;
-  }
-}
-@media (pointer: coarse) {
-  .kick #target.locked svg,
-  .kick #bonus.locked svg {
-    filter: none;
   }
 }

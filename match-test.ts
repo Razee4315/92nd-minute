@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { Match, neutral, formations } from './src/match'
+import { chargeSeconds, Match, neutral, formations } from './src/match'
 import { R } from './src/play'
 
 function tick(m: Match, seconds: number) {
@@ -112,7 +112,7 @@ function finishFrom(x: number, z: number, aim: number, power: number, minutes = 
   m.time = 2
   m.press('shot')
   m.aim = aim
-  m.charge = m.time - 0.92 * power
+  m.charge = m.time - chargeSeconds * power
   m.release()
   for (let i = 0; i < 135 && m.phase === 'play'; i++) m.tick(1 / 90)
   return m

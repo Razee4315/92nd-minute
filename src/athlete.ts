@@ -1,7 +1,9 @@
 import * as T from 'three'
-import { expression, sculpt } from './expressions'
+import { expression } from './expressions'
 import { Vector3 as V, Quaternion as Q } from 'three'
-import { canvas, detail, mobileGpu, scene, shadow } from './stage'
+import { mobileGpu, scene } from './stage'
+import { BONES, PARAM_TEXELS, addActor, pack, printCell, useBody, useHead } from './playerBatch'
+import { HEAD_CALIBRATION, type HeadId, type PlayerIdentity } from './rosterIdentities'
 import { teams } from './clubs'
 import {
   ball,
@@ -18,15 +20,12 @@ import {
 import { contact, finishCrush, finishPose } from './finish'
 import { keeperPose } from './keeper'
 import { animateLive, createLiveState, type GoalkeepingPose, type LivePose } from './liveMotion'
+import { loadMotion, type RigRow as Rig } from './motionLibrary'
 
 export type { GoalkeepingPose, LivePose }
 
 const url = './players/'
-type Rig = [string, number, ...number[]]
-type Clip = { frames: number[][]; ids: number[] }
-const motion = fetch(url + 'motion.json').then(
-  (r): Promise<{ rig: Rig[]; clips: Record<string, Clip> }> => r.json(),
-)
+const motion = loadMotion(url + 'motion.bin')
 const geoCache = new Map<string, Promise<T.BufferGeometry>>(),
   texCache = new Map<string, Promise<T.Texture>>()
 async function geometry(name: string) {
@@ -75,222 +74,13 @@ const bodyAssets = Promise.all([
   texture('head_normal'),
   motion,
 ])
-// Keep one atlas per actor so opposite teams can share a number but have
-// independent lettering. Red is the shorts number, green is the shirt print.
-function kitPrint(number: number) {
-  const { tex, ctx } = canvas(256, 256)
-  ctx.scale(0.5, 0.5)
-  ctx.textAlign = 'center'
-  let current: string | undefined
-  function setName(name: string) {
-    if (name === current) return
-    current = name
-    ctx.globalCompositeOperation = 'source-over'
-    ctx.fillStyle = 'black'
-    ctx.fillRect(0, 0, 512, 512)
-    ctx.fillStyle = name ? '#f00' : 'white'
-    ctx.font = 'bold 420px Arial'
-    ctx.fillText(String(number), 256, 404, 485)
-    if (name) {
-      ctx.globalCompositeOperation = 'lighter'
-      ctx.fillStyle = '#0f0'
-      ctx.font = 'italic 800 88px "Barlow Condensed", sans-serif'
-      ctx.fillText(name.toUpperCase(), 256, 102, 456)
-      ctx.font = 'bold 376px Arial'
-      ctx.fillText(String(number), 256, 425, 448)
-    }
-    tex.needsUpdate = true
-  }
-  setName('')
-  return { tex, setName }
-}
-function kit(p: Player, tint: T.Color, cloth: T.Texture, normal: T.Texture) {
-  const keeper = Math.abs(p.id) === 1
-  const official = p.id === 0
-  const jersey = new T.Color(),
-    trim = new T.Color(),
-    ink = new T.Color()
-  const design = { value: 0 }
-  function setClub(index: number) {
-    const club = teams[index]
-    if (!club) return
-    design.value = official ? -2 : keeper ? -1 : index
-    jersey.set(official ? '#ddff19' : keeper ? club.keeperPrimary : club.primary)
-    trim.set(official ? '#141929' : keeper ? club.keeperSecondary : club.secondary)
-    const darkPrint = keeper
-      ? 0.2126 * jersey.r + 0.7152 * jersey.g + 0.0722 * jersey.b > 0.22
-      : official || index === 1 || index === 2
-    ink.set(darkPrint ? '#141929' : index === 0 ? '#ffdd52' : '#ffffff')
-  }
-  setClub(p.id < 0 ? 1 : 0)
-  const { tex, setName } = kitPrint(Math.abs(p.id))
-  const m = new T.MeshStandardMaterial({
-    map: cloth,
-    normalMap: normal,
-    normalScale: new T.Vector2(0.82, -0.82),
-    roughness: 0.84,
-  })
-  m.onBeforeCompile = (s) => {
-    s.uniforms.digits = { value: tex }
-    s.uniforms.jersey = { value: jersey }
-    s.uniforms.trimColor = { value: trim }
-    s.uniforms.ink = { value: ink }
-    s.uniforms.tint = { value: tint }
-    s.uniforms.design = design
-    s.uniforms.uDetail = detail
-    s.uniforms.uMobile = { value: mobileGpu ? 1 : 0 }
-    s.uniforms.boot = {
-      value: new T.Color([0xe5f252, 0xee401b, 0x1a1d29, 0xf8f5e3, 0xe05123][Math.abs(p.id) % 5]),
-    }
-    s.vertexShader =
-      'varying vec3 rest;\n' +
-      s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n rest=position;')
-    s.fragmentShader =
-      'varying vec3 rest;uniform sampler2D digits;uniform vec3 ink,jersey,trimColor,tint,boot;uniform float design,uDetail,uMobile;\n' +
-      s.fragmentShader
-        .replace(
-          '#include <map_fragment>',
-          `
-   #include <map_fragment>
-   vec2 st=vec2(vMapUv.x,1.-vMapUv.y)*1024.;
-   float ed=min(st.x,1024.-st.x),h=rest.y;
-   bool skin=(ed<302.&&st.y>=209.&&st.y<322.)||(ed<304.&&st.y>=594.&&abs(rest.x)>.287);
-   bool shoe=h<.155&&st.y>700.;
-   // Use plain synthetic panels on the quarter, heel and tongue.
-   float mid=abs(rest.x)-.114-rest.z*.22;
-   bool plain=shoe&&(abs(mid)>.022||rest.z<.046||rest.z>.138);
-   vec3 kit=jersey;
-   float printMask=0.;
-   float x=abs(rest.x);
-   float aa=clamp(fwidth(h)+fwidth(rest.x),.001,.024);
-   bool front=rest.z>.024;
-   if(h>.963&&x<.209){
-     // Stripes, shoulder piping, sash, hoops, contrasting yoke and a double chevron.
-     float d=1.;
-     if(design==0.) d=max(abs(mod(rest.x+.046,.092)-.046)-.023,h-1.435);
-     if(design==1.) d=abs(h+.36*x-1.496)-.009;
-     if(design==2.) d=abs(h-.98*rest.x-1.245)-.055;
-     if(design==3.) d=abs(mod(h,.117)-.0585)-.024;
-     if(design==4.) d=1.44-h-.39*x;
-     if(design==5.) d=abs(abs(h-.59*x-1.266)-.034)-.016;
-     if(design==-1.) d=abs(h-.45*x-1.33)-.027;
-     if(design==-2.&&front) d=max(abs(h-1.337)-.005,abs(x-.089)-.039);
-     if(front||h>1.412||x>.151||design==0.)
-       kit=mix(kit,trimColor,1.-smoothstep(-aa,aa,d));
-     if(front){
-       float collar=h-1.452-.63*x;
-       kit=mix(kit,ink,smoothstep(-aa,aa,collar));
-       kit*=1.-.24*(1.-smoothstep(.001,.001+aa,abs(collar+.004)));
-       if(design!=-2.&&rest.x<0.){
-         // Embroidered pair of offset pennants.
-         vec2 mark=vec2(rest.x+.087,h-1.342);
-         float flag=max(abs(mark.x+.008)-.009,abs(mark.y-.45*mark.x)-.004);
-         flag=min(flag,max(abs(mark.x-.011)-.006,abs(mark.y-.45*mark.x+.009)-.004));
-         kit=mix(kit,ink,1.-smoothstep(-aa*.5,aa*.5,flag));
-       }
-     }
-     if(front&&rest.x>0.&&h>1.305&&h<1.37&&(uMobile<.5||uDetail>.5||aa<.012)){
-       // Miniature shield with the same motif as the fixture badge.
-       vec2 badge=vec2(rest.x-.087,h-1.34);
-       float rim=max(max(abs(badge.x)-.023,badge.y-.025),.72*abs(badge.x)-badge.y-.03);
-       float motif=abs(badge.y-badge.x*.7);
-       if(design==0.)motif=abs(mod(badge.x+.006,.012)-.006);
-       if(design==1.)motif=abs(abs(badge.y+.65*badge.x)-.006);
-       if(design==2.)motif=abs(badge.y-abs(badge.x)+.008);
-       if(design==3.)motif=abs(mod(badge.y+.006,.012)-.006);
-       if(design==4.)motif=abs(abs(badge.y)-abs(badge.x));
-       if(design==5.)motif=abs(badge.y+abs(badge.x)-.008);
-       vec3 embroidery=mix(trimColor,jersey,smoothstep(.0035-aa*.4,.0035+aa*.4,motif));
-       embroidery=mix(embroidery,ink,smoothstep(-.004-aa*.4,-.004+aa*.4,rim));
-       kit=mix(kit,embroidery,1.-smoothstep(-aa*.4,aa*.4,rim));
-     }
-     if(rest.z<-.02&&design!=-2.){
-       vec2 q=vec2(.5-rest.x/.30,(h-1.005)/.407);
-       if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=texture2D(digits,q).g;
-     }
-   }
-   if(x>=.209&&h>1.1){
-     if(design==4.||design==-1.)kit=trimColor;
-     if(abs(x-.286)<.012)kit=ink;
-     if(abs(x-.263)<.004)kit=trimColor;
-   }
-   if(h<.963&&h>.52){
-     if(design==-2.||design==2.||design==5.)kit=trimColor;
-     if(x>.183)kit=ink;
-   }
-   if(h>.6&&h<.84&&rest.z>.004&&design!=-2.){
-     vec2 q=vec2(.5+(rest.x+.102)/.102,(h-.633)/.136);
-     if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=texture2D(digits,q).r;
-     if(design==2.){
-       kit=mix(kit,jersey,printMask);
-       printMask=0.;
-     }
-   }
-   if(h<.52&&design==-2.)kit=trimColor;
-   if(abs(h-.339)<.012||abs(h-.313)<.004)kit=trimColor;
-   float shade=clamp(diffuseColor.g*1.78,.36,1.52);
-   if(design==-1.&&abs(rest.x)>.566){
-     diffuseColor.rgb=vec3(.85,.85,.76)*(.73+.26*shade);
-     if(abs(rest.x)<.601)diffuseColor.rgb=vec3(.018,.027,.04);
-   }
-   else if(skin)diffuseColor.rgb*=tint;
-   else if(shoe){
-     if(plain){
-       float leather=.37+.35*smoothstep(.02,.096,h);
-       if(uMobile<.5||uDetail>1.5||aa<.004){
-         float grain=.016*sin(2400.*rest.x)*cos(2100.*h);
-         // Moulded sole plate, stitched heel counter and fine woven upper.
-         float seam=h-.023-.009*cos(29.*rest.z);
-         float heel=rest.z-.025+h*.44;
-         float thread=smoothstep(-.14,.18,sin(rest.z*1280.));
-         leather+=grain;
-         leather*=.94+.06*sin(700.*rest.z+470.*h)*sin(730.*h-420.*rest.z);
-         leather*=.76+.24*smoothstep(-.001,.001,heel);
-         leather*=1.-.26*exp(-abs(heel)*680.);
-         leather*=.45+.55*smoothstep(-.001,.001,seam);
-         leather+=.25*thread*exp(-abs(seam-.003)*1200.);
-         leather*=1.-.17*pow(.5+.5*cos(285.*rest.z+102.*h),8.)*smoothstep(.04,.16,rest.z);
-       }
-       if(h<.018)leather=.135;
-       diffuseColor.rgb=boot*leather;
-     } else {
-       diffuseColor.rgb=boot*(.1+diffuseColor.g*1.1);
-     }
-   }
-   else {
-     // Knitted diagonal ribs and flatlock seams along the raglan panels.
-     float bib=(1.-smoothstep(.09,.167,x))*smoothstep(1.09,1.27,h);
-     shade=mix(shade,.9,.84*bib);
-     if(aa<.003 && (uMobile<.5 || uDetail>.5)){
-       float closeUp=1.-smoothstep(.001,.003,aa);
-       float weave=sin(1950.*(rest.x+h))*sin(1570.*(rest.x-h));
-       shade*=1.+.052*closeUp*weave;
-     }
-     if(h>1.25 && x<.217 && (uMobile<.5 || uDetail>1.5 || aa<.008)){
-       float panel=abs(x+.62*(h-1.47)-.107);
-       float seam=1.-smoothstep(.001,.001+aa,panel);
-       float stitch=1.-smoothstep(.0005,.0005+aa,abs(panel-.003));
-       shade*=1.-.27*seam+.14*stitch;
-     }
-     diffuseColor.rgb=mix(kit,ink,printMask)*shade;
-   }
-  `,
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
-  if(skin)roughnessFactor=.59;
-  if(shoe)roughnessFactor=.61;`,
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `
-   if(!plain){
-     #include <normal_fragment_maps>
-   }`,
-        )
-  }
-  return { material: m, setClub, setName }
+const luminance = (c: T.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+function blob(size: number) {
+  // A plain holder: the motion code moves and fades it, playerBatch draws it.
+  const o = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial())
+  o.scale.set(size, size, 1)
+  o.rotation.x = -Math.PI / 2
+  return o
 }
 const up = new V(0, 1, 0)
 function actorBones(rig: Rig[]) {
@@ -351,40 +141,6 @@ function cadence(p: Player) {
     return T.MathUtils.lerp(cycles[i], cycles[i + 1], f - i)
   }
 }
-// Deform the bind pose once, keeping the neck seam and all facial bone weights.
-// The separate hair shell uses the same deformation as the scalp.
-function personalize(source: T.BufferGeometry, id: number) {
-  const geo = new T.BufferGeometry()
-  geo.setIndex(source.index)
-  for (const [name, attribute] of Object.entries(source.attributes))
-    geo.setAttribute(name, attribute)
-  const pos = source.getAttribute('position').clone()
-  const jaw = 0.082 * Math.sin(id * 7.1 + 1)
-  const width = 0.058 * Math.cos(id * 4.3)
-  const lift = 0.013 * (0.5 + 0.5 * Math.sin(id * 3.6))
-  const part = Math.sin(id * 5.8)
-  const nose = 0.007 * Math.cos(id * 2.5)
-  const smoothstep = T.MathUtils.smoothstep
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i),
-      y = pos.getY(i),
-      z = pos.getZ(i)
-    const face = smoothstep(y, 1.545, 1.61)
-    const chin = face * (1 - smoothstep(y, 1.61, 1.676))
-    const crown = smoothstep(y, 1.725, 1.806)
-    const bridge = smoothstep(z, 0.115, 0.145) * (1 - smoothstep(Math.abs(x), 0, 0.025))
-    pos.setXYZ(
-      i,
-      x * (1 + width * face + jaw * chin) + part * crown * 0.009,
-      y + lift * crown * (1 + part * x * 7) - jaw * chin * 0.047,
-      // The longer neck on m021 extends below the collar. Tuck its base
-      // into the torso so it cannot break through the front of the shirt.
-      z * smoothstep(y, 1.35, 1.475) + nose * bridge + crown * lift * 0.32,
-    )
-  }
-  geo.setAttribute('position', pos)
-  return geo
-}
 // Every actor uses the same boot mesh and unscaled bind pose.
 const soles: { points: V[]; level: number; support: V[] }[] = []
 function sole(index: number, foot: T.Bone, bodyGeo: T.BufferGeometry) {
@@ -414,12 +170,12 @@ function sole(index: number, foot: T.Bone, bodyGeo: T.BufferGeometry) {
 export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   // Request each distinct face while the shared rig and kit download. All
   // players with the same head reuse the cached geometry and texture promises.
-  const [[bodyGeo, cloth, normal, faceNormal, { rig, clips }], face, faceMap, hair] =
+  const [[bodyGeo, cloth, normal, faceNormal, { rig, clips }], face, faceMap, plainHead] =
     await Promise.all([
       bodyAssets,
       geometry(head + '_head'),
       texture(head + '_head'),
-      head === 'm300' ? Promise.all([geometry('m300_opacity'), texture('m300_opacity')]) : null,
+      geometry('m301_head'),
     ])
   const root = new T.Group(),
     bones = actorBones(rig),
@@ -436,106 +192,106 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       foot,
       q: rot(foot),
       ...sole(i, foot, bodyGeo),
-      occlusion: shadow(0.54),
+      occlusion: blob(0.54),
       thigh: lookup[s + 'Thigh'],
       calf: lookup[s + 'Calf'],
       toe: lookup[s + 'Toe0'],
     }
   })
+  const cal = HEAD_CALIBRATION[head as HeadId]
+  await Promise.all([
+    useBody(bodyGeo, cloth, normal, plainHead),
+    useHead(
+      head,
+      face,
+      faceMap,
+      faceNormal,
+      cal.normalScale,
+      cal.hairGate,
+      bones.indexOf(lookup._MUpperLip),
+    ),
+  ])
   const sk = new T.Skeleton(bones)
-  const complexion = new T.Color(1, 0.98, 0.96).multiplyScalar(0.91 + 0.14 * Math.cos(p.id * 2.7))
-  const skinTint = new T.Color(tone).multiply(complexion)
-  function part(geo: T.BufferGeometry, mat: T.Material) {
-    const m = new T.SkinnedMesh(geo, mat)
-    root.add(m)
-    m.bind(sk, new T.Matrix4())
-    m.castShadow = true
-    m.receiveShadow = true
-    m.boundingSphere = new T.Sphere(new V(0, 0.91, 0), 1.42)
-    return m
-  }
-  const { material, setClub, setName } = kit(p, skinTint, cloth, normal)
-  const body = part(bodyGeo, material)
-  body.name = 'kit-' + p.id
-  const skin = new T.MeshStandardMaterial({
-    color: complexion,
-    map: faceMap,
-    normalMap: head === 'm301' ? faceNormal : null,
-    normalScale: new T.Vector2(0.52, -0.52),
-    roughness: 0.49,
+  const inverse = new Float32Array(BONES * 12)
+  sk.boneInverses.forEach(({ elements: e }, i) => {
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 4; c++) inverse[i * 12 + r * 4 + c] = e[c * 4 + r]
   })
-  skin.onBeforeCompile = (s) => {
-    s.uniforms.beard = { value: Math.max(0, Math.sin(p.id * 4.2)) * 0.68 }
-    s.uniforms.iris = {
-      value: new T.Color([0xc4dfe1, 0xb99265, 0x928272, 0xacc6a4][Math.abs(p.id * 7) % 4]),
-    }
-    s.uniforms.hairLight = { value: Math.max(0, Math.cos(p.id * 1.47)) * 0.045 }
-    s.uniforms.uDetail = detail
-    s.uniforms.uMobile = { value: mobileGpu ? 1 : 0 }
-    s.vertexShader =
-      'varying vec3 facePoint;\n' +
-      s.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n facePoint=position;',
-      )
-    s.fragmentShader =
-      'varying vec3 facePoint; uniform vec3 iris; uniform float beard,hairLight,uDetail,uMobile;\n' +
-      s.fragmentShader
-        .replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-        float cheek=abs(facePoint.x);
-        vec2 atlas=vMapUv;
-        if(atlas.y<.4 && facePoint.y<1.65 && facePoint.y>1.57 && facePoint.z>.055){
-          float enamel=smoothstep(.113,.122,atlas.x)*step(atlas.x,.138)*step(.106,atlas.y)*step(atlas.y,.269);
-          diffuseColor.rgb=mix(diffuseColor.rgb*.26,vec3(.49,.43,.39)*(.35+diffuseColor.r)* (1.-.56*smoothstep(.009,.022,cheek)),enamel);
-        }
-        float jawLine=1.593+max(0.,cheek-.022)*.96;
-        float stubble=(1.-smoothstep(jawLine-.01,jawLine+.006,facePoint.y))
-          *smoothstep(.042,.092,facePoint.z)*smoothstep(1.544,1.568,facePoint.y);
-        float lip=smoothstep(.026,.032,cheek)+smoothstep(.006,.012,abs(facePoint.y-1.611));
-        stubble*=min(1.,lip);
-        // Filter fine detail as the player recedes from camera (and skip sub-pixel grain on mobile Performance).
-        float microDetail=(uMobile<.5||uDetail>.5)?(1.-smoothstep(.00065,.0027,fwidth(facePoint.y)+fwidth(facePoint.x))):0.;
-        float grain=0.;
-        if(microDetail>.001){
-          grain=fract(52.982*fract(dot(floor(atlas*1536.),vec2(.06711,.00584))))-.5;
-          diffuseColor.rgb*=1.+grain*.074*microDetail;
-        }
-        diffuseColor.rgb*=1.-beard*stubble*(.8+.36*grain*microDetail);
-        bool eye=atlas.y<.15 && atlas.x>.18 && atlas.x<.35 && facePoint.y>1.66 && facePoint.y<1.71;
-        if(eye){
-          // Soft shadow from the upper eyelid and a stadium light reflection.
-          diffuseColor.rgb*=1.-.44*smoothstep(1.685,1.693,facePoint.y);
-          float radial=length((atlas-vec2(.263,.068))*vec2(1.,.91));
-          diffuseColor.rgb*=mix(iris,vec3(1.),.42+.58*smoothstep(.009,.014,radial));
-          vec2 glint=(atlas-vec2(.258,.073))*vec2(450.,540.);
-          diffuseColor.rgb+=vec3(.24)*exp(-dot(glint,glint));
-        }
-        float fade=smoothstep(1.716,1.78,facePoint.y);
-        float crown=fade*(1.-smoothstep(.02,.125,diffuseColor.r));
-        float locks=max(crown,smoothstep(1.762,1.79,facePoint.y));
-        diffuseColor.rgb+=vec3(1.,.53,.23)*hairLight*crown*(.36+diffuseColor.r*16.);
-        if(microDetail>.001 && locks>.001){
-          float strand=sin(2140.*facePoint.x+380.*facePoint.y+3.*sin(130.*facePoint.z));
-          diffuseColor.rgb*=1.+locks*microDetail*(.19*strand+.32*grain);
-        }`,
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `
- #include <roughnessmap_fragment>
- float skinHairMask=clamp(locks+.5*beard*stubble,0.,1.);
- roughnessFactor=eye ? .21 : mix(.54,.92,skinHairMask)-(uMobile<.5 ? .055*microDetail*(1.-skinHairMask) : 0.);`,
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          `
- outgoingLight+=diffuseColor.rgb*vec3(.09,.045,.025)*(1.-max(0.,dot(normal,normalize(vViewPosition))));
- #include <opaque_fragment>`,
-        )
+  const keeperKit = Math.abs(p.id) === 1,
+    official = p.id === 0
+  const params = new Float32Array(PARAM_TEXELS * 4)
+  const { cell, setName } = printCell(Math.abs(p.id))
+  setName('')
+  const hue = (hex: number) => {
+    const c = new T.Color(hex)
+    return pack(c.r, c.g, c.b)
   }
-  const portrait = part(sculpt(personalize(face, p.id), bones.indexOf(lookup._MUpperLip)), skin)
+  params[10] = cell
+  function setClub(index: number) {
+    const club = teams[index]
+    if (!club) return
+    const jersey = new T.Color(official ? '#ddff19' : keeperKit ? club.keeperPrimary : club.primary)
+    const trim = new T.Color(official ? '#141929' : keeperKit ? club.keeperSecondary : club.secondary)
+    const ink = new T.Color(
+      official ? '#141929' : keeperKit ? (luminance(jersey) > 0.22 ? '#141929' : '#ffffff') : club.ink,
+    )
+    params[0] = pack(jersey.r, jersey.g, jersey.b)
+    params[1] = pack(trim.r, trim.g, trim.b)
+    params[2] = pack(ink.r, ink.g, ink.b)
+    params[9] = official ? -2 : keeperKit ? -1 : index
+  }
+  // Until an identity arrives (the film's cast has none) derive a plain look from the number.
+  {
+    const c = new T.Color(1, 0.98, 0.96).multiplyScalar(0.91 + 0.14 * Math.cos(p.id * 2.7))
+    const body = new T.Color(tone).multiply(c)
+    params[3] = pack(body.r, body.g, body.b)
+    params[4] = hue([0xe5f252, 0xee401b, 0x1a1d29, 0xf8f5e3, 0xe05123][Math.abs(p.id) % 5])
+    params[5] = hue(0x18202c)
+    params[8] = pack(0.2, 0.08, 0.045)
+    params[11] = keeperKit ? 8 : 0
+    params[12] = 0.65
+    params[14] = hue(0x141929)
+    params[16] = pack(c.r, c.g, c.b)
+    params[17] = pack(1, 1, 1)
+    params[18] = hue([0xc4dfe1, 0xb99265, 0x928272, 0xacc6a4][Math.abs(p.id * 7) % 4])
+    params[20] = 0.035
+    params[21] = 0.25
+    params[22] = Math.max(0, Math.sin(p.id * 4.2)) * 0.68
+    params[23] = Math.max(0, Math.cos(p.id * 1.47)) * 0.045
+    params[28] = 0.082 * Math.sin(p.id * 7.1 + 1)
+    params[29] = 0.058 * Math.cos(p.id * 4.3)
+    params[30] = 0.013 * (0.5 + 0.5 * Math.sin(p.id * 3.6))
+    params[31] = Math.sin(p.id * 5.8)
+    params[32] = 0.007 * Math.cos(p.id * 2.5)
+  }
+  setClub(p.id < 0 ? 1 : 0)
+  function setLook({ look }: PlayerIdentity, clubSecondary?: string) {
+    const t = new T.Color(tone),
+      m = look.bodySkinMul
+    params[3] = pack(t.r * m[0], t.g * m[1], t.b * m[2])
+    params[4] = hue(look.bootHex)
+    params[5] = hue(look.bootAccentHex)
+    params[6] = hue(look.armbandPrimary)
+    params[7] = hue(look.armbandAccent)
+    params[8] = pack(...look.sssTint)
+    params[11] = (look.captain ? 1 : 0) + 2 * look.wristTape + (keeperKit ? 8 : 0)
+    params[12] = look.skinSheen
+    if (clubSecondary) {
+      const c = new T.Color(clubSecondary)
+      params[14] = pack(c.r, c.g, c.b)
+    }
+    params[16] = pack(...look.skinShift)
+    params[17] = pack(...look.hairTint)
+    params[18] = hue(look.irisHex)
+    params[20] = look.flush
+    params[21] = look.hairSheen
+    params[22] = look.beard
+  }
+  /** 0 is a clean kit, 1 a full match on a dirt pitch. */
+  const setDust = (amount: number) => {
+    params[13] = amount
+  }
+  const morph = [0, 0, 0, 0]
   const jaw = lookup._MJaw
   const jawRest = rest[bones.indexOf(jaw)]
   const lids = [lookup._LEyeBlinkTop, lookup._REyeBlinkTop].map((bone) => ({
@@ -543,7 +299,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     neutral: rest[bones.indexOf(bone)],
   }))
   function emote(t: number, live?: LivePose, cheer = 0, exertion = 0) {
-    const weights = portrait.morphTargetInfluences!
+    const weights = morph
     if (live?.light && !live.reaction && !live.anthem && live.celebrate === undefined) {
       weights.fill(0)
       jaw.quaternion.copy(jawRest)
@@ -561,20 +317,9 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   if (Math.abs(p.id) === 1) {
     for (const s of ['_L_', '_R_']) lookup[s + 'Hand'].scale.set(1.14, 1.45, 1.28)
   }
-  if (hair)
-    part(
-      personalize(hair[0], p.id),
-      new T.MeshStandardMaterial({
-        map: hair[1],
-        alphaTest: 0.39,
-        side: T.DoubleSide,
-        roughness: 0.85,
-      }),
-    )
-  scene.add(root)
   let filmCadence: ReturnType<typeof cadence> | undefined
   const scale = p.height / 1.821,
-    shade = shadow(1.45),
+    shade = blob(1.45),
     phaseAt = (t: number) => (filmCadence ??= cadence(p))(t),
     contacts = hits
       // The film's terminal ball marker also uses zero, the live official's ID.
@@ -619,8 +364,39 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     bones[0].position.y = full ? py : T.MathUtils.lerp(bones[0].position.y, py, w)
   }
   const group = new T.Group()
-  group.add(root, shade, ...feet.map((f) => f.occlusion))
+  // The skeleton stays out of the scene graph: playerBatch turns the pose into skin matrices
+  // itself, so Three never walks 81 bones per player. World-space queries still climb to group.
+  root.parent = group
   scene.add(group)
+  let probe: T.SkinnedMesh | undefined
+  const find = group.getObjectByProperty
+  group.getObjectByProperty = function (this: T.Object3D, name: string, value: unknown) {
+    if (name === 'name' && value === 'kit-' + p.id && !probe) {
+      // Tools measure skinned vertices on the CPU; build that mesh only when asked.
+      probe = new T.SkinnedMesh(bodyGeo)
+      probe.name = 'kit-' + p.id
+      probe.bind(sk, new T.Matrix4())
+      root.add(probe)
+      group.updateMatrixWorld(true)
+    }
+    return find.call(this, name, value) ?? root.getObjectByProperty(name, value)
+  } as typeof group.getObjectByProperty
+  const update = group.updateMatrixWorld
+  group.updateMatrixWorld = function (force?: boolean) {
+    update.call(group, force)
+    if (force) root.updateMatrixWorld(true)
+  }
+  addActor({
+    group,
+    root,
+    bones,
+    parents: Int16Array.from(rig, ([, parent]) => parent),
+    inverse,
+    head,
+    params,
+    morph,
+    blobs: [shade, ...feet.map((f) => f.occlusion)].map((mesh) => ({ mesh })),
+  })
   const liveState = createLiveState()
   const pelvisRestX = bones[0].position.x
   const liveRig = {
@@ -988,5 +764,10 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       lookup[s + 'Finger0'].rotateZ(0.46 * fist)
     }
   }
-  return Object.assign(animate, { group, setClub, setName })
+  const step = (t: number, live?: LivePose) => {
+    animate(t, live)
+    // A tool holding the inspection mesh reads it straight after posing.
+    if (probe) group.updateMatrixWorld(true)
+  }
+  return Object.assign(step, { group, setClub, setName, setLook, setDust })
 }

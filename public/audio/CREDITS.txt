@@ -1,5 +1,24 @@
-92nd Minute | Match recordings
+92nd Minute | Commentary, crowd and effects
 
+COMMENTARY: AI-GENERATED VOICES
+Every commentary line in public/voice is synthetic speech. The words were
+written for this game (tools/audio/lines.txt and names.txt) and spoken by
+ElevenLabs text to speech, model eleven_v3, using its stock voices "Daniel"
+(lead) and "George" (co-commentator). No real commentator was recorded or
+imitated. The clips were cut, equalised and levelled by tools/audio/voice.py.
+
+AI-GENERATED SOUND EFFECTS
+Generated from written prompts with ElevenLabs sound generation, then cut,
+layered and levelled by tools/audio/effects.py:
+terrace, terrace-goal, terrace-ooh, terrace-rise, applause, volley, clash,
+mesh, dirtslide, dirtbounce, soil1, soil2, soil3
+
+MADE FOR THIS GAME, NO RECORDINGS
+dhol.mp3 (terrace drums and reed) is composed and synthesised by
+tools/audio/score.py. turf1, turf2, turf3 are synthesised by
+tools/audio/effects_build.py.
+
+RECORDINGS
 All sources below were released under CC0 1.0 Universal
 https://creativecommons.org/publicdomain/zero/1.0/
 Edited from Freesound HQ previews. Excerpts were trimmed, filtered, level

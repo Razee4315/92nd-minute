@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { camera, scene, renderer, lights, detail, mobileGpu, throttleShadows } from './stage'
+import { camera, scene, renderer, lights, detail, mobileGpu, resurface, throttleShadows } from './stage'
 import { lawn, stadium, type NetHit } from './stadium'
 
 const maxSamples = Math.min(2, renderer.capabilities.maxSamples || 0)
@@ -119,21 +119,31 @@ function syncShadows(point: T.Vector3, bars: number) {
 export function level(q: number) {
   if (q === quality) return
   quality = detail.value = q
-  const secondShadow = mobileGpu ? q > 1 : q > 0
-  lights[1].castShadow = secondShadow
+  resurface()
   const size = mobileGpu ? [768, 1024, 1280][q] : [768, 1024, 1536][q]
   lights[0].shadow.mapSize.set(size, size)
   lights[0].shadow.map?.dispose()
   lights[0].shadow.map = null
-  if (secondShadow) lights[1].shadow.mapSize.set(size, size)
-  lights[1].shadow.map?.dispose()
-  lights[1].shadow.map = null
   shadowDirty = true
   const nextSamples = q === 2 ? maxSamples : 0
   if (output.samples !== nextSamples) {
     output.samples = nextSamples
     output.dispose()
   }
+}
+/** Compile every material, visible or not, for the output paths this quality uses. */
+export function warm() {
+  const tone = renderer.toneMapping
+  if (quality === 0 || (mobileGpu && quality === 1)) {
+    renderer.toneMapping = T.ACESFilmicToneMapping
+    renderer.compile(scene, camera)
+  }
+  renderer.toneMapping = T.NoToneMapping
+  renderer.setRenderTarget(output)
+  renderer.compile(scene, camera)
+  renderer.setRenderTarget(null)
+  renderer.compile(screen, ortho)
+  renderer.toneMapping = tone
 }
 const a = new T.Vector3(),
   b = new T.Vector3()

@@ -600,10 +600,10 @@ export function evaluateBreakAttempt(input: BreakAttemptInput): BreakEvaluation 
     badges: badges.slice(0, 4),
     tip: scored
       ? Math.round(speed) +
-        ' km/h  ·  ' +
+        ' km/h, ' +
         passes +
         (passes === 1 ? ' pass' : ' passes') +
-        (isSweet ? '  ·  Star strike' : '')
+        (isSweet ? ', Star strike' : '')
       : breakCoachingTip(result, power, passes, hasFlight),
     headline,
   }

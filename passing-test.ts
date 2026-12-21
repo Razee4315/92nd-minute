@@ -74,6 +74,8 @@ for (const behind of [false, true]) {
   m.active.pos.x = behind ? 42.45 : 40
   m.ball.p.set(behind ? 41.45 : 41.26, R, 0)
   m.press('shot', { ...neutral, x: behind ? -1 : 1 })
+  // Beyond arm's length the tackler steps in first, and has to arrive within the lunge.
+  for (let i = 0; i < 18; i++) m.tick(1 / 90)
   assert.equal(m.owner, behind ? 17 : 9)
 }
 
@@ -146,7 +148,8 @@ function surfaceBall(surface: Match['surface'], vertical: number) {
   for (let i = 0; i < 24; i++) stepBallPhysics(ball, spin, 1 / 90, false, surface)
   return ball.p
 }
-assert.ok(surfaceBall('soil', 0).x > surfaceBall('grass', 0).x)
+// Dust holds a rolling ball up; a dropped one kicks off the packed earth.
+assert.ok(surfaceBall('soil', 0).x < surfaceBall('grass', 0).x)
 assert.ok(surfaceBall('soil', -6).y > surfaceBall('grass', -6).y)
 
 const manual = { x: 0.6, z: -0.8, speed: 72, elevation: 30 }

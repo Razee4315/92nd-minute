@@ -109,7 +109,7 @@ try {
   await checkTaps(['stick','dash','pass','shoot','through','pause'])
   await pause()
   await p.locator('#options a[href*="music"]').tap()
-  await p.waitForFunction(() => document.querySelector('#offlineCredits pre').textContent.includes('Scott Buckley'))
+  await p.waitForFunction(() => document.querySelector('#offlineCredits pre').textContent.includes('composed for 92nd Minute'))
   assert.equal(await back(), true)
   await el('offlineCredits').waitFor({state:'hidden'})
   assert.equal(await el('menu').isVisible(), true)

@@ -1,1495 +1,1097 @@
-/* Floodlit Champions-Night menu. The stadium stays opaque even when returning from live play. */
+/* Menus: photographs fill the screen, painted plates sit on them. */
 .match[data-scene='menu'] {
-  --top: max(var(--inset-top), clamp(12px, 3.8dvh, 48px));
-  --panel: linear-gradient(160deg, #0b2242ee, #051428f2);
-  --panel-solid: #071932eb;
-  --panel-hi: linear-gradient(150deg, #13315bf2, #091d38f2);
-  --rule: #9cc8ff36;
-  --rim: #a6ceff38;
-  --gold-glow: #ffda4840;
-  padding: calc(var(--top) + 50px) var(--edge) max(3.6dvh, var(--base));
+  --top: max(calc(var(--inset-top) + 8px), clamp(12px, 3dvh, 34px));
+  --plate-in: 0.9em;
+  display: grid;
   align-items: safe center;
-  background: #020b19;
+  padding: calc(var(--top) + 60px) var(--edge) max(calc(var(--inset-bottom) + 14px), 3.6dvh);
+  overflow: hidden auto;
+  pointer-events: auto;
+  touch-action: pan-y;
+  background: #2f332f;
 }
-
-/* Keep the stadium independent of the scrolling menu's raster tiles.
-   Android WebView can discard the top tile on the initial fullscreen resize. */
+/* The photograph stays outside the scrolling tiles. Android WebView can
+   discard the top tile on the first full-screen resize. */
 .match[data-scene='menu']::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -2;
-  pointer-events: none;
-  transform: translateZ(0);
-  background:
-    radial-gradient(ellipse 75% 44% at 50% 0%, #2b67ba36, transparent 68%),
-    linear-gradient(180deg, #030e2299 0%, #0311274a 36%, #020b1be0 100%),
-    url('/night.webp') center/cover #041024;
-}
-
-.match[data-scene='menu'][data-page='landing']::before {
-  background:
-    radial-gradient(ellipse 52% 48% at 72% 18%, #79b8ff24, transparent 70%),
-    linear-gradient(108deg, #020b19e8 0%, #030f24bd 34%, #020c1d40 60%, #020b1978 100%),
-    linear-gradient(180deg, #020c1fc4 0%, transparent 24%, transparent 72%, #020a18db 100%),
-    url('/kickoff.webp') 64% center/cover #020b19;
-}
-
-/* Subtle diagonal stadium floodlight shafts + broadcast framing lines (non-interactive). */
-.match[data-scene='menu'][data-page='landing']::after {
   content: '';
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background:
-    linear-gradient(
-      118deg,
-      transparent 16%,
-      #8fc6ff0f 24%,
-      #d8ecff14 27%,
-      transparent 35%,
-      transparent 54%,
-      #7cb8ff0d 62%,
-      #fff0b510 65%,
-      transparent 74%
-    ),
-    linear-gradient(90deg, transparent calc(var(--edge) - 1px), #9dc6ff14 var(--edge), transparent calc(var(--edge) + 1px));
-}
-
-.match[data-scene='menu']
-  :is(
-    header,
-    #identity,
-    #lobby h1,
-    #choicesMatch,
-    #matchSettings,
-    #tacticalMenu,
-    #tacticalBoard,
-    #leagueBoard,
-    #leagueBrief
-  ) {
   transform: translateZ(0);
-  text-shadow: none;
+  background: var(--photo);
+  background-position: var(--at, center);
+  background-size: var(--zoom, cover);
 }
-
-/* Each shirt can move independently when changing formation. */
-.match[data-scene='menu'] #plan button {
-  transform: translate3d(-50%, -50%, 0);
+.match[data-page='landing'] {
+  --photo: url('/ui/home-wide-s.webp');
+  --at: 76% 40%;
 }
-
-@media (pointer: coarse) {
-  .match[data-scene='menu'] :is(.emblem .badge, .clubKit svg, #plan button svg, #nightBug .badge) {
-    filter: none;
+/* Pushed in to the bare wall, so the pegs and window stay clear of the text. */
+.match:is([data-page='teams'], [data-page='tactics']) {
+  --photo: linear-gradient(#f4efe45c 0 0), url('/ui/dressing-s.webp');
+  --at: right 55%;
+  --zoom: auto, max(138vw, 246dvh) auto;
+}
+.match[data-page='league'] {
+  --photo: linear-gradient(90deg, #0d1f18b3, #0d1f1838 60%), url('/ui/league.webp');
+  --at: 60% 45%;
+}
+@media (min-width: 1100px) {
+  .match[data-page='landing'] {
+    --photo: url('/ui/home-wide.webp');
   }
-  .match[data-scene='menu'][data-page='landing']::after {
-    display: none;
+  .match:is([data-page='teams'], [data-page='tactics']) {
+    --photo: linear-gradient(#f4efe45c 0 0), url('/ui/dressing.webp');
   }
 }
 
+@media (min-width: 1100px) {
+  .match[data-scene='menu']:not([data-page='landing']) {
+    --edge: max(var(--sides), 4vw, calc((100vw - 1560px) / 2));
+  }
+}
+
+#lobby,
+#landing,
+#teams,
+#tactics,
+#league {
+  width: 100%;
+  min-width: 0;
+}
+#lobby h1 {
+  font-size: clamp(30px, min(4.4vw, 6.4dvh), 64px);
+}
 .match[data-scene='menu'] header {
   top: var(--top);
 }
-
-.match[data-scene='menu'] nav button,
-#back {
-  width: 44px;
-  height: 44px;
-  background: linear-gradient(180deg, #0c2342d4, #051429d8);
-  border: 1px solid #9dc6ff40;
-  box-shadow: inset 0 1px 0 #d5e8ff1f;
-}
-
-.match[data-scene='menu'] nav button:hover,
-#back:hover {
-  background: linear-gradient(180deg, #173b6ad9, #0c2344e0);
-  border-color: #ffda4888;
-}
-
 #back,
-.match[data-scene='menu'] #help {
+#help {
   width: auto;
-  padding: 0 16px;
-  border-radius: 24px;
+  padding: 0 18px 0 14px;
 }
-
 #back {
-  padding-left: 10px;
+  padding-left: 8px;
   gap: 4px;
 }
-
-#lobby {
-  width: 100%;
+.match[data-scene='menu']:is([data-page='teams'], [data-page='tactics']) {
+  color: var(--ink);
+}
+.match[data-scene='menu'] nav {
+  margin-left: auto;
 }
 
-/* Page 0 · Broadcast Eyebrow & Title */
-.lobbyEyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: clamp(6px, 1.2dvh, 14px);
-  font: 700 clamp(11px, 1.05vw, 13px)/1 Barlow, sans-serif;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #cfe3ff;
-}
-
-.lobbyEyebrow .triad {
-  display: inline-block;
-  width: 18px;
-  height: 11px;
-  transform: skew(-16deg);
-  background: linear-gradient(
-    90deg,
-    #eb2859 0 33%,
-    transparent 33% 44%,
-    #448dff 44% 76%,
-    transparent 76% 85%,
-    #ffda48 85%
-  );
-}
-
-.lobbyEyebrow b {
-  color: var(--gold);
-  border-left: 1px solid #9dc6ff4d;
-  padding-left: 10px;
-  letter-spacing: 0.14em;
-}
-
-#lobby h1 {
-  margin: 0;
-  font: italic 800 clamp(44px, min(6vw, 9dvh), 116px)/0.96 var(--display);
-  text-transform: uppercase;
-  letter-spacing: -0.028em;
-}
-
-#lobby #matchTitle {
-  position: relative;
-  font-size: clamp(54px, min(8.6vw, 14.2dvh), 178px);
-  margin: 0 0 0.28em -0.014em;
-  padding-bottom: 0.12em;
-}
-
-#lobby #matchTitle::after {
-  content: '';
-  display: block;
-  width: clamp(64px, 8vw, 128px);
-  height: 3px;
-  margin-top: 0.08em;
-  transform: skew(-18deg);
-  background: linear-gradient(90deg, var(--gold), #ffda4833 88%, transparent);
-}
-
-/* Page 0 · Mode Cards */
-#matchModes {
-  width: clamp(320px, 31vw, 590px);
-  max-width: 100%;
-  display: grid;
-  gap: 7px;
-}
-
-#matchModes > *,
-#lobby .primary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.58em;
-  font: italic 800 clamp(22px, min(2.1vw, 3.8dvh), 40px)/1 var(--display);
-  padding: 0 0.72em;
-  height: clamp(50px, 8.2dvh, 94px);
-  background: linear-gradient(108deg, #0d2546ec 0%, #071932d6 68%, #0c2240e3 100%);
-  border: 1px solid var(--rim);
-  box-shadow:
-    inset 0 1px 0 #d4e8ff1a,
-    0 6px 18px #01081459;
-  border-radius: 7px;
-  color: var(--white);
-  transition:
-    background 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    color 0.18s ease,
-    transform 0.12s ease;
-}
-
-#matchModes > :is(button, a):active,
-#lobby .primary:active {
-  transform: scale(0.985);
-}
-
-#matchModes .modeCopy {
-  flex: 1;
-  min-width: 0;
+/* Name plates over photographs */
+.modeCopy {
   display: grid;
   gap: 2px;
   text-align: left;
+  min-width: 0;
 }
-
-#matchModes .modeCopy b {
-  font: inherit;
-  line-height: 1;
-  letter-spacing: 0.005em;
-  white-space: nowrap;
+.modeCopy b {
+  font-weight: 800;
+  font-stretch: 114%;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+.modeCopy small {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.2;
+}
+.mode,
+.groundCard {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  min-width: 0;
+  padding: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--stone);
+  cursor: pointer;
+  pointer-events: auto;
 }
-
-#matchModes .modeSub {
-  font: 600 clamp(11px, 0.92vw, 14px)/1.15 Barlow, sans-serif;
-  color: #a9c6e8;
-  letter-spacing: 0.015em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.mode img,
+.groundCard img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.5s var(--ease);
 }
-
-#matchModes svg,
-#lobby .primary svg {
-  width: 0.96em;
-  height: 0.96em;
-  flex-shrink: 0;
-  stroke-width: 1.85;
+.mode .modeCopy,
+.groundCard .modeCopy {
+  position: relative;
+  max-width: 100%;
+  padding: 8px 14px 9px 12px;
+  background: var(--limewash);
+  border-radius: 0 var(--radius) 0 0;
+  transition: background-color 0.14s;
 }
-
-#matchModes > :is(button, a) svg:last-child {
-  width: 0.62em;
-  color: #a4c2e6;
+.mode:is(:hover, :focus-visible) .modeCopy {
+  background: var(--turquoise);
 }
-
-/* Primary Brushed-Gold CTA */
-#lobby .primary {
-  background: linear-gradient(180deg, #ffeb85 0%, #ffda48 54%, #e5ad1c 100%);
-  color: #061329;
-  border: 1px solid #fff2ab99;
-  box-shadow:
-    inset 0 1px 0 #fff9d1,
-    inset 0 -3px 0 #b87e12,
-    0 10px 26px #01081480;
-  text-shadow: none;
-}
-
-#lobby .primary svg:last-child {
-  color: #061329;
-}
-
-#lobby .primary:is(:hover, :focus-visible) {
-  background: linear-gradient(180deg, #fff2a6 0%, #ffe160 54%, #efb928 100%);
-  border-color: #fff8cc;
-  box-shadow:
-    inset 0 1px 0 #ffffff,
-    inset 0 -3px 0 #c18716,
-    0 12px 30px #ffda4838;
-}
-
-#lobby #playMatch {
-  height: clamp(58px, 10.2dvh, 114px);
-  font-size: clamp(26px, min(2.45vw, 4.6dvh), 50px);
-}
-
-#playMatch .modeSub {
-  color: #24344d;
-  font-weight: 700;
-}
-
-/* Secondary Glass Mode Hover (illuminated royal-navy + gold rim) */
-#matchModes > :not(.primary):is(:hover, :focus-visible) {
-  background: linear-gradient(108deg, #163a6af5 0%, #0d264ae8 70%, #153664f2 100%);
-  border-color: #ffda48cc;
-  box-shadow:
-    inset 0 1px 0 #ffed9e44,
-    0 8px 24px #010a1a8a;
-  color: var(--white);
-}
-
-#matchModes > :not(.primary):is(:hover, :focus-visible) svg:last-child {
-  color: var(--gold);
-}
-
-#matchModes > :not(.primary):is(:hover, :focus-visible) .modeSub {
-  color: #d6e7ff;
-}
-
-/* Desktop-only Champions-Night Lower-Right Broadcast Bug */
-#nightBug {
-  display: none;
-  pointer-events: none;
-}
-
-@media (min-width: 1080px) and (min-height: 620px) {
-  #nightBug {
-    position: fixed;
-    right: var(--edge);
-    bottom: max(3.6dvh, var(--base));
-    z-index: 2;
-    display: grid;
-    gap: 5px;
-    min-width: 248px;
-    padding: 12px 16px;
-    border-radius: 8px;
-    background: linear-gradient(145deg, #081c38eb, #041022f2);
-    border: 1px solid #9dc6ff38;
-    border-left: 3px solid var(--gold);
-    box-shadow:
-      inset 0 1px 0 #d5e9ff1c,
-      0 14px 36px #01081599;
-  }
-
-  #nightBug .bugKicker {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font: 700 11px/1 Barlow, sans-serif;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--gold);
-  }
-
-  #nightBug .bugKicker i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--gold);
-    box-shadow: 0 0 8px #ffda48b8;
-  }
-
-  #nightBug .bugMatch {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    font: italic 800 22px/1 var(--display);
-    letter-spacing: 0.02em;
-    color: var(--white);
-  }
-
-  #nightBug .bugMatch em {
-    font: italic 700 14px/1 var(--display);
-    color: #93b5df;
-    text-transform: uppercase;
-  }
-
-  #nightBug .badge {
-    width: 24px;
-    height: 26px;
-    filter: drop-shadow(0 2px 4px #0008);
-  }
-
-  #nightBug .bugVenue {
-    font: 600 12px/1.15 Barlow, sans-serif;
-    color: #a9c4e6;
-    letter-spacing: 0.02em;
+@media (hover: hover) {
+  .mode:hover img {
+    transform: scale(1.045);
   }
 }
 
-/* ==========================================================================
-   Page 1 · Broadcast Club Matchup Stage
-   ========================================================================== */
-#teams {
-  max-width: min(1220px, 128dvh);
-  margin: auto;
-  text-align: center;
+/* Home */
+#landing {
+  width: min(47vw, 660px);
 }
-
-#choicesMatch {
-  margin: clamp(14px, 3.6dvh, 52px) 0 clamp(14px, 3dvh, 36px);
-  gap: clamp(10px, 2vw, 24px);
-  align-items: stretch;
+#matchTitle {
+  width: clamp(200px, min(25vw, 40dvh), 460px);
+  margin-bottom: clamp(16px, 4dvh, 44px);
 }
-
-.vsBadge {
-  align-self: center;
+#matchModes {
   display: grid;
-  place-items: center;
-  width: clamp(44px, 5.4dvh, 66px);
-  height: clamp(44px, 5.4dvh, 66px);
-  border-radius: 10px;
-  transform: skew(-10deg);
-  background: radial-gradient(circle at 50% 35%, #163663f5, #061428f5);
-  border: 1px solid #ffda4880;
-  box-shadow:
-    inset 0 1px 0 #ffefaa44,
-    0 8px 22px #01081585;
-  font: italic 800 clamp(20px, 3dvh, 36px)/1 var(--display);
-  color: var(--gold);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+#playMatch {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  min-height: clamp(62px, 11.5dvh, 112px);
+  padding: 10px clamp(18px, 2vw, 32px);
+}
+#playMatch b {
+  font-size: clamp(24px, min(2.7vw, 5dvh), 44px);
+  font-weight: 880;
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
+}
+#playMatch small {
+  font-size: clamp(14px, 1.15vw, 18px);
+}
+#playMatch svg {
+  width: clamp(26px, 2.6vw, 42px);
+  height: auto;
+  transition: transform 0.2s var(--ease);
+}
+#playMatch:hover svg {
+  transform: translateX(5px);
+}
+.mode {
+  min-height: clamp(72px, 15.5dvh, 158px);
+}
+.mode b {
+  font-size: clamp(16px, 1.3vw, 21px);
 }
 
+/* Teams: two painted blocks that step past each other like the terrace. */
+#teams {
+}
+#choicesMatch {
+  --step: clamp(12px, 1.9vw, 30px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: clamp(12px, 2.6dvh, 28px) 0 12px;
+}
 .club {
-  --club-primary: #102e71;
-  --club-secondary: #aa1033;
   position: relative;
   display: grid;
   justify-items: center;
   align-content: center;
+  gap: clamp(4px, 1dvh, 12px);
   min-width: 0;
-  gap: clamp(8px, 1.5dvh, 20px);
-  padding: clamp(14px, 2.2dvh, 28px) clamp(12px, 1.8vw, 28px);
-  border-radius: 12px;
-  overflow: hidden;
-  background: linear-gradient(175deg, #0b203ef0 0%, #051326f5 100%);
-  background:
-    radial-gradient(
-      ellipse 78% 58% at 50% 34%,
-      color-mix(in srgb, var(--club-primary) 34%, transparent),
-      transparent 72%
-    ),
-    linear-gradient(175deg, #0b203ef0 0%, #051326f5 100%);
-  border: 1px solid #9cc8ff36;
-  box-shadow:
-    inset 0 1px 0 #d8ecff1c,
-    0 14px 36px #01081575;
+  min-height: clamp(240px, 40dvh, 460px);
+  padding: clamp(10px, 2dvh, 24px);
+  color: var(--club-ink);
+  background: var(--club-primary);
 }
-
-.club::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 4px;
-  transform-origin: left center;
-  background: linear-gradient(90deg, var(--club-primary) 0 72%, var(--club-secondary) 72% 100%);
-  pointer-events: none;
+.club:first-child {
+  margin-right: calc(var(--step) * -2 + 3px);
+  padding-right: calc(var(--step) * 4);
+  border-radius: var(--radius) 0 0 var(--radius);
+  clip-path: polygon(
+    0 0, calc(100% - 3 * var(--step)) 0,
+    calc(100% - 3 * var(--step)) 25%, calc(100% - 2 * var(--step)) 25%,
+    calc(100% - 2 * var(--step)) 50%, calc(100% - var(--step)) 50%,
+    calc(100% - var(--step)) 75%, 100% 75%,
+    100% 100%, 0 100%
+  );
 }
-
-.clubHead {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.club:last-child {
+  margin-left: calc(var(--step) * -1 + 3px);
+  padding-left: calc(var(--step) * 4);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  clip-path: polygon(
+    0 0, 100% 0, 100% 100%,
+    calc(3 * var(--step)) 100%, calc(3 * var(--step)) 75%,
+    calc(2 * var(--step)) 75%, calc(2 * var(--step)) 50%,
+    var(--step) 50%, var(--step) 25%, 0 25%
+  );
 }
-
-.clubBadgeGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .clubRole {
-  font: 700 clamp(10px, 1.2dvh, 13px)/1 Barlow, sans-serif;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #a9c7ea;
-  padding: 4px 9px;
-  border-radius: 4px;
-  background: #04112299;
-  border: 1px solid #9dc6ff24;
+  position: absolute;
+  top: 14px;
+  left: 18px;
+  font-weight: 700;
 }
-
-.clubStar {
-  display: inline-grid;
-  place-items: center;
-  width: clamp(18px, 2.2dvh, 22px);
-  height: clamp(18px, 2.2dvh, 22px);
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffea8a42, #061329de 78%);
-  border: 1px solid #ffda4899;
-  box-shadow:
-    inset 0 1px 0 #fff5c044,
-    0 0 10px #ffda484d;
-  color: var(--gold);
-  font: 700 clamp(10px, 1.3dvh, 13px)/1 Barlow, sans-serif;
+.club:last-child .clubRole {
+  left: auto;
+  right: 18px;
 }
-
-.clubKit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.clubKit svg {
-  width: clamp(28px, 3.6dvh, 42px);
-  height: clamp(25px, 3.2dvh, 38px);
-  filter: drop-shadow(0 3px 6px #0008);
-}
-
 .emblem {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(10px, 2vw, 38px);
+  gap: clamp(6px, 1.2vw, 20px);
+  width: 100%;
 }
-
-.emblem .crest {
-  display: grid;
-  place-items: center;
-}
-
 .emblem button {
+  width: 48px;
   padding: 0;
-  width: 44px;
-  height: 44px;
-  aspect-ratio: 1;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: linear-gradient(180deg, #102a4ed9, #071931e6);
-  border: 1px solid #a4ceff42;
+  color: var(--club-ink);
+  background: color-mix(in srgb, var(--club-ink) 14%, var(--club-primary));
 }
-
-.emblem button:hover {
-  background: linear-gradient(180deg, #1c4478e8, #0f2b52eb);
-  border-color: #ffda4899;
-  color: var(--gold);
+@media (hover: hover) {
+  .emblem button:hover {
+    background: color-mix(in srgb, var(--club-ink) 28%, var(--club-primary));
+  }
 }
-
 .emblem .badge {
-  width: min(14.5vw, 20.5dvh);
-  height: min(16vw, 22.5dvh);
-  filter: drop-shadow(0 10px 18px #000a);
+  width: clamp(80px, min(11vw, 21dvh), 210px);
+  height: auto;
 }
-
+.clubKit svg {
+  width: clamp(56px, min(7vw, 14dvh), 130px);
+  height: auto;
+}
 .clubPicker {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 10px;
   max-width: 100%;
-  padding: clamp(5px, 0.8dvh, 9px) clamp(12px, 1.5vw, 20px);
-  border-radius: 8px;
-  background: #071932d9;
-  border: 1px solid #9ec8ff3d;
-  transition: border-color 0.16s ease, background 0.16s ease;
+  border-radius: var(--radius);
 }
-
-.clubPicker:hover {
-  background: #102a4ee8;
-  border-color: #ffda4899;
-}
-
 .clubPicker strong {
-  font: italic 800 clamp(24px, min(3.6vw, 5.4dvh), 64px)/1.05 var(--display);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: clamp(26px, min(4vw, 7dvh), 62px);
+  font-weight: 880;
+  font-stretch: 125%;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
 }
-
-.clubPicker .selectChevron {
-  position: static;
-  width: 18px;
-  height: 18px;
-  color: var(--gold);
-  pointer-events: none;
-  flex-shrink: 0;
+.clubStar svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
-
-.club label:focus-within {
-  outline: 3px solid #8ddcff;
-  outline-offset: 3px;
-}
-
 .club select {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   opacity: 0;
-  z-index: 2;
 }
-
-.club option {
-  color: white;
-  background: #061932;
+.clubPicker:focus-within {
+  outline: 3px solid currentColor;
+  outline-offset: 4px;
 }
-
+.club :focus-visible {
+  outline-color: currentColor;
+}
 .clubMeta {
-  margin: 0;
-  font: 600 clamp(11px, 1.45dvh, 15px)/1.2 Barlow, sans-serif;
-  color: #a9c5e6;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   max-width: 100%;
+  font-size: clamp(13px, 1.1vw, 16px);
+  line-height: 1.2;
 }
-
 .club > button {
-  border-radius: 999px;
-  font: 700 clamp(12px, 1.55dvh, 15px)/1 Barlow, sans-serif;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  min-width: 158px;
-  height: clamp(38px, 5dvh, 46px);
-  background: #071932d6;
-  border: 1px solid #9dc6ff38;
-  color: #b7d0ee;
+  min-height: 44px;
+  margin-top: 4px;
+  color: var(--club-ink);
+  background: color-mix(in srgb, var(--club-ink) 14%, var(--club-primary));
 }
-
 .club > button svg {
-  width: 1.25em;
-  height: 1.25em;
-  flex-shrink: 0;
+  display: none;
 }
-
-.club > button:hover {
-  background: #122f56e8;
-  border-color: #c2dfff66;
-  color: var(--white);
-}
-
 .club > button[aria-pressed='true'] {
-  color: #061329;
-  background: linear-gradient(180deg, #ffeb88 0%, #ffda48 65%, #e5b01e 100%);
-  border-color: #fff4b8;
-  box-shadow:
-    inset 0 1px 0 #fff9d2,
-    0 4px 14px #ffda4840;
+  color: var(--club-primary);
+  background: var(--club-ink);
+}
+.club > button[aria-pressed='true'] svg {
+  display: block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .club[data-cycle='a'] .crest {
+    animation: turnA 0.26s var(--ease);
+  }
+  .club[data-cycle='b'] .crest {
+    animation: turnB 0.26s var(--ease);
+  }
+  @keyframes turnA {
+    from { transform: scale(0.82); opacity: 0.2; }
+  }
+  @keyframes turnB {
+    from { transform: scale(0.82); opacity: 0.2; }
+  }
 }
 
-/* Shared Glass Setting Cards (Page 1 & Page 3) */
-#matchSettings {
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-  margin: auto;
-  max-width: min(100%, 112dvh);
-}
-
-.settingCard {
+/* Settings step left and right. The select in the middle does the work. */
+.stepper {
   position: relative;
   display: grid;
-  align-content: center;
-  gap: 2px;
-  text-align: left;
+  grid-template: auto auto / 44px 1fr 44px;
+  align-items: center;
   min-width: 0;
-  background: var(--panel);
-  border: 1px solid var(--rim);
-  box-shadow: inset 0 1px 0 #d6eaff18;
-  border-radius: 8px;
-  padding: 0.52em 0.9em;
-  transition: border-color 0.16s ease, background 0.16s ease;
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--limewash);
+  text-align: center;
+  cursor: default;
 }
-
-.settingCard:hover {
-  border-color: #ffda4880;
-  background: var(--panel-hi);
+.stepper > span {
+  grid-area: 1 / 2;
+  padding-top: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.1;
+  color: var(--ink-soft);
+  pointer-events: none;
 }
-
-.settingCard:focus-within {
-  outline: 3px solid #8ddcff;
+.stepper select {
+  grid-area: 2 / 2;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 0 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  font-size: 17px;
+  font-weight: 750;
+  text-align: center;
+  text-align-last: center;
+  outline: none;
+}
+.stepper i {
+  grid-row: 1 / 3;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border-radius: var(--radius);
+}
+.stepper i svg {
+  width: 20px;
+}
+.stepper i:first-of-type {
+  grid-column: 1;
+}
+.stepper i:last-of-type {
+  grid-column: 3;
+}
+.stepper i:hover {
+  background: var(--plaster);
+}
+.stepper i:active {
+  background: var(--turquoise);
+}
+.stepper:focus-within {
+  outline: 3px solid var(--blue);
   outline-offset: 2px;
 }
 
-.settingCard > span {
-  font: 700 clamp(10px, 1.25dvh, 12px)/1.1 Barlow, sans-serif;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  color: #9ec0e6;
-  pointer-events: none;
+#matchSettings {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
 }
-
-.settingCard select {
-  width: 100%;
-  display: block;
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-  color: var(--white);
-  font: 700 clamp(15px, 2.05dvh, 21px)/1.2 Barlow, sans-serif;
-  padding: 0.1em 1.5em 0 0;
-  border: 0;
-  outline: none;
+#matchSettings > .stepper {
+  min-height: 58px;
 }
-
-.settingCard option {
-  background: #061932;
-  color: white;
+#groundPick {
+  position: relative;
+  grid-row: 1 / 3;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
-
-.settingCard .selectChevron {
+#ground {
   position: absolute;
-  right: 0.72em;
-  bottom: 0.56em;
-  width: 17px;
-  height: 17px;
-  color: var(--gold);
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  min-height: 2px;
+  height: 2px;
+  padding: 0;
+  opacity: 0;
   pointer-events: none;
 }
-
-#matchSettings label {
-  flex: 1;
+.groundCard {
+  min-height: clamp(108px, 18dvh, 176px);
+}
+.groundCard b {
+  font-size: 16px;
+}
+.groundCard .modeCopy {
+  border-radius: 0;
+  width: 100%;
+}
+.groundCard:not(.chosen):hover .modeCopy {
+  background: #fff;
+}
+.groundCard.chosen {
+  box-shadow: 0 0 0 4px var(--turquoise);
+}
+.groundCard.chosen .modeCopy {
+  background: var(--turquoise);
+}
+#groundPick:has(#ground:focus-visible) .chosen {
+  outline: 3px solid var(--ink);
+  outline-offset: 6px;
+}
+#next {
+  grid-column: 2 / 4;
+  min-height: 58px;
+}
+#lobby .primary:not(#playMatch) {
+  font-size: clamp(17px, 1.4vw, 21px);
 }
 
-#lobby #next {
-  height: auto;
-  flex: 1.15;
-}
-
-/* ==========================================================================
-   Page 2 · Floodlit Tactical Pitch Board
-   ========================================================================== */
+/* Formation: names over a pitch in the colour of the chosen ground. */
 #tactics {
   display: grid;
-  grid-template-columns: minmax(0, 0.74fr) minmax(0, 1fr);
-  gap: clamp(18px, 4.5%, 48px);
+  grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr);
+  gap: clamp(20px, 4vw, 64px);
   align-items: center;
-  margin: auto;
-  max-width: min(1380px, 128dvh);
 }
-
 #yourClub {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 0.55em;
-  color: #b7d0ec;
-  margin: 0.75em 0 1em;
-  padding: 0.3em 0.75em 0.3em 0.45em;
-  border-radius: 999px;
-  background: #071932d6;
-  border: 1px solid #9dc6ff33;
-  font-size: clamp(14px, 1.95dvh, 24px);
+  gap: 10px;
+  margin: 12px 0 clamp(12px, 2.6dvh, 26px);
+  font-size: 18px;
+  font-weight: 650;
 }
-
-#yourClub .clubName {
-  color: var(--white);
-  font-weight: 700;
-}
-
-#yourClub .clubSide {
-  font: 700 0.68em/1 Barlow, sans-serif;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--gold);
-  padding: 0.3em 0.62em;
-  border-radius: 999px;
-  background: #ffda481c;
-  border: 1px solid #ffda484d;
-}
-
 #yourClub .badge {
-  width: 1.55em;
-  height: 1.7em;
+  width: 34px;
+  height: 38px;
 }
-
 #formations {
   display: grid;
-  gap: 6px;
+  gap: 8px;
+  margin-bottom: clamp(12px, 2.6dvh, 26px);
 }
-
 #formations button {
-  background: var(--panel);
-  border: 1px solid var(--rim);
-  box-shadow: inset 0 1px 0 #d5e8ff14;
-  border-radius: 7px;
   justify-content: flex-start;
+  gap: 16px;
+  min-height: clamp(54px, 10dvh, 86px);
+  padding: 6px 18px 6px 12px;
+  color: var(--ink);
+  background: var(--limewash);
   text-align: left;
-  height: clamp(62px, 9.6dvh, 128px);
-  gap: 6%;
-  font: italic 800 clamp(24px, 3.8dvh, 56px)/1 var(--display);
-  color: var(--white);
-  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+  font-size: clamp(20px, 1.9vw, 28px);
+  font-weight: 850;
+  font-stretch: 122%;
 }
-
 #formations button:hover {
-  background: var(--panel-hi);
-  border-color: #a6d0ff66;
+  background: #fff;
 }
-
+#formations [aria-pressed='true'],
+#formations [aria-pressed='true']:hover {
+  background: var(--turquoise);
+}
 #formations small {
   display: block;
-  font: 600 clamp(12px, 1.65dvh, 22px) Barlow, sans-serif;
-  color: #a8c5e7;
-  margin-top: 0.2em;
+  margin-top: 3px;
+  font-size: 14px;
+  font-weight: 550;
+  font-stretch: 100%;
 }
-
-#formations button[aria-pressed='true'] {
-  color: var(--gold);
-  background: linear-gradient(108deg, #173a6af5, #0d2548f5);
-  border-color: var(--gold);
-  box-shadow:
-    inset 4px 0 0 var(--gold),
-    inset 0 1px 0 #ffefaa33,
-    0 8px 24px #01091880;
-}
-
-#formations button[aria-pressed='true'] small {
-  color: #e4f0ff;
-}
-
-#formations svg:first-child {
-  width: 2.05em;
-  height: 1.52em;
+.shapeDots {
+  width: clamp(48px, 5vw, 76px);
+  height: auto;
   fill: currentColor;
   stroke: none;
 }
-
-#formations svg:last-child {
-  margin-left: auto;
-  width: 0.62em;
-  color: #9ec0e6;
-}
-
-#formations button[aria-pressed='true'] svg:last-child {
-  color: var(--gold);
-}
-
 #start {
-  margin-top: clamp(14px, 2.8dvh, 44px);
   width: 100%;
+  min-height: 60px;
 }
-
 #tacticalBoard {
-  background: linear-gradient(175deg, #091d38f2, #041022f5);
-  border: 1px solid var(--rim);
-  box-shadow:
-    inset 0 1px 0 #d5e9ff1c,
-    0 18px 42px #01081585;
-  padding: clamp(10px, 2dvh, 30px);
-  padding-bottom: 0;
-  border-radius: 10px;
+  min-width: 0;
 }
-
 #plan {
+  --turf: #bb9f78;
+  --turf-dark: #b2966f;
   position: relative;
-  height: min(64dvh, 50vw);
-  border-radius: 6px;
-  overflow: hidden;
-  border: 1px solid #8fe5c84d;
-  box-shadow: inset 0 0 36px #03151499;
-  background:
-    radial-gradient(ellipse 84% 58% at 50% 44%, #25996e4d 0%, #0e534022 55%, #041a1d88 100%),
-    repeating-linear-gradient(#12604c 0 10%, #0f5241 10% 20%);
+  width: min(100%, 78dvh);
+  height: min(70dvh, 660px);
+  margin: auto;
+  border: 10px solid var(--turf);
+  border-radius: var(--radius);
+  background: repeating-linear-gradient(var(--turf) 0 10%, var(--turf-dark) 10% 20%);
 }
-
+[data-ground='night'] #plan,
+[data-ground='valley'] #plan {
+  --turf: #3d8a4e;
+  --turf-dark: #37814a;
+}
 #plan > svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  stroke: #d7fff094;
-  stroke-width: 1.35;
+  stroke: #f4efe4d9;
+  stroke-width: 2;
 }
-
-#plan > svg .goalNet {
-  fill: #e8fff71f;
-  stroke: #e8fff780;
-  stroke-width: 1.1;
+#plan .spot {
+  fill: #f4efe4;
 }
-
-#plan > svg .spot {
-  fill: #d7fff0c4;
-  stroke: none;
-}
-
-#plan .attackDir {
-  position: absolute;
-  left: 50%;
-  top: 48%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  font: 700 clamp(10px, 1.35dvh, 13px)/1 Barlow, sans-serif;
-  letter-spacing: 0.26em;
-  text-transform: uppercase;
-  color: #e2fff538;
-  white-space: nowrap;
-}
-
 #plan button {
   position: absolute;
-  transform: translate(-50%, -50%);
   display: grid;
   justify-items: center;
-  border: 0;
-  padding: 0;
-  background: none;
+  align-content: center;
   gap: 0;
-  border-radius: 4px;
-  height: auto;
-  width: 20%;
-  font: 600 clamp(12px, min(1.95dvh, 1.45vw), 26px)/1.15 var(--display);
+  width: clamp(50px, 8.6dvh, 78px);
+  min-height: 0;
+  padding: 0;
+  color: var(--ink);
+  background: none;
+  opacity: 1;
+  transform: translate(-50%, -50%);
   transition:
-    top 0.32s ease,
-    left 0.32s ease;
+    top 0.28s var(--ease),
+    left 0.28s var(--ease);
 }
-
-#plan button:disabled {
-  cursor: default;
+#plan .shirtWrap svg {
+  width: clamp(30px, 5.6dvh, 50px);
+  height: auto;
 }
-
-#plan button .shirtWrap {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-
-#plan button svg {
-  width: 2.75em;
-  height: 2.46em;
-  filter: drop-shadow(0 3px 4px #0009);
-}
-
 #plan button b {
   position: absolute;
-  top: 0.62em;
-  color: var(--number, #ffffff);
-  font: italic 800 1.18em/1 var(--display);
-  text-shadow: 0 1px 3px #000000cc;
-  pointer-events: none;
-}
-
-#plan[data-dark-ink='true'] button b,
-#plan button:disabled b {
-  color: #061329;
-  text-shadow: 0 1px 0 #ffffff55;
-}
-
-#plan button span {
-  background: #041024eb;
-  border: 1px solid #9dc6ff33;
-  padding: 0.08em 0.42em 0.14em;
+  top: clamp(8px, 1.6dvh, 14px);
+  font-size: clamp(11px, 2dvh, 17px);
+  font-weight: 850;
+  /* A plain patch keeps the number clear of stripes and hoops. */
+  min-width: 1.75em;
+  padding: 0.12em 0.2em;
   border-radius: 3px;
-  margin-top: -0.1em;
+  line-height: 1;
+  color: var(--number);
+  background: var(--patch);
 }
-
-#plan button:is([aria-pressed='true'], :enabled:hover) span {
-  background: var(--gold);
-  border-color: #fff2b0;
-  color: var(--navy);
+#plan button span {
+  margin-top: 1px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--limewash);
+  font-size: clamp(11px, 1.75dvh, 14px);
+  font-weight: 700;
+  font-stretch: 92%;
+  line-height: 1.15;
+  white-space: nowrap;
 }
-
-#plan button .roleTag {
-  font: 700 max(8px, 0.56em)/1 Barlow, sans-serif;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #b7f5db;
-  text-shadow: 0 1px 2px #021210e6;
-  margin-top: 2px;
-  pointer-events: none;
+#plan .roleTag {
+  display: none;
 }
-
-#plan button:is([aria-pressed='true'], :enabled:hover) .roleTag {
-  color: var(--gold);
+#plan button[aria-pressed='true'] span,
+#plan button:not(:disabled):hover span {
+  background: var(--turquoise);
 }
-
-#plan button[aria-pressed='true']::before {
-  content: '';
-  position: absolute;
-  top: 1.2em;
-  left: 50%;
-  width: 3.1em;
-  height: 3.1em;
-  border-radius: 50%;
-  border: 2px solid var(--gold);
-  box-shadow: 0 0 12px #ffda4888;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
+#plan button[aria-pressed='true'] .shirtWrap {
+  transform: translateY(-4px) scale(1.12);
 }
-
-#plan button[aria-pressed='true'] svg {
-  filter: drop-shadow(0 0 7px #ffda48bb);
-}
-
 #tacticsHint {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 2px;
-  color: #bfd6f2;
-  font-size: clamp(12px, 1.75dvh, 20px);
+  width: min(100%, 78dvh);
+  margin: 10px auto 0;
+  font-weight: 600;
+}
+#tacticsHint button {
+  min-height: 44px;
+  color: var(--ink);
+  background: var(--limewash);
 }
 
-#resetXI {
-  color: var(--gold);
-  padding: 0 8px;
-  border: 0;
-  background: none;
-  font-weight: 700;
-}
-
-#resetXI:hover {
-  color: #fff0a8;
-  background: #ffda4814;
-}
-
+/* The wall paints itself as the squads arrive. */
 #loadPitch {
   position: fixed;
   inset: 0;
-  z-index: 5;
-  background: #031127ed;
+  z-index: 6;
   display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 18px;
-  text-align: center;
-  padding: 20px;
-  font-size: 20px;
+  align-content: end;
+  gap: 14px;
+  padding: var(--edge);
+  padding-bottom: max(calc(var(--inset-bottom) + 24px), 9dvh);
+  color: var(--limewash);
+  font-size: 18px;
+  font-weight: 650;
+  background: url('/ui/boot-s.webp') 60% center / cover #3a332d;
+}
+#loadPitch .wall {
+  width: min(100%, 560px);
+}
+.wall {
+  height: auto;
+  stroke: none;
+  background: #f4efe433;
+}
+.wall path {
+  opacity: clamp(0%, (var(--loaded, 8%) - var(--at)) * 30, 100%);
+  transition: opacity 0.25s;
 }
 
-#loadPitch progress {
-  width: min(78vw, 320px);
-  accent-color: var(--gold);
-}
-
-/* Motion — strictly transform / opacity under prefers-reduced-motion: no-preference */
-@media (prefers-reduced-motion: no-preference) {
-  .match[data-scene='menu'][data-page='landing']::before {
-    animation: stadiumReveal 1.6s cubic-bezier(0.18, 0.68, 0.18, 1);
+/* Portrait phones and small tablets */
+@media (max-aspect-ratio: 1/1) {
+  .match[data-page='landing'] {
+    --photo: url('/ui/home-tall.webp');
+    --at: center top;
   }
-  @keyframes stadiumReveal {
-    from {
-      transform: translateZ(0) scale(1.035);
-    }
-  }
-  @media (pointer: fine) {
-    .match[data-scene='menu'][data-page='landing']::after {
-      animation: floodlightDrift 8s ease-in-out infinite alternate;
-    }
-    @keyframes floodlightDrift {
-      from {
-        opacity: 0.72;
-      }
-      to {
-        opacity: 1;
-      }
-    }
-  }
-  #lobby > section {
-    animation: lobbyIn 0.24s ease-out;
-  }
-  .emblem .badge {
-    animation: crestIn 0.24s ease-out;
-  }
-  .club[data-cycle='a']::before {
-    animation: clubShimmerA 380ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .club[data-cycle='b']::before {
-    animation: clubShimmerB 380ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  #plan button[aria-pressed='true']::before {
-    animation: pickPulse 1.15s ease-in-out infinite;
-  }
-  @keyframes clubShimmerA {
-    0% {
-      opacity: 0.4;
-      transform: translateX(-32%) scaleX(0.45);
-    }
-    60% {
-      opacity: 1;
-    }
-    100% {
-      opacity: 1;
-      transform: translateX(0) scaleX(1);
-    }
-  }
-  @keyframes clubShimmerB {
-    0% {
-      opacity: 0.4;
-      transform: translateX(-32%) scaleX(0.45);
-    }
-    60% {
-      opacity: 1;
-    }
-    100% {
-      opacity: 1;
-      transform: translateX(0) scaleX(1);
-    }
-  }
-  @keyframes lobbyIn {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
-  }
-  @keyframes crestIn {
-    from {
-      opacity: 0.4;
-      transform: scale(0.92);
-    }
-  }
-  @keyframes pickPulse {
-    0%,
-    100% {
-      opacity: 0.95;
-      transform: translate(-50%, -50%) scale(0.95);
-    }
-    50% {
-      opacity: 0.45;
-      transform: translate(-50%, -50%) scale(1.12);
-    }
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #plan button {
-    transition: none;
-  }
-}
-
-/* ==========================================================================
-   Portrait & Compact Mobile (320×568, 390×844, narrow tablets)
-   ========================================================================== */
-@media (max-aspect-ratio: 1/1), (max-width: 680px) and (min-height: 540px) {
-  .match[data-scene='menu'] {
-    padding-bottom: max(2.2dvh, var(--base));
+  .match:is([data-page='teams'], [data-page='tactics']) {
+    --at: 48% center;
+    --zoom: cover;
   }
   .match[data-scene='menu'][data-page='landing'] {
     align-items: safe end;
   }
-  .match[data-scene='menu'][data-page='landing']::before {
-    background:
-      linear-gradient(#0211278a, transparent 20%, transparent 33%, #041024f0 60%, #041024),
-      url('/kickoff.webp') 91% 0 / auto 61dvh no-repeat #041024;
+  #landing {
+    width: 100%;
+    max-width: 640px;
+    margin: auto;
   }
-  .lobbyEyebrow {
-    font-size: 10px;
-    margin-bottom: 4px;
+  #matchTitle {
+    position: absolute;
+    top: calc(var(--top) + 2px);
+    left: var(--edge);
+    width: min(38vw, 260px);
   }
-  #lobby #matchTitle {
-    font-size: min(15.6vw, 8.6dvh);
-    margin-bottom: 0.2em;
+  .mode {
+    min-height: clamp(76px, 13dvh, 170px);
   }
-  #matchModes {
-    width: min(100%, 480px);
-    gap: 5px;
+  #playMatch b {
+    font-size: clamp(25px, 6.6vw, 40px);
   }
-  #matchModes > * {
-    height: clamp(44px, 6.8dvh, 72px);
-    padding: 0 0.62em;
-  }
-  #lobby #playMatch {
-    height: clamp(50px, 8dvh, 88px);
-  }
-  #matchModes .modeSub {
-    display: none;
+  #teams {
+    max-width: 640px;
+    margin: auto;
   }
   #choicesMatch {
-    gap: 8px;
-    grid-template-columns: 1fr 1fr;
-    margin: clamp(10px, 2.4dvh, 26px) 0 clamp(10px, 2dvh, 20px);
-    position: relative;
+    --step: clamp(8px, 2vw, 16px);
   }
-  .vsBadge {
-    display: none;
+  .stepper {
+    grid-template-columns: 38px 1fr 38px;
+  }
+  .stepper select {
+    font-size: 16px;
+  }
+  .match[data-scene='menu']:not([data-page='landing']) {
+    align-items: safe start;
   }
   .club {
-    padding: clamp(10px, 1.8dvh, 18px) clamp(6px, 2vw, 14px);
-    gap: clamp(6px, 1.3dvh, 14px);
-    border-radius: 10px;
+    min-height: clamp(172px, 33dvh, 400px);
+    padding-inline: 8px;
   }
-  .clubHead {
-    justify-content: center;
+  .club:first-child {
+    padding-right: calc(var(--step) * 3 + 6px);
   }
-  .clubKit,
-  .clubMeta {
+  .club:last-child {
+    padding-left: calc(var(--step) * 3 + 6px);
+  }
+  .clubKit {
     display: none;
+  }
+  .emblem .badge {
+    width: min(17.5vw, 15dvh);
   }
   .emblem {
     gap: 2px;
+    justify-content: space-around;
   }
   .emblem button {
-    background: #07193299;
-    border-color: #9dc6ff2b;
-    width: clamp(28px, 8vw, 40px);
-    height: clamp(28px, 8vw, 40px);
-    aspect-ratio: 1;
+    width: 44px;
+    background: none;
   }
-  .emblem .badge {
-    width: min(18vw, 13.5dvh);
-    height: min(19.8vw, 14.8dvh);
-  }
-  .clubPicker {
-    width: 100%;
-    height: 40px;
-    padding: 0 8px;
-    gap: 4px;
+  .clubRole {
+    position: static;
   }
   .clubPicker strong {
-    font-size: min(5.4vw, 30px);
+    font-size: clamp(22px, 7vw, 52px);
   }
-  .clubPicker .selectChevron {
-    width: 14px;
-    height: 14px;
+  .clubMeta {
+    display: none;
   }
   .club > button {
-    min-width: 0;
-    width: 96%;
-    height: 38px;
-    font-size: clamp(11px, 3.2vw, 14px);
-    padding: 0 6px;
-    gap: 5px;
+    padding: 0 12px;
+    font-size: 14px;
+    font-stretch: 92%;
   }
   #matchSettings {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    grid-template-columns: 1fr 1fr;
   }
-  #lobby #next {
-    grid-column: auto;
-    height: clamp(46px, 7dvh, 72px);
+  #groundPick {
+    grid-row: auto;
+    grid-column: 1 / 3;
+  }
+  .groundCard {
+    min-height: clamp(84px, 15dvh, 180px);
+  }
+  .groundCard small {
+    display: none;
+  }
+  .groundCard b {
+    font-size: clamp(13px, 3.5vw, 18px);
+    font-stretch: 98%;
+  }
+  .groundCard .modeCopy {
+    padding: 6px 8px;
+  }
+  #next {
+    grid-column: 1 / 3;
   }
   #tactics {
     grid-template-columns: 1fr;
-    gap: 1.1dvh;
-    max-width: min(64dvh, 640px);
+    gap: 12px;
+    max-width: 640px;
+    margin: auto;
   }
   #tacticalMenu {
     display: contents;
   }
-  #lobby #shapeTitle {
-    font-size: min(9.2vw, 5.2dvh);
-    grid-row: 1;
-    grid-column: 1;
-  }
   #yourClub {
-    margin: 0;
-    padding: 4px 10px 4px 6px;
-    grid-row: 1;
-    grid-column: 1;
-    justify-self: end;
-    font-size: min(4vw, 2.2dvh);
-  }
-  #yourClub .clubSide {
-    display: none;
+    margin: -6px 0 0;
+    font-size: 16px;
   }
   #yourClub .badge {
-    width: 1.45em;
-    height: 1.6em;
+    width: 26px;
+    height: 29px;
   }
   #formations {
     grid-template-columns: repeat(3, 1fr);
-    gap: 5px;
+    margin: 0;
+    order: 1;
   }
   #formations button {
+    min-height: 50px;
+    padding: 4px;
     justify-content: center;
-    font-size: clamp(19px, 3dvh, 30px);
-    padding: 0 4px;
-    height: clamp(44px, 6.8dvh, 76px);
+    font-size: clamp(17px, 5vw, 26px);
+    font-stretch: 105%;
   }
   #formations small,
-  #formations svg:last-child {
+  .shapeDots {
     display: none;
   }
-  #formations svg:first-child {
-    width: 1.4em;
-    height: 1.35em;
-  }
   #tacticalBoard {
-    padding: 8px 8px 0;
-  }
-  #plan {
-    height: min(52dvh, 114vw, calc(100dvh - var(--top) - var(--base) - 246px));
-  }
-  #plan button {
-    font-size: clamp(11px, min(2dvh, 3.6vw), 21px);
-  }
-  #tacticsHint {
-    font-size: clamp(11px, 3.2vw, 15px);
-  }
-  #resetXI {
-    height: 36px;
+    order: 2;
   }
   #start {
-    grid-row: 4;
-    margin: 0;
-    height: clamp(46px, 7dvh, 68px);
+    order: 3;
+  }
+  #plan {
+    width: 100%;
+    height: min(calc(100dvh - 392px), 780px);
+    min-height: 236px;
+  }
+  #tacticsHint {
+    width: 100%;
+    margin-top: 6px;
+    font-size: 15px;
   }
 }
 
-@media (max-width: 620px) {
-  .match[data-scene='menu'] #help {
+/* Landscape phones */
+@media (max-height: 540px) and (min-aspect-ratio: 1/1) {
+  .match[data-scene='menu'] {
+    padding: calc(var(--top) + 50px) var(--edge) max(calc(var(--inset-bottom) + 6px), 10px);
+  }
+  .match[data-scene='menu'] :is(nav button, #back) {
+    min-height: 42px;
+  }
+  .match[data-page='landing'] {
+    --at: 76% 30%;
+  }
+  .match[data-scene='menu'][data-page='landing'] {
+    align-items: end;
+    padding-top: calc(var(--top) + 4px);
+  }
+  #matchTitle {
+    width: min(27vw, 38dvh);
+    margin-bottom: 12px;
+  }
+  #matchModes {
+    gap: 6px;
+  }
+  #playMatch {
+    min-height: 58px;
+    padding: 6px 16px;
+  }
+  #playMatch b {
+    font-size: 23px;
+  }
+  .mode {
+    min-height: clamp(50px, 16dvh, 76px);
+  }
+  .mode b {
+    font-size: 15px;
+  }
+  .mode small {
+    font-size: 12px;
+  }
+  .mode .modeCopy {
+    padding: 4px 9px 5px 8px;
+    gap: 0;
+  }
+  /* The screen name moves up beside Back to save a row. */
+  .match[data-scene='menu']:not([data-page='landing']) {
+    padding-top: calc(var(--top) + 48px);
+  }
+  #teamsTitle,
+  #shapeTitle {
+    position: absolute;
+    top: calc(var(--top) + 9px);
+    left: calc(var(--edge) + 112px);
+    font-size: 24px;
+  }
+  #choicesMatch {
+    margin: 0 0 8px;
+  }
+  .club {
+    grid-template: auto auto / auto auto;
+    justify-content: center;
+    align-items: center;
+    gap: 4px 14px;
+    min-height: clamp(116px, 38dvh, 190px);
+    padding-block: 8px;
+  }
+  .clubRole,
+  .clubMeta,
+  .clubKit {
+    display: none;
+  }
+  .emblem {
+    grid-row: 1 / 3;
+    width: auto;
+    gap: 4px;
+  }
+  .emblem .badge {
+    width: min(12vw, 24dvh);
+  }
+  .emblem button {
+    width: 40px;
+    min-height: 44px;
+    background: none;
+  }
+  .clubPicker {
+    align-self: end;
+    justify-self: start;
+  }
+  .clubPicker strong {
+    font-size: clamp(20px, 3.5vw, 32px);
+  }
+  .club > button {
+    align-self: start;
+    justify-self: start;
+    min-height: 40px;
+    padding: 0 12px;
+    margin: 0;
+    font-size: 14px;
+    font-stretch: 92%;
+  }
+  #matchSettings {
+    gap: 6px;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+  #matchSettings > .stepper,
+  #next {
+    min-height: 48px;
+  }
+  .stepper {
+    grid-template-columns: 34px 1fr 34px;
+  }
+  .stepper > span {
+    padding-top: 4px;
+    font-size: 12px;
+  }
+  .stepper select {
+    min-height: 26px;
+    padding-bottom: 4px;
+    font-size: 15px;
+  }
+  .groundCard {
+    min-height: 0;
+  }
+  .groundCard small {
+    display: none;
+  }
+  .groundCard b {
+    font-size: 13px;
+    font-stretch: 95%;
+  }
+  .groundCard .modeCopy {
+    padding: 4px 8px 5px;
+  }
+  #tactics {
+    grid-template-columns: minmax(190px, 0.7fr) minmax(0, 1.3fr);
+    gap: 16px;
+  }
+  #yourClub {
+    margin: 0 0 6px;
+    font-size: 15px;
+  }
+  #yourClub .badge {
+    width: 22px;
+    height: 24px;
+  }
+  #formations {
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+  #formations button {
+    min-height: clamp(40px, 13dvh, 54px);
+    font-size: 18px;
+  }
+  #formations small {
+    display: none;
+  }
+  .shapeDots {
+    width: 40px;
+  }
+  #start {
+    min-height: 48px;
+  }
+  /* The pitch turns side on so eleven names fit a short screen. */
+  #tacticalBoard {
+    position: relative;
+  }
+  #plan {
+    width: 100%;
+    height: calc(100dvh - var(--top) - 66px);
+    border-width: 4px;
+  }
+  #plan .shirtWrap svg {
+    width: clamp(20px, 7dvh, 28px);
+  }
+  #plan button b {
+    top: clamp(4px, 1.7dvh, 7px);
+    font-size: 11px;
+  }
+  #plan button span {
+    font-size: 11px;
+    padding: 1px 4px;
+  }
+  #tacticsHint {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    width: auto;
+    margin: 0;
+  }
+  #tacticsHint span {
+    display: none;
+  }
+  #tacticsHint button {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 520px), (max-height: 540px) {
+  #help {
     width: 44px;
     padding: 0;
   }
   #help span {
     display: none;
   }
-  .settingCard {
-    padding: 0.45em 0.65em;
+}
+@media (max-aspect-ratio: 1/1) {
+  .match[data-scene='menu'] {
+    --edge: max(var(--sides), 14px, calc((100vw - 640px) / 2));
   }
 }
-
-/* ==========================================================================
-   Compact Landscape Phones (568×320, 844×390)
-   ========================================================================== */
-@media (max-height: 560px) and (orientation: landscape) {
-  .match[data-scene='menu'] {
-    --top: max(5px, var(--inset-top));
-    padding-top: calc(var(--top) + 42px);
-    padding-bottom: var(--base);
+/* Large screens sit further away, so the menus grow with them. */
+@media (min-width: 1700px) and (min-height: 940px) {
+  #lobby {
+    zoom: 1.18;
   }
-  .match[data-scene='menu'] nav button {
-    width: 39px;
-    height: 39px;
+}
+/* The smallest phones, either way up */
+@media (max-width: 360px), (max-width: 640px) and (max-height: 540px) {
+  .stepper,
+  #league .stepper {
+    grid-template-columns: 26px 1fr 26px;
   }
-  .match[data-scene='menu'] #help,
-  #back {
-    width: auto;
-    height: 39px;
+  .stepper select {
+    font-size: 15px;
+    font-stretch: 92%;
   }
-  .lobbyEyebrow {
-    font-size: 10px;
-    margin-bottom: 3px;
+  .stepper i svg {
+    width: 16px;
   }
-  #lobby h1,
-  #lobby #matchTitle {
-    font-size: min(8vw, 11.8dvh);
+  .mode b {
+    font-size: 15px;
+    font-stretch: 100%;
   }
-  #lobby #matchTitle {
-    margin-bottom: 0.16em;
-    padding-bottom: 0.08em;
+  .mode small {
+    font-size: 11.5px;
+    font-stretch: 92%;
+    white-space: nowrap;
   }
-  #matchModes {
-    width: min(44vw, 350px);
-    gap: 3px;
+  .mode .modeCopy {
+    padding: 5px 9px 6px 8px;
   }
-  #matchModes > * {
-    height: clamp(38px, 12.2dvh, 56px);
-    font-size: clamp(18px, 5.4dvh, 26px);
-    padding: 0 0.55em;
-  }
-  #lobby #playMatch {
-    height: clamp(42px, 13.6dvh, 62px);
-    font-size: clamp(22px, 6.2dvh, 30px);
-  }
-  #matchModes .modeSub {
-    display: none;
-  }
-  #teams {
-    max-width: min(176dvh, 100%);
-  }
-  #choicesMatch {
-    margin: 1.8dvh 0;
-    gap: 8px;
-  }
-  .vsBadge {
-    width: 36px;
-    height: 36px;
-    font-size: 18px;
-  }
-  .club {
-    padding: 6px 10px;
-    gap: 4px;
-    border-radius: 8px;
-  }
-  .clubHead,
-  .clubMeta {
-    display: none;
-  }
-  .emblem {
-    gap: 1.2vw;
-  }
-  .emblem button {
-    width: 32px;
-    height: 32px;
-  }
-  .emblem .badge {
-    width: 15.5dvh;
-    height: 17dvh;
-  }
-  .clubPicker {
-    height: 8.4dvh;
-    min-height: 26px;
-    padding: 0 10px;
-  }
-  .clubPicker strong {
-    font-size: clamp(17px, 5.5dvh, 28px);
+  .groundCard b {
+    font-size: 11.5px;
+    font-stretch: 80%;
+    white-space: nowrap;
   }
   .club > button {
-    height: clamp(30px, 9.2dvh, 38px);
-    min-width: 120px;
-    font-size: 12px;
+    padding: 0 8px;
+    font-size: 13px;
+    white-space: nowrap;
   }
-  #matchSettings {
-    max-width: 100%;
-    gap: 6px;
+  .club > button svg {
+    width: 17px;
   }
-  .settingCard {
-    padding: 3px 10px;
+  .club > button[aria-pressed='true'] svg {
+    display: none;
   }
-  .settingCard > span {
-    font-size: 10px;
+}
+@media (max-width: 360px) {
+  .clubPicker strong {
+    font-size: 20px;
   }
-  .settingCard select {
-    font-size: 14px;
-    padding-right: 1.1em;
-  }
-  .settingCard .selectChevron {
-    width: 14px;
-    height: 14px;
-    bottom: 6px;
-  }
-  #tactics {
-    max-width: 157dvh;
-    gap: 4%;
-    grid-template-columns: 0.85fr 1fr;
-  }
-  #yourClub {
-    font-size: 12px;
-    margin: 1dvh 0;
-    padding: 3px 8px 3px 5px;
-  }
-  #formations {
-    gap: 4px;
-  }
-  #formations button {
-    height: 12.6dvh;
-    font-size: 5.8dvh;
-    padding: 0 10px;
-    gap: 4%;
-  }
-  #formations small {
-    font-size: 10px;
-    margin: 0;
-  }
-  #lobby #start {
-    margin-top: 1.8dvh;
-    height: 11.8dvh;
-    font-size: 6.2dvh;
-  }
-  #tacticalBoard {
-    padding: 6px 6px 0;
+  .emblem button {
+    width: 38px;
   }
   #plan {
-    height: min(62dvh, calc(90dvh - var(--top) - var(--base) - 52px));
-  }
-  #plan button {
-    font-size: clamp(10px, 2.7dvh, 14px);
-  }
-  #plan button svg {
-    height: 2.1em;
-  }
-  #plan button b {
-    top: 0.54em;
-    font-size: 1.08em;
+    height: calc(100dvh - 412px);
+    min-height: 212px;
   }
   #tacticsHint {
-    font-size: clamp(10px, 2.7dvh, 13px);
-    padding: 1px 2px;
-  }
-  #resetXI {
-    height: 9.5dvh;
+    font-size: 13.5px;
   }
 }
-
-@media (max-height: 560px) and (orientation: landscape) and (max-width: 620px) {
-  .match[data-scene='menu'] #help {
-    width: 39px;
-    padding: 0;
+@media (max-width: 640px) and (max-height: 540px) and (min-aspect-ratio: 1/1) {
+  #teamsTitle,
+  #shapeTitle,
+  #leagueTitle {
+    font-size: 20px !important;
   }
-}
-
-@media (max-height: 440px) {
-  .lobbyEyebrow {
-    display: none;
+  .emblem .badge {
+    width: 9vw;
   }
-  #lobby #matchTitle::after {
-    display: none;
+  .emblem {
+    gap: 0;
   }
-  #matchModes .modeSub {
-    display: none;
+  .emblem button {
+    width: 34px;
   }
-  #plan button .roleTag {
-    font-size: 7.5px;
-    margin-top: 0;
-  }
-}
-
-@media (max-width: 380px) {
-  #matchModes > * {
-    padding: 0 10px;
-    gap: 0.42em;
-  }
-  #matchModes #playLeague {
-    font-size: clamp(16px, 5vw, 19px);
+  .club {
+    gap: 4px 6px;
+    padding-inline: 4px;
   }
 }

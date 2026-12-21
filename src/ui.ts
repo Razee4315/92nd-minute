@@ -1,8 +1,5 @@
-import '@fontsource/barlow-condensed/latin-800-italic.css'
-import '@fontsource/barlow-condensed/latin-600.css'
-import '@fontsource/barlow/latin-500.css'
-import '@fontsource/barlow/latin-600.css'
 import './ui.css'
+import { wordmark } from './brand'
 import { cuts, duration, impact, sample, screenFor } from './cut'
 import { orbit } from './film'
 import { start, ball, flights, shot } from './play'
@@ -48,7 +45,7 @@ const hud = document.createElement('main')
 document.body.append(hud)
 hud.innerHTML = `
 <header>
- <div class="identity"><a href="./" style="text-decoration:none;color:inherit;display:block" title="Main menu"><h1>92<sup>ND</sup> MINUTE</h1><div class="meta">‹ &nbsp; Main menu</div></a></div>
+ <div class="identity"><a href="./" title="Main menu"><h1>${wordmark}</h1><div class="meta">Main menu</div></a></div>
  <div class="editions" aria-label="Playback mode" role="group"><button id="cinema">Cinematic</button><button id="real">Real time</button></div>
  <div class="score"><span id="clock"></span><b>RMA</b><strong id="result"></strong><b>BAR</b></div>
  <div class="tools"><button id="audio" aria-label="Enable stadium sound">${icon('mute')}</button><button id="info" aria-label="What is real?" aria-expanded="false" aria-controls="facts">${icon('data')}<span>What is real?</span></button></div>
@@ -64,7 +61,7 @@ hud.innerHTML = `
  <a href="https://github.com/hudl/open-data" target="_blank" rel="noopener"><img class="data-logo" src="./statsbomb.png" alt="Match data provided by StatsBomb"></a>
 </aside>
 <footer>
- <div class="status"><span id="ramp"></span><span id="replay" hidden>Slow-motion replay</span><span id="hint" hidden>Drag to orbit · Scroll or pinch to zoom</span></div>
+ <div class="status"><span id="ramp"></span><span id="replay" hidden>Slow-motion replay</span><span id="hint" hidden>Drag to orbit, scroll or pinch to zoom</span></div>
  <div class="track"><div id="bar"></div>${[-6.623, -2.727, -1.498, 0].map((t) => '<i style="left:' + (t - start) / 0.15 + '%"></i>').join('')}<input type="range" min="0" max="15" step=".001" aria-label="Timeline" id="seek"></div>
  <div class="controls">
  <div class="transport"><button id="toggle" aria-label="Pause"></button><button id="restart" aria-label="Restart">${icon('restart')}</button><time id="time"></time><time class="total">/ &nbsp;0:15</time></div>
@@ -73,7 +70,7 @@ hud.innerHTML = `
  <div class="choose">${icon('camera')}<select id="mobile" aria-label="Camera">${views.map((s, i) => '<option value="' + i + '">' + s + '</option>').join('')}</select>${icon('down')}</div>
  <div class="formats"><button id="speed" aria-label="Playback speed"></button><button id="full" aria-label="Fullscreen">${icon('full')}</button></div>
  </div>
- <div class="credit">Unofficial recreation &nbsp; · &nbsp; <a href="https://github.com/statsbomb/open-data" target="_blank" rel="noopener">Data: StatsBomb</a></div>
+ <div class="credit">Unofficial recreation. <a href="https://github.com/statsbomb/open-data" target="_blank" rel="noopener">Data from StatsBomb</a></div>
 </footer>`
 const seek = $('seek') as HTMLInputElement
 const mobile = $('mobile') as HTMLSelectElement
@@ -289,7 +286,7 @@ $('kick').onclick = () => {
   state.frozen = true
   state.speed = 1
   $('hint').hidden = false
-  $('hint').textContent = 'Drag to orbit · Play to replay the kick'
+  $('hint').textContent = 'Drag to orbit, press play to replay the kick'
 }
 export function toggle() {
   if (elapsed() >= runningTime() - 0.00001) restart()
@@ -377,7 +374,7 @@ export function update(dt: number) {
   previous = { ...state }
   $('replay').hidden = !state.replay
   $('speed').textContent = state.speed + '×'
-  if (!state.frozen) $('hint').textContent = 'Drag to orbit · Scroll or pinch to zoom'
+  if (!state.frozen) $('hint').textContent = 'Drag to orbit, scroll or pinch to zoom'
   const rate = sample(state.screen).rate
   $('ramp').hidden = !state.cinema || rate > 0.995 || state.frozen
   $('ramp').textContent = rate.toFixed(2) + '×  slow motion'

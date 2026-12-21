@@ -1,0 +1,289 @@
+# The commentary script. One spoken line per row; the tool cuts one clip per row.
+# @<voice> <event> <energy>   voice: lead | co   energy: calm | bright | hot | roar
+# An event may end in .skardu, .night, .valley, .grass or .home/.rival when the line only fits there.
+# Clip ids are <voice>-<event>-<n>, so add new rows at the end of a block.
+
+@lead walkout.skardu calm
+Welcome to Skardu. Bare mountains, a dirt pitch, and a full terrace. Football doesn't need much more.
+The teams are out, the tea is poured, and the mountains have the best seats.
+@lead walkout.night calm
+Floodlights on, stands full, nerves everywhere. Good evening, and welcome to the big one.
+@lead walkout.valley calm
+Fresh grass, clean air, and ninety-two minutes to settle it. Welcome along.
+@co walkout.skardu calm
+Over two thousand metres up. The ball flies, and the lungs complain.
+That horse statue has watched every match here. Never once applauded.
+I came for the football. I stayed for the apricots.
+@co walkout calm
+Look at them. So clean. Enjoy it while it lasts.
+@co lineup calm
+The uncles on the terrace have already picked a better eleven.
+Strong team. My cousin disagrees, but he always does.
+
+@lead kickoff bright
+And we are under way!
+Here we go, then!
+Kick-off! Hold on to your tea.
+@lead second bright
+Second half! Same pitch, new ideas.
+Back under way. Forty-five more, and a little extra.
+@lead again bright
+Right. Let's go again.
+Back to the middle we go.
+
+@lead build calm
+Neat and tidy, this.
+They're in no hurry.
+Patient. Very patient.
+Lovely little triangles.
+Working it across.
+Looking for the gap.
+Nice and simple.
+@lead attack bright
+Here they come!
+Numbers forward now.
+This looks promising...
+There's space here!
+Keep an eye on this...
+On they go!
+@lead win calm
+Won it back.
+Clever reading of the game.
+Given away. Careless.
+@lead goodpass bright
+Oh, that's a lovely ball!
+Shabash! Beautiful pass.
+Weighted perfectly.
+@lead through hot
+Slipped through!
+He's in behind!
+Oh, what a ball!
+@lead cross hot
+In it comes!
+Whipped in!
+Into the middle!
+@lead header hot
+Header!
+Gets his head to it!
+@lead shot hot
+He shoots!
+Has a go!
+Lets fly!
+From there?
+@lead wide bright
+Wide. Not his finest.
+Dragged past the post.
+No. That one's gone.
+Ambitious. Very ambitious.
+@lead near hot
+Oh, so close!
+Inches! Just inches away!
+How has that stayed out?
+@lead post hot
+Off the woodwork!
+Oh! It's hit the frame!
+The goalpost says no!
+@lead block bright
+Blocked!
+Brave defending!
+@lead save bright
+Good save.
+Keeper's got it.
+Straight at him.
+@lead bigsave hot
+What a save!
+Unbelievable stop!
+Zabardast! What hands!
+Oh, he's kept that out!
+
+@lead goal.home roar
+GOOOAL! Oh, that is magnificent!
+It's in! It is IN!
+GOAL! Listen to this place!
+YES! What a strike! What a goal!
+He's buried it! Absolutely buried it!
+Oh, have that! Wah! Wah! WAH!
+GOOOAL! Get up! Everybody get UP!
+@lead goalcool hot
+And it's a goal! Cool as mountain water.
+Tucked away! He made that look easy.
+@lead goalfar roar
+From all the way out THERE! Are you serious?
+@lead goalhead roar
+Headed IN! Nobody went up with him!
+@lead goal.rival bright
+They've scored. And just like that, it's quiet.
+Oh no. That's in at the wrong end.
+Goal. And you could hear a teacup drop.
+@lead own bright
+Oh no! It's an own goal! Poor fellow.
+@lead level roar
+LEVEL! We are LEVEL!
+The equaliser! Game ON!
+@lead late roar
+In the last minute! The LAST MINUTE! I don't believe it!
+@lead late.92 roar
+The ninety-second minute! Of COURSE it is!
+@lead rout bright
+Another one! Somebody be kind and stop this.
+
+@lead penalty hot
+Penalty! He's pointed to the spot!
+That's a penalty! No doubt about it!
+@lead penready calm
+Deep breath. Everybody.
+Just him, and the keeper.
+@lead freekick calm
+Free kick. And this is a good position.
+Dangerous, this. Very dangerous.
+@lead corner bright
+Corner. Big men forward.
+Everybody into the box!
+Another corner.
+@lead tackle bright
+Clean tackle!
+Takes it right off his toes!
+Strong. And fair.
+@lead slide.skardu hot
+What a slide! Dust everywhere!
+Oh, he's gone straight through the dust!
+@lead slide.grass hot
+Full-blooded slide!
+@lead foul bright
+That's a foul.
+Whistle goes. Fair enough.
+Oh, he's caught him there.
+@lead yellow bright
+Yellow card. No complaints.
+Into the book he goes.
+@lead red hot
+Red card! He is OFF!
+@lead red2 hot
+Second yellow! He has to go!
+@lead offside calm
+Flag's up. Offside.
+Just strayed offside.
+@lead sub calm
+A change. Fresh legs coming on.
+Substitution. Let's see what he brings.
+
+@lead tight.draw calm
+Still nothing between them.
+@lead tight.one calm
+One goal in it. Nobody's sitting down.
+@lead added hot
+Into added time! Every touch matters now!
+Ninety gone! And this is not finished!
+@lead half bright
+Half-time! Tea, biscuits, and plenty to argue about.
+There's the whistle. Take a breath, everyone.
+@lead full.win roar
+Full-time! They've DONE it! Go and tell the whole valley!
+It's over! Victory! Shabash, every one of you!
+@lead full.loss calm
+Full-time. Beaten today. But the mountains will still be there tomorrow.
+@lead full.draw bright
+All square at the end. Honours even, and tea for everyone.
+@lead title roar
+CHAMPIONS! They are the CHAMPIONS! Write it on the mountain!
+@lead replay calm
+Let's see that again.
+Look at this. Just look at it.
+Here it is, once more.
+
+@co goal.home hot
+Somebody check on the uncles!
+My tea is gone. Worth it.
+That one will be told at weddings!
+Wah! I just hugged a stranger.
+@co goal.home.skardu hot
+Even the horse statue moved. I saw it!
+Frame it! Hang it in the library!
+They heard that three valleys away!
+@co goal.rival calm
+I need a very strong tea.
+Even the goats have gone quiet.
+Long way back. But we do like climbing.
+@co late hot
+I can't feel my legs, and I'm not even playing!
+@co level hot
+Nobody go home! Nobody move!
+@co wide bright
+Somebody's roof just got a football.
+@co wide.skardu bright
+That one's halfway to the lake.
+The poplar trees took that personally.
+He was aiming for the mountain. Direct hit.
+@co near bright
+The uncle in row two would've scored that. He's telling everyone.
+My heart. Slowly, please.
+@co post bright
+That post deserves a man of the match award.
+@co bigsave bright
+He must have had glue for breakfast!
+Hands like a wicketkeeper!
+@co slide.skardu bright
+He'll be finding dust in his socks till Friday.
+That wasn't a tackle. That was gardening.
+@co foul bright
+The uncles want a red card, a ban, and an apology.
+Late. Like my cousin to his own wedding.
+He went for the ball. In theory.
+@co yellow bright
+Yellow. Like a good apricot.
+@co red bright
+Early shower. At least it'll be a hot one. I hope.
+@co goodpass bright
+Wah. My mother would applaud that pass.
+Mmm. That's the good stuff.
+@co penalty bright
+I can't look. Somebody tell me what happens.
+@co corner bright
+Send up all the tall cousins.
+@co freekick bright
+The wall can jump. The mountains can't.
+@co sub bright
+Clean shorts. Give it two minutes.
+@co half bright
+Tea first, tactics second. That's the order.
+@co full.win hot
+I love this game. I love these people. Zabardast!
+@co full.loss calm
+Chin up. We live on a slope. We know about climbing.
+@co full.draw bright
+A draw. The uncles will argue until Thursday.
+@co title hot
+I'm not crying. It's the dust.
+@co replay bright
+Better every time. Like leftover biryani.
+@co replay.goal bright
+Look at the goalkeeper's face. Poor man.
+@co added bright
+Nobody leaves early here. Nobody.
+
+@co chat.skardu bright
+Forecast today: dust, with a chance of football.
+The dust here has more caps than the captain.
+At this height, even the ball is out of breath.
+Up here the ball travels further. So do the excuses.
+No wind today. The mountains are blocking it. Best defenders in Pakistan.
+An uncle on the terrace says play four-four-two. He always says that.
+Somebody's uncle is shouting, shoot! He's been shouting since breakfast.
+The horse statue has better positioning than that back line.
+This is polo country. Usually the tackles come with a horse.
+Someone's passed me dried apricots. I am now completely neutral.
+@co chat.white bright
+White shirts? On this pitch? Brave.
+@co chat.night bright
+Under these lights, even my shadow looks fit.
+Cold night. That bench is mostly blankets.
+Big stadium. Still only one good tea stall.
+Nobody blinks under the floodlights.
+@co chat.valley bright
+Grass! Real grass! I may cry.
+Lovely pitch. The sheep did an excellent job.
+@co chat bright
+Good time to top up the tea. Or a terrible time.
+I've seen goats defend a corner better than this.
+@co late.chat bright
+My heart rate is at altitude too.

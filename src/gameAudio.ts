@@ -1,5 +1,7 @@
-type Scene = 'menu' | 'walkout' | 'lineup' | 'match' | 'goal' | 'replay' | 'foul' | 'summary'
-type Bed = 'menu' | 'entrance' | 'stands' | 'pressure'
+export type Scene = 'menu' | 'walkout' | 'lineup' | 'match' | 'goal' | 'replay' | 'foul' | 'summary'
+type Bed = 'menu' | 'entrance' | 'halftime' | 'stands' | 'pressure'
+/** Where the match is played: a dirt pitch under open sky, the enclosed night stadium, or the valley park. */
+export type Ground = 'skardu' | 'night' | 'valley'
 const effects = [
   'kick',
   'pass',
@@ -11,12 +13,23 @@ const effects = [
   'goal',
   'groan',
   'surge',
+  'volley',
+  'mesh',
+  'clash',
+  'applause',
+  'turf1',
+  'turf2',
+  'turf3',
 ] as const
+// Only fetched when the ground is dirt.
+const soilEffects = ['dirtslide', 'dirtbounce', 'soil1', 'soil2', 'soil3'] as const
+const cues = ['sting', 'victory', 'defeat', 'trophy'] as const
+export type Cue = (typeof cues)[number]
 type SynthEffect = 'net'
-type Effect = (typeof effects)[number] | SynthEffect
+type Effect = (typeof effects)[number] | (typeof soilEffects)[number] | Cue | SynthEffect
 type CooldownKey = Effect | 'header' | 'save'
 type Clip = Bed | Effect
-type BusKind = 'music' | 'bed' | 'reaction' | 'field' | 'turf' | 'whistle' | 'ui'
+type BusKind = 'music' | 'bed' | 'reaction' | 'field' | 'turf' | 'whistle' | 'ui' | 'speech'
 type Voice = {
   source: AudioBufferSourceNode
   gain: GainNode
@@ -30,6 +43,18 @@ type Voice = {
 
 const MAX_HITS = 20
 const RETRY_COOLDOWN_MS = 2500
+// Our own loops carry this much of their other end on each side, so the loop
+// points sit clear of the silence an MP3 encoder adds. See tools/audio/score.py.
+const LOOP_PAD = 0.25
+// Skardu has its own crowd: open air, whistles and claps, with drums on the terrace.
+let place: Ground = 'night'
+const openAir: Partial<Record<Ground, Partial<Record<Clip, string>>>> = {
+  skardu: { stands: 'terrace', pressure: 'dhol', goal: 'terrace-goal', groan: 'terrace-ooh', surge: 'terrace-rise' },
+  valley: { stands: 'terrace', goal: 'terrace-goal', groan: 'terrace-ooh', surge: 'terrace-rise' },
+}
+const padded = new Set(['menu', 'halftime', 'terrace', 'dhol'])
+const musicFiles = new Set<string>(['menu', 'entrance', 'halftime', ...cues])
+const fileOf = (name: Clip) => openAir[place]?.[name] ?? name
 const mobileAudio =
   typeof window !== 'undefined' &&
   (window.matchMedia?.('(any-pointer: coarse)').matches ||
@@ -60,6 +85,10 @@ const parsedVolume =
 export let sound = readStorage('92.sound') !== 'off'
 export let volume = Number.isFinite(parsedVolume) ? clamp(parsedVolume) : 0.8
 
+const storedSpeech = Number(readStorage('92.commentaryVolume') ?? NaN)
+export let commentary = readStorage('92.commentary') !== 'off'
+export let commentaryVolume = Number.isFinite(storedSpeech) ? clamp(storedSpeech) : 0.85
+
 let ac: AudioContext | undefined
 let master: GainNode
 let mixBus: GainNode
@@ -78,6 +107,11 @@ let whistleSend: GainNode | undefined
 let reverbOut: AudioNode | undefined
 let reverbConnected = false
 let uiBus: GainNode
+let speechBus: GainNode
+// Everything the commentators talk over passes through one of these.
+let crowdDuck: GainNode
+let musicDuck: GainNode
+let echoSend: GainNode | undefined
 
 let mode: Scene = 'menu'
 let paused = false
@@ -120,7 +154,17 @@ const bedRates = new Map<Bed, number>()
 const hits = new Set<Voice>()
 const lastPlay = new Map<CooldownKey, number>()
 const lastJitter = new Map<Effect, number>()
-const tracks: readonly Bed[] = ['menu', 'entrance', 'stands', 'pressure']
+const onsets = new WeakMap<AudioBuffer, number>()
+const sceneListeners = new Set<(next: Scene) => void>()
+let cueVoice: Voice | undefined
+let cueUntil = 0
+let cueTimer = 0
+let wantCue: Cue | undefined
+let riseArmed = true
+let riseAt = -Infinity
+let lastStep = -Infinity
+let stepTurn = 0
+const tracks: readonly Bed[] = ['menu', 'entrance', 'halftime', 'stands', 'pressure']
 
 const isHidden = () => typeof document !== 'undefined' && !!document.hidden
 const shouldRun = () => sound && volume > 0.001 && !paused && !bgPaused && !isHidden()
@@ -328,9 +372,15 @@ function buildGraph(context: AudioContext) {
   turfBus = context.createGain()
   whistleBus = context.createGain()
   uiBus = context.createGain()
+  speechBus = context.createGain()
+  speechBus.gain.value = commentary ? commentaryVolume : 0
+  crowdDuck = context.createGain()
+  musicDuck = context.createGain()
 
-  musicBus.connect(mixBus)
+  musicBus.connect(musicDuck).connect(mixBus)
   uiBus.connect(mixBus)
+  speechBus.connect(mixBus)
+  crowdDuck.connect(mixBus)
 
   if (typeof context.createBiquadFilter === 'function') {
     crowdTone = context.createBiquadFilter()
@@ -339,7 +389,7 @@ function buildGraph(context: AudioContext) {
     crowdTone.Q.value = 0.55
     bedBus.connect(crowdTone)
     reactionBus.connect(crowdTone)
-    crowdTone.connect(mixBus)
+    crowdTone.connect(crowdDuck)
 
     pitchTone = context.createBiquadFilter()
     pitchTone.type = 'lowpass'
@@ -358,11 +408,26 @@ function buildGraph(context: AudioContext) {
     whistleTone.connect(mixBus)
   } else {
     crowdTone = pitchTone = whistleTone = undefined
-    bedBus.connect(mixBus)
-    reactionBus.connect(mixBus)
+    bedBus.connect(crowdDuck)
+    reactionBus.connect(crowdDuck)
     fieldBus.connect(mixBus)
     turfBus.connect(mixBus)
     whistleBus.connect(mixBus)
+  }
+
+  // The whistle and the roar come back off the mountains a moment later.
+  echoSend = undefined
+  if (typeof context.createDelay === 'function' && typeof context.createBiquadFilter === 'function') {
+    echoSend = context.createGain()
+    echoSend.gain.value = place === 'skardu' ? 0.15 : 0
+    const far = context.createDelay(1)
+    far.delayTime.value = 0.71
+    const air = context.createBiquadFilter()
+    air.type = 'lowpass'
+    air.frequency.value = 1500
+    whistleBus.connect(echoSend)
+    reactionBus.connect(echoSend)
+    echoSend.connect(far).connect(air).connect(crowdDuck)
   }
 
   fieldSend = turfSend = whistleSend = undefined
@@ -462,11 +527,14 @@ function busNode(kind: BusKind): AudioNode {
       return whistleBus
     case 'ui':
       return uiBus
+    case 'speech':
+      return speechBus
   }
 }
 
 function cleanupVoice(v: Voice) {
   hits.delete(v)
+  if (cueVoice === v) cueVoice = undefined
   if (v.bed && beds.get(v.bed) === v) {
     beds.delete(v.bed)
     bedTargets.delete(v.bed)
@@ -520,6 +588,10 @@ function resetContext() {
   lastEnergy = -1
   lastDrama = -1
   lateDrama = 0
+  echoSend = undefined
+  cueVoice = undefined
+  cueUntil = 0
+  talking = undefined
   reaction = undefined
   reactionKind = undefined
   reactionAt = -Infinity
@@ -550,6 +622,18 @@ function decode(context: AudioContext, bytes: ArrayBuffer): Promise<AudioBuffer>
   })
 }
 
+const assetBase =
+  typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL ? import.meta.env.BASE_URL : '/'
+
+// A boot has to be heard the moment it meets the ball, so skip any encoder silence.
+function findOnset(buffer: AudioBuffer): number {
+  const data = buffer.getChannelData(0)
+  const end = Math.min(data.length, Math.floor(buffer.sampleRate * 0.12))
+  for (let i = 0; i < end; i++)
+    if (data[i] > 0.02 || data[i] < -0.02) return Math.max(0, i / buffer.sampleRate - 0.001)
+  return 0
+}
+
 function load(name: Clip) {
   if (name === 'net') return
   if (!ac || ac.state === 'closed' || samples.has(name) || loading.has(name)) return
@@ -557,22 +641,23 @@ function load(name: Clip) {
   if (failed !== undefined && nowMs() - failed < RETRY_COOLDOWN_MS) return
   loading.add(name)
   const context = ac
-  const folder = name === 'menu' || name === 'entrance' ? 'music' : 'audio'
-  const base =
-    typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
-      ? import.meta.env.BASE_URL
-      : '/'
-  fetch(base + folder + '/' + name + '.mp3')
+  const file = fileOf(name)
+  fetch(assetBase + (musicFiles.has(file) ? 'music/' : 'audio/') + file + '.mp3')
     .then((response) => {
       if (!response.ok) throw Error(response.statusText)
       return response.arrayBuffer()
     })
     .then((bytes) => decode(context, bytes))
     .then((buffer) => {
-      if (ac !== context) return
+      // The ground can change while its crowd is still on the way.
+      if (ac !== context || fileOf(name) !== file) return
       failedAt.delete(name)
       samples.set(name, buffer)
       if (tracks.includes(name as Bed)) mix()
+      else {
+        onsets.set(buffer, findOnset(buffer))
+        if (name === wantCue) cue(name)
+      }
     })
     // Missing or interrupted clips are isolated and retried after cooldown on later gestures.
     .catch(() => {
@@ -586,7 +671,7 @@ function load(name: Clip) {
 function ensureSceneAssets() {
   if (!sound || volume <= 0.001 || !ac || ac.state === 'closed') return
   if (mode === 'menu' || mode === 'summary') {
-    load('menu')
+    load(mode === 'menu' ? 'menu' : 'halftime')
     load('touch')
     load('impact')
     if (wantMatch) prepareMatch(wantCeremony)
@@ -734,13 +819,21 @@ function duckBeds(target: number, hold: number, release: number) {
 }
 
 function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefined {
+  if (name === 'pressure' && place === 'skardu') {
+    // The drummers rest in midfield, join in as the attack builds and let go after a goal.
+    if (sceneMode === 'goal') return 0.62
+    if (sceneMode === 'match') return clamp((energy - 0.2) / 0.6) * 0.4 + lateDrama * 0.12
+    if (sceneMode === 'replay') return 0.12
+    return sceneMode === 'foul' ? 0 : undefined
+  }
+  if (name === 'pressure' && place === 'valley' && sceneMode !== 'menu') energy *= 0.5
   switch (sceneMode) {
     case 'menu':
       if (name === 'menu') return 0.62
       if (name === 'stands') return samples.has('menu') ? undefined : 0.16
       return undefined
     case 'summary':
-      if (name === 'menu') return 0.48
+      if (name === 'halftime') return ac && ac.currentTime < cueUntil ? 0 : 0.5
       if (name === 'stands') return 0.13
       return undefined
     case 'walkout':
@@ -814,19 +907,21 @@ function updateAcoustics(energy: number) {
     }
   }
 
-  const targetFieldSend = !wantReverb ? 0 : mode === 'replay' ? 0.32 : 0.18
+  // Under open sky there are no stands to answer the ball.
+  const walls = place === 'night' ? 1 : 0.25
+  const targetFieldSend = !wantReverb ? 0 : walls * (mode === 'replay' ? 0.32 : 0.18)
   if (fieldSend && Math.abs(targetFieldSend - lastFieldSend) >= 0.01) {
     lastFieldSend = targetFieldSend
     fade(fieldSend.gain, targetFieldSend, 0.18)
   }
 
-  const targetTurfSend = !wantReverb ? 0 : mode === 'replay' ? 0.1 : 0.06
+  const targetTurfSend = !wantReverb ? 0 : walls * (mode === 'replay' ? 0.1 : 0.06)
   if (turfSend && Math.abs(targetTurfSend - lastTurfSend) >= 0.005) {
     lastTurfSend = targetTurfSend
     fade(turfSend.gain, targetTurfSend, 0.18)
   }
 
-  const targetWhistleSend = !wantReverb ? 0 : 0.34
+  const targetWhistleSend = !wantReverb ? 0 : 0.34 * walls
   if (whistleSend && Math.abs(targetWhistleSend - lastWhistleSend) >= 0.01) {
     lastWhistleSend = targetWhistleSend
     fade(whistleSend.gain, targetWhistleSend, 0.18)
@@ -847,7 +942,7 @@ function mix() {
     let v = beds.get(name)
     if (level === undefined) {
       if (v) {
-        stop(v, name === 'entrance' ? 0.45 : name === 'menu' ? 0.28 : 0.85)
+        stop(v, name === 'entrance' ? 0.6 : name === 'menu' || name === 'halftime' ? 0.5 : 0.85)
         beds.delete(name)
         bedTargets.delete(name)
         bedRates.delete(name)
@@ -866,14 +961,20 @@ function mix() {
           ? entranceTime
           : name === 'stands' || name === 'pressure'
             ? Math.random() * Math.max(0, buffer.duration - 0.5)
-            : 0
+            : name === 'halftime' || name === 'menu'
+              ? LOOP_PAD
+              : 0
       if (offset >= buffer.duration) continue
       if (name === 'entrance') entranceStart = ac.currentTime - offset
-      const busKind: BusKind = name === 'menu' || name === 'entrance' ? 'music' : 'bed'
+      const busKind: BusKind = name === 'menu' || name === 'entrance' || name === 'halftime' ? 'music' : 'bed'
       const rate =
         name === 'pressure' && !mobileAudio ? 0.985 + energy * 0.035 + lateDrama * 0.012 : 1
       v = voice(buffer, 0, rate, 0, busKind, 4, ac.currentTime, name)
       v.source.loop = name !== 'entrance'
+      if (padded.has(fileOf(name))) {
+        v.source.loopStart = LOOP_PAD
+        v.source.loopEnd = buffer.duration - LOOP_PAD
+      }
       v.source.start(0, offset)
       beds.set(name, v)
       bedTargets.set(name, -1)
@@ -1126,6 +1227,8 @@ export function prepareMatch(ceremony: boolean) {
   load('whistle')
   load('pressure')
   for (const name of effects) load(name)
+  if (place === 'skardu') for (const name of soilEffects) load(name)
+  load('sting')
 }
 
 export function quiet(mute: boolean) {
@@ -1159,6 +1262,160 @@ export function quiet(mute: boolean) {
       suspendContext()
     }, 175) as unknown as number
   }
+}
+
+/** Choose the crowd, surfaces and air of the ground. Call before the match is prepared. */
+export function ground(next: Ground) {
+  if (next === place) return
+  const names: Clip[] = ['stands', 'pressure', 'goal', 'groan', 'surge']
+  const before = names.map(fileOf)
+  place = next
+  names.forEach((name, i) => {
+    if (fileOf(name) === before[i]) return
+    samples.delete(name)
+    loading.delete(name)
+    failedAt.delete(name)
+    const bed = beds.get(name as Bed)
+    if (bed) {
+      stop(bed, 0.4)
+      beds.delete(name as Bed)
+      bedTargets.delete(name as Bed)
+      bedRates.delete(name as Bed)
+    }
+  })
+  if (echoSend) fade(echoSend.gain, next === 'skardu' ? 0.15 : 0, 0.1)
+  if (wantMatch) prepareMatch(wantCeremony)
+}
+export const currentGround = () => place
+
+/** One running stride of the player on the ball. */
+export function step(speed: number, side = pan) {
+  if (!ac || ac.state !== 'running' || mode !== 'match') return
+  const now = ac.currentTime
+  if (speed < 2.2 || now - lastStep < 0.13) return
+  lastStep = now
+  stepTurn = (stepTurn + 1 + Number(Math.random() < 0.4)) % 3
+  const soil = place === 'skardu'
+  const name = ((soil ? 'soil' : 'turf') + (stepTurn + 1)) as Effect
+  const effort = clamp((speed - 2) / 7)
+  play(name, (soil ? 0.1 : 0.08) + effort * 0.13, variedRate(name, 0.94 + effort * 0.12, 0.1), clampPan(side), 0, undefined, 'turf', 0, true)
+}
+
+/** Clapping that sits on top of the murmur, for a save, a clean tackle or a player leaving the pitch. */
+export function applause(level = 0.5, delay = 0) {
+  play('applause', clamp(level) * 0.55, variedRate('applause', 1, 0.06), 0, delay, undefined, 'reaction', 1)
+}
+
+function stopCue(seconds: number) {
+  wantCue = undefined
+  if (cueTimer) clearTimeout(cueTimer)
+  cueTimer = 0
+  cueUntil = 0
+  if (cueVoice) stop(cueVoice, seconds)
+  cueVoice = undefined
+}
+
+/** Load the closing music while there is still time on the clock. */
+export function prepareCues(title = false) {
+  if (!sound || !ac) return
+  load('victory')
+  load('defeat')
+  load('halftime')
+  if (title) load('trophy')
+}
+
+/** A short piece of music over the scene. If it is still loading it plays as soon as it arrives. */
+export function cue(name: Cue, delay = 0) {
+  stopCue(0.3)
+  if (!ac || !shouldRun()) return
+  const buffer = samples.get(name)
+  if (!buffer) {
+    wantCue = name
+    load(name)
+    return
+  }
+  cueVoice = play(name, name === 'sting' ? 0.5 : 0.78, 1, 0, delay, undefined, 'music', 5, true)
+  if (!cueVoice || name === 'sting') return
+  // The quiet loop waits its turn, then slips in under the last chord.
+  const length = delay + buffer.duration - 1.2
+  cueUntil = ac.currentTime + length
+  cueTimer = setTimeout(() => {
+    cueTimer = 0
+    cueUntil = 0
+    mix()
+  }, length * 1000) as unknown as number
+  mix()
+}
+
+// ---- Commentary voice. src/commentary.ts decides what to say; this is the microphone.
+
+let talking: Voice | undefined
+
+export function setCommentary(on: boolean) {
+  commentary = on
+  writeStorage('92.commentary', on ? 'on' : 'off')
+  if (ac) fade(speechBus.gain, on ? commentaryVolume : 0, 0.04)
+  if (!on) hush(0.1)
+}
+export function setCommentaryVolume(value: number) {
+  commentaryVolume = clamp(value)
+  writeStorage('92.commentaryVolume', String(commentaryVolume))
+  if (ac && commentary) fade(speechBus.gain, commentaryVolume, 0.04)
+}
+/** True while speech could actually be heard. */
+export const canSpeak = () =>
+  commentary && commentaryVolume > 0.01 && !!ac && ac.state === 'running' && shouldRun()
+/** Seconds on the audio clock, which stands still while the game is paused. */
+export const audioTime = () => ac?.currentTime ?? 0
+
+export function loadSpeech(path: string): Promise<AudioBuffer | undefined> {
+  const context = ac
+  if (!context) return Promise.resolve(undefined)
+  return fetch(assetBase + 'voice/' + path + '.mp3')
+    .then((response) => {
+      if (!response.ok) throw Error(response.statusText)
+      return response.arrayBuffer()
+    })
+    .then((bytes) => decode(context, bytes))
+    .then((buffer) => (ac === context ? buffer : undefined))
+    .catch(() => undefined)
+}
+
+export function speak(buffer: AudioBuffer, level: number, ended: () => void): boolean {
+  if (!canSpeak()) return false
+  hush(0.06)
+  const now = ac!.currentTime
+  const v = voice(buffer, level, 1, 0, 'speech', 9, now)
+  v.source.onended = () => {
+    const mine = talking === v
+    cleanupVoice(v)
+    if (!mine) return
+    talking = undefined
+    ended()
+  }
+  talking = v
+  v.source.start(now)
+  // The crowd leans back while the booth talks, and further back from a quiet voice.
+  const loud = mode === 'goal' ? 0.62 : 0.56
+  fade(crowdDuck.gain, loud, 0.07)
+  fade(musicDuck.gain, 0.42, 0.09)
+  const end = now + buffer.duration + 0.2
+  crowdDuck.gain.setTargetAtTime(1, end, 0.4)
+  musicDuck.gain.setTargetAtTime(1, end, 0.5)
+  return true
+}
+
+export function hush(seconds = 0.12) {
+  const v = talking
+  if (!v || !ac) return
+  talking = undefined
+  stop(v, seconds)
+  fade(crowdDuck.gain, 1, 0.3)
+  fade(musicDuck.gain, 1, 0.3)
+}
+
+export function onScene(listen: (next: Scene) => void) {
+  sceneListeners.add(listen)
 }
 
 export function setVolume(value: number) {
@@ -1213,11 +1470,14 @@ export function scene(next: Scene) {
     momentumAt = ac.currentTime
   }
   mode = next
-  if (sound && (next === 'menu' || next === 'summary')) load('menu')
+  if (sound && next === 'menu') load('menu')
+  if (sound && next === 'summary') load('halftime')
+  if (next !== 'summary' && next !== 'goal') stopCue(0.5)
   if (next === 'walkout' || next === 'match') prepareMatch(next === 'walkout')
   mix()
   if (next === 'goal') cheer('goal', 0.86)
   if (next === 'foul') cheer('groan', 0.62)
+  for (const listen of sceneListeners) listen(next)
 }
 
 export function intensity(amount: number, x = 0, drama = 0) {
@@ -1229,6 +1489,13 @@ export function intensity(amount: number, x = 0, drama = 0) {
     Math.abs(nextDrama - lateDrama) >= 0.015 ||
     (nextDrama !== lateDrama && (nextDrama === 0 || nextDrama === 1))
   if (changed) pressure = next
+  // The crowd draws breath once as an attack reaches the box, then has to settle before it can again.
+  if (next < 0.3) riseArmed = true
+  else if (mode === 'match' && next > 0.58 && riseArmed && ac && ac.currentTime - riseAt > 11) {
+    riseArmed = false
+    riseAt = ac.currentTime
+    cheer('surge', 0.3 + nextDrama * 0.15)
+  }
   if (dramaChanged) lateDrama = nextDrama
   if (mode !== 'match' && mode !== 'replay') return
   const energy = matchEnergy()
@@ -1253,14 +1520,17 @@ function minRetriggerGap(name: CooldownKey): number {
     case 'kick':
       return 0.045
     case 'impact':
-    case 'header':
     case 'save':
       return 0.045
+    case 'header':
+      // Two players under one ball can both report the contact, frame after frame.
+      return 0.28
     case 'slide':
       return 0.08
     case 'post':
       return 0.06
     case 'net':
+    case 'mesh':
       return 0.14
     case 'whistle':
       return 0.08
@@ -1324,7 +1594,7 @@ function play(
 
   const v = voice(buffer, finalLevel, finalRate, side, busKind, priority, start)
   hits.add(v)
-  v.source.start(start)
+  v.source.start(start, onsets.get(buffer) ?? 0)
   if (duration && duration > 0.02) {
     const fadeTail = Math.min(0.04, duration * 0.35)
     v.gain.gain.setTargetAtTime(0, start + duration - fadeTail, fadeTail / 5)
@@ -1384,6 +1654,8 @@ export function kick(speed = 27, side = pan) {
       2,
       true,
     )
+    // A hard strike adds the leather slap that a pass never has.
+    play('volley', 0.2 + (power - 0.58) * 1.05, variedRate('volley', 1.04, 0.06), p, 0, undefined, 'field', 3, true)
   }
   if (mode === 'match') boostMomentum(0.08 + power * 0.16, 0.92)
 }
@@ -1426,7 +1698,8 @@ export function net(speed = 20, side = pan) {
   const power = clamp((speed - 6) / 24)
   const p = clampPan(side)
   const rate = variedRate('net', 0.92 + power * 0.2, 0.08)
-  play('net', 0.46 + power * 0.42, rate, p, 0, undefined, 'field', 3)
+  play('net', 0.36 + power * 0.34, rate, p, 0, undefined, 'field', 3)
+  play('mesh', 0.4 + power * 0.4, variedRate('mesh', 0.96 + power * 0.1, 0.06), p, 0.004, undefined, 'field', 3)
 }
 
 export function bounce(impactSpeed = 5, side = pan) {
@@ -1437,7 +1710,10 @@ export function bounce(impactSpeed = 5, side = pan) {
   lastBounce = now
   const energy = clamp((impactSpeed - 0.6) / 13.4)
   const rate = Math.max(0.72, Math.min(0.94, 0.72 + energy * 0.18 + Math.random() * 0.04))
-  play('touch', 0.12 + energy * 0.26, rate, clampPan(side), 0, undefined, 'turf', 1, true)
+  if (place === 'skardu' && samples.has('dirtbounce'))
+    // Baked earth gives a hard, hollow knock; grass swallows most of it.
+    play('dirtbounce', 0.14 + energy * 0.42, variedRate('dirtbounce', 0.92 + energy * 0.14, 0.08), clampPan(side), 0, undefined, 'turf', 1, true)
+  else play('touch', 0.12 + energy * 0.26, rate, clampPan(side), 0, undefined, 'turf', 1, true)
 }
 
 export function scuff(side = pan) {
@@ -1445,7 +1721,8 @@ export function scuff(side = pan) {
   const now = ac.currentTime
   if (now - lastScuff < 0.35) return
   lastScuff = now
-  play('slide', 0.11, variedRate('slide', 1.38, 0.05), clampPan(side), 0, 0.1, 'turf', 1, true)
+  const soil = place === 'skardu' && samples.has('dirtslide')
+  play(soil ? 'dirtslide' : 'slide', soil ? 0.2 : 0.11, variedRate('slide', 1.38, 0.05), clampPan(side), 0, 0.12, 'turf', 1, true)
 }
 
 export function nearMiss(closeness = 0.7, side = pan) {
@@ -1498,7 +1775,8 @@ export function touch(side = pan) {
 
 export function slide(side = pan) {
   const p = clampPan(side)
-  const played = play('slide', 0.52, variedRate('slide', 0.85, 0.1), p, 0, undefined, 'turf', 2)
+  const soil = place === 'skardu' && samples.has('dirtslide')
+  const played = play(soil ? 'dirtslide' : 'slide', soil ? 0.72 : 0.52, variedRate('slide', soil ? 0.98 : 0.85, 0.1), p, 0, undefined, 'turf', 2)
   if (!played) return
   play('touch', 0.16, variedRate('touch', 0.82, 0.08), p, 0, undefined, 'turf', 1, true)
   if (mode === 'match') boostMomentum(0.09, 0.75)
@@ -1520,6 +1798,7 @@ export function impact(side = pan) {
   )
   if (played) {
     play('touch', 0.22, variedRate('touch', 0.8, 0.08), p, 0.008, undefined, 'turf', 1, true)
+    play('clash', 0.5, variedRate('clash', 1, 0.1), p, 0.003, undefined, 'field', 2, true)
   }
   if (mode !== 'foul' && mode !== 'replay') cheer('surge', 0.31)
 }
@@ -1595,9 +1874,15 @@ export function card() {
   cheer('surge', 0.74)
 }
 
-export function whistle(count = 1) {
+/** One blast for a restart, a sharp double-tongued one for a foul, two at half time, three at the end. */
+export function whistle(count = 1, sharp = false) {
   const blasts = Math.max(0, Math.min(4, Math.floor(count)))
   if (!blasts) return
+  if (sharp) {
+    play('whistle', 0.15, variedRate('whistle', 1.09, 0.03), 0, 0, 0.09, 'whistle', 4)
+    play('whistle', 0.24, variedRate('whistle', 1.03, 0.03), 0, 0.12, undefined, 'whistle', 4)
+    return
+  }
   if (blasts > 1) duckBeds(0.84, 0.55, 0.45)
   for (let i = 0; i < blasts; i++) {
     const last = i === blasts - 1

@@ -5,24 +5,23 @@ import {
   readSeason, rounds, seasonKey, standings, titleStake, userFixture, type Season,
 } from './league'
 
-export const cup = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v4q0 8-6 8T6 7zM6 5H2q0 6 5 6m11-6h4q0 6-5 6m-5 4v5m-5 1h10"/></svg>'
-const chevronDown = '<svg class="selectChevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>'
+const arrow = (d: string) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`
+const stepper = (label: string, id: string, options: string) =>
+  `<label class="stepper"><span>${label}</span><i data-step="-1" aria-hidden="true">${arrow('M15 5l-7 7 7 7')}</i><select id="${id}">${options}</select><i data-step="1" aria-hidden="true">${arrow('M9 5l7 7-7 7')}</i></label>`
 
 export const leaguePanel = `<section id="league" aria-labelledby="leagueTitle" hidden>
   <div id="leagueBrief">
-    <h1 id="leagueTitle">Night league<span id="leagueCup" aria-hidden="true">${cup}</span></h1>
-    <div id="leagueHeaderRow">
-      <span id="leagueMatchday" hidden></span>
-      <p id="leagueStatus"></p>
-    </div>
+    <img id="leagueCup" src="./ui/trophy.webp" alt="" width="500" height="620" decoding="async">
+    <h1 id="leagueTitle">Valley league</h1>
+    <p id="leagueStatus"></p>
     <p id="leagueStake"></p>
     <div id="leagueSetup">
       <div id="leagueClubs" role="group" aria-label="Choose your club">
-        ${teams.map((t, i) => `<button type="button" data-club="${i}" style="--club-primary:${t.primary};--club-secondary:${t.secondary}" aria-label="${t.name}">${crest(i)}<span>${t.code}</span></button>`).join('')}
+        ${teams.map((t, i) => `<button type="button" data-club="${i}" style="--club-primary:${t.primary};--club-secondary:${t.secondary};--club-ink:${t.ink}" aria-label="${t.name}">${crest(i)}<span>${t.name}</span></button>`).join('')}
       </div>
       <div id="leagueOptions">
-        <label class="settingCard"><span>Match length</span><select id="leagueLength">${lengths.map(n => `<option value="${n}">${n} minutes</option>`).join('')}</select>${chevronDown}</label>
-        <label class="settingCard"><span>Difficulty</span><select id="leagueLevel">${levels.map((n, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${n}</option>`).join('')}</select>${chevronDown}</label>
+        ${stepper('Length', 'leagueLength', lengths.map(n => `<option value="${n}">${n} minutes</option>`).join(''))}
+        ${stepper('Difficulty', 'leagueLevel', levels.map((n, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${n}</option>`).join(''))}
       </div>
     </div>
     <div id="rounds" hidden></div>
@@ -30,7 +29,7 @@ export const leaguePanel = `<section id="league" aria-labelledby="leagueTitle" h
     <div id="leagueFooter"><span id="saveState" role="status"></span><button type="button" id="leagueReset">New season</button></div>
   </div>
   <div id="leagueBoard">
-    <table><caption><div class="tableHead"><span class="tableTitle">League table</span><span id="honours" title="Clubs you have led to a league title">${cup}<span></span></span></div></caption>
+    <table><caption><div class="tableHead"><span>Table</span><span id="honours"><b></b> won</span></div></caption>
       <thead><tr><th scope="col">Club</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr></thead>
       <tbody></tbody>
     </table>
@@ -66,41 +65,10 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     updateLink()
   }
 
-  function updateNightBug() {
-    const bug = root.querySelector<HTMLElement>('#nightBug')
-    if (!bug) return
-    if (season && season.results.length < rounds) {
-      const next = userFixture(season)!
-      const home = teams[next[0]]
-      const away = teams[next[1]]
-      bug.innerHTML =
-        `<div class="bugKicker"><i></i>Night League · Week ${season.results.length + 1}/${rounds}</div>` +
-        `<div class="bugMatch">${crest(next[0])}<b>${home.code}</b><em>v</em><b>${away.code}</b>${crest(next[1])}</div>` +
-        `<div class="bugVenue">${home.ground} · ${levels[season.difficulty]}</div>`
-    } else if (season && season.results.length === rounds) {
-      const pos = rank(season)
-      const t = teams[season.club]
-      const won = honours.filter(Boolean).length
-      bug.innerHTML =
-        `<div class="bugKicker"><i></i>Night League · ${pos === 1 ? 'Champions' : ordinal(pos) + ' place'}</div>` +
-        `<div class="bugMatch">${crest(season.club)}<b>${t.name}</b></div>` +
-        `<div class="bugVenue">Honours · ${won}/${teams.length} clubs</div>`
-    } else {
-      const [homeId, awayId] = setup.pair
-      const home = teams[homeId]
-      const away = teams[awayId]
-      bug.innerHTML =
-        `<div class="bugKicker"><i></i>Featured Fixture</div>` +
-        `<div class="bugMatch">${crest(homeId)}<b>${home.code}</b><em>v</em><b>${away.code}</b>${crest(awayId)}</div>` +
-        `<div class="bugVenue">${home.ground} · Floodlit 11v11</div>`
-    }
-  }
-
   function updateLink() {
-    el('leagueTag').textContent = !season ? '5 matches'
-      : season.results.length === rounds ? ordinal(rank(season)) + ' place'
-      : `Week ${season.results.length + 1}/${rounds}`
-    updateNightBug()
+    el('leagueTag').textContent = !season ? 'Five matches, one cup'
+      : season.results.length < rounds ? `Match ${season.results.length + 1} of ${rounds}`
+      : rank(season) === 1 ? 'Champions' : 'Finished ' + ordinal(rank(season))
   }
 
   function render() {
@@ -113,25 +81,22 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     el('rounds').hidden = draft
     el('leagueReset').hidden = !season || (done && !draft)
     el('leagueReset').textContent = draft ? 'Cancel' : 'New season'
-    el('saveState').textContent = !saved ? 'Storage unavailable. This session only.'
-      : draft && season ? 'Starting replaces your season.' : draft ? 'Results save on this device.' : 'Season saved on this device.'
+    el('saveState').textContent = !saved ? 'This browser blocks saving. Results last until you close it.'
+      : draft && season ? 'Starting again replaces this season.' : 'Saved on this device.'
     const team = teams[s.club]
     const title = honours[s.club]
-    const progress = title ? 'Best title · ' + levels[title - 1] : 'Play every club once.'
-    const matchday = el('leagueMatchday')
-    matchday.hidden = draft
-    matchday.textContent = done ? 'Final' : `MD ${week + 1}/${rounds}`
-    el('leagueStatus').textContent = draft ? team.name + ' · ' + progress
-      : done ? (rank(s) === 1 ? team.name + ' · Champions!' : team.name + ' · ' + ordinal(rank(s)) + ' place')
-      : `Week ${week + 1} of ${rounds} · ${s.minutes} min · ${levels[s.difficulty]}`
-    el('leagueStake').textContent = draft ? `${team.ground} · ${team.tagline}` : titleStake(s)
+    el('leagueStatus').textContent = draft ? 'Play the other five clubs once each. Most points wins the cup.'
+      : done ? (rank(s) === 1 ? team.name + ' are champions' : team.name + ' finished ' + ordinal(rank(s)))
+      : `Match ${week + 1} of ${rounds}, ${s.minutes} minutes, ${levels[s.difficulty]}`
+    el('leagueStake').textContent = draft
+      ? team.name + (title ? '. Best title: ' + levels[title - 1] : ', ' + team.tagline.replace(/^The/, 'the')) : titleStake(s)
     el('leagueAction').textContent = draft ? 'Start season' : done ? 'New season' : 'Set formation'
     el('league').classList.toggle('champions', done && rank(s) === 1)
-    el('honours').querySelector('span')!.textContent = `${honours.filter(Boolean).length}/${teams.length} clubs`
+    el('honours').querySelector('b')!.textContent = `${honours.filter(Boolean).length} of ${teams.length} titles`
     buttons.forEach((b, i) => {
       b.setAttribute('aria-pressed', String(i === s.club))
       b.classList.toggle('winner', !!honours[i])
-      b.setAttribute('aria-label', teams[i].name + (honours[i] ? ' · ' + levels[honours[i] - 1] + ' champions' : ''))
+      b.setAttribute('aria-label', teams[i].name + (honours[i] ? ', ' + levels[honours[i] - 1] + ' champions' : ''))
     })
     if (!draft) {
       el('rounds').innerHTML = Array.from({ length: rounds }, (_, i) => {
@@ -149,7 +114,7 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
         } else if (i === week) {
           badge = '<b class="resBadge res-next">Next</b>'
         } else {
-          badge = `<b class="resBadge res-tbd">MD${i + 1}</b>`
+          badge = '<b class="resBadge res-tbd"></b>'
         }
         return `<div ${i === week ? 'aria-current="step"' : ''}><small>${away ? 'Away' : 'Home'}</small>${crest(opponent)}<span class="oppName">${teams[opponent].name}</span>${badge}</div>`
       }).join('')
@@ -168,7 +133,7 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     el('otherScores').textContent = week ? fixtures(s, week - 1).map(([a, b], i) => {
       const [x, y] = s.results[week - 1][i]
       return `${teams[a].code} ${x}–${y} ${teams[b].code}`
-    }).join('   ·   ') : 'Win 3 pts · Draw 1 pt · Ties go to goal difference, then goals scored.'
+    }).join(',  ') : 'Three points for a win, one for a draw. Goal difference splits ties.'
   }
 
   buttons.forEach((button, i) => {
@@ -198,7 +163,6 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     setup.choose(next[0], next[1], next[0] === season.club ? 0 : 1)
     open(2)
   }
-  setup.onChange(updateNightBug)
   updateLink()
   return {
     enter() {

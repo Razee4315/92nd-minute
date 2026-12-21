@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { decodeMotion } from './src/motionLibrary'
 import fs from 'node:fs'
 import * as T from 'three'
 import { Vector3 as V, Quaternion as Q } from 'three'
@@ -14,7 +15,8 @@ import { expression } from './src/expressions'
 import { Match } from './src/match'
 import { players, slideDuration, smooth, throwCenter } from './src/play'
 
-const motion = JSON.parse(fs.readFileSync('public/players/motion.json', 'utf8'))
+const packed = fs.readFileSync('public/players/motion.bin')
+const motion = decodeMotion(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength) as ArrayBuffer)
 const bodyBin = fs.readFileSync('public/players/m301_body.bin')
 
 function loadBodyGeo() {
@@ -51,7 +53,7 @@ function buildRig(playerId: number) {
   const player = players.find((p) => p.id === playerId) ?? { ...players[0], id: playerId }
   const root = new T.Group()
   const bones: T.Bone[] = motion.rig.map(
-    ([name, , x, y, z, ...q]: [string, number, ...number[]]) => {
+    ([name, , x, y, z, ...q]) => {
       const b = new T.Bone()
       b.name = name
       b.position.set(x, y, z)
@@ -59,7 +61,7 @@ function buildRig(playerId: number) {
       return b
     },
   )
-  motion.rig.forEach(([, parent]: [string, number], i: number) => {
+  motion.rig.forEach(([, parent], i) => {
     if (parent >= 0) bones[parent].add(bones[i])
   })
   root.add(bones[0])
@@ -316,8 +318,12 @@ function buildRig(playerId: number) {
     }
   }
   assert.ok(peak > 0.01 && peak <= 0.02901, `Keeper sway out of range: ${peak}`)
-  keeper.step({ at: basePose.at, heading: 0, idle: 1, pace: 0, clock: 6 })
-  assert.equal(pelvis.position.x, keeper.pelvisRestX, 'Keeper sway leaked to outfield pose')
+  // Relaxed players sway with their own capture, so compare with one who never kept goal.
+  const plain = { at: basePose.at, heading: 0, idle: 1, pace: 0, clock: 6 }
+  const outfield = buildRig(-1)
+  outfield.step(plain)
+  keeper.step(plain)
+  assert.ok(Math.abs(pelvis.position.x - outfield.rig.bones[0].position.x) < 1e-9, 'Keeper sway leaked to outfield pose')
 }
 
 // --- 3. Gait Smoothness, Cuts, Pivots, Shuffles & Toe Articulation ---
@@ -652,10 +658,14 @@ function buildRig(playerId: number) {
 
   // Post-slide cooldown suppresses false standing tackle lunge
   const slider = buildRig(9)
-  slider.step({ at: new V(40, 0, 0), heading: Math.PI / 2, clock: 1.0, idle: 0, pace: 4, slide: 0.25, load: 0.4 })
-  slider.step({ at: new V(40.1, 0, 0), heading: Math.PI / 2, clock: 1.05, idle: 0.5, pace: 1, slide: 0, load: 0.32 })
+  const quiet = buildRig(9)
+  for (const [actor, load] of [[slider, 1], [quiet, 0]] as const) {
+    actor.step({ at: new V(40, 0, 0), heading: Math.PI / 2, clock: 1.0, idle: 0, pace: 4, slide: 0.25, load: 0.4 * load })
+    actor.step({ at: new V(40.1, 0, 0), heading: Math.PI / 2, clock: 1.05, idle: 0.5, pace: 1, slide: 0, load: 0.32 * load })
+  }
   assert.ok(slider.state.slideCooldown > 0.4, 'Expected post-slide cooldown active')
-  assert.ok(slider.pos('R_Foot').x - 40.1 < 0.35, 'False standing lunge fired during post-slide cooldown')
+  // The sliding boot is still coming back, but the leftover tackle must add nothing to it.
+  assert.ok(Math.abs(slider.pos('R_Foot').x - quiet.pos('R_Foot').x) < 0.01, 'False standing lunge fired during post-slide cooldown')
 }
 
 // Check the continuous targets as well as the sampled rig at ball contact.
@@ -997,6 +1007,107 @@ function buildRig(playerId: number) {
   assert.ok(minFootY > 0.085, `Foot sank into turf during 11v11: ${minFootY}`)
   assert.equal(kickStartSpikes, 0, `Kick-start snaps still occurred: ${kickStartSpikes}`)
   assert.ok(spikesOver45 <= 25, `Too many angular velocity spikes in 11v11: ${spikesOver45}/${totalFrames}`)
+
+  // Hands and boots stay above the turf through dives, performances and slides, for every build.
+  {
+    let deepest = 0
+    let where = ''
+    const at = new V(37, 0, 6)
+    const play = (id: number, name: string, seconds: number, pose: (t: number) => Partial<LivePose>) => {
+      const actor = buildRig(id)
+      for (let i = 0; i <= seconds * 30; i++) {
+        actor.step({ at, heading: 0.6, idle: 1, pace: 0, clock: i / 30, ...pose(i / 30) })
+        const low = Math.min(...handVerts.map((v) => actor.minY(v)), actor.minY(bootVerts))
+        if (low < deepest) {
+          deepest = low
+          where = `${name} #${id} at ${(i / 30).toFixed(2)}s`
+        }
+      }
+    }
+    for (const id of [1, -1])
+      for (const side of [-1, 1])
+        for (const height of [0.1, 1, 2])
+          play(id, `dive ${height}`, 1.5, (t) => ({
+            goalkeeping: {
+              dive: side * Math.min(1, t / 0.4, Math.max(0, 1.5 - t) / 0.4),
+              height,
+              recovery: t > 0.67 ? (t - 0.67) / 0.83 : -1,
+            },
+          }))
+    for (const { id } of players)
+      for (const perform of ['crouch', 'sit', 'kneel', 'knees', 'lift'] as const)
+        play(id, perform, 1.2, (t) => ({ perform, performTime: t }))
+    assert.ok(deepest > -0.008, `Hand or boot under the turf: ${deepest.toFixed(4)}, ${where}`)
+  }
+
+  // Planted boots hold the ground at every steady speed, instead of skating under the body.
+  for (const [speed, limit] of [[1.5, 0.06], [3, 0.1], [5, 0.1], [7.5, 0.14]] as const) {
+    const a = buildRig(9)
+    const at = new V(20, 0, 0)
+    const last = [new V(), new V(), new V(), new V()]
+    const now = new V()
+    const ball = new V()
+    let slid = 0
+    let planted = 0
+    for (let i = 0; i < 300; i++) {
+      at.x += speed * dt
+      a.step({ at, heading: Math.PI / 2, clock: i * dt, idle: 0, pace: speed })
+      a.rig.root.updateMatrixWorld(true)
+      a.rig.feet.forEach((foot, f) => {
+        foot.foot.getWorldPosition(now)
+        a.rig.bones.find((b) => b.name === (f ? '_R_Toe0' : '_L_Toe0'))!.getWorldPosition(ball)
+        // A boot rolls over its ball, so it is planted while either end of it stays put.
+        const travel = Math.min(
+          Math.hypot(now.x - last[f].x, now.z - last[f].z),
+          Math.hypot(ball.x - last[f + 2].x, ball.z - last[f + 2].z),
+        ) / dt
+        const level = Math.abs(now.y - last[f].y) / dt
+        // The middle of stance: low, and neither landing nor peeling off.
+        if (i > 90 && now.y < 0.135 && level < 0.3) {
+          slid += travel
+          planted++
+        }
+        last[f].copy(now)
+        last[f + 2].copy(ball)
+      })
+    }
+    if (process.env.V) console.log(speed, planted, (slid / planted).toFixed(3))
+    assert.ok(planted > 15, `Boots never settle at ${speed} m/s: ${planted}`)
+    assert.ok(slid / planted < limit, `Planted boot slides ${(slid / planted).toFixed(3)} m/s at ${speed} m/s`)
+  }
+
+  // Starting, cutting, stopping and going to ground must flow: no bone may jump between frames.
+  {
+    const a = buildRig(9)
+    const at = new V(30, 0, 0)
+    let heading = Math.PI / 2
+    let before: Q[] = []
+    let worst = 0
+    let where = ''
+    for (let i = 0; i < 420; i++) {
+      const t = i * dt
+      const pace = t < 0.5 ? 0 : t < 2.5 ? Math.min(6.5, (t - 0.5) * 6) : t < 3.4 ? 6.5 : Math.max(0, 6.5 - (t - 3.4) * 7)
+      if (t > 2 && t < 2.35) heading += 3.2 * dt
+      at.x += Math.sin(heading) * pace * dt
+      at.z += Math.cos(heading) * pace * dt
+      const pose: LivePose = { at, heading, clock: t, idle: 1 - smooth(pace / 2.9), pace }
+      if (t > 5.2) {
+        pose.perform = t < 6.1 ? 'crouch' : 'raise'
+        pose.performTime = t < 6.1 ? t - 5.2 : t - 6.1
+      }
+      a.step(pose)
+      a.rig.bones.forEach((b, n) => {
+        const speed = before.length ? b.quaternion.angleTo(before[n]) / dt : 0
+        if (speed > worst) {
+          worst = speed
+          where = `${b.name} at ${t.toFixed(2)}s`
+        }
+      })
+      before = a.rig.bones.map((b) => b.quaternion.clone())
+    }
+    if (process.env.V) console.log(worst.toFixed(1), where)
+    assert.ok(worst < 30, `Pose jumps between actions: ${worst.toFixed(1)} rad/s, ${where}`)
+  }
 
   // Rewind determinism: jumping backward resets LiveState cleanly to match fresh state
   const fresh = buildRig(10)

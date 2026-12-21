@@ -1,14 +1,12 @@
 import { FramePacer } from './frameBudget'
-import '@fontsource/barlow-condensed/latin-800-italic.css'
-import '@fontsource/barlow-condensed/latin-600.css'
-import '@fontsource/barlow/latin-600.css'
-import '@fontsource/barlow/latin-700.css'
 import './game.css'
 import './attack.css'
 import './challenge.css'
+import { wordmark } from './brand'
+import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
 import { clamp, smooth } from './play'
-import { camera, moveLights } from './stage'
+import { camera, modestGpu, moveLights } from './stage'
 import { render, quality } from './lens'
 import { Attack } from './attack'
 import {
@@ -43,7 +41,7 @@ import {
   type TierInfo,
 } from './challenge'
 
-document.title = '92nd Minute · Counterattack'
+document.title = 'Counterattack - 92nd Minute'
 const actors = [striker, line[2], line[3], line[0], line[1]]
 const main = document.createElement('main')
 main.className = 'attack'
@@ -52,11 +50,12 @@ const stickSideStyle = document.createElement('style')
 stickSideStyle.textContent = `.attack[data-stick='right'] #stick{left:auto;right:max(6vw,var(--inset-right))}.attack[data-stick='right'] #pads{left:max(5vw,var(--inset-left));right:auto}.attack[data-stick='right'] #spin{left:max(5vw,var(--inset-left));right:auto}`
 document.head.append(stickSideStyle)
 const $ = (id: string) => document.getElementById(id)!
-const logo = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
+const logo = '<div class="logo">' + wordmark + '</div>'
+paintTerrace(document.documentElement)
 main.innerHTML = `
 <header>${logo}
  <div id="match"><b id="remaining">14.0</b><div><strong id="level"></strong><div id="attempts"></div></div><b id="goals">0</b></div>
- <nav><a class="break" href="./">11 v 11 ↗</a><button id="audio" aria-label="Toggle sound"></button><button id="pause" aria-label="Pause and controls"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button></nav>
+ <nav><a class="break" href="./">Main menu</a><button id="audio" aria-label="Toggle sound"></button><button id="pause" aria-label="Pause and controls"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button></nav>
 </header>
 <div id="activeMark"><span id="number"></span><i></i></div>
 <div id="recipient"></div>
@@ -73,16 +72,16 @@ main.innerHTML = `
   <div id="breakObjective" class="challenge-pill"></div>
   <div id="breakStreak" class="challenge-pill challenge-streak" hidden></div>
  </div>
- <div id="intro"><div><h1>Counterattack</h1><p>Beat two defenders. Score in 14 seconds.</p><small id="introBest" hidden></small></div><button id="start" class="gold">Kick off <kbd>↑</kbd></button></div>
+ <div id="intro"><div><h1>Counterattack</h1><p>Beat two defenders. Score in 14 seconds.</p><small id="introBest" hidden></small></div><button id="start" class="gold">Kick off</button></div>
  <div class="moveKeys"><span><kbd>↑↓←→</kbd> Move</span><span><kbd>W</kbd> Sprint</span><span><kbd>S</kbd> Pass</span><span><kbd>A</kbd> Lob</span><span><kbd>D</kbd> Hold to shoot</span><span><kbd>Z / C</kbd> Spin</span></div>
  <div id="stick"><div></div></div>
  <div id="pads"><button id="lob">Lob</button><button id="pass">Pass</button><button id="run" aria-pressed="false">Sprint</button><button id="strike">Shoot</button></div>
  <button id="spin" aria-label="Change shot spin" aria-pressed="false" data-curl="0">Straight</button>
  <div id="force" hidden><div class="forceHead"><b id="aimLabel"></b><span id="forcePct"></span></div><div class="meter" id="breakMeter"><i id="power"></i><em></em><b id="needle"></b></div></div>
 </div>
-<div id="review" hidden><span>Replay &nbsp; 0.55×</span><button id="skip">Skip ›</button></div>
-<section id="result" hidden aria-live="polite"><div id="outcome"></div><h1 id="title"></h1><div id="tags" class="challenge-tags" hidden></div><div id="summaryCard" class="challenge-summary" hidden></div><p id="detail"></p><div class="actions"><button id="replay">↻ Replay</button><button class="gold" id="next"></button></div></section>
-<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">×</button></div>
+<div id="review" hidden><span>Replay, 0.55×</span><button id="skip">Skip</button></div>
+<section id="result" hidden aria-live="polite"><div id="outcome"></div><h1 id="title"></h1><div id="tags" class="challenge-tags" hidden></div><div id="summaryCard" class="challenge-summary" hidden></div><p id="detail"></p><div class="actions"><button id="replay">Replay</button><button class="gold" id="next"></button></div></section>
+<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></svg></button></div>
  <div class="menuBody"><h2>Counterattack</h2>
  <div id="breakRecords" class="challenge-records"></div>
  <div id="instructions"><p>Take five attacks. Each lasts 14 seconds. Hit optional bonus targets for +${BREAK_BONUS_POINTS} pts. The triangle marks your player and the ring marks your pass target.</p>
@@ -90,7 +89,7 @@ main.innerHTML = `
  <dt>Pass</dt><dd>Face a teammate. S passes along the ground, A lobs. On a pad use the left or top face button.</dd>
  <dt>Shoot</dt><dd>Hold D, Space or the bottom face button. Steer the crosshair while charging. Release in green for a star strike.</dd>
  <dt>Spin</dt><dd>Z / C, shoulder buttons, or sliding your thumb on Shoot bends left or right.</dd></dl></div>
- <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kick modes ↗</a><a href="./">Main menu ↗</a></div></div>
+ <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kicks</a><a href="./">Main menu</a></div></div>
  <div class="menuFoot"><button id="resume" class="gold">Resume</button></div></dialog>`
 
 const dots = Array.from(document.querySelectorAll<HTMLElement>('#radar i'))
@@ -191,7 +190,7 @@ function autoQuality() {
   const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
   const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  return limited ? 0 : phone ? 1 : 2
+  return limited ? 0 : phone || modestGpu ? 1 : 2
 }
 function applyThermal(level: string) {
   thermalLevel = level
@@ -289,7 +288,7 @@ function updateBreakBrief(pulse = false) {
   $('breakScore').innerHTML =
     '<span>Score</span><strong>' +
     runScore +
-    '</strong><small>· Best ' +
+    '</strong><small>Best ' +
     bestDisplay +
     '</small>'
   const armed = isObjectiveArmed()
@@ -318,9 +317,9 @@ function updateIntroBest() {
     el.textContent =
       'Best: ' +
       progress.bestScore +
-      ' pts · ' +
+      ' pts, ' +
       progress.bestGoals +
-      '/5 goals · ' +
+      ' of 5 scored, ' +
       tier.name
   } else {
     el.hidden = true
@@ -353,8 +352,8 @@ function renderSummaryCard() {
   const { isNewBest, prevBest, delta, tier } = runOutcome
   const deltaText = isNewBest
     ? prevBest > 0
-      ? 'NEW BEST +' + delta
-      : 'NEW BEST'
+      ? 'New best +' + delta
+      : 'New best'
     : prevBest > 0
       ? Math.max(0, prevBest - runScore) + ' to best'
       : 'First run'
@@ -622,9 +621,9 @@ function end() {
   $('title').textContent = lastAttack ? goals.filter(Boolean).length + ' of 5 scored' : attempt.result
   $('detail').textContent = lastAttack
     ? runScore +
-      ' pts  ·  ' +
+      ' pts, ' +
       (runOutcome?.tier.name ?? breakTier(runScore).name) +
-      (runFastestGoal ? '  ·  Fastest ' + runFastestGoal.toFixed(1) + 's' : '')
+      (runFastestGoal ? '. Fastest goal ' + runFastestGoal.toFixed(1) + ' s' : '')
     : ev.tip
   renderBadges(lastAttack ? [] : ev.badges)
   renderSummaryCard()

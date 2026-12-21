@@ -136,7 +136,7 @@ try {
   await p.waitForFunction(() => getFixture().manualAim.z < -0.245)
   await p.keyboard.up('ArrowLeft')
   const penalty = await p.evaluate(() => getFixture().manualAim)
-  assert.ok(penalty.z > -0.32 && penalty.z < -0.24)
+  assert.ok(penalty.z > -0.32 && penalty.z < -0.24, 'penalty aim ' + penalty.z)
   assert.equal(penalty.elevation, 11)
   assert.equal(penalty.speed, 110)
   await p.keyboard.down('d')
@@ -187,8 +187,10 @@ try {
   await el('pass').tap()
   await p.waitForFunction(() => getFixture().stats[0].completed > 0)
   const stick = await el('stick').boundingBox()
-  await p.mouse.move(stick.x + stick.width * 0.85, stick.y + stick.height / 2)
+  // The stick centres under the thumb wherever it lands; the push is what counts.
+  await p.mouse.move(stick.x + stick.width / 2, stick.y + stick.height / 2)
   await p.mouse.down()
+  await p.mouse.move(stick.x + stick.width * 0.85, stick.y + stick.height / 2)
   await p.waitForFunction(() => getFixture().active.vel.x > 3)
   await p.mouse.up()
   const pass = await el('pass').boundingBox()
@@ -205,8 +207,10 @@ try {
   const shoot = await el('shoot').boundingBox()
   await p.mouse.move(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2)
   await p.mouse.down()
-  await p.mouse.move(shoot.x + shoot.width / 2, shoot.y - 55)
-  await p.waitForFunction(() => getFixture().spin !== 0)
+  // Sliding sideways off the button bends a dead ball, without moving the place it is aimed at.
+  const straight = await p.evaluate(() => getFixture().manualAim.curve ?? 0)
+  await p.mouse.move(shoot.x + shoot.width / 2 - 48, shoot.y + shoot.height / 2)
+  await p.waitForFunction((curve) => Math.abs((getFixture().manualAim.curve ?? 0) - curve) > 0.5, straight)
   await el('shoot').dispatchEvent('pointercancel', {pointerId: 1})
   await p.mouse.up()
   assert.deepEqual(await p.evaluate(() => {

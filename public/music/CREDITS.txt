@@ -1,22 +1,17 @@
 92nd Minute | Music credits
 
-Menu
-“Rites of Passage” by Scott Buckley — released under CC BY 4.0.
-https://www.scottbuckley.com.au/library/rites-of-passage/
-The game edit rearranges 24 bars into a repeating loop with a crossfade,
-low-frequency filtering and loudness adjustments.
+All music in this folder was composed for 92nd Minute and is rendered from
+code by tools/audio/score.py and tools/audio/synth.py. Every instrument is
+synthesised: plucked strings, reed, hand drums, brass, strings, choir, bass
+and drum kit. It contains no samples, recordings or third-party music.
 
-Walkout and lineup
-“Uprising” by Scott Buckley — released under CC BY 4.0.
-https://www.scottbuckley.com.au/library/uprising/
-The 18-second game edit joins the orchestral build to the closing phrase,
-layers filtered accents from the same recording and adjusts the fades
-and loudness to fit the camera cuts.
+menu.mp3        Menu theme
+entrance.mp3    Walkout anthem
+halftime.mp3    Half-time and results loop
+sting.mp3       Goal
+victory.mp3     Win
+defeat.mp3      Defeat
+trophy.mp3      League title
 
-Music by Scott Buckley | www.scottbuckley.com.au
-Creative Commons Attribution 4.0 International
-https://creativecommons.org/licenses/by/4.0/
-
-If you share gameplay on YouTube, include the music credit in the video
-description. The composer's credit guidance is available at
-https://www.scottbuckley.com.au/library/using-this-music/
+The plucked lute, the double-reed and the paired kettledrums take their
+flavour from the folk music of Baltistan. The melody is original.

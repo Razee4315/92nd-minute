@@ -1,17 +1,14 @@
-import '@fontsource/barlow-condensed/latin-800-italic.css'
-import '@fontsource/barlow-condensed/latin-600.css'
-import '@fontsource/barlow/latin-600.css'
-import '@fontsource/barlow/latin-700.css'
-import './game.css'
+import './theme.css'
 import './match.css'
-import './passPower.css'
 import './broadcast.css'
+import { wordmark } from './brand'
+import { terraceColumns } from './terrace'
 import { sweet } from './freekick'
 import { teams } from './clubs'
 import { identityForRosterSlot } from './rosterIdentities'
 import { crest } from './crests'
 import { fixture } from './fixture'
-import { lobby, backButton, menuTools, lobbyControls } from './lobby'
+import { lobby, backButton, grounds, leagueGround, menuTools, lobbyControls } from './lobby'
 import './lobby.css'
 import './league.css'
 import './touchControls.css'
@@ -35,16 +32,35 @@ import type { ClipAnalysis } from './replayMotion'
 import { controller, hasGamepad, onGamepadConnect } from './pad'
 import { FrameBudget, FramePacer } from './frameBudget'
 import * as audio from './gameAudio'
+import * as commentary from './commentary'
 
 const main = document.createElement('main')
 main.className = 'match'
 document.body.append(main)
 const $ = (id: string) => document.getElementById(id)!
 const select = (id: string) => $(id) as HTMLSelectElement
-const logo = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
+const logo = '<div class="logo">' + wordmark + '</div>'
 const icon = (d: string) => '<svg viewBox="0 0 24 24"><path d="' + d + '"/></svg>'
+// Touch buttons carry a picture and a word. The word alone is the text content.
+const keyArt = {
+  shoot: 'M20 9a5 5 0 1 1-10 0 5 5 0 0 1 10 0M3 21l6-6M3 14l4-3M10 21l3-4',
+  pass: 'M3 12h13M11 7l5 5-5 5M20.5 12h.1',
+  lob: 'M3 19Q8 1 19 14M19.5 7v7.5H12',
+  through: 'M12 3v5m0 8v5M3 12h17M15 7l5 5-5 5',
+  sprint: 'M5 5l7 7-7 7M12 5l7 7-7 7',
+  tackle: 'M2.5 12h7M6 8l4 4-4 4M21.5 12h-7M18 8l-4 4 4 4',
+  slide: 'M7.5 6.5h.1M8 11l5 4h8M3 20h18M9 15l4 0',
+  swap: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
+}
+function touchKey(id: string, label: string, art: keyof typeof keyArt) {
+  const el = $(id)
+  if (el.textContent !== label || el.dataset.art !== art) {
+    el.dataset.art = art
+    el.innerHTML = icon(keyArt[art]) + '<span>' + label + '</span>'
+  }
+}
 main.innerHTML = `
-<header>${backButton}<div id="identity">${logo}</div>
+<header>${backButton}
  <div id="scorebug" hidden><b id="period">1H</b><time id="clock">00:00</time><em id="added" hidden></em><span>MAR</span><strong id="scoreline">0 – 0</strong><span>NOR</span></div>
  <nav>${menuTools}
  <button id="view" aria-label="Change camera" hidden>${icon('M3 6h12v12H3zM15 10l6-3v10l-6-3Z')}</button>
@@ -54,14 +70,14 @@ main.innerHTML = `
 ${lobby}
 <div id="onPitch" hidden>
  <span id="carrierName"></span>
- <section id="notice" hidden></section>
+ <section id="notice" hidden><b></b><span></span></section>
  <div id="subToast" hidden role="status" aria-live="polite"></div>
- <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>⊕</div>
+ <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>${icon('M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 2v6M12 16v6M2 12h6M16 12h6')}</div>
  <div id="strength" hidden><small></small><div class="meter"><i id="power"></i><em></em><b id="needle"></b></div></div>
  <section id="flightControls" hidden aria-label="Set piece">
-  <label>Height<input type="range" id="lift" min="0" max="60" step="0.1" aria-label="Launch angle in degrees"><output id="degrees" for="lift"></output></label>
-  <label>Speed<input type="range" id="pace" min="8" max="125" step="1" aria-label="Speed in kilometres per hour"><output id="kmh" for="pace"></output></label>
-  <small>← → Aim　 ↑ ↓ Height　 − + Speed</small>
+  <label><span>Height</span><input type="range" id="lift" min="0" max="60" step="0.1" aria-label="Launch angle in degrees"><output id="degrees" for="lift"></output></label>
+  <label><span>Speed</span><input type="range" id="pace" min="8" max="125" step="1" aria-label="Speed in kilometres per hour"><output id="kmh" for="pace"></output></label>
+  <small><span><kbd>←↑↓→</kbd> Target</span><span><kbd>J</kbd><kbd>L</kbd> Bend</span><span><kbd>−</kbd><kbd>+</kbd> Speed</span></small>
  </section>
  <div id="hud">
   <div id="whoWrap"><div id="tacticBadge" hidden></div><div id="who"><b></b><span></span><i></i></div></div>
@@ -69,8 +85,9 @@ ${lobby}
   <div id="shortcuts"></div>
  </div>
  <div id="stick"><i></i></div>
- <div id="touch"><button id="through">Through</button><button id="lob">Lob</button><button id="dash">Sprint</button><button id="pass">Pass</button><button class="gold" id="shoot">Shoot</button></div>
+ <div id="touch"><button id="through"></button><button id="lob"></button><button id="dash"></button><button id="pass"></button><button id="shoot"></button></div>
 </div>
+<div id="goalBurst" hidden aria-hidden="true"><strong>Goal</strong><div class="risers">${terraceColumns(20, 2.5)}</div></div>
 <div id="formationBoard" hidden></div>
 <div id="highlight" hidden>
   <div class="hlCard">
@@ -84,23 +101,25 @@ ${lobby}
       <i class="scrubMark strike" id="markStrike" hidden aria-hidden="true"></i>
       <i class="scrubMark goal" id="markGoal" hidden aria-hidden="true"></i>
     </span>
-    <button id="reviewAngle" aria-label="Change replay angle">Director</button>
+    <button id="reviewAngle" aria-label="Change replay angle">Main</button>
     <button id="reviewRate" aria-label="Change replay speed"></button>
   </section>
-  <button id="skip">Skip ›</button>
+  <button id="skip">Skip</button>
 </div>
 <section id="summary" hidden>
+ <img id="cupPhoto" src="./ui/trophy.webp" alt="" width="500" height="620" loading="lazy" decoding="async">
  <div id="resultCard"><h2></h2><div class="fixture"></div>
  <p id="leagueResult" hidden></p><div id="scorers"></div><div id="motm" hidden></div></div>
  <div id="report"></div>
  <div id="resultActions">
  <button id="halfTeam">Manage team</button>
- <div class="matchActions"><button class="gold" id="continue"></button><button id="again">Last goal</button><button id="exit">Menu</button></div>
+ <div class="matchActions"><button class="gold" id="continue"></button><button id="again">Watch last goal</button><button id="exit">Main menu</button></div>
  </div>
 </section>
-<div id="replayBug" hidden aria-hidden="true"><i></i>REPLAY<em id="replayCamTag"></em></div>
-<div id="replayWipe" hidden aria-hidden="true"><span>92<sup>ND</sup></span></div>
-<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">×</button></div>
+<p id="caption" hidden></p>
+<div id="replayBug" hidden aria-hidden="true"><b>Replay</b><em id="replayCamTag"></em></div>
+<div id="replayWipe" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">${icon('M6 6l12 12M6 18L18 6')}</button></div>
 <div class="menuBody"><h2 id="menuTitle">Controls</h2>
 <div id="pauseStats"></div>
 <button id="manage">Manage team</button>
@@ -113,8 +132,8 @@ ${lobby}
  <button id="replace" class="gold"></button>
  <p id="changes" aria-live="polite"></p>
 </section>
-<dl><dt>Touch</dt><dd>Drag the stick to move or aim. Hold Sprint while running. Hold Shoot and release in green for a Star Strike. Slide your shooting thumb up or down to add curl.</dd>
-<dt>Restarts</dt><dd>Drag the pitch or steer left and right to aim. Move up and down for height. Set speed with the slider, − / + or the controller bumpers. Tap Pass for a short delivery or Shoot for a cross, clearance or shot. Hold for extra speed unless you set it manually.</dd>
+<dl><dt>Touch</dt><dd>Put your thumb down anywhere low on the stick’s side and push to move. Push past the rim, or hold Sprint, to run faster. Hold Shoot and release in green for a Star Strike. Slide that thumb to place the shot.</dd>
+<dt>Restarts</dt><dd>Tap the spot you want, or drag the pitch or steer to move the target. Tap Pass for a short ball, or Shoot for a cross, clearance or shot, and hold for more speed. Slide sideways off the button, or hold J or L, to bend it. The sliders set exact height and speed.</dd>
 <dt>Keeper</dt><dd>Keepers distribute automatically after saves. On a goal kick, use Pass to build from the back or hold Long to clear. Pass back to control the keeper at their feet.</dd>
 <dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
 <dt>Pass</dt><dd>S or Enter passes, A lobs. Hold for power. For manual aim, drag from Pass or Lob, or hold S or A and turn with J or L. The white ring suggests a receiver. Amber warns of offside. Hold Q with S for a 1–2. E plays into space.</dd>
@@ -122,13 +141,16 @@ ${lobby}
 <dt>Defend</dt><dd>S or Q switches players. Hold E to press. D tackles. A slides and can give away a foul.</dd>
 <dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Hold LB for finesse or 1–2, RB for driven shots, LT to shield or jockey; bumpers switch replay cam.</dd>
 <dt>View</dt><dd>V changes camera or replay angle. T cycles tactics. R replays the last goal. Esc pauses.</dd></dl>
-<div id="options"><label>Mentality<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High Press</option></select></label>
+<div id="options"><label>Mentality<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High press</option></select></label>
 <label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
 <label>Camera<select id="angle"><option>Broadcast</option><option>Close</option><option>Wide</option></select></label>
 <label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label>
 <label>Stadium volume<input id="mix" type="range" min="0" max="100" value="80"></label>
-<a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Film data <img src="./statsbomb.png" alt="StatsBomb" style="width:132px;background:white;padding:6px;border-radius:4px"></a>
-<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music by Scott Buckley · CC BY 4.0</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound credits</a><button id="quit">End match and return to menu</button></div></div>
+<label>Commentary<input id="commentary" type="checkbox"></label>
+<label>Commentary volume<input id="commentaryMix" type="range" min="0" max="100" step="5"></label>
+<label>Commentary captions<input id="captions" type="checkbox"></label>
+<a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Film data <img src="./statsbomb.png" alt="StatsBomb" width="132" height="28"></a>
+<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music credits</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound credits</a><button id="quit">End match and return to menu</button></div></div>
 <div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
 
 const setup = fixture(main)
@@ -160,6 +182,7 @@ function prepare() {
           reviewDirty = true
           wake()
         }
+        audio.ground(flow.league.current ? leagueGround(setup.pair[0]) as audio.Ground : select('ground').value as audio.Ground)
         audio.prepareMatch(!prefersReduced.matches)
       })
       .catch((error) => {
@@ -191,6 +214,8 @@ const whoBarEl = whoEl.querySelector('i')!
 const tacticBadgeEl = $('tacticBadge')
 const shortcutsEl = $('shortcuts')
 const noticeEl = $('notice')
+const noticeLeadEl = noticeEl.querySelector('b')!
+const noticeMoreEl = noticeEl.querySelector('span')!
 const subToastEl = $('subToast')
 const strengthEl = $('strength')
 const strengthLabelEl = strengthEl.querySelector('small')!
@@ -219,12 +244,24 @@ let thermalLevel = 'nominal'
 const FIXED_DT = 1 / 60
 let accumulator = 0
 let rafId = 0
+// Reading innerWidth after a style change forces a layout, so the HUD keeps its own copy.
+let viewW = innerWidth,
+  viewH = innerHeight
+window.addEventListener('resize', () => {
+  viewW = innerWidth
+  viewH = innerHeight
+})
+let lastNameSpot = ''
+// Where each minimap dot last stood, as one number.
+const mapSpots = new Int32Array(23).fill(-1)
+let mapPicked = -1
 let mapW = 0,
   mapH = 0,
   meterW = 0,
   lastMarkerX = NaN,
   lastMarkerY = NaN,
   lastBullX = NaN,
+  lastOpen = NaN,
   lastBullY = NaN,
   lastEnergyPct = -1,
   lastEnergyTone = -1,
@@ -240,26 +277,25 @@ const FALLBACK_REPLAY_ANGLES: readonly ReplayAngle[] = [
   'TacticalHigh',
 ]
 const REPLAY_ANGLE_LABELS: Record<ReplayAngle, string> = {
-  Director: 'Director',
+  Director: 'Main',
   BehindGoal: 'Behind',
-  GoalNet: 'Goal Net',
-  StrikerLow: 'Low Cam',
-  TacticalHigh: 'Tactical',
+  GoalNet: 'Net',
+  StrikerLow: 'Low',
+  TacticalHigh: 'Above',
 }
 const REPLAY_BUG_LABELS: Record<ReplayAngle, string> = {
-  Director: 'DIRECTOR',
-  BehindGoal: 'BEHIND GOAL',
-  GoalNet: 'GOAL NET',
-  StrikerLow: 'LOW CAM',
-  TacticalHigh: 'TACTICAL',
+  Director: 'Main camera',
+  BehindGoal: 'Behind the goal',
+  GoalNet: 'In the net',
+  StrikerLow: 'Pitch level',
+  TacticalHigh: 'From above',
 }
 const MENTALITY_ORDER: readonly TacticalMentality[] = ['balanced', 'press', 'counter']
 const MENTALITY_LABELS: Record<TacticalMentality, string> = {
   counter: 'Counter',
   balanced: 'Balanced',
-  press: 'High Press',
+  press: 'High press',
 }
-const CLUB_BAR_COLORS = ['#3b82f6', '#e2ecff', '#ffbc16', '#16b981', '#ef4444', '#a855f7']
 function haptic(pattern: number | number[]) {
   if (prefersReduced.matches) return
   try {
@@ -269,6 +305,7 @@ function haptic(pattern: number | number[]) {
   }
 }
 const aimPoint = new V()
+const spreadPoint = new V()
 const held = new Set<string>()
 let m = new Match(),
   home = true,
@@ -312,12 +349,15 @@ let frames: Frame[] = [],
   subToastTimer = 0,
   returnToPause = false,
   clip: Frame[] = [],
-  intro = -1
+  intro = -1,
+  // Seconds into the scene after the final whistle.
+  finale = -1,
+  leagueResult: string | false | undefined
 const pendingSubLog = new Map<number, { outName: string; inName: string; inNumber: number }>()
 let toast = '',
   until = 0,
   previousTip = ''
-const live = () => intro < 0 && !home && !summary && !menu.open && review < 0 && m.live
+const live = () => intro < 0 && finale < 0 && !home && !summary && !menu.open && review < 0 && m.live
 const status = (text: string) => {
   toast = text
   until = clock + 1.35
@@ -327,7 +367,7 @@ function autoQuality() {
   const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
   const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  return limited ? 0 : phone ? 1 : 2
+  return limited ? 0 : phone || pitch?.modestGpu ? 1 : 2
 }
 function applyThermal(level: string) {
   thermalLevel = level
@@ -439,16 +479,40 @@ $('audio').onclick = () => {
 const mix = $('mix') as HTMLInputElement
 mix.value = String(audio.volume * 100)
 mix.oninput = () => audio.setVolume(mix.valueAsNumber / 100)
+commentary.bindControls(main)
+const captionEl = $('caption')
+const captionsOn = $('captions') as HTMLInputElement
+let captionTimer = 0
+function hideCaption() {
+  clearTimeout(captionTimer)
+  captionEl.hidden = true
+}
+try {
+  captionsOn.checked = localStorage.getItem('92.captions') === 'on'
+} catch { /* Captions stay off when storage is disabled. */ }
+captionsOn.onchange = () => {
+  if (!captionsOn.checked) hideCaption()
+  try {
+    localStorage.setItem('92.captions', captionsOn.checked ? 'on' : 'off')
+  } catch { /* Session only. */ }
+}
+commentary.onWords((_who, words, seconds) => {
+  if (!captionsOn.checked) return
+  hideCaption()
+  captionEl.textContent = words
+  captionEl.hidden = false
+  captionTimer = window.setTimeout(hideCaption, seconds * 1000 + 350)
+})
 function syncMentalityUI(val: TacticalMentality) {
   select('mentality').value = val
   tacticBadgeEl.dataset.mentality = val
   tacticBadgeEl.hidden = val === 'balanced'
-  if (val !== 'balanced') setText(tacticBadgeEl, val === 'press' ? 'HIGH PRESS' : 'COUNTER')
+  if (val !== 'balanced') setText(tacticBadgeEl, MENTALITY_LABELS[val])
 }
 function applyMentality(next: TacticalMentality, announce = true) {
   m.setMentality(0, next)
   syncMentalityUI(next)
-  if (announce) status('Mentality · ' + MENTALITY_LABELS[next])
+  if (announce) status('Tactics: ' + MENTALITY_LABELS[next].toLowerCase())
 }
 select('mentality').onchange = () =>
   applyMentality(select('mentality').value as TacticalMentality, !menu.open)
@@ -523,7 +587,7 @@ function showSubToast(entries: { inName: string; outName: string }[]) {
   subToastEl.innerHTML = entries
     .map(
       ({ inName, outName }) =>
-        `<span class="subRow"><b class="subIn">↑ ${inName}</b><em class="subDot">·</em><b class="subOut">↓ ${outName}</b></span>`,
+        `<span class="subRow"><b class="subIn">${inName}</b><span class="subOut">for ${outName}</span></span>`,
     )
     .join('')
   subToastEl.hidden = false
@@ -564,18 +628,19 @@ function checkExecutedSubs() {
 function formatGoalMeta(meta: GoalMeta | null | undefined): string {
   if (!meta) return ''
   const parts: string[] = []
-  if (meta.badge) parts.push(meta.badge)
-  if (meta.speedKmh > 0) parts.push(Math.round(meta.speedKmh) + ' KM/H')
-  if (meta.distanceM > 0) parts.push(Math.round(meta.distanceM) + 'M')
-  if (meta.assist) parts.push('AST: ' + meta.assist.toUpperCase())
-  return parts.join(' · ')
+  if (meta.badge) parts.push(meta.badge[0].toUpperCase() + meta.badge.slice(1).toLowerCase())
+  if (meta.distanceM > 0) parts.push('from ' + Math.round(meta.distanceM) + ' m')
+  if (meta.speedKmh > 0) parts.push('at ' + Math.round(meta.speedKmh) + ' km/h')
+  const text = parts.join(' ')
+  const line = text ? text[0].toUpperCase() + text.slice(1) + '. ' : ''
+  return (line + (meta.assist ? 'Assist: ' + meta.assist : '')).trim()
 }
 function setGoalBanner(teamIndex: number | null, meta?: GoalMeta | null) {
   if (teamIndex !== null) {
     const kitId = matchKits[teamIndex]
     hlCrestEl.innerHTML = crest(kitId)
     hlCrestEl.hidden = false
-    highlightEl.style.setProperty('--hl-accent', CLUB_BAR_COLORS[kitId] ?? teams[kitId].primary)
+    highlightEl.style.setProperty('--hl-accent', teams[kitId].primary)
   } else {
     hlCrestEl.hidden = true
     highlightEl.style.removeProperty('--hl-accent')
@@ -595,17 +660,15 @@ function clear() {
   contacts.clear()
   if (m.charge >= 0) m.spin = 0
   m.cancelInput()
-  $('stick').firstElementChild!.removeAttribute('style')
-  $('stick').classList.remove('steering')
+  settleStick()
 }
 function layout() {
-  const watching = intro >= 0 || review >= 0 || m.phase === 'goal' || !!m.incident
+  const watching = intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal' || !!m.incident
   $('formationBoard').hidden = intro < 0 || intro < pitch.lineupTime
   $('skip').hidden = !!m.incident && review < 0
   $('highlight').removeAttribute('data-card')
   $('lobby').hidden = $('expand').hidden = $('help').hidden = !home
   $('expand').hidden ||= !document.fullscreenEnabled
-  $('identity').hidden = !home || flow.page !== 0
   $('back').hidden = !home || flow.page === 0
   $('scorebug').hidden = home || summary || intro >= 0
   $('view').hidden = home || summary || watching
@@ -624,6 +687,8 @@ function layout() {
           ? intro >= pitch.lineupTime
             ? 'lineup'
             : 'walkout'
+          : finale >= 0
+            ? 'summary'
           : review >= 0
             ? 'replay'
             : m.incident
@@ -633,6 +698,9 @@ function layout() {
                 : 'match',
   )
   main.dataset.scene = home ? 'menu' : summary ? 'summary' : watching ? 'goal' : 'play'
+  main.dataset.moment = intro >= 0 ? 'entrance' : finale >= 0 ? 'finale' : review >= 0 ? 'replay' : m.incident ? 'foul' : ''
+  $('goalBurst').hidden =
+    home || summary || intro >= 0 || review >= 0 || m.phase !== 'goal' || m.scoreLog.at(-1)?.team !== 0
 }
 function toMenu(page = 0) {
   clear()
@@ -646,7 +714,7 @@ function toMenu(page = 0) {
   accumulator = 0
   returnToPause = false
   home = true
-  intro = -1
+  intro = finale = -1
   clip = []
   summary = false
   review = -1
@@ -686,8 +754,10 @@ async function start() {
   } catch {
     /* Session only. */
   }
-  pitchMapEl.style.setProperty('--team0', CLUB_BAR_COLORS[ours] ?? teams[ours].primary)
-  pitchMapEl.style.setProperty('--team1', CLUB_BAR_COLORS[theirs] ?? teams[theirs].primary)
+  pitchMapEl.style.setProperty('--team0', teams[ours].primary)
+  pitchMapEl.style.setProperty('--rim0', teams[ours].secondary)
+  pitchMapEl.style.setProperty('--team1', teams[theirs].primary)
+  pitchMapEl.style.setProperty('--rim1', teams[theirs].secondary)
   mapW = mapH = meterW = 0
   lastMarkerX = lastMarkerY = lastBullX = lastBullY = NaN
   lastEnergyPct = lastEnergyTone = lastPowerKey = -1
@@ -711,9 +781,11 @@ async function start() {
     setup.away,
     Math.random() * Math.PI * 2,
   )
-  const ground = flow.league.current ? 'night' : select('ground').value
+  const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
   m.surface = ground === 'skardu' ? 'soil' : 'grass'
   pitch.setGround(ground)
+  audio.ground(ground as audio.Ground)
+  pitch.warm()
   pitch.setKits(ours, theirs, m.away)
   pitch.resetPitchEffects()
   pitch.setScoringClub?.(null)
@@ -738,9 +810,11 @@ async function start() {
   previousTip = ''
   until = 0
   intro = prefersReduced.matches ? -1 : 0
+  finale = -1
+  leagueResult = undefined
   clip = []
   $('formationBoard').innerHTML = setup.lineup(m)
-  caption(ground === 'skardu' ? 'Skardu · Baltistan' : ground === 'valley' ? 'Valley Park' : 'Match night', setup.title)
+  caption(ground === 'skardu' ? 'Shaheen Ground, Skardu' : grounds.find(g => g.id === ground)!.name, setup.title)
   prev = performance.now()
   layout()
   wake()
@@ -764,7 +838,7 @@ function pause() {
   accumulator = 0
   $('pauseStats').textContent = home
     ? ''
-    : clubs[0] + '   ' + m.stats[0].goals + '  –  ' + m.stats[1].goals + '   ' + clubs[1]
+    : clubs[0] + ' ' + m.stats[0].goals + ' – ' + m.stats[1].goals + ' ' + clubs[1]
   $('quit').hidden = home
   $('resume').textContent = home ? 'Got it' : 'Resume'
   $('manage').hidden = intro >= 0 || home || !m.live || review >= 0
@@ -838,10 +912,10 @@ function teamSheet() {
     ? 'Cancel change for ' + m.players[selected].name
     : 'Replace ' + m.players[selected].name
   const pending = [...m.changes].map(
-    ([i, n]) => m.players[i].name + ' → ' + m.bench.find((r) => r.number === n)!.name,
+    ([i, n]) => m.bench.find((r) => r.number === n)!.name + ' for ' + m.players[i].name,
   )
   $('changes').textContent = pending.length
-    ? 'Next stoppage · ' + pending.join(' · ')
+    ? 'At the next stoppage: ' + pending.join(', ')
     : !available.length
       ? 'All five substitutes used'
       : m.phase === 'play'
@@ -889,6 +963,33 @@ menu.onclose = () => {
   audio.quiet(document.hidden)
   wake()
 }
+// The final whistle. The result is saved before anything is shown, so leaving during
+// the celebrations never costs a league match.
+function finish() {
+  const [a, b] = m.stats
+  const abandoned = m.forfeitedBy
+  leagueResult =
+    abandoned === null
+      ? flow.league.finish(a.goals, b.goals)
+      : flow.league.finish(abandoned === 0 ? 0 : 3, abandoned === 0 ? 3 : 0)
+  const champions = leagueResult === 'League champions'
+  const won = abandoned === null ? a.goals - b.goals : abandoned === 0 ? -1 : 1
+  commentary.finished(m, champions)
+  if (won || champions) audio.cue(champions ? 'trophy' : won > 0 ? 'victory' : 'defeat', 1.3)
+  if (prefersReduced.matches || abandoned !== null) {
+    report()
+    return
+  }
+  accumulator = 0
+  clear()
+  clearReplayWipe()
+  setGoalBanner(null, null)
+  finale = 0
+  layout()
+  audio.intensity(won > 0 || champions ? 0.7 : 0.2)
+  caption(champions ? 'League champions' : 'Full time', champions || won > 0 ? clubs[0] : won < 0 ? clubs[1] : score())
+  wake()
+}
 function report() {
   summary = true
   accumulator = 0
@@ -903,8 +1004,10 @@ function report() {
   const homeTeam = Number(m.away)
   const homeKitIdx = matchKits[homeTeam]
   const awayKitIdx = matchKits[1 - homeTeam]
-  summaryEl.style.setProperty('--home-color', CLUB_BAR_COLORS[homeKitIdx] ?? teams[homeKitIdx].primary)
-  summaryEl.style.setProperty('--away-color', CLUB_BAR_COLORS[awayKitIdx] ?? teams[awayKitIdx].primary)
+  summaryEl.style.setProperty('--home-color', teams[homeKitIdx].primary)
+  summaryEl.style.setProperty('--away-color', teams[awayKitIdx].primary)
+  main.dataset.result =
+    m.phase === 'interval' ? 'half' : a.goals > b.goals ? 'win' : a.goals === b.goals ? 'draw' : 'loss'
   summaryEl.querySelector('h2')!.textContent =
     m.phase === 'interval'
       ? 'Half time'
@@ -917,7 +1020,7 @@ function report() {
   const scorersEl = $('scorers')
   if (m.scoreLog.length) {
     const formatGoalRow = (g: (typeof m.scoreLog)[number]) => {
-      const ast = g.assist ? ` <span class="gAst">(ast. ${g.assist})</span>` : ''
+      const ast = g.assist ? ` <span class="gAst">from ${g.assist}</span>` : ''
       const bdg = g.badge ? ` <em class="gTag">${g.badge}</em>` : ''
       return `<span><b>${g.name}</b> ${g.minute}′${ast}${bdg}</span>`
     }
@@ -941,8 +1044,8 @@ function report() {
   const passPctB = b.passes ? Math.round((b.completed / b.passes) * 100) : 0
   const rows: [string | number, string, string | number, number, number][] = [
     [share + '%', 'Possession', 100 - share + '%', share, 100 - share],
-    [`${a.shots} (${a.target})`, 'Shots (On target)', `${b.shots} (${b.target})`, a.shots, b.shots],
-    [a.xg.toFixed(2), 'Expected goals (xG)', b.xg.toFixed(2), a.xg, b.xg],
+    [`${a.shots} (${a.target})`, 'Shots (on target)', `${b.shots} (${b.target})`, a.shots, b.shots],
+    [a.xg.toFixed(2), 'Expected goals', b.xg.toFixed(2), a.xg, b.xg],
     [passPctA + '%', 'Pass accuracy', passPctB + '%', passPctA, passPctB],
     [a.saves, 'Saves', b.saves, a.saves, b.saves],
     [a.fouls, 'Fouls', b.fouls, a.fouls, b.fouls],
@@ -958,11 +1061,7 @@ function report() {
     })
     .join('')
   const abandoned = m.forfeitedBy
-  const leagueResult =
-    m.phase === 'full' &&
-    (abandoned === null
-      ? flow.league.finish(a.goals, b.goals)
-      : flow.league.finish(abandoned === 0 ? 0 : 3, abandoned === 0 ? 3 : 0))
+  if (m.phase !== 'full') leagueResult = undefined
   const motmEl = $('motm')
   if (abandoned !== null) {
     summaryEl.querySelector('h2')!.textContent = 'Match abandoned'
@@ -978,14 +1077,15 @@ function report() {
       const starKit = matchKits[star.team]
       const starCode = teams[starKit].code
       const bits: string[] = []
-      if (star.goals) bits.push(star.goals + 'G')
-      if (star.assists) bits.push(star.assists + 'A')
-      if (star.saves) bits.push(star.saves + ' SV')
+      const count = (n: number, word: string) => n && bits.push(n + ' ' + word + (n > 1 ? 's' : ''))
+      count(star.goals, 'goal')
+      count(star.assists, 'assist')
+      count(star.saves, 'save')
       motmEl.innerHTML =
-        `<span class="motmLabel">★ Man of the Match</span>` +
+        `<span class="motmLabel">Player of the match</span>` +
         `<strong class="motmName">${star.name}</strong>` +
         `<span class="motmClub">${starCode}</span>` +
-        (bits.length ? `<span class="motmStat">${bits.join(' · ')}</span>` : '') +
+        (bits.length ? `<span class="motmStat">${bits.join(', ')}</span>` : '') +
         `<b class="motmScore">${star.rating.toFixed(1)}</b>`
       motmEl.hidden = false
     } else {
@@ -996,8 +1096,14 @@ function report() {
   }
   $('leagueResult').hidden = !leagueResult
   $('leagueResult').textContent = leagueResult || ''
+  const champions = leagueResult === 'League champions'
+  $('cupPhoto').hidden = !champions
+  if (champions) {
+    main.dataset.result = 'title'
+    summaryEl.querySelector('h2')!.textContent = 'Champions'
+  }
   $('continue').textContent =
-    m.phase === 'interval' ? 'Second half' : leagueResult ? 'League table' : 'Rematch'
+    m.phase === 'interval' ? 'Start second half' : leagueResult ? 'League table' : 'Rematch'
   $('halfTeam').hidden = m.phase !== 'interval'
   $('again').hidden = lastGoal.length < 2
 }
@@ -1042,8 +1148,8 @@ function updateReplayBug(liveSpeed?: number) {
     const speedText = (liveSpeed ?? reviewRate).toFixed(2) + '×'
     const label =
       reviewPass === 1
-        ? `1/2 · ${speedText}`
-        : `2/2 · ${REPLAY_BUG_LABELS[reviewAngle]} · ${speedText}`
+        ? `Main camera, ${speedText}`
+        : `${REPLAY_BUG_LABELS[reviewAngle]}, ${speedText}`
     setText(replayCamTagEl, label)
   } else {
     setText(replayCamTagEl, REPLAY_BUG_LABELS[reviewAngle])
@@ -1097,7 +1203,7 @@ $('recent').onclick = () => {
   replay(false, undefined, true)
 }
 function replay(fromGoal = false, corner?: Frame[], recent = false) {
-  if (review >= 0 || home || menu.open || intro >= 0 || m.incident) return
+  if (review >= 0 || home || menu.open || intro >= 0 || finale >= 0 || m.incident) return
   clip = recent ? frames : corner ?? lastGoal
   if (clip.length < 2) return
   clear()
@@ -1150,7 +1256,7 @@ function replay(fromGoal = false, corner?: Frame[], recent = false) {
     setGoalBanner(null, null)
   } else {
     const lastRow = m.scoreLog.at(-1)
-    caption('Instant replay', lastRow ? lastRow.name + '   ' + lastRow.minute + '′' : 'Goal')
+    caption('Instant replay', lastRow ? lastRow.name + ' ' + lastRow.minute + '′' : 'Goal')
     setGoalBanner(lastRow ? lastRow.team : null, m.lastGoalMeta)
   }
   wake()
@@ -1166,6 +1272,11 @@ function skip() {
     wake()
     return
   }
+  if (finale >= 0) {
+    finale = -1
+    report()
+    return
+  }
   clip = []
   const advance = review < 0 || reviewFromGoal
   review = -1
@@ -1177,7 +1288,8 @@ function skip() {
     sounds()
     frames = []
   }
-  if (m.phase === 'full' || m.phase === 'interval') report()
+  if (m.phase === 'full') finish()
+  else if (m.phase === 'interval') report()
   else {
     layout()
     wake()
@@ -1195,9 +1307,34 @@ function currentShotStyle(): ShotStyle {
   if (held.has('KeyZ')) return 'chip'
   return 'normal'
 }
+// Arrow keys only know eight headings. Swing between neighbours over a few frames so a run bends
+// instead of clicking round; a fresh start or a real cut still answers at once.
+let keyX = 0, keyZ = 0, keyAt = 0
+function steerKeys(now: number) {
+  const x = Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft'))
+  const z = Number(held.has('ArrowDown')) - Number(held.has('ArrowUp'))
+  const size = Math.hypot(x, z)
+  const ease = 1 - Math.exp(-Math.min(100, now - keyAt) / 48)
+  keyAt = now
+  if (!size) keyX = keyZ = 0
+  else {
+    const tx = x / size, tz = z / size
+    if (keyX * tx + keyZ * tz < 0.4) {
+      keyX = tx
+      keyZ = tz
+    } else {
+      keyX += (tx - keyX) * ease
+      keyZ += (tz - keyZ) * ease
+      const length = Math.hypot(keyX, keyZ)
+      keyX /= length
+      keyZ /= length
+    }
+  }
+}
 function input(): Input {
-  const x = Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')) + sx + axisX
-  const z = Number(held.has('ArrowDown')) - Number(held.has('ArrowUp')) + sz + axisY
+  steerKeys(performance.now())
+  const x = keyX + sx + axisX
+  const z = keyZ + sz + axisY
   // Rotate the same stick vector for movement, receiver selection and the arrow,
   // including the pan back to broadcast coverage after a dead ball.
   const yaw = pitch?.cameraInputYaw() ?? 0
@@ -1205,7 +1342,8 @@ function input(): Input {
   return {
     x: x * cos - z * sin,
     z: x * sin + z * cos,
-    sprint: sprint || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
+    analog: sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0,
+    sprint: sprint || rimRun || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
     press: held.has('KeyE') || (padShield && m.holder?.team !== 0),
     giveAndGo: held.has('KeyQ') || padFinesse,
     shield: held.has('KeyC') || padShield,
@@ -1262,12 +1400,26 @@ function passPower() {
 
 function steerFlight(dt: number) {
   const key = (name: string) => Number(held.has(name))
-  const speed = key('Equal') + key('NumpadAdd') - key('Minus') - key('NumpadSubtract') +
-    Number(padDriven) - Number(padFinesse)
+  const speed = key('Equal') + key('NumpadAdd') - key('Minus') - key('NumpadSubtract')
+  const curl = key('KeyL') - key('KeyJ') + Number(padDriven) - Number(padFinesse)
   flight.sync(m, dt, key('ArrowRight') - key('ArrowLeft') + sx + axisX,
     key('ArrowUp') - key('ArrowDown') - sz - axisY, Math.sign(speed),
     delivery?.action === 'pass', delivery ? (performance.now() - delivery.start) / 1000 :
-      m.charge >= 0 ? m.time - m.charge : 0)
+      m.charge >= 0 ? m.time - m.charge : 0, curl)
+  feel()
+}
+
+// Short pulses for the moments a player would feel: a strike of his own and any heavy contact.
+let feltStrike = -9, feltImpact = -9
+function feel() {
+  if (m.strikeAt !== feltStrike) {
+    feltStrike = m.strikeAt
+    if (m.time - feltStrike < 0.2 && m.players[m.lastTouch]?.team === 0 && !m.auto) haptic(m.lastStrikePower > 0.6 ? 20 : 9)
+  }
+  if (m.impactAt !== feltImpact) {
+    feltImpact = m.impactAt
+    if (m.time - feltImpact < 0.2 && !m.auto) haptic(Math.round(10 + 22 * m.impactPower))
+  }
 }
 
 function releasePass(source: string) {
@@ -1294,7 +1446,7 @@ function action(k: string, source = k) {
     if (!summary) pause()
     return
   }
-  if (k === 'KeyR' && !home) {
+  if (k === 'KeyR' && !home && finale < 0) {
     replay(m.phase === 'goal')
     return
   }
@@ -1307,7 +1459,7 @@ function action(k: string, source = k) {
       proceed()
       return
     }
-    if (intro >= 0 || review >= 0 || m.phase === 'goal') {
+    if (intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal') {
       skip()
       return
     }
@@ -1402,7 +1554,7 @@ function minuteBack() {
   } else if (summary) {
     if (m.phase === 'full') toMenu(flow.league.current ? 3 : 0)
     else pause()
-  } else if (intro >= 0 || review >= 0) skip()
+  } else if (intro >= 0 || finale >= 0 || review >= 0) skip()
   else pause()
   return true
 }
@@ -1425,34 +1577,70 @@ document.oncontextmenu = (e) => e.preventDefault()
 const stick = $('stick')
 const stickKnob = stick.firstElementChild as HTMLElement
 let stickRect: DOMRect | null = null
+// The stick floats: it centres where the thumb lands and trails a thumb that wanders off. Pushing
+// past the rim sprints, so one thumb is enough to run at full pace.
+let stickX = 0, stickY = 0
+let rimRun = false
+function floatStick(x: number, y: number) {
+  const home = stickRect!
+  stickX = x
+  stickY = y
+  stick.style.transform = 'translate3d(' + (x - home.left - home.width / 2) + 'px,' +
+    (y - home.top - home.height / 2) + 'px,0)'
+}
+function settleStick() {
+  sx = sz = 0
+  stickId = -1
+  rimRun = false
+  stick.classList.remove('steering', 'sprinting')
+  stick.style.removeProperty('transform')
+  stickKnob.removeAttribute('style')
+}
 function steer(e: PointerEvent) {
-  if (e.pointerId !== stickId) return
-  const rect = stickRect ?? (stickRect = stick.getBoundingClientRect()),
-    x = e.clientX - rect.left - rect.width / 2,
-    y = e.clientY - rect.top - rect.height / 2,
-    r = rect.width * 0.35
-  const distance = Math.hypot(x, y)
+  if (e.pointerId !== stickId || !stickRect) return
+  const r = stickRect.width * 0.35
+  let x = e.clientX - stickX, y = e.clientY - stickY
+  let distance = Math.hypot(x, y)
+  if (distance > r * 1.75) {
+    const slack = 1 - (r * 1.75) / distance
+    floatStick(stickX + x * slack, stickY + y * slack)
+    x -= x * slack
+    y -= y * slack
+    distance = r * 1.75
+  }
   // Remap the travel outside a small dead zone to the full speed range.
   const strength = Math.min(1, Math.max(0, (distance / r - 0.09) / 0.91))
   sx = distance ? (x / distance) * strength : 0
   sz = distance ? (y / distance) * strength : 0
-  stickKnob.style.transform = 'translate3d(' + sx * r + 'px,' + sz * r + 'px,0)'
+  const pushed = distance > r * (rimRun ? 1.18 : 1.36)
+  if (pushed !== rimRun) {
+    rimRun = pushed
+    stick.classList.toggle('sprinting', pushed)
+    if (pushed) haptic(8)
+  }
+  const shown = distance ? Math.min(distance, r * 1.3) / distance : 0
+  stickKnob.style.transform = 'translate3d(' + x * shown + 'px,' + y * shown + 'px,0)'
 }
-stick.onpointerdown = (e) => {
+function takeStick(e: PointerEvent) {
   if (stickId !== -1 || !live()) return
+  if (!stickRect) stickRect = stick.getBoundingClientRect()
+  if (!stickRect.width) return
   stickId = e.pointerId
-  stickRect = stick.getBoundingClientRect()
   stick.classList.add('steering')
   stick.setPointerCapture(e.pointerId)
+  floatStick(e.clientX, e.clientY)
   steer(e)
 }
+stick.onpointerdown = takeStick
+// Anywhere low on the stick's side of the pitch will do. A dead ball keeps the pitch for aiming.
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' || m.manualAim || !(e.target instanceof HTMLCanvasElement)) return
+  const across = main.dataset.stick === 'right' ? innerWidth - e.clientX : e.clientX
+  if (across < innerWidth * 0.46 && e.clientY > innerHeight * 0.3) takeStick(e)
+})
 stick.onpointermove = steer
 stick.onlostpointercapture = (e) => {
-  if (e.pointerId !== stickId) return
-  sx = sz = 0
-  stickId = -1
-  stick.classList.remove('steering')
-  stick.firstElementChild!.removeAttribute('style')
+  if (e.pointerId === stickId) settleStick()
 }
 const contacts = new Map<string, number>()
 for (const [id, key] of [
@@ -1463,7 +1651,7 @@ for (const [id, key] of [
   ['dash', 'KeyW'],
 ]) {
   const el = $(id)
-  let pressY = 0, pressX = 0
+  let pressY = 0, pressX = 0, size = 64
   el.onpointerdown = (e) => {
     e.preventDefault()
     if (!live() || contacts.has(id)) return
@@ -1472,6 +1660,7 @@ for (const [id, key] of [
     el.setPointerCapture(e.pointerId)
     pressY = e.clientY
     pressX = e.clientX
+    size = el.clientWidth || 64
     if (id === 'dash') sprint = true
     else {
       if (id === 'shoot') m.spin = 0
@@ -1487,9 +1676,19 @@ for (const [id, key] of [
     }
   } else if (id === 'shoot') {
     el.onpointermove = (e) => {
-      if (m.charge < 0 || contacts.get(id) !== e.pointerId) return
-      const dy = e.clientY - pressY
-      m.spin = Math.abs(dy) > 25 ? Math.sign(dy) : 0
+      if (contacts.get(id) !== e.pointerId) return
+      const dx = e.clientX - pressX, dy = e.clientY - pressY
+      // One key width of travel covers the goal from the middle to a post.
+      if (m.manualAim) {
+        if (Math.abs(dx) > size * 0.16) flight.bend((dx - Math.sign(dx) * size * 0.16) / size)
+        return
+      }
+      if (m.charge < 0 || Math.hypot(dx, dy) < size * 0.16) return
+      // Across the goal places it left or right as seen on screen; toward the goal lifts it.
+      const yaw = pitch?.cameraInputYaw() ?? 0
+      const wide = (dx * Math.sin(yaw) + dy * Math.cos(yaw)) / (size * 0.9)
+      const deep = ((dx * Math.cos(yaw) - dy * Math.sin(yaw)) * m.dir(0)) / (size * 0.9)
+      m.placeShot(wide * 3.3, deep > 0.3 ? 0.9 + (deep - 0.3) * 1.9 : deep < -0.3 ? 0.25 : -1)
     }
   }
   el.onpointerup = (e) => {
@@ -1560,11 +1759,11 @@ function hud(point: { x: number; y: number }) {
     lastMarkerY = my
     markerEl.style.transform = 'translate3d(' + mx + 'px,' + my + 'px,0) translate(-50%,-100%)'
   }
-  markerEl.hidden = point.x < 0 || point.x > innerWidth
+  markerEl.hidden = point.x < 0 || point.x > viewW
   setText(carrierName, p.name)
-  carrierName.hidden = markerEl.hidden || my < 92 || mx < 40 || mx > innerWidth - 40
-  if (!carrierName.hidden) carrierName.style.transform =
-    'translate3d(' + mx + 'px,' + (my - 20) + 'px,0) translate(-50%,-100%)'
+  carrierName.hidden = markerEl.hidden || my < 92 || mx < 40 || mx > viewW - 40
+  const nameSpot = 'translate3d(' + mx + 'px,' + (my - 20) + 'px,0) translate(-50%,-100%)'
+  if (!carrierName.hidden && nameSpot !== lastNameSpot) carrierName.style.transform = lastNameSpot = nameSpot
   setText(whoNumEl, String(p.number))
   setText(whoNameEl, p.name)
   const energyPct = Math.round(p.energy * 100)
@@ -1575,7 +1774,7 @@ function hud(point: { x: number; y: number }) {
   const energyTone = p.energy < 0.25 ? 2 : p.energy < 0.45 ? 1 : 0
   if (energyTone !== lastEnergyTone) {
     lastEnergyTone = energyTone
-    whoBarEl.style.background = energyTone === 2 ? '#ff5c72' : energyTone === 1 ? '#ffbe3b' : ''
+    whoBarEl.style.background = energyTone === 2 ? 'var(--heart)' : energyTone === 1 ? 'var(--saffron)' : ''
   }
   const offence = m.possession === 0
   const throwing = m.phase === 'restart' && m.restart === 'Throw-in' && offence
@@ -1599,10 +1798,16 @@ function hud(point: { x: number; y: number }) {
     $('through').hidden = !offence || throwing || penalty || corner || goalKick || free
     $('lob').hidden = $('dash').hidden = throwing || penalty || corner || goalKick || free
     $('pass').hidden = penalty
-    $('pass').textContent = throwing ? 'Throw' : offence ? 'Pass' : 'Switch'
-    $('shoot').textContent = corner ? 'Cross' : throwing || goalKick ? 'Long' : offence ? 'Shoot' : 'Tackle'
-    $('dash').textContent = 'Sprint'
-    $('lob').textContent = offence ? 'Lob' : 'Slide'
+    if (throwing) touchKey('pass', 'Throw', 'pass')
+    else if (offence) touchKey('pass', 'Pass', 'pass')
+    else touchKey('pass', 'Switch', 'swap')
+    if (corner) touchKey('shoot', 'Cross', 'lob')
+    else if (throwing || goalKick) touchKey('shoot', 'Long', 'lob')
+    else if (offence) touchKey('shoot', 'Shoot', 'shoot')
+    else touchKey('shoot', 'Tackle', 'tackle')
+    touchKey('through', 'Through', 'through')
+    touchKey('dash', 'Sprint', 'sprint')
+    touchKey('lob', offence ? 'Lob' : 'Slide', offence ? 'lob' : 'slide')
   }
   if (clock >= nextMap) {
     nextMap = clock + 1 / 20
@@ -1617,8 +1822,14 @@ function hud(point: { x: number; y: number }) {
         const pos = i === 22 ? m.ball.p : m.players[i].pos
         const dx = Math.round((pos.x / 105) * mapW * 2) * 0.5
         const dy = Math.round((0.5 + pos.z / 68) * mapH * 2) * 0.5
+        const spot = dx * 2 * 4096 + dy * 2
+        if (spot === mapSpots[i]) continue
+        mapSpots[i] = spot
         dot.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0) translate(-50%,-50%)'
-        dot.classList.toggle('selected', i === m.control)
+      }
+      if (mapPicked !== m.control) {
+        map[mapPicked]?.classList.remove('selected')
+        map[(mapPicked = m.control)]?.classList.add('selected')
       }
     }
   }
@@ -1636,20 +1847,18 @@ function hud(point: { x: number; y: number }) {
           : m.restart === 'Free kick'
             ? 'Pass or shoot'
             : 'Pass to play'
-  const note = m.keeperAI
-    ? clubs[m.possession] + '  ·  Keeper distributing'
+  const lead = m.keeperAI
+    ? clubs[m.possession]
     : restart
-      ? (m.reason ? m.reason + '  ·  ' : '') +
-        m.restart +
-        '  ·  ' +
-        clubs[m.possession] +
-        (offence ? '   /   ' + instruction : '')
+      ? m.restart + ', ' + clubs[m.possession]
       : clock < until
         ? toast
         : ''
+  const more = m.keeperAI ? 'Keeper has the ball' : restart ? (offence ? instruction : m.reason) : ''
   noticeEl.classList.toggle('keeper', m.keeperAI)
-  noticeEl.hidden = !note
-  setText(noticeEl, note)
+  noticeEl.hidden = !lead
+  setText(noticeLeadEl, lead)
+  setText(noticeMoreEl, more)
   const aiming = m.charge >= 0
   const inSweet = aiming && !m.manualAim && sweet(m.power)
   markerEl.classList.toggle('hot', inSweet)
@@ -1682,25 +1891,29 @@ function hud(point: { x: number; y: number }) {
         ? 0.24 + m.power * 0.42
         : style === 'finesse' || style === 'chip'
           ? 0.72 + m.power * 1.25
-          : 0.26 + m.power * 1.47
-    aimPoint.set(m.dir(0) === 1 ? 105 : 0, bullY, m.aim)
+          : 0.26 + m.power * 1.47 + Math.max(0, m.power - 0.83) * 7.5
+    // A dragged shot shows the height it was dragged to. The ring opens with the likely miss.
+    aimPoint.set(m.dir(0) === 1 ? 105 : 0, m.aimY < 0 ? bullY : m.aimY + Math.max(0, m.power - 0.86) * 5, m.aim)
+    const above = pitch.screen(spreadPoint.copy(aimPoint).setY(aimPoint.y + 1)).y
     const to = pitch.screen(aimPoint)
-    const bx = Math.round(Math.min(innerWidth - 25, Math.max(25, to.x)))
-    const by = Math.round(Math.max(85, Math.min(innerHeight - 95, to.y)))
+    const open = Math.round(Math.min(2.2, Math.max(0.8, 0.62 + (m.shotSpread * Math.abs(to.y - above)) / 26)) * 20) / 20
+    if (open !== lastOpen) bullEl.style.setProperty('--open', String((lastOpen = open)))
+    const bx = Math.round(Math.min(viewW - 25, Math.max(25, to.x)))
+    const by = Math.round(Math.max(85, Math.min(viewH - 95, to.y)))
     if (bx !== lastBullX || by !== lastBullY) {
       lastBullX = bx
       lastBullY = by
       bullEl.style.transform = 'translate3d(' + bx + 'px,' + by + 'px,0) translate(-50%,-50%)'
     }
-    const styleTag = style !== 'normal' ? style.toUpperCase() + ' · ' : ''
+    const styleTag = style !== 'normal' ? style + ', ' : ''
     setText(
       strengthLabelEl,
       styleTag +
         (m.aim < -0.65 ? 'Far side' : m.aim > 0.65 ? 'Near side' : 'Centre') +
-        '   ' +
+        ' ' +
         Math.round(100 * m.power) +
         '%' +
-        (m.spin ? (m.spin < 0 ? '  ↶' : '  ↷') : ''),
+        (m.spin ? ', curling' : ''),
     )
     if (meterW === 0) meterW = meterEl.clientWidth
     const powerKey = Math.round(m.power * 200)
@@ -1714,6 +1927,7 @@ function hud(point: { x: number; y: number }) {
     lastPowerKey = -1
   }
 }
+let stride = 0
 function sounds() {
   const d = Math.min(m.ball.p.x, 105 - m.ball.p.x)
   const calm = m.holder?.role === 0 || (m.phase === 'restart' && m.restart === 'Goal kick')
@@ -1727,6 +1941,14 @@ function sounds() {
   const energy = m.phase === 'goal' ? 1 : calm ? 0.06 : Math.max(0.02, 0.75 - d / 34)
   audio.intensity(energy, pan, lateDrama)
   pitch?.setLateDrama?.(lateDrama)
+  // Half a gait cycle is one footfall of whoever has the ball, or of the player being steered.
+  const runner = m.holder ?? m.players[m.control]
+  const beat = runner ? runner.i * 2 + Math.floor(runner.cycle * 2) : 0
+  if (runner && beat !== stride) {
+    stride = beat
+    if (m.phase === 'play' && !m.incident && !runner.slide) audio.step(Math.hypot(runner.vel.x, runner.vel.z), pan)
+  }
+  if (m.clock > 4500) audio.prepareCues(!!flow.league.current)
   for (const k of m.tickSounds) {
     switch (k) {
       case 'kick': {
@@ -1762,6 +1984,7 @@ function sounds() {
         break
       case 'goal':
         audio.outcome(true, false, pan)
+        if (m.scoreLog.at(-1)?.team === 0) audio.cue('sting', 0.4)
         haptic([35, 40, 55])
         break
       case 'half':
@@ -1771,7 +1994,7 @@ function sounds() {
         audio.whistle(3)
         break
       case 'whistle':
-        audio.whistle(1)
+        audio.whistle(1, !!m.incident)
         break
       case 'touch':
         audio.touch(pan)
@@ -1787,6 +2010,7 @@ function sounds() {
         break
     }
   }
+  commentary.follow(m, matchKits)
   m.tickSounds.length = 0
 }
 let spareFrame: Frame | undefined
@@ -1823,16 +2047,17 @@ function play(dt: number) {
     caption(
       shown
         ? (red ? 'Sent off' : card === 'second' ? 'Second yellow' : 'Yellow card') +
-            '  /  ' +
-            m.restart
+            ', ' +
+            m.restart.toLowerCase()
         : m.reason,
-      clubs[booked.team] + '  ·  ' + booked.name,
+      booked.name + ', ' + clubs[booked.team],
     )
   }
   sounds()
   if (before !== m.phase) {
     if (m.phase === 'interval' || m.phase === 'full') {
-      report()
+      if (m.phase === 'full') finish()
+      else report()
       return
     }
     if (
@@ -1852,7 +2077,7 @@ function play(dt: number) {
       clear()
       layout()
       const row = m.scoreLog.at(-1)!
-      caption(clubs[row.team] + '   /   Goal!', row.name + '   ' + row.minute + '′')
+      caption('Goal for ' + clubs[row.team], row.name + ' ' + row.minute + '′')
       setGoalBanner(row.team, m.lastGoalMeta)
       pitch.setScoringClub(row.team === Number(m.away) ? 0 : 1)
     }
@@ -1870,7 +2095,7 @@ function play(dt: number) {
   }
   const lastGoalRow = m.phase === 'goal' ? m.scoreLog.at(-1) : undefined
   const goalBanner =
-    m.phase === 'goal' && lastGoalRow ? 'GOAL · ' + lastGoalRow.name.toUpperCase() : undefined
+    m.phase === 'goal' && lastGoalRow ? 'Goal, ' + lastGoalRow.name : undefined
   const preview = delivery && { action: delivery.action, power: passPower() }
   hud(
     pitch.drawMatch(m, s, angle, passDirection(keys), false, 'Director', clubCodes, goalBanner, -1, undefined, preview),
@@ -1898,16 +2123,17 @@ function menuPad(pad: ReturnType<typeof controller>) {
     const n = current.options.length
     current.selectedIndex = (current.selectedIndex + (across || 1) + n) % n
     current.dispatchEvent(new Event('change', { bubbles: true }))
-  } else if (current instanceof HTMLInputElement && across) {
-    if (across > 0) current.stepUp(5)
-    else current.stepDown(5)
+  } else if (current instanceof HTMLInputElement && current.type === 'range' && across) {
+    const steps = 5 / (Number(current.step) || 1)
+    if (across > 0) current.stepUp(steps)
+    else current.stepDown(steps)
     current.dispatchEvent(new Event('input'))
-  } else if (confirm) {
+  } else if (confirm || (across && current instanceof HTMLInputElement)) {
     if (current) current.click()
     else if (menu.open) closeMenu()
     else action('Enter')
   } else {
-    const items = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, a, select, input'))
+    const items = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, a, select, input:enabled'))
       .filter(el => el.getClientRects().length)
     const index = current ? items.indexOf(current) : -1
     const next = items[index < 0 ? 0 : (index + (down || across) + items.length) % items.length]
@@ -1977,7 +2203,7 @@ function tick(now: number) {
       if (pad.release(5)) padDriven = false
       if (pad.press(6)) padShield = true
       if (pad.release(6)) padShield = false
-      if (pad.press(0)) action(intro >= 0 || m.phase === 'goal' ? 'Enter' : 'KeyD', 'pad0')
+      if (pad.press(0)) action(intro >= 0 || finale >= 0 || m.phase === 'goal' ? 'Enter' : 'KeyD', 'pad0')
       if (pad.release(0) && live()) {
         releasePass('pad0')
         const style = currentShotStyle()
@@ -2010,6 +2236,11 @@ function tick(now: number) {
           caption('Club anthem', setup.title)
         pitch.walkout(m, intro)
       }
+    } else if (finale >= 0) {
+      const champions = leagueResult === 'League champions'
+      finale += dt
+      if (finale >= pitch.finaleLength(champions)) skip()
+      else pitch.fullTime(m, finale, champions)
     } else if (review >= 0) {
       const stepRate =
         reviewAuto && reviewClipInfo && pitch.replaySpeedAt
@@ -2070,7 +2301,7 @@ function tick(now: number) {
         replayFrame.side = reviewSide
         const replayLastRow =
           !returnToPause && reviewClipInfo && reviewClipInfo.tGoal >= 0 ? m.scoreLog.at(-1) : undefined
-        const replayBanner = replayLastRow ? 'GOAL · ' + replayLastRow.name.toUpperCase() : undefined
+        const replayBanner = replayLastRow ? 'Goal, ' + replayLastRow.name : undefined
         pitch.drawMatch(
           m,
           replayFrame,
@@ -2086,8 +2317,10 @@ function tick(now: number) {
       }
     } else if (!summary) {
       if (mode < 0 && !conserve && (targetFps === 0 || targetFps >= 55) && budget.step(elapsed)) {
-        conserve = pitch.quality === 0
-        pitch.graphics(Math.max(0, pitch.quality - 1), conserve)
+        if (!pitch.easeResolution()) {
+          conserve = pitch.quality === 0
+          pitch.graphics(Math.max(0, pitch.quality - 1), conserve)
+        }
       }
       play(dt)
     }

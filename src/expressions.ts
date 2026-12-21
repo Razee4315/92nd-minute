@@ -92,7 +92,11 @@ export function expression(
   const r = live?.reaction
   const age = live?.reactionTime ?? Math.max(0, time)
   const onset = smooth(age, 0, 0.16)
-  const cheer = filmCheer || smooth(live?.celebrate ?? 0, 0, 0.28)
+  const act = live?.perform
+  const acted = act ? smooth(live?.performTime ?? 0, 0, 0.5) : 0
+  const joyful = act === 'raise' || act === 'pump' || act === 'jump' || act === 'lift' || act === 'circle' || act === 'hug' || act === 'beckon'
+  const beaten = act === 'head' || act === 'crouch' || act === 'sit' || act === 'kneel' || act === 'knees'
+  const cheer = filmCheer || Math.max(smooth(live?.celebrate ?? 0, 0, 0.28), joyful ? acted : 0)
   const heroCheer = live?.lead ? cheer : 0
   const fall = live?.fall ?? 0
   const pain = Math.max(
@@ -125,7 +129,7 @@ export function expression(
   const shieldGrit = cap(live?.shield ?? 0, 0, 1) * 0.54
   const frust = cap(live?.frustrated ?? 0, 0, 1)
   const relief = cap(live?.relief ?? 0, 0, 1)
-  const defeat = cap(live?.defeat ?? 0, 0, 1)
+  const defeat = Math.max(cap(live?.defeat ?? 0, 0, 1), beaten ? acted : 0)
 
   const effort = Math.max(
     pain,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import { Vector3 as V } from 'three'
-import { booking, Match, neutral } from './src/match'
+import { chargeSeconds, booking, Match, neutral } from './src/match'
 import { R, slideDuration } from './src/play'
 import { createEmptyFrame, interpolateFrame, type Frame } from './src/replayMotion'
 import {
@@ -188,7 +188,7 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
   m.time = 1
   m.press('shot')
   m.aim = -2.2
-  m.charge = m.time - 0.92 * 0.72
+  m.charge = m.time - chargeSeconds * 0.72
   m.release()
 
   const truth: Frame[] = []

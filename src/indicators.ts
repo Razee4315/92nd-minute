@@ -36,11 +36,6 @@ export type { IndicatorOptions, IndicatorRestart }
 // Crisp silhouette with a dark contrast rim so it remains legible over white box lines.
 const tex = canvas(256, 512)
 const pen = tex.ctx
-const fill = pen.createLinearGradient(0, 28, 0, 498)
-fill.addColorStop(0, '#fff9c4')
-fill.addColorStop(0.36, '#ffd230')
-fill.addColorStop(0.78, '#ffae14a8')
-fill.addColorStop(1, '#ff9d0000')
 pen.beginPath()
 pen.moveTo(128, 8)
 pen.lineTo(244, 184)
@@ -52,13 +47,10 @@ pen.lineTo(12, 184)
 pen.closePath()
 pen.lineJoin = 'round'
 pen.lineWidth = 10
-pen.strokeStyle = '#181108b8'
+pen.strokeStyle = '#14201cb8'
 pen.stroke()
-pen.fillStyle = fill
+pen.fillStyle = '#f4efe4'
 pen.fill()
-pen.lineWidth = 3
-pen.strokeStyle = '#fff9d6cc'
-pen.stroke()
 const pointer = mesh(
   new T.PlaneGeometry(1, 1),
   new T.MeshBasicMaterial({
@@ -71,156 +63,21 @@ const pointer = mesh(
 pointer.visible = false
 pointer.renderOrder = 4
 
-// Single-draw-call procedural ground aiming arrow for 11v11 and breakaway modes.
-// Uses exact Euclidean world-meter SDF edges for uniform isotropic contrast outlines,
-// razor-sharp mobile & broadcast readability, dark grounding contrast over white lines /
-// corners / touchlines, compact off-ball steering, set-piece precision ticks, and
-// optional shot-charge power/sweet-spot/curl feedback.
+// Aim arrow ahead of the ball: a slim flat stem and head with an ink rim, drawn in one call from
+// world-metre distances so its edges stay even at any camera height. Charging a shot fills it.
 const groundArrowMat = new T.ShaderMaterial({
   transparent: true,
   depthWrite: false,
   side: T.DoubleSide,
   uniforms: {
-    uTipColor: { value: new T.Color(0xfff7c8) },
-    uTailColor: { value: new T.Color(0xffc928) },
-    uOutlineColor: { value: new T.Color(0x0b120e) },
+    uColor: { value: new T.Color(0xf4efe4) },
+    uChargeColor: { value: new T.Color(0xf2b82e) },
+    uOutlineColor: { value: new T.Color(0x14201c) },
     uSize: { value: new T.Vector2(0.7, 2.0) },
     uOpacity: { value: 0.92 },
-    uMode: { value: 1.0 },
-    uGuide: { value: 0.0 },
     uPower: { value: 0.0 },
     uSweet: { value: 0.0 },
     uSpin: { value: 0.0 },
-    uStrokeBoost: { value: 1.0 },
-    uClock: { value: 0.0 },
-  },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: `
-    uniform vec3 uTipColor;
-    uniform vec3 uTailColor;
-    uniform vec3 uOutlineColor;
-    uniform vec2 uSize;
-    uniform float uOpacity;
-    uniform float uMode;
-    uniform float uGuide;
-    uniform float uPower;
-    uniform float uSweet;
-    uniform float uSpin;
-    uniform float uStrokeBoost;
-    uniform float uClock;
-    varying vec2 vUv;
-
-    void main() {
-      float W = max(uSize.x, 0.2);
-      float L = max(uSize.y, 0.4);
-      float boost = clamp(uStrokeBoost, 0.9, 1.32);
-
-      // World-space coordinates on the ground arrow quad (meters).
-      float y = vUv.y * L;
-      float yn = vUv.y;
-      float bend = uSpin * 0.24 * yn * yn;
-      float ax = abs((vUv.x - 0.5) * W - bend);
-
-      float aa = 0.015 * boost;
-      float yTip = L - 0.055 * boost;
-      float dShape;
-      float tailFade;
-      float sheen = 1.0;
-
-      if (uMode > 0.5) {
-        // On-ball precision tactical arrow: swept chevron head + tapered stem (world meters).
-        float headH = min(L * 0.62, 0.54 * boost);
-        float headW = min(W * 0.43, 0.275 * boost);
-        float yBase = yTip - headH;
-        float notchH = headH * 0.26;
-        float yNotch = yBase + notchH;
-
-        float outerLen = length(vec2(headW, headH));
-        float dOuter = (ax * headH + (y - yTip) * headW) / outerLen;
-        float rearLen = length(vec2(headW, notchH));
-        float dRear = (-ax * notchH - (y - yNotch) * headW) / rearLen;
-        float dHead = max(dOuter, dRear);
-
-        float stemT = clamp(y / max(yNotch, 0.12), 0.0, 1.0);
-        float stemW = mix(0.048, 0.082, stemT) * boost;
-        float stemTop = yNotch + 0.045 * boost;
-        float dStem = max(ax - stemW, max(0.04 - y, y - stemTop));
-        dShape = min(dHead, dStem);
-
-        float stemFade = smoothstep(0.03, min(0.36, L * 0.34), y);
-        tailFade = mix(stemFade, 1.0, smoothstep(yBase - 0.04, yNotch, y));
-
-        // Subtle segmented precision ticks along stem for corners, throw-ins & shot aim.
-        if (uGuide > 0.01 && y > 0.16 && y < yBase) {
-          float tick = 0.85 + 0.15 * smoothstep(0.05, 0.55, sin(y * 14.5));
-          sheen *= mix(1.0, tick, uGuide);
-        }
-      } else {
-        // Compact off-ball directional chevron (world meters).
-        float headH = min(L * 0.66, 0.42 * boost);
-        float headW = min(W * 0.43, 0.24 * boost);
-        float thick = 0.135 * boost;
-        float yBase = yTip - headH;
-        float edgeLen = length(vec2(headW, headH));
-        float dOuter = (ax * headH + (y - yTip) * headW) / edgeLen;
-        float dInner = -(ax * headH + (y - (yTip - thick)) * headW) / edgeLen;
-        float dCut = max(ax - headW, (yBase - thick * 0.25) - y);
-        dShape = max(max(dOuter, dInner), dCut);
-        tailFade = smoothstep(max(0.02, yBase - thick * 0.4), yBase + 0.06, y);
-      }
-
-      float borderW = (uMode > 0.5 ? 0.036 : 0.032) * boost;
-      float fillMask = 1.0 - smoothstep(-aa, aa, dShape);
-      float outlineMask = 1.0 - smoothstep(borderW - aa * 1.25, borderW + aa * 1.25, dShape);
-
-      vec3 bodyCol = mix(uTailColor, uTipColor, smoothstep(0.14, 0.86, yn));
-      // Subtle central ridge highlight for crisp depth on floodlit grass.
-      float coreLine = exp(-pow(ax / (0.042 * boost), 2.0)) * smoothstep(0.18, 0.84, yn);
-      bodyCol += vec3(0.15, 0.14, 0.11) * coreLine * uMode;
-
-      // Optional shot-charge fill progress & sweet-spot glow along the shaft.
-      if (uPower > 0.001 && uMode > 0.5) {
-        float chargeFill = smoothstep(uPower + 0.07, uPower - 0.04, yn);
-        vec3 chargeCol = mix(vec3(1.0, 0.72, 0.18), vec3(1.0, 0.98, 0.82), uSweet);
-        bodyCol = mix(bodyCol * 0.72, chargeCol, chargeFill);
-        if (uSweet > 0.01) {
-          float pulse = 0.94 + 0.06 * sin(uClock * 12.0);
-          bodyCol *= mix(1.0, 1.12 * pulse, uSweet);
-        }
-      }
-      bodyCol *= sheen;
-
-      float rimAlpha = clamp(outlineMask - fillMask, 0.0, 1.0) * (uMode > 0.5 ? 0.64 : 0.54);
-      float bodyAlpha = fillMask;
-      float combined = bodyAlpha + rimAlpha;
-      float totalAlpha = clamp(combined, 0.0, 1.0) * tailFade * uOpacity;
-      if (totalAlpha < 0.003) discard;
-
-      vec3 col = mix(uOutlineColor, bodyCol, bodyAlpha / max(combined, 1e-4));
-      gl_FragColor = vec4(col, totalAlpha);
-    }
-  `,
-})
-const groundArrow = mesh(new T.PlaneGeometry(1, 1), groundArrowMat)
-groundArrow.visible = false
-groundArrow.renderOrder = 4
-
-// Single-draw-call procedural runner ring with grounding contrast halo & directional arc accent.
-const circleMat = new T.ShaderMaterial({
-  transparent: true,
-  depthWrite: false,
-  side: T.DoubleSide,
-  uniforms: {
-    uColor: { value: new T.Color(0xffd63d) },
-    uAccentColor: { value: new T.Color(0xfff6cf) },
-    uOpacity: { value: 0.9 },
-    uOnBall: { value: 1.0 },
     uStrokeBoost: { value: 1.0 },
   },
   vertexShader: `
@@ -232,39 +89,102 @@ const circleMat = new T.ShaderMaterial({
   `,
   fragmentShader: `
     uniform vec3 uColor;
-    uniform vec3 uAccentColor;
+    uniform vec3 uChargeColor;
+    uniform vec3 uOutlineColor;
+    uniform vec2 uSize;
     uniform float uOpacity;
-    uniform float uOnBall;
+    uniform float uPower;
+    uniform float uSweet;
+    uniform float uSpin;
+    uniform float uStrokeBoost;
+    varying vec2 vUv;
+
+    void main() {
+      float L = uSize.y;
+      float boost = uStrokeBoost;
+      float yn = vUv.y;
+      float y = yn * L;
+      float ax = abs((vUv.x - 0.5) * uSize.x - uSpin * 0.24 * yn * yn);
+      float aa = max(fwidth(ax), fwidth(y)) * 0.75 + 0.004;
+
+      float yTip = L - 0.05 * boost;
+      float headH = min(L * 0.5, 0.36 * boost);
+      float headW = 0.23 * boost;
+      float yBase = yTip - headH;
+      float head = max((ax * headH + (y - yTip) * headW) / length(vec2(headW, headH)), yBase - y);
+      float stem = max(ax - 0.055 * boost, y - yBase - 0.02);
+      float d = min(head, stem);
+      float body = 1.0 - smoothstep(-aa, aa, d);
+      float rim = 1.0 - smoothstep(0.035 * boost - aa, 0.035 * boost + aa, d);
+
+      vec3 col = uColor;
+      if (uPower > 0.001) {
+        float filled = 1.0 - smoothstep(uPower - 0.02, uPower + 0.02, yn);
+        col = mix(mix(uColor, uOutlineColor, 0.45), mix(uChargeColor, uColor, uSweet * 0.55), filled);
+      }
+      float alpha = max(body, rim * 0.6) * smoothstep(0.0, 0.3, yn) * uOpacity;
+      if (alpha < 0.004) discard;
+      gl_FragColor = vec4(mix(uOutlineColor, col, body), alpha);
+      #include <colorspace_fragment>
+    }
+  `,
+})
+const groundArrow = mesh(new T.PlaneGeometry(1, 1), groundArrowMat)
+groundArrow.visible = false
+groundArrow.renderOrder = 4
+
+// The controlled player's marker: a thin ring whose arc is his stamina, with a small pointer on the
+// outside for his heading. It carries everything the old off-ball arrow did, so that one is gone.
+const circleMat = new T.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  side: T.DoubleSide,
+  uniforms: {
+    uColor: { value: new T.Color(0x56c2e0) },
+    uOpacity: { value: 0.95 },
+    uEnergy: { value: 1.0 },
+    uPointer: { value: 1.0 },
+    uStrokeBoost: { value: 1.0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 uColor;
+    uniform float uOpacity;
+    uniform float uEnergy;
+    uniform float uPointer;
     uniform float uStrokeBoost;
     varying vec2 vUv;
 
     void main() {
       vec2 p = (vUv - 0.5) * 2.0;
       float r = length(p);
-      float boost = clamp(uStrokeBoost, 0.9, 1.32);
-      float fwd = p.y / max(r, 1e-4);
-      float headingArc = smoothstep(0.76, 0.95, fwd);
-
-      float halfW = (0.036 + 0.011 * headingArc * uOnBall) * boost;
-      float d = abs(r - 0.72);
-      float aa = 0.018 * boost;
-
-      float ringFill = 1.0 - smoothstep(halfW - aa, halfW + aa, d);
-      float haloW = halfW + 0.044 * boost;
-      float halo = (1.0 - smoothstep(haloW - aa * 2.0, haloW + aa * 2.0, d)) * 0.44;
-
-      float rimAlpha = clamp(halo - ringFill, 0.0, 1.0);
-      float combined = ringFill + rimAlpha;
-      float totalAlpha = clamp(combined, 0.0, 1.0) * uOpacity;
-      if (totalAlpha < 0.003) discard;
-
-      vec3 ringCol = mix(uColor, uAccentColor, headingArc * (0.28 + 0.42 * uOnBall));
-      vec3 col = mix(vec3(0.04, 0.07, 0.06), ringCol, ringFill / max(combined, 1e-4));
-      gl_FragColor = vec4(col, totalAlpha);
+      float aa = max(fwidth(r), 0.012);
+      float half_ = 0.046 * uStrokeBoost;
+      float d = abs(r - 0.62) - half_;
+      // Stamina drains evenly from the back of the ring toward the heading.
+      float turn = abs(atan(p.x, p.y)) / 3.14159265;
+      float ta = aa / 3.14159265 / max(r, 0.2);
+      float lit = uEnergy > 0.985 ? 1.0 : 1.0 - smoothstep(uEnergy - ta, uEnergy + ta, turn);
+      // Pointer: a small solid triangle clear of the ring.
+      float w = 0.13 * uStrokeBoost;
+      float tri = max((abs(p.x) * 0.17 + (p.y - 0.95) * w) / length(vec2(0.17, w)), 0.78 - p.y);
+      tri = mix(1.0, tri, uPointer);
+      float body = max((1.0 - smoothstep(-aa, aa, d)) * mix(0.0, 1.0, lit), 1.0 - smoothstep(-aa, aa, tri));
+      float rim = max(1.0 - smoothstep(0.035 - aa, 0.035 + aa, d), 1.0 - smoothstep(0.035 - aa, 0.035 + aa, tri));
+      float alpha = max(body, rim * 0.55) * uOpacity;
+      if (alpha < 0.004) discard;
+      gl_FragColor = vec4(mix(vec3(0.007, 0.014, 0.012), uColor, body), alpha);
+      #include <colorspace_fragment>
     }
   `,
 })
-const circle = mesh(new T.PlaneGeometry(1.88, 1.88), circleMat)
+const circle = mesh(new T.PlaneGeometry(2, 2), circleMat)
 circle.visible = false
 circle.renderOrder = 2
 
@@ -275,7 +195,7 @@ const releaseMat = new T.ShaderMaterial({
   blending: T.AdditiveBlending,
   side: T.DoubleSide,
   uniforms: {
-    uColor: { value: new T.Color(0xdff2ff) },
+    uColor: { value: new T.Color(0xf4efe4) },
     uOpacity: { value: 0.0 },
     uProgress: { value: 0.0 },
     uStrokeBoost: { value: 1.0 },
@@ -306,6 +226,7 @@ const releaseMat = new T.ShaderMaterial({
       float alpha = ring * dirWeight * uOpacity;
       if (alpha < 0.003) discard;
       gl_FragColor = vec4(uColor * alpha, alpha);
+      #include <colorspace_fragment>
     }
   `,
 })
@@ -346,8 +267,8 @@ const trailMat = new T.ShaderMaterial({
   blending: T.AdditiveBlending,
   side: T.DoubleSide,
   uniforms: {
-    uHeadColor: { value: new T.Color(0xf4f9ff) },
-    uTailColor: { value: new T.Color(0x82b4e8) },
+    uHeadColor: { value: new T.Color(0xf4efe4) },
+    uTailColor: { value: new T.Color(0xa3947e) },
     uOpacity: { value: 0.46 },
     uPhase: { value: 0 },
     uSpin: { value: 0 },
@@ -385,6 +306,7 @@ const trailMat = new T.ShaderMaterial({
       float alpha = profile * headFade * tailFade * streak * uOpacity;
       if (alpha < 0.002) discard;
       gl_FragColor = vec4(col * alpha, alpha);
+      #include <colorspace_fragment>
     }
   `,
 })
@@ -401,34 +323,11 @@ const reduce =
 const cap = T.MathUtils.clamp
 
 const scratchNormal = new V()
-const ringMint = new T.Color(0x5eeeb1)
-const ringGold = new T.Color(0xffd63d)
-const ringCoral = new T.Color(0xff5f4d)
-const ringAccentOnBall = new T.Color(0xfff8dc)
-const ringAccentOffBall = new T.Color(0xdcf0ff)
-
-const arrowGoldTip = new T.Color(0xfff8cf)
-const arrowGoldTail = new T.Color(0xffc928)
-const arrowSetTip = new T.Color(0xffffff)
-const arrowSetTail = new T.Color(0xffd447)
-const arrowOffBallTip = new T.Color(0xeef6ff)
-const arrowOffBallTail = new T.Color(0x9bc4e8)
-const arrowOffsideTip = new T.Color(0xffe4b5)
-const arrowOffsideTail = new T.Color(0xff9f38)
-const arrowChargeTip = new T.Color(0xfff6cf)
-const arrowChargeTail = new T.Color(0xffa629)
-
-const pulsePassColor = new T.Color(0xdcf1ff)
-const pulseCrossColor = new T.Color(0xb8ecff)
-const pulseShotColor = new T.Color(0xffcf54)
-const pulseStarColor = new T.Color(0xfff4c2)
-
-const starHeadColor = new T.Color(0xfff7dc)
-const starTailColor = new T.Color(0xff6a1e)
-const powerHeadColor = new T.Color(0xf4f9ff)
-const powerTailColor = new T.Color(0x82b4e8)
-const crossHeadColor = new T.Color(0xf0f9ff)
-const crossTailColor = new T.Color(0x6ec4f2)
+const limewash = new T.Color(0xf4efe4)
+const saffron = new T.Color(0xf2b82e)
+const heart = new T.Color(0xe23b2e)
+const turquoise = new T.Color(0x56c2e0)
+const stone = new T.Color(0xa3947e)
 
 const aimState = createAimTrackerState()
 const pulseState = createReleasePulseState()
@@ -490,14 +389,7 @@ function updateReleasePulseVisual(clock: number, strokeBoost: number) {
     releaseMesh.visible = false
     return
   }
-  const color =
-    sample.kind === 'star'
-      ? pulseStarColor
-      : sample.kind === 'shot'
-        ? pulseShotColor
-        : sample.kind === 'cross'
-          ? pulseCrossColor
-          : pulsePassColor
+  const color = sample.kind === 'star' || sample.kind === 'shot' ? saffron : limewash
   releaseMat.uniforms.uColor.value.copy(color)
   releaseMat.uniforms.uOpacity.value = sample.opacity
   releaseMat.uniforms.uProgress.value = sample.progress
@@ -614,12 +506,11 @@ export function liveTrail(
   const viewScale = computeViewScale(camDist, camera.fov, camera.aspect, mobileGpu)
   const widthScale = cap(0.95 + (viewScale - 0.92) * 0.78, 0.95, 1.26)
 
-  const head = isStar ? starHeadColor : isCross ? crossHeadColor : powerHeadColor
-  const tail = isStar ? starTailColor : isCross ? crossTailColor : powerTailColor
+  const tail = isStar ? saffron : isCross ? turquoise : stone
   buildSlipstreamRibbon(
     count,
     spec.halfWidth * widthScale,
-    head,
+    limewash,
     tail,
     spec.opacity * fade,
     age,
@@ -750,14 +641,15 @@ export function indicators(
     const smoothDirX = Math.sin(step.yaw)
     const smoothDirZ = Math.cos(step.yaw)
     const compactOffBall = ctx.isMatch11v11 && !ctx.onBall
-    const baseWidth = compactOffBall ? 0.66 : 0.76
+    const baseWidth = 0.62
     const spinPad = ctx.charging ? Math.abs(ctx.spin) * 0.56 : 0
     const quadWidth = baseWidth * cap(viewScale, 0.94, 1.28) + spinPad
     const subtleBreath =
       !reduce.matches && (ctx.isCorner || ctx.isThrowIn) ? 0.025 * Math.sin(clock * 4.2) : 0
     const centerDist = step.arrowStart + step.arrowLength * 0.5 + subtleBreath
 
-    groundArrow.visible = !options?.suppressGroundArrow
+    // Off the ball the pointer on the ring already shows the heading.
+    groundArrow.visible = !options?.suppressGroundArrow && !compactOffBall
     groundArrow.rotation.set(Math.PI / 2, step.yaw, 0, 'YXZ')
     groundArrow.scale.set(quadWidth, step.arrowLength, 1)
     groundArrow.position.set(
@@ -766,41 +658,14 @@ export function indicators(
       step.anchorZ + smoothDirZ * centerDist,
     )
 
-    const tipCol = compactOffBall
-      ? arrowOffBallTip
-      : ctx.charging
-        ? arrowChargeTip
-        : ctx.offside
-          ? arrowOffsideTip
-          : ctx.isCorner || ctx.isThrowIn
-            ? arrowSetTip
-            : arrowGoldTip
-    const tailCol = compactOffBall
-      ? arrowOffBallTail
-      : ctx.charging
-        ? arrowChargeTail
-        : ctx.offside
-          ? arrowOffsideTail
-          : ctx.isCorner || ctx.isThrowIn
-            ? arrowSetTail
-            : arrowGoldTail
-
     const dirSign = smoothDirX < -1e-4 ? -1 : 1
-    groundArrowMat.uniforms.uTipColor.value.copy(tipCol)
-    groundArrowMat.uniforms.uTailColor.value.copy(tailCol)
+    groundArrowMat.uniforms.uColor.value.copy(ctx.offside && !ctx.charging ? heart : limewash)
     groundArrowMat.uniforms.uSize.value.set(quadWidth, step.arrowLength)
-    groundArrowMat.uniforms.uOpacity.value = compactOffBall
-      ? 0.66
-      : ctx.isCorner || ctx.isThrowIn || ctx.charging
-        ? 0.96
-        : 0.9
-    groundArrowMat.uniforms.uMode.value = compactOffBall ? 0.0 : 1.0
-    groundArrowMat.uniforms.uGuide.value = ctx.isCorner || ctx.isThrowIn || ctx.charging ? 1.0 : 0.0
+    groundArrowMat.uniforms.uOpacity.value = ctx.isCorner || ctx.isThrowIn || ctx.charging ? 0.95 : 0.8
     groundArrowMat.uniforms.uPower.value = ctx.charging ? ctx.chargePower : 0.0
     groundArrowMat.uniforms.uSweet.value = ctx.charging && ctx.sweetSpot ? 1.0 : 0.0
     groundArrowMat.uniforms.uSpin.value = ctx.charging ? -dirSign * ctx.spin : 0.0
     groundArrowMat.uniforms.uStrokeBoost.value = strokeBoost
-    groundArrowMat.uniforms.uClock.value = clock
 
     // Position and style runner stamina + heading ring.
     circle.visible = true
@@ -809,23 +674,12 @@ export function indicators(
     const ringScale = 1 + (viewScale - 1) * 0.16
     circle.scale.set(ringScale, ringScale, 1)
 
+    const stamina = energy === undefined ? 1 : clamp(energy)
     const ringColor = circleMat.uniforms.uColor.value as T.Color
-    let ringOpacity = compactOffBall ? 0.78 : 0.92
-    if (energy === undefined) {
-      ringColor.copy(ringGold)
-    } else if (energy < 0.35) {
-      ringColor.lerpColors(ringCoral, ringGold, clamp(energy / 0.35))
-      if (energy < 0.22 && !reduce.matches) {
-        ringOpacity = (compactOffBall ? 0.72 : 0.84) + 0.1 * Math.sin(clock * 7)
-      }
-    } else {
-      ringColor.lerpColors(ringGold, ringMint, clamp((energy - 0.35) / 0.45))
-    }
-    circleMat.uniforms.uAccentColor.value.copy(
-      compactOffBall ? ringAccentOffBall : ringAccentOnBall,
-    )
-    circleMat.uniforms.uOpacity.value = ringOpacity
-    circleMat.uniforms.uOnBall.value = compactOffBall ? 0.0 : 1.0
+    if (stamina < 0.35) ringColor.lerpColors(heart, saffron, stamina / 0.35)
+    else ringColor.lerpColors(saffron, turquoise, clamp((stamina - 0.35) / 0.2))
+    circleMat.uniforms.uEnergy.value = stamina
+    circleMat.uniforms.uPointer.value = compactOffBall ? 1 : 0
     circleMat.uniforms.uStrokeBoost.value = strokeBoost
   }
 
@@ -856,8 +710,8 @@ export function indicators(
   buildSlipstreamRibbon(
     count,
     (bright ? 0.21 : 0.138) * shotWidthScale,
-    bright ? starHeadColor : powerHeadColor,
-    bright ? starTailColor : powerTailColor,
+    limewash,
+    bright ? saffron : stone,
     bright ? 0.8 : 0.44,
     time,
     0,

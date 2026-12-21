@@ -86,7 +86,10 @@ try {
   await page.mouse.move(520, 345, { steps: 6 })
   await page.mouse.up()
   const dragged = await aim()
-  assert.ok(dragged.x > retained.x && dragged.elevation > retained.elevation)
+  // A drag carries the landing target: up the screen is further away, so the
+  // same angle needs more pace.
+  assert.ok(dragged.x > retained.x && dragged.speed > retained.speed)
+  assert.equal(dragged.elevation, retained.elevation)
   await page.locator('#lift').fill('22.5')
   await page.locator('#pace').fill('73')
   await page.keyboard.down('d')
@@ -146,7 +149,8 @@ try {
     await page.mouse.move(stick.x + stick.width / 2, stick.y + stick.height / 2)
     await page.mouse.down()
     await page.mouse.move(stick.x + stick.width * 0.37, stick.y + stick.height * 0.36)
-    await page.waitForFunction(a => fixture().manualAim.elevation > a.elevation && fixture().manualAim.x < a.x, before)
+    // Pushing the stick up sends the target away, so the cross needs more pace.
+    await page.waitForFunction(a => fixture().manualAim.speed > a.speed && fixture().manualAim.x < a.x, before)
     await page.mouse.up()
     const box = await page.locator('#shoot').boundingBox()
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -167,6 +171,20 @@ try {
       const valleys = scene.children.filter((x) => x.name === 'Skardu valley')
       return [nightStands.visible, daylight.value, soil.value, valleys.length, valleys[0].visible]
     }
+    // What the scenery of one ground costs: one draw per mesh, whether in view or not.
+    window.venueCost = (id) => {
+      const root = id === 'night' ? nightStands : scene.getObjectByName('Skardu valley').getObjectByName(id)
+      const cost = { draws: 1, triangles: 0, ranges: scene.children.filter((x) => x.name === 'Karakoram').length }
+      root.traverse((x) => {
+        if (!x.isMesh && !x.isLine && !x.isPoints) return
+        cost.draws++
+        const g = x.geometry
+        const corners = g.index ? g.index.count : g.attributes.position.count
+        if (x.isMesh) cost.triangles += (corners / 3) * (g.isInstancedBufferGeometry ? g.instanceCount : 1)
+      })
+      const shown = scene.getObjectByName('Skardu valley').children.filter((x) => x.visible).map((x) => x.name)
+      return { ...cost, shown }
+    }
   })
   for (const [id, expected] of [
     ['valley', [false, true, false, 1, true]],
@@ -174,6 +192,12 @@ try {
     ['skardu', [false, true, true, 1, true]],
   ]) {
     assert.deepEqual(await page.evaluate((id) => checkVenue(id), id), expected)
+    const cost = await page.evaluate((id) => venueCost(id), id)
+    console.log(id, JSON.stringify(cost))
+    // The budget that keeps a phone cool: 20 draws and 60 000 triangles.
+    assert.ok(cost.draws <= 20 && cost.triangles <= 60000, id + ' is over budget')
+    assert.equal(cost.ranges, 1)
+    if (id !== 'night') assert.deepEqual(cost.shown, [id])
     await page.waitForTimeout(300)
     await snap(id + '-free-kick')
   }

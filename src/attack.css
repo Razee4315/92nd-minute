@@ -1,45 +1,57 @@
+/* Counterattack: clock and score on top, thumbs in the corners. */
 .attack header {
   z-index: 2;
 }
 .attack #match {
-  display: flex;
-  align-items: center;
-  gap: 16px;
   position: absolute;
   left: 50%;
-  transform: translateX(-50%) skew(-7deg);
-  background: #04132df0;
-  padding: 8px 19px;
-  border-bottom: 3px solid #438dee;
-  border-radius: 4px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--limewash);
 }
 #match > b {
-  font: italic 800 29px var(--display);
+  display: grid;
+  place-items: center;
+  min-width: 68px;
+  padding: 0 12px;
+  font-size: 25px;
+  font-weight: 850;
+  font-stretch: 112%;
+  color: var(--limewash);
+  background: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-#remaining {
-  color: var(--gold);
-  min-width: 44px;
-  text-align: center;
+#match #goals {
+  min-width: 52px;
+  background: var(--green);
 }
 #match .late {
-  color: #ff6679;
+  background: #c62f23;
+}
+#match > div {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 6px 16px 9px;
 }
 #level {
-  display: block;
-  font: 600 16px var(--display);
-  margin-bottom: 4px;
-  text-align: center;
-  text-transform: uppercase;
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.1;
 }
 #match #attempts i {
-  width: 17px;
-  height: 6px;
+  height: 9px;
 }
 #breakBrief {
+  top: var(--under-bar);
   left: var(--pad);
-  top: clamp(86px, 13.5vh, 142px);
 }
+
+/* Over the players */
 #activeMark,
 #recipient {
   position: absolute;
@@ -48,98 +60,76 @@
   text-align: center;
 }
 #activeMark span {
-  background: var(--gold);
-  font: italic 800 19px var(--display);
-  padding: 0 8px 1px;
-  border-radius: 4px;
-  color: #081529;
-  text-shadow: none;
+  display: block;
+  min-width: 26px;
+  padding: 2px 7px 3px;
+  border-radius: 3px;
+  color: var(--ink);
+  background: var(--saffron);
+  font-size: 16px;
+  font-weight: 850;
+  line-height: 1.1;
 }
 #activeMark i {
   display: block;
+  width: 0;
+  margin: -1px auto 0;
   border: 7px solid transparent;
-  border-top-color: var(--gold);
-  width: 14px;
-  margin: 0 auto;
+  border-top-color: var(--saffron);
+}
+#recipient {
+  width: 15px;
+  height: 15px;
+  border: 3px solid var(--limewash);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--ink);
 }
 #recipient.edge {
-  background: #418cf1;
+  background: var(--turquoise);
 }
+.attack #target.sweet {
+  color: var(--good);
+}
+
 #radar {
   position: absolute;
   bottom: 11%;
   left: var(--pad);
   width: clamp(88px, 9vw, 147px);
   aspect-ratio: 114/112;
-  background: #03112e73;
-  border-radius: 4px;
+  border-radius: 3px;
+  background: #14201ca6;
 }
 #radar svg {
   width: 100%;
   height: 100%;
-  stroke: #deefff83;
-  stroke-width: 1.2;
+  stroke: #f4efe48c;
+  stroke-width: 1.4;
 }
 #radar i {
   position: absolute;
-  left: 0;
   top: 0;
-  transform: translate3d(0, 0, 0) translate(-50%, -50%);
-  background: #fff;
-  width: 6%;
+  left: 0;
+  width: 6.5%;
   aspect-ratio: 1;
   border-radius: 50%;
-  box-shadow: 0 0 3px #00142f;
+  background: var(--heart);
+  box-shadow: 0 0 0 1.5px var(--ink);
 }
 #radar i:nth-of-type(-n + 3) {
-  background: #4195ff;
+  background: var(--turquoise);
 }
 #radar i:last-child {
-  background: #ff8f48;
+  background: #fff;
 }
 #radar i.selected {
-  background: var(--gold);
-  width: 8%;
+  width: 8.5%;
+  background: var(--saffron);
 }
 #radar i.open {
-  outline: 1px solid #fff;
-  outline-offset: 1px;
+  box-shadow: 0 0 0 2px var(--limewash);
 }
-@media (max-width: 850px), (pointer: coarse) {
-  #radar {
-    bottom: auto;
-    top: 16%;
-    width: 76px;
-  }
-  #breakBrief {
-    left: auto;
-    right: var(--pad);
-    top: 116px;
-    align-items: flex-end;
-    max-width: min(210px, 48vw);
-  }
-}
-@media (orientation: portrait) {
-  #radar {
-    top: 16.5%;
-  }
-}
-@media (max-height: 540px) {
-  #radar {
-    width: 59px;
-  }
-}
-#recipient {
-  border: 2px solid white;
-  border-radius: 50%;
-  width: 13px;
-  height: 13px;
-  box-shadow: 0 1px 5px #0006;
-}
-.attack #target.sweet svg {
-  color: var(--mint);
-  filter: drop-shadow(0 0 9px #5eeeb1b8);
-}
+
 .moveKeys,
 #intro,
 #force,
@@ -148,394 +138,331 @@
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  text-align: center;
   width: max-content;
-  max-width: 95vw;
+  max-width: calc(100vw - 2 * var(--pad));
 }
 #intro {
-  bottom: 12%;
+  bottom: 13%;
   display: flex;
-  gap: 26px;
   align-items: center;
-  text-align: left;
-}
-.attack #playHud:has(#intro[hidden]) .moveKeys {
-  opacity: 0.78;
-}
-.attack #playHud:has(#force:not([hidden])) .moveKeys {
-  visibility: hidden;
-}
-#intro h1,
-#call {
-  font: italic 800 clamp(40px, 5vw, 90px)/1 var(--display);
-  margin: 0;
-  text-transform: uppercase;
-  letter-spacing: -0.035em;
+  gap: 32px;
+  padding: 18px 20px 19px 26px;
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--limewash);
 }
 #intro h1 {
-  font-size: clamp(31px, 5.5vh, 58px);
+  font-size: clamp(28px, 3vw, 44px);
 }
 #intro p {
-  font-size: 17px;
-  margin: 4px 0 0;
+  margin-top: 6px;
 }
 #introBest {
   display: block;
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--gold);
-  letter-spacing: 0.02em;
+  margin-top: 3px;
+  font-size: 14px;
+  color: var(--ink-soft);
 }
 #intro button {
-  width: 186px;
-  font-size: 19px;
+  min-width: 170px;
+  min-height: 60px;
+  font-size: 20px;
 }
 .moveKeys {
-  bottom: 5%;
+  bottom: 4%;
   display: flex;
-  gap: clamp(12px, 2.8vw, 54px);
-  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
 }
 .moveKeys span {
   display: flex;
   align-items: center;
   gap: 7px;
+  padding: 4px 11px 4px 4px;
+  border-radius: var(--radius);
+  background: var(--plate);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
 }
-.moveKeys kbd {
-  color: var(--gold);
+.attack #playHud:has(#force:not([hidden])) .moveKeys {
+  visibility: hidden;
 }
 #review {
   bottom: 6%;
-  font-size: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 #review span {
-  margin-right: 17px;
+  padding: 13px 16px 14px;
+  border-radius: var(--radius);
+  background: var(--plate);
+  font-weight: 700;
+  line-height: 1.3;
 }
 #force {
   bottom: 13%;
   width: min(320px, 64vw);
 }
-#force .forceHead {
+.forceHead {
   display: flex;
-  align-items: baseline;
   justify-content: center;
-  gap: 10px;
-}
-#force b {
-  font: italic 800 22px var(--display);
-  text-transform: uppercase;
+  gap: 8px;
+  width: fit-content;
+  margin: 0 auto 8px;
+  padding: 4px 12px 5px;
+  border-radius: var(--radius);
+  background: var(--plate);
+  font-weight: 750;
+  line-height: 1.2;
 }
 #forcePct {
-  font: italic 800 19px var(--display);
-  color: var(--gold);
   font-variant-numeric: tabular-nums;
 }
 #force.sweet #forcePct {
-  color: var(--mint);
-}
-#force .meter {
-  margin-top: 9px;
+  color: var(--good);
 }
 #call {
-  bottom: 12%;
-  color: var(--gold);
-  font-size: clamp(24px, 3vw, 48px);
+  bottom: 13%;
+  padding: 6px 18px 9px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--limewash);
+  font-size: clamp(22px, 2.6vw, 40px);
+  font-weight: 880;
+  font-stretch: 120%;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
 }
-#spin {
-  display: none;
-  position: absolute;
-  bottom: 145px;
-  right: max(5vw, var(--inset-right));
-  height: 34px;
-  width: 141px;
-  padding: 0;
-  font-size: 14px;
-  background: #061833bd;
-  transition:
-    background 0.14s,
-    border-color 0.14s,
-    color 0.14s;
-}
-#spin[data-curl='-1'],
-#spin[data-curl='1'] {
-  background: #ffda4826;
-  border-color: var(--gold);
-  color: var(--gold);
-}
+
+/* Touch */
+#spin,
 #stick,
 #pads {
   display: none;
+  position: absolute;
+}
+#stick,
+#pads {
+  bottom: max(calc(var(--inset-bottom) + 8px), 22px);
   touch-action: none;
   pointer-events: auto;
-  position: absolute;
-  bottom: max(22px, var(--inset-bottom));
 }
 #stick {
   left: max(6vw, var(--inset-left));
-  width: 120px;
-  height: 120px;
+  width: 124px;
+  height: 124px;
+  border: 2px solid #f4efe4b3;
   border-radius: 50%;
-  border: 2px solid #ffffff82;
-  background: #09192c59;
-  transition:
-    border-color 0.14s,
-    box-shadow 0.14s;
+  background: #14201c73;
 }
-#stick.active {
-  border-color: var(--gold);
-  box-shadow: 0 0 18px #ffda4842;
-}
+#stick.active,
 #stick.aimHint {
-  border-color: var(--mint);
-  box-shadow: 0 0 16px #5eeeb14d;
+  border-color: var(--limewash);
+  background: #14201c99;
 }
 #stick div {
   position: absolute;
   inset: 30%;
+  border: 2px solid var(--ink);
   border-radius: 50%;
-  background: #ffffff9c;
-  transition: transform 0.1s ease-out;
+  background: var(--limewash);
 }
 #stick.active div {
-  background: #ffda48de;
-  transition: none;
+  background: var(--turquoise);
+}
+#stick.aimHint div {
+  background: var(--saffron);
 }
 #pads {
-  grid-template-columns: repeat(2, 68px);
-  gap: 5px;
-  right: 5vw;
+  right: max(5vw, var(--inset-right));
+  grid-template-columns: repeat(2, 78px);
+  gap: 7px;
 }
 #pads button {
-  height: 56px;
-  font-size: 15px;
-  background: #071932b0;
-  border-color: #fff7;
+  min-height: 60px;
+  padding: 0;
+  border: 2px solid #f4efe4d9;
+  border-radius: 30px;
+  background: #14201cc7;
+  font-size: 16px;
+  font-weight: 750;
   touch-action: none;
 }
-#pads #strike {
-  background: var(--gold);
-  color: var(--navy);
-  font-weight: 700;
+#pads #pass {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--turquoise);
 }
-#pads #strike.charging {
-  box-shadow: 0 0 16px #ffda4878;
+#pads #strike {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--saffron);
+  font-weight: 850;
 }
 #pads #strike.charging.sweet {
-  background: var(--mint);
-  border-color: var(--mint);
-  box-shadow: 0 0 18px #5eeeb199;
+  background: var(--good);
 }
 #pads #run.active,
 #pads button.pressed,
 #pads button:active {
-  background: #328ae5;
-  border-color: #9dd1ff;
+  color: var(--ink);
+  border-color: var(--ink);
+  background: var(--limewash);
 }
-@media (pointer: coarse), (max-width: 850px) {
-  #spin {
-    display: block;
-  }
+#spin {
+  right: max(5vw, var(--inset-right));
+  bottom: calc(max(calc(var(--inset-bottom) + 8px), 22px) + 135px);
+  width: 163px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 15px;
+}
+#spin:is([data-curl='-1'], [data-curl='1']) {
+  color: var(--ink);
+  background: var(--limewash);
+}
+
+@media (max-width: 850px), (pointer: coarse) {
+  #spin,
   #stick {
     display: block;
   }
   #pads {
     display: grid;
   }
-  .moveKeys {
+  .moveKeys,
+  .attack #intro p {
     display: none;
+  }
+  #radar {
+    top: var(--under-bar);
+    bottom: auto;
+    width: 76px;
+  }
+  #breakBrief {
+    top: calc(var(--under-bar) + 46px);
+    right: var(--pad);
+    left: auto;
+    justify-items: end;
   }
   #intro {
     bottom: 5%;
-    display: block;
+    display: grid;
+    gap: 10px;
+    padding: 14px 16px 15px;
     text-align: center;
   }
-  #intro button {
-    margin-top: 9px;
+  #intro h1 {
+    font-size: 25px;
   }
   #force,
   #review {
     bottom: 5%;
   }
-  #intro p {
-    display: none;
-  }
   #force {
     width: min(260px, 33vw);
   }
-  #match #attempts i {
-    width: 10px;
-  }
-  #match #attempts {
-    gap: 3px;
+  .attack .logo {
+    display: none;
   }
   .attack #match {
-    padding: 5px 9px;
-    gap: 10px;
+    left: 0;
+    transform: none;
+  }
+  .attack nav {
+    margin-left: auto;
+  }
+}
+@media (max-width: 760px), (max-height: 540px) {
+  #match > b {
+    min-width: 56px;
+    font-size: 20px;
+  }
+  #match #goals {
+    min-width: 40px;
+  }
+  #match > div {
+    gap: 4px;
+    padding: 5px 11px 7px;
   }
   #level {
     font-size: 13px;
   }
-  #match > b {
-    font-size: 22px;
-  }
 }
-@media (orientation: portrait) {
-  #intro {
-    bottom: 17%;
+@media (max-aspect-ratio: 1/1) {
+  .attack .break {
+    top: var(--under-bar);
   }
-  #intro p {
+  .attack #intro {
+    bottom: max(24%, 218px);
+  }
+  .attack #intro p {
     display: block;
+    font-size: 15px;
   }
   #force {
+    bottom: 226px;
     width: 62%;
-    bottom: 20%;
-  }
-}
-@media (max-width: 610px) and (orientation: portrait) {
-  .attack #match {
-    top: 53px;
-    left: 0;
-    transform: skew(-6deg);
-  }
-  #breakBrief {
-    top: 112px;
-    right: var(--pad);
-    max-width: min(200px, 56vw);
-  }
-  #intro p {
-    font-size: 14px;
-  }
-  #intro {
-    bottom: max(20%, 155px);
-  }
-  #force {
-    bottom: 186px;
   }
   #call {
-    bottom: 26%;
-  }
-  #stick {
-    width: 100px;
-    height: 100px;
+    bottom: 28%;
   }
 }
-@media (max-height: 540px) and (orientation: landscape) {
-  #breakBrief {
-    top: 86px;
-    right: var(--pad);
-    left: auto;
-    align-items: flex-end;
-    max-width: 160px;
-    gap: 3px;
-  }
-  #breakBrief .challenge-pill {
-    padding: 3px 7px;
-    font-size: 11px;
-    gap: 4px;
-  }
-  #breakBrief .challenge-pill b {
-    font-size: 11px;
-  }
+@media (max-height: 540px) and (min-aspect-ratio: 1/1) {
   #breakBrief .challenge-pill em,
-  #breakBrief .challenge-streak {
-    display: none;
-  }
-  #breakBrief .challenge-pb {
-    padding: 2px 7px;
-    font-size: 11px;
-  }
-  #breakBrief .challenge-pb strong {
-    font-size: 14px;
-  }
+  #breakBrief .challenge-streak,
   #breakBrief .challenge-pb small {
     display: none;
   }
+  #radar {
+    width: 62px;
+  }
   #intro {
-    bottom: 5%;
-    max-width: 240px;
+    bottom: 4%;
+    gap: 7px;
+    padding: 9px 12px 11px;
   }
   #intro h1 {
-    font-size: 23px;
-  }
-  #intro p {
-    display: none;
+    font-size: 20px;
   }
   #introBest {
-    font-size: 11px;
-    margin-top: 2px;
+    font-size: 12px;
   }
   #intro button {
-    height: 35px;
-    margin-top: 6px;
+    min-height: 46px;
+    min-width: 150px;
+    font-size: 17px;
   }
   #stick {
-    height: 90px;
-    width: 90px;
+    width: 108px;
+    height: 108px;
+  }
+  #pads {
+    grid-template-columns: repeat(2, 70px);
+    gap: 5px;
   }
   #pads button {
-    height: 40px;
+    min-height: 50px;
+  }
+  #stick,
+  #pads {
+    bottom: max(calc(var(--inset-bottom) + 6px), 12px);
+  }
+  #spin {
+    bottom: calc(max(calc(var(--inset-bottom) + 6px), 12px) + 112px);
+    width: 145px;
+    min-height: 40px;
   }
   #force,
   #call {
-    bottom: 6%;
-    width: 32vw;
-  }
-  #force b,
-  #forcePct {
-    font-size: 17px;
-  }
-  #pads,
-  #stick {
-    bottom: 12px;
-  }
-  #spin {
-    bottom: 103px;
-    height: 29px;
+    bottom: 5%;
   }
 }
-@media (max-height: 360px) and (orientation: landscape) {
+@media (max-height: 360px) {
   #breakBrief .challenge-pb {
     display: none;
-  }
-}
-@media (orientation: portrait) and (max-height: 775px) {
-  #intro {
-    bottom: 145px;
-  }
-  #intro p {
-    display: none;
-  }
-  #intro h1 {
-    font-size: 28px;
-  }
-  #intro button {
-    height: 36px;
-  }
-  #spin {
-    height: 29px;
-    bottom: 138px;
-  }
-}
-@media (orientation: portrait) and (max-height: 650px) {
-  #intro h1 {
-    display: none;
-  }
-  #intro {
-    bottom: 143px;
-  }
-  #force {
-    bottom: 169px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  #stick,
-  #stick div,
-  #spin {
-    transition: none !important;
-  }
-}
-@media (pointer: coarse) {
-  .attack #target.sweet svg {
-    filter: none;
   }
 }

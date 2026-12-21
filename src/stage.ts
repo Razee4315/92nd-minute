@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { snapShadowTarget } from './cameraRig'
+import { soilHeader, soilUniforms } from './skarduPitch'
 export const detail = { value: 2 }
 export const mobileGpu =
   typeof window !== 'undefined' &&
@@ -10,6 +11,8 @@ export const preserveBuffer =
   /[?&](film|real|t|view)(=|&|$)/.test(location.search) || location.pathname.endsWith('realism.html')
 export const throttleShadows = mobileGpu && !preserveBuffer
 export const scene = new T.Scene()
+// The scene never moves. Leaving this on would force every child matrix to rebuild each frame.
+scene.matrixAutoUpdate = false
 // Match venues share the scene, floodlights, goals and player rigs.
 export const nightStands = new T.Group()
 scene.add(nightStands)
@@ -22,6 +25,8 @@ export const renderer = new T.WebGLRenderer({
   preserveDrawingBuffer: preserveBuffer,
   powerPreference: mobileGpu ? 'default' : 'high-performance',
 })
+// Reading shader logs forces the driver to finish compiling on the spot. Ask with ?debug.
+renderer.debug.checkShaderErrors = /[?&]debug(=|&|$)/.test(location.search)
 document.body.append(renderer.domElement)
 // A mobile GPU can drop the drawing context while the WebView stays alive.
 // Keep match state in memory while Three rebuilds its resources. Never
@@ -38,6 +43,14 @@ renderer.domElement.addEventListener('webglcontextlost', (event) => {
   document.body.append(recovery)
   recovery.showModal()
 })
+// Laptops with graphics built into the processor cannot hold the top tier, however
+// many cores they have.
+export const modestGpu = (() => {
+  const gl = renderer.getContext()
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
+  return /Intel(?!.*\bArc\b)|Radeon(\(TM\))? (Vega|R\d|Graphics)|SwiftShader|llvmpipe|Basic Render/i.test(name)
+})()
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   recovery?.close()
   recovery?.remove()
@@ -66,10 +79,13 @@ export const lights = lightOffsets.map(([x, z], i) => {
   light.position.set(x + 52.5, 54, z)
   light.target.position.x = 52.5
   scene.add(light, light.target)
-  light.castShadow = i < 2
+  // One sun, one shadow map. Contact blobs ground the feet. The light list never changes
+  // after loading, because every change would recompile every material mid-match.
+  light.castShadow = i === 0
+  light.visible = i < 2 || !mobileGpu
   const initialShadowSize = mobileGpu ? 1280 : 1536
   light.shadow.mapSize.set(initialShadowSize, initialShadowSize)
-  Object.assign(light.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 30, far: 140 })
+  Object.assign(light.shadow.camera, { left: -27, right: 27, top: 27, bottom: -27, near: 30, far: 140 })
   light.shadow.camera.updateProjectionMatrix()
   light.shadow.bias = -0.00036
   light.shadow.normalBias = 0.006
@@ -149,7 +165,7 @@ for (const x of [11, 52.5]) {
 }
 c.fillRect(9.15, -34.33, 0.115, 0.22)
 c.fillRect(-0.33, -24.85, 0.22, 0.115)
-const maxAniso = Math.min(mobileGpu ? 2 : 8, renderer.capabilities.getMaxAnisotropy())
+const maxAniso = Math.min(mobileGpu ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
 tex.wrapS = tex.wrapT = T.MirroredRepeatWrapping
 tex.anisotropy = maxAniso
 export const pitchMarkings = tex
@@ -158,77 +174,71 @@ const grass = loader.load('./grass.webp')
 grass.wrapS = grass.wrapT = T.RepeatWrapping
 grass.anisotropy = maxAniso
 export const matchNight = { value: false }
-const turf = new T.MeshStandardMaterial({ map: tex, roughness: 0.91 })
+// The pitch fills most of the screen, so it decides how hot a phone gets. A flat, dry
+// surface needs no gloss, and each ground compiles only its own code: leaving the
+// choice to the shader made every pixel pay for all three.
+const turf = new T.MeshLambertMaterial({ map: tex })
+turf.defines = {}
 turf.onBeforeCompile = (shader) => {
-  shader.uniforms.detail = detail
-  shader.uniforms.mobile = { value: mobileGpu ? 1 : 0 }
-  shader.uniforms.matchNight = matchNight
-  shader.uniforms.soil = soil
-  shader.uniforms.daylight = daylight
   shader.uniforms.grass = { value: grass }
+  if (turf.defines!.SOIL) Object.assign(shader.uniforms, soilUniforms())
   shader.fragmentShader =
-    'uniform float detail, mobile; uniform bool matchNight, soil, daylight; uniform sampler2D grass;\n' +
-    shader.fragmentShader
-      .replace(
-        '#include <map_fragment>',
-        `
+    'uniform sampler2D grass;\n' +
+    (turf.defines!.SOIL ? soilHeader : '') +
+    shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
  diffuseColor *= texture2D(map, vec2(vMapUv.x*2.,1.-vMapUv.y*2.));
  float white=smoothstep(.18,.42,diffuseColor.r);
  vec2 uvG=vMapUv*vec2(120.,75.);
+#ifdef SOIL
+ diffuseColor.rgb=skarduSoil(uvG, white)*1.04;
+#else
  float g=texture2D(grass,uvG*.245).g;
  float m=texture2D(grass,uvG*.038).g;
  diffuseColor.rgb*=vec3(1.08,.98,.93)*clamp(1.+(g-.41)*2.2+(m-.41)*.85,.32,1.68);
- // Elliptical spill from four banks, with a separate central overlap.
  vec2 field=uvG-vec2(60.,37.5);
- if(soil){
-    // Compact sand, patches of exposed clay and pale, scuffed goalmouths.
-    // Sample at oblique angles so earth never inherits the lawn's cut lines.
-    vec2 q=mat2(.8,.6,-.6,.8)*uvG;
-    float grit=texture2D(grass,q*.72).r;
-    float clay=texture2D(grass,q*.062).g;
-    float dust=texture2D(grass,uvG.yx*.019+clay*.024).g;
-    vec2 boot=vec2((abs(field.x)-49.)*.2,field.y*.145);
-    float wear=exp(-dot(boot,boot))+.52*exp(-dot(field,field)*.013);
-    float clayMix=clamp((dust-.31)*3.2+(clay-.41)*1.8+.42*wear,0.,1.);
-    vec3 sand=mix(vec3(.225,.126,.078),vec3(.415,.286,.181),clayMix);
-    sand*=clamp(1.+(grit-.41)*1.85+(g-.41)*.92,.54,1.5);
-    diffuseColor.rgb=mix(sand,vec3(.94,.904,.8)*(.86+.32*grit),white);
- }else{
+ // Directional nap reverses on either side of the halfway line.
+ float lane=smoothstep(-.12,.12,field.x);
+#ifdef DAYLIGHT
+ float flood=1.09;
+#else
+ // Elliptical spill from four banks, with a separate central overlap.
  vec2 bank=(abs(field)-vec2(34.,16.))/vec2(19.,14.);
  float flood=.46+.72*exp(-dot(bank,bank))+.45*exp(-dot(field,field)*.00165);
  float endBand=(abs(field.x)-42.)/12.;
  flood+=.19*exp(-(endBand*endBand+field.y*field.y*.003));
- // Directional nap reverses on either side of the halfway line.
- float lane=smoothstep(-.12,.12,field.x);
- diffuseColor.rgb*=(daylight ? 1.05 : flood)*mix(1.,mix(.96,1.04,lane),1.-white);
- if(matchNight){
-    // Two cuts of grass, fine scuff marks, and wear in the goalmouth.
-    float cut=g;
-    float nap=m;
-    if(!(detail<.5 || (mobile>.5 && detail<1.5))){
-      vec2 fiber=mat2(.8,.6,-.6,.8)*uvG;
-      cut=texture2D(grass,fiber*vec2(.54,.84)).g;
-      nap=texture2D(grass,uvG*vec2(.086,.22)).g;
-    }
-
-    float recess=1.-smoothstep(.22,.32,nap*.6+cut*.4);
-    vec2 mouth=(abs(field)-vec2(51.,0.))*vec2(.46,.31);
-    float wear=exp(-dot(mouth,mouth));
-    vec3 green=vec3(1.18,1.55,.83)*clamp(1.+(cut-.41)*1.54+(nap-.41)*.69,.48,1.48);
-    green=mix(green,vec3(1.88,1.16,.68),wear*.7+recess*.29);
-    diffuseColor.rgb*=mix(green,vec3(.85+cut*.23),white);
- }
- }
+#endif
+ diffuseColor.rgb*=flood*mix(1.,mix(.96,1.04,lane),1.-white);
+#ifdef MATCH_GRASS
+ // Two cuts of grass, fine scuff marks, and wear in the goalmouth.
+ float cut=g,nap=m;
+#ifdef FINE
+ vec2 fiber=mat2(.8,.6,-.6,.8)*uvG;
+ cut=texture2D(grass,fiber*vec2(.54,.84)).g;
+ nap=texture2D(grass,uvG*vec2(.086,.22)).g;
+#endif
+ float recess=1.-smoothstep(.22,.32,nap*.6+cut*.4);
+ vec2 mouth=(abs(field)-vec2(51.,0.))*vec2(.46,.31);
+ float wear=exp(-dot(mouth,mouth));
+ vec3 green=vec3(1.18,1.55,.83)*clamp(1.+(cut-.41)*1.54+(nap-.41)*.69,.48,1.48);
+ green=mix(green,vec3(1.88,1.16,.68),wear*.7+recess*.29);
+ diffuseColor.rgb*=mix(green,vec3(.85+cut*.23),white);
+#endif
+#endif
  `,
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `
-    if(matchNight) outgoingLight-=.84*(reflectedLight.directSpecular+reflectedLight.indirectSpecular);
-    #include <opaque_fragment>
-    `,
-      )
+    )
 }
+/** Pick the pitch surface. Call after changing soil, matchNight, daylight or detail. */
+export function resurface() {
+  const next = soil.value ? { SOIL: 1 } : { ...(daylight.value && { DAYLIGHT: 1 }), ...(matchNight.value && { MATCH_GRASS: 1 }), ...(detail.value > 1.5 && { FINE: 1 }) }
+  const key = JSON.stringify(next)
+  if (key === turf.userData.key) return
+  turf.userData.key = key
+  turf.defines = next
+  turf.needsUpdate = true
+}
+resurface()
 const field = mesh(new T.PlaneGeometry(120, 75), turf, 52.5)
 field.rotation.x = -Math.PI / 2
 field.receiveShadow = true

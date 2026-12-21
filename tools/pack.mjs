@@ -33,7 +33,8 @@ for(const name of ['run_fast_01','run_fast_02','run_neutral_01','run_slow_01','r
  const ids=nodes.map((_,i)=>i).filter(i=>frames.some(row=>rig[i].slice(5).some((v,j)=>Math.abs(row[i*4+1+j]-v)>.0001)))
  clips[name]={ids,frames:frames.map(row=>[row[0],...ids.flatMap(i=>row.slice(1+i*4,5+i*4))])}
 }
-writeFileSync(out+'motion.json',JSON.stringify({rig,clips}))
+// Base for tools/motion/build.mjs, which writes the shipped motion.bin.
+writeFileSync('.capture/motion.json',JSON.stringify({rig,clips}))
 function pack(model,body=false){
  let mesh
  model.traverse(o=>{if(o.isSkinnedMesh)mesh=o})

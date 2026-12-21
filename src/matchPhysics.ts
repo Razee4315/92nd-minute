@@ -7,13 +7,19 @@ const _a = new V()
 const _perp = new V()
 const _axis = new V()
 const _q = new Quaternion()
-const _targetWish = new V()
 const _ballStepResult = { bounced: false, impactSpeed: 0 }
 
 export const DRAG_K = 0.013
 export const GRAVITY = 9.81
 export const TURF_FRICTION = 1.32
 export const SLOW_TURF_FRICTION = 1.9
+/** Dry earth grabs a rolling ball harder than cut turf. */
+export const SOIL_FRICTION = 1.24
+/** Sliding friction (m/s2) while a struck ball still skids faster than it rolls. */
+const SKID_GRASS = 4.1
+const SKID_SOIL = 5.2
+/** A leather shell settles with 40% of its slip lost from travel and 60% gained as roll. */
+const SHELL = 0.4
 export const POST_Z = 3.66
 export const CROSSBAR_Y = 2.5
 export const WOODWORK_RADIUS = 0.168
@@ -31,6 +37,13 @@ export type SpinState = {
   top: number
   /** Remaining visual spin intensity for airborne rotation. */
   rate: number
+  /**
+   * Forward surface speed of the ball (spin x radius, m/s). Equal to ground speed when rolling,
+   * lower while skidding, negative with backspin. Left undefined it is taken from the motion.
+   */
+  roll?: number
+  /** Which way the ball set off along X, so a curling cross keeps bending the same way throughout. */
+  way?: number
   /** Knuckleball vortex instability intensity (0..1) on straight high-power strikes. */
   knuckle?: number
 }
@@ -40,16 +53,17 @@ export function clearSpin(spin: SpinState) {
   spin.top = 0
   spin.rate = 0
   spin.knuckle = 0
+  spin.roll = spin.way = undefined
 }
 
 /**
  * Unit vector perpendicular to horizontal ball travel, oriented toward +Z (screen-down)
  * so left/right screen curl feels consistent regardless of attacking direction.
  */
-export function lateralPerp(vx: number, vz: number, out = new V()) {
+export function lateralPerp(vx: number, vz: number, out = new V(), way?: number) {
   const hSpeed = Math.hypot(vx, vz)
   if (hSpeed < 1e-4) return out.set(0, 0, 1)
-  const dirSign = vx < -1e-4 ? -1 : 1
+  const dirSign = way ?? (vx < -1e-4 ? -1 : 1)
   return out.set((-dirSign * vz) / hSpeed, 0, (dirSign * vx) / hSpeed)
 }
 
@@ -70,23 +84,39 @@ export function stepBallPhysics(
   const speed = v.length()
   const hSpeed = Math.hypot(v.x, v.z)
 
+  let roll = spin.roll ?? (ground ? hSpeed : spin.top * 3)
+
+  if (Math.abs(spin.side) <= 0.01) spin.way = undefined
+  else spin.way ??= v.x < -1e-4 ? -1 : 1
+
   const a = _a.copy(v).multiplyScalar(-DRAG_K * speed)
 
   if (ground) {
     if (hSpeed > 1e-4) {
-      // Slightly higher turf resistance at low rolling speeds so gentle passes settle crisply.
-      const lowFactor = 1 - smooth((hSpeed - 1.2) / 3.4)
-      const mu = TURF_FRICTION + (SLOW_TURF_FRICTION - TURF_FRICTION) * lowFactor
-      // Firm packed earth carries a rolling ball farther than cut turf.
-      const decel = Math.min(mu * (surface === 'soil' ? 0.84 : 1), hSpeed / h)
+      const soil = surface === 'soil'
+      const slip = hSpeed - roll
+      let decel: number
+      if (Math.abs(slip) > 0.06) {
+        // Struck balls skid first. Sliding friction trades travel for spin until the
+        // leather grips, then only the gentler rolling resistance is left.
+        const lost = Math.min((soil ? SKID_SOIL : SKID_GRASS) * h, Math.abs(slip) * SHELL)
+        decel = (Math.sign(slip) * lost) / h
+        roll += Math.sign(slip) * lost * ((1 - SHELL) / SHELL)
+      } else {
+        // Slightly higher turf resistance at low rolling speeds so gentle passes settle crisply.
+        const lowFactor = 1 - smooth((hSpeed - 1.2) / 3.4)
+        const mu = TURF_FRICTION + (SLOW_TURF_FRICTION - TURF_FRICTION) * lowFactor
+        decel = Math.min(mu * (soil ? SOIL_FRICTION : 1), hSpeed / h)
+        roll = Math.max(0, hSpeed - decel * h)
+      }
       a.x -= (v.x / hSpeed) * decel
       a.z -= (v.z / hSpeed) * decel
       // Grass-skid lateral swerve so curled ground through balls bend around defenders back onto target.
       if (Math.abs(spin.side) > 0.01) {
-        const perp = lateralPerp(v.x, v.z, _perp)
+        const perp = lateralPerp(v.x, v.z, _perp, spin.way)
         a.addScaledVector(perp, spin.side * cap(hSpeed / 18, 0.15, 1) * 0.42)
       }
-    }
+    } else roll = 0
     spin.side *= Math.exp(-h * 1.45)
     spin.top *= Math.exp(-h * 5.0)
     spin.rate *= Math.exp(-h * 3.0)
@@ -97,7 +127,7 @@ export function stepBallPhysics(
       // Sub-linear Magnus scaling sustains late-flight whip and dip as aerodynamic drag slows the ball.
       const speedScale = Math.pow(cap(hSpeed / 22, 0.2, 1.35), 0.62)
       if (Math.abs(spin.side) > 0.01) {
-        const perp = lateralPerp(v.x, v.z, _perp)
+        const perp = lateralPerp(v.x, v.z, _perp, spin.way)
         a.addScaledVector(perp, spin.side * speedScale)
       }
       if (Math.abs(spin.top) > 0.01) {
@@ -105,7 +135,7 @@ export function stepBallPhysics(
         a.y -= spin.top * speedScale * lateDip
       }
       if (spin.knuckle && spin.knuckle > 0.01 && hSpeed > 9) {
-        const perp = lateralPerp(v.x, v.z, _perp)
+        const perp = lateralPerp(v.x, v.z, _perp, spin.way)
         const kn = spin.knuckle * cap((hSpeed - 9) / 14, 0, 1)
         const phase = p.x * 0.37 + p.z * 0.29 + p.y * 0.61
         const flutter = Math.sin(phase * 1.45) * 1.85 + Math.cos(phase * 0.82) * 0.95
@@ -138,23 +168,34 @@ export function stepBallPhysics(
     impactSpeed = -v.y
     if (impactSpeed > 0.44) {
       bounced = true
-      // Lively pitch restitution, slightly more damped on heavy slams.
-      const restitution = cap(0.55 - 0.011 * impactSpeed, 0.41, 0.55)
-      v.y = impactSpeed * (restitution + (surface === 'soil' ? 0.055 : 0))
+      // Lively pitch restitution, slightly more damped on heavy slams. Packed earth is
+      // livelier and never quite level: the same pebble always throws the ball the same way.
+      const soil = surface === 'soil'
+      let restitution = cap(0.55 - 0.011 * impactSpeed, 0.41, 0.55) + (soil ? 0.055 : 0)
+      if (soil) restitution *= 1 + 0.09 * Math.sin(p.x * 7.3 + p.z * 11.9)
+      v.y = impactSpeed * restitution
 
-      // Wet-turf spin bite: backspin checks up harder, topspin skids forward faster.
-      const steepness = cap(impactSpeed / Math.max(1.5, hSpeed), 0, 1.4)
-      const spinKick =
-        spin.top < 0
-          ? cap(spin.top * 0.036, -0.1, 0)
-          : cap(spin.top * 0.024, 0, 0.055)
-      const retain = cap(0.955 - steepness * 0.095 + spinKick, 0.72, 0.985)
-      v.x *= retain
-      v.z *= retain
+      // The contact patch grips against the slip between travel and spin. Backspin checks
+      // up, topspin kicks on, and a flat skidding ball picks up forward roll.
+      if (hSpeed > 1e-3) {
+        const slip = hSpeed - roll
+        const grip = Math.min((soil ? 0.3 : 0.25) * (1 + restitution) * impactSpeed, SHELL * Math.abs(slip))
+        const kick = Math.sign(slip) * grip
+        const keep = Math.max(0.3, (hSpeed - kick) / hSpeed) * (1 - 0.018 * Math.min(1.4, impactSpeed / 5))
+        roll += kick * ((1 - SHELL) / SHELL)
+        v.x *= keep
+        v.z *= keep
+        if (soil && impactSpeed > 1.2) {
+          const skew = 0.045 * Math.sin(p.x * 5.1 - p.z * 8.7) * Math.min(1, impactSpeed / 5)
+          const vx = v.x
+          v.x -= v.z * skew
+          v.z += vx * skew
+        }
+      }
 
       // Side-spin grips turf slightly on bounce, adding subtle lateral kick.
       if (Math.abs(spin.side) > 0.25 && hSpeed > 1) {
-        const perp = lateralPerp(v.x, v.z, _perp)
+        const perp = lateralPerp(v.x, v.z, _perp, spin.way)
         v.addScaledVector(perp, cap(spin.side * 0.06, -0.8, 0.8))
       }
 
@@ -169,34 +210,16 @@ export function stepBallPhysics(
     }
   }
 
-  // Update visual ball orientation quaternion: exact no-slip rolling on grass,
-  // realistic sidespin + topspin/backspin rotation in flight.
-  if (ground) {
-    _axis.crossVectors(up, v)
-    const len = _axis.length()
-    if (len > 1e-4) {
-      q.premultiply(_q.setFromAxisAngle(_axis.divideScalar(len), (len * h) / R))
-    }
-    if (Math.abs(spin.side) > 0.1) {
-      const dirSign = v.x < -1e-4 ? -1 : 1
-      q.premultiply(_q.setFromAxisAngle(up, -dirSign * spin.side * 0.85 * h))
-    }
-  } else {
-    _axis.crossVectors(up, v)
-    const hLen = _axis.length()
-    if (hLen > 1e-4) {
-      // Backspin rotates opposite rolling direction; topspin accelerates forward spin; knuckleballs tumble slowly.
-      const knScale = spin.knuckle ? 1 - 0.65 * cap(spin.knuckle, 0, 1) : 1
-      const pitchSpin = ((hLen / R) * 0.23 + spin.top * 3.8) * knScale
-      q.premultiply(_q.setFromAxisAngle(_axis.divideScalar(hLen), pitchSpin * h))
-    }
-    if (Math.abs(spin.side) > 0.1) {
-      // Positive side-spin curves +Z; for +X flight, CCW-from-above (+Y) bends -Z,
-      // so align visual spin with the true Magnus sense.
-      const dirSign = v.x < -1e-4 ? -1 : 1
-      const yawSpin = -dirSign * spin.side * 2.2
-      q.premultiply(_q.setFromAxisAngle(up, yawSpin * h))
-    }
+  spin.roll = roll
+  // The visible spin is the simulated spin: roll along travel, plus sidespin about the vertical.
+  _axis.crossVectors(up, v)
+  const len = _axis.length()
+  if (len > 1e-4) q.premultiply(_q.setFromAxisAngle(_axis.divideScalar(len), (roll * h) / R))
+  if (Math.abs(spin.side) > 0.1) {
+    // Positive side-spin curves +Z; for +X flight, CCW-from-above (+Y) bends -Z,
+    // so align visual spin with the true Magnus sense.
+    const dirSign = v.x < -1e-4 ? -1 : 1
+    q.premultiply(_q.setFromAxisAngle(up, -dirSign * spin.side * (ground ? 0.85 : 2.2) * h))
   }
 
   _ballStepResult.bounced = bounced
@@ -415,6 +438,45 @@ export function launchHorizontalSpeed(distance: number, duration: number, ground
   return cap(dragSpeed + turfComp, 2.5, 32)
 }
 
+const _probeBall: BallBody = { p: new V(), v: new V(), q: new Quaternion() }
+const _probeSpin: SpinState = { side: 0, top: 0, rate: 0, roll: 0 }
+const _run = { t: 0 }
+/** Share of launch speed that a side-foot pass already carries as forward roll. */
+export const PASS_ROLL = 0.62
+
+/** Speed left after a side-footed ball has run `distance` metres, 0 when it stops short. */
+function groundRun(distance: number, launch: number, surface: 'grass' | 'soil') {
+  _probeBall.p.set(0, R, 0)
+  _probeBall.v.set(launch, 0, 0)
+  _probeSpin.side = _probeSpin.top = _probeSpin.rate = 0
+  _probeSpin.roll = launch * PASS_ROLL
+  _run.t = 0
+  while (_probeBall.p.x < distance && _run.t < 6) {
+    stepBallPhysics(_probeBall, _probeSpin, 0.02, false, surface)
+    _run.t += 0.02
+    if (_probeBall.v.x < 0.15) return 0
+  }
+  return _probeBall.v.x
+}
+/**
+ * Launch speed for a ground pass that should still travel at `arrive` m/s when it reaches
+ * `distance`, through the skid, the roll and the air. Runs once per kick.
+ */
+export function groundLaunchSpeed(distance: number, arrive: number, surface: 'grass' | 'soil') {
+  let lo = arrive
+  let hi = 34
+  for (let i = 0; i < 9; i++) {
+    const mid = (lo + hi) * 0.5
+    if (groundRun(distance, mid, surface) < arrive) lo = mid
+    else hi = mid
+  }
+  return hi
+}
+export function groundPassTime(distance: number, launch: number, surface: 'grass' | 'soil') {
+  groundRun(distance, launch, surface)
+  return _run.t
+}
+
 export type RoleTraits = {
   /** Relative top pace multiplier (~0.96 - 1.05). */
   pace: number
@@ -487,6 +549,11 @@ export type KinematicRunner = {
   energy: number
   dive: number
   role: number
+  /** Current acceleration, carried between steps so effort ramps up instead of switching on. */
+  ax?: number
+  az?: number
+  /** Body yaw rate (rad/s). */
+  turn?: number
 }
 
 export type KinematicOpts = {
@@ -500,14 +567,39 @@ export type KinematicOpts = {
   lookWish?: V
   /** Defensive jockey/contain mode: preserve facing toward carrier without velocity-facing fight or extra backpedal throttle. */
   jockey?: boolean
+  /** How quickly the legs take up a new effort, in seconds. Shortest for the player under the thumb. */
+  ramp?: number
+  /** Share of the available braking and drive this runner is willing to spend (0..1). */
+  effort?: number
 }
 
 /**
- * Momentum-based athletic runner step:
- * - Crisp off-the-mark burst with natural top-end build-up
- * - High lateral grip & pivot speed during close-control jogging
- * - Realistic sprint inertia & carving lean on sharp high-speed cuts
- * - Smooth face rotation even when initiating turns from rest
+ * Turns the body with its own inertia: the hips wind up, swing and settle. Yaw changes
+ * in play go through here, so nothing downstream sees the facing jump.
+ */
+export function turnToward(
+  p: Pick<KinematicRunner, 'face' | 'turn'>,
+  yaw: number,
+  h: number,
+  maxRate: number,
+  stiffness = 13,
+) {
+  const current = Math.atan2(p.face.x, p.face.z)
+  const diff = Math.atan2(Math.sin(yaw - current), Math.cos(yaw - current))
+  // Never ask for more than closes the gap this step, so 30 Hz settles like 120 Hz.
+  const want = cap(diff * Math.min(stiffness, 0.8 / h), -maxRate, maxRate)
+  const rate = p.turn ?? 0
+  const swing = maxRate * 14 * h
+  p.turn = rate + cap(want - rate, -swing, swing)
+  const at = current + p.turn * h
+  p.face.set(Math.sin(at), 0, Math.cos(at))
+}
+
+/**
+ * Friction-limited runner. Effort is split along and across the direction of travel:
+ * - the drive is strongest off the mark and fades towards top pace, so a run builds
+ * - turning is limited by grip, so the radius grows with speed; sharp changes plant and push off again
+ * - the hips lead the feet into a turn, and the lean follows the real sideways force
  */
 export function stepPlayerKinematics(
   p: KinematicRunner,
@@ -515,84 +607,88 @@ export function stepPlayerKinematics(
   h: number,
   opts: KinematicOpts,
 ) {
-  const prevSpeed = p.vel.length()
-  const wishSpeed = wish.length()
+  const speed = Math.hypot(p.vel.x, p.vel.z)
+  let wx = wish.x
+  let wz = wish.z
+  let want = Math.hypot(wx, wz)
   const fatigue = 0.84 + 0.16 * smooth(p.energy / 0.55)
-  const agility = opts.traits.agility * fatigue
+  const agility = opts.traits.agility * fatigue * (opts.effort ?? 1)
+  const sprintLoad = smooth((speed - 5.3) / 2.6)
 
-  // Compute alignment between current velocity and desired velocity.
-  let align = 1
-  if (prevSpeed > 0.35 && wishSpeed > 0.2) {
-    align = (p.vel.x * wish.x + p.vel.z * wish.z) / (prevSpeed * wishSpeed)
+  // Outfielders cannot backpedal at full forward sprint speed.
+  if (p.role && !opts.jockey && want > 0.2) {
+    const slow = 0.82 + 0.18 * Math.max(0, (wx * p.face.x + wz * p.face.z) / want)
+    wx *= slow
+    wz *= slow
+    want *= slow
   }
 
-  // Decompose acceleration vs braking vs lateral cutting.
-  const sprintLoad = smooth((prevSpeed - 5.3) / 2.6)
-  const braking = wishSpeed < prevSpeed - 0.4 || align < 0.2
-  const reversing = align < -0.25 && prevSpeed > 1.2
-
-  let accel: number
-  if (reversing) {
-    // Hard plant-and-cut deceleration: quicker in close control, carries genuine momentum at full sprint.
-    accel = (opts.closeControl ? 18.2 : 14.5 - 3.6 * sprintLoad) * agility
-  } else if (braking) {
-    accel = (opts.closeControl ? 16.5 : 13.8 - 2.8 * sprintLoad) * agility
-  } else {
-    // Forward / diagonal burst: snappy off the mark, smoothly tapering near top speed.
-    const burst = 1 - smooth((prevSpeed - 2.2) / 6.2)
-    accel = (9.8 + 4.8 * burst + (opts.closeControl ? 1.8 : 0)) * agility
+  // Travel axis: where the momentum points, or where the player wants to go from rest.
+  let ux = p.face.x
+  let uz = p.face.z
+  if (speed > 0.3) {
+    ux = p.vel.x / speed
+    uz = p.vel.z / speed
+  } else if (want > 0.05) {
+    ux = wx / want
+    uz = wz / want
   }
+  const align = want > 0.2 && speed > 0.3 ? (ux * wx + uz * wz) / want : 1
+  // Carry most of the pace through a gentle bend. Past a right angle, brake for real.
+  const along = align > 0 ? want * (align + (1 - align) * 0.72 * align) : want * align
+  const across = ux * wz - uz * wx
 
-  // Subtle facing/backpedal asymmetry so outfielders cannot backpedal at full forward sprint speed.
-  const targetWish = _targetWish.copy(wish)
-  if (p.role && !opts.jockey && wishSpeed > 0.2) {
-    const moveDotFace = (wish.x * p.face.x + wish.z * p.face.z) / wishSpeed
-    targetWish.multiplyScalar(0.85 + 0.15 * Math.max(0, moveDotFace))
+  const drive = (opts.closeControl ? 20.5 : 19) * agility * Math.max(0.1, 1 - speed / 10.6)
+  const plant = align < -0.2 && speed > 1.6 ? 1.18 : 1
+  const brake = (opts.closeControl ? 17.5 : 15.2 - 2.6 * sprintLoad) * agility * plant
+  const grip = (opts.closeControl ? 20.5 - 4 * sprintLoad : 17.2 - 4.2 * sprintLoad) * agility
+  const push = cap((along - (p.vel.x * ux + p.vel.z * uz)) * 9, -brake, drive)
+  const side = cap(across * 11, -grip, grip)
+  const blend = 1 - Math.exp(-h / (opts.ramp ?? 0.045))
+  let ax = p.ax ?? 0
+  let az = p.az ?? 0
+  ax += (ux * push - uz * side - ax) * blend
+  az += (uz * push + ux * side - az) * blend
+  p.vel.x += ax * h
+  p.vel.z += az * h
+  let newSpeed = Math.hypot(p.vel.x, p.vel.z)
+  if (want < 0.02 && newSpeed < 0.07) {
+    p.vel.set(0, 0, 0)
+    ax = az = newSpeed = 0
   }
-  // At high sprint speeds, sharp lateral cuts naturally scrub a bit of speed (realistic foot plant).
-  if (prevSpeed > 5.8 && wishSpeed > 4.6 && align < 0.65) {
-    const cutSeverity = cap((0.65 - align) / 1.4, 0, 1)
-    const carryPenalty = opts.carrying ? 0.24 : 0.16
-    targetWish.multiplyScalar(1 - cutSeverity * sprintLoad * carryPenalty)
-  }
-
-  const deltaV = targetWish.sub(p.vel)
-  const maxDV = h * accel
-  if (deltaV.lengthSq() > maxDV * maxDV) deltaV.setLength(maxDV)
-  p.vel.add(deltaV)
+  p.ax = ax
+  p.az = az
 
   p.pos.addScaledVector(p.vel, h)
   p.pos.x = cap(p.pos.x, -0.75, 105.75)
   p.pos.z = cap(p.pos.z, -34.65, 34.65)
 
-  // Compute expressive, physically grounded banking angle from lateral acceleration & turn demand.
-  const newSpeed = p.vel.length()
-  const turnCross = p.face.x * wish.z - p.face.z * wish.x
-  const latAccel = (p.face.x * deltaV.z - p.face.z * deltaV.x) / Math.max(1e-4, h)
-  const desiredBank = cap(
-    (turnCross * 0.036 + latAccel * 0.011) * smooth(Math.max(newSpeed, wishSpeed) / 1.5),
-    -0.31,
-    0.31,
-  )
-  p.bank += (1 - Math.exp(-h * 9.5)) * (desiredBank - p.bank)
+  // Lean into the force the boots are really making.
+  const lateral = p.face.x * az - p.face.z * ax
+  const desiredBank = cap(lateral * 0.0215 * smooth(Math.max(newSpeed, want) / 1.6), -0.31, 0.31)
+  p.bank += (1 - Math.exp(-h * 10.5)) * (desiredBank - p.bank)
 
-  // Rotate body facing smoothly: responsive pivot from rest or slow jog, realistic turn rate at sprint.
   if (p.dive === 0 && !opts.jockey && (p.role || opts.carrying)) {
-    let targetYaw: number | null = null
-    if (newSpeed > 0.26) {
-      targetYaw = Math.atan2(p.vel.x, p.vel.z)
-    } else if (wishSpeed > 0.15) {
-      targetYaw = Math.atan2(wish.x, wish.z)
-    } else if (opts.lookWish && opts.lookWish.lengthSq() > 0.01) {
-      targetYaw = Math.atan2(opts.lookWish.x, opts.lookWish.z)
+    let fx = 0
+    let fz = 0
+    if (want > 0.15) {
+      // Hips lead: halfway to the new line in a jog, a little less at full tilt, and
+      // further round once the player has planted to come back.
+      const lead = newSpeed < 0.4 ? 1 : align < -0.2 ? 0.62 : 0.5 - 0.18 * sprintLoad
+      const inv = newSpeed > 0.05 ? (1 - lead) / newSpeed : 0
+      fx = p.vel.x * inv + (wx / want) * lead
+      fz = p.vel.z * inv + (wz / want) * lead
+    } else if (newSpeed > 0.9) {
+      fx = p.vel.x
+      fz = p.vel.z
+    } else if (opts.lookWish) {
+      fx = opts.lookWish.x
+      fz = opts.lookWish.z
     }
-    if (targetYaw !== null) {
-      const currentYaw = Math.atan2(p.face.x, p.face.z)
-      const diff = Math.atan2(Math.sin(targetYaw - currentYaw), Math.cos(targetYaw - currentYaw))
-      const turnRate = (opts.closeControl ? 11.4 : 8.8 - 2.2 * sprintLoad) * agility
-      const yaw = currentYaw + cap(diff, -turnRate * h, turnRate * h)
-      p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
-    }
+    if (fx * fx + fz * fz > 1e-4) {
+      const rate = (opts.closeControl ? 11.6 : 9.4 - 2.4 * sprintLoad) * agility
+      turnToward(p, Math.atan2(fx, fz), h, rate)
+    } else p.turn = (p.turn ?? 0) * Math.exp(-h * 14)
   }
 
   if (newSpeed > 0.12) p.cycle += h * (0.62 + 0.536 * Math.sqrt(newSpeed))

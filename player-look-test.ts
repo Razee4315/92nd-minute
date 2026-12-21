@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { decodeMotion } from './src/motionLibrary'
 import fs from 'node:fs'
 import * as T from 'three'
 import { Vector3 as V } from 'three'
@@ -72,7 +73,7 @@ assert.deepEqual(
   clubReserves(0).map((r) => ({ number: r.number, name: r.name })),
   reserves,
 )
-assert.equal(clubStarterNames(3)[0], 'Neto')
+assert.equal(clubStarterNames(3)[0], 'Baig')
 
 // 4. Deterministic head assignments & adjacency/mode variety
 for (const line of [HOME_NUMBERS, AWAY_NUMBERS]) {
@@ -121,8 +122,9 @@ for (let club = 0; club < teams.length; club++) {
 assert.equal(strikerKitNames.size, teams.length)
 
 // 6. Facial sculpt geometry & expression checks across all 8 heads
-const motion = JSON.parse(fs.readFileSync('public/players/motion.json', 'utf8'))
-const upperLipIndex = motion.rig.findIndex(([name]: [string]) => name === '_MUpperLip')
+const packed = fs.readFileSync('public/players/motion.bin')
+const motion = decodeMotion(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength) as ArrayBuffer)
+const upperLipIndex = motion.rig.findIndex(([name]) => name === '_MUpperLip')
 assert.ok(upperLipIndex >= 0)
 
 function loadHeadGeo(head: string) {

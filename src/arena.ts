@@ -9,6 +9,7 @@ import {
   camera,
   scene,
   matchNight,
+  resurface,
   nightStands,
   shadow,
   renderer,
@@ -18,6 +19,7 @@ import {
   mobileGpu,
 } from './stage'
 import { render, quality, level } from './lens'
+import { setPlayerDetail } from './playerBatch'
 import './stadium'
 import { teams } from './clubs'
 import { readSeason, rounds as totalRounds, seasonKey, userFixture } from './league'
@@ -52,9 +54,9 @@ import {
   officialIdentity,
   rosterHead,
 } from './rosterIdentities'
-import { applyPlayerLook, attachPlayerLook, findSharedFaceNormal } from './playerLook'
 
 matchNight.value = true
+resurface()
 const attack = new URLSearchParams(location.search).has('break')
 const fullMatch = !attack && !new URLSearchParams(location.search).has('kick')
 const turf = attack || fullMatch ? null : cutGrass()
@@ -78,10 +80,6 @@ export const squad = await Promise.all(
     ),
   ),
 )
-const sharedFaceNormal = findSharedFaceNormal(squad.map((actor) => actor.group))
-const squadLooks = squad.map((actor, i) =>
-  attachPlayerLook(actor.group, roster[i], rosterHeads[i], sharedFaceNormal),
-)
 export const [striker, keeper, ...line] = squad
 export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
 export function setKits(homeKit: number, awayKit: number, isAway = false) {
@@ -91,7 +89,7 @@ export function setKits(homeKit: number, awayKit: number, isAway = false) {
     const identity = identityForRosterSlot(club, id)
     actor.setClub(club)
     actor.setName(identity.name)
-    applyPlayerLook(squadLooks[i], identity, teams[club]?.secondary)
+    actor.setLook(identity, teams[club]?.secondary)
   })
   setStadiumClubs(isAway ? awayKit : homeKit, isAway ? homeKit : awayKit)
 }
@@ -107,7 +105,7 @@ function rivalFor(ours: number, candidate?: unknown): number {
 }
 
 // Inherit the active unfinished Night League club (92.league.v1) or saved club preference (92.club),
-// falling back cleanly to Marina FC (0) vs Norte CF (1) when nothing is saved.
+// falling back cleanly to Skardu (0) vs Shigar (1) when nothing is saved.
 export function savedKits(): [number, number] {
   const fallback: [number, number] = [0, Math.min(1, teams.length - 1)]
   try {
@@ -179,8 +177,7 @@ export function applySavedKits(): [number, number] {
 
 const refHead = rosterHead(0)
 export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, refHead, headToneHex(refHead))
-const refereeLook = attachPlayerLook(referee.group, 0, refHead, sharedFaceNormal)
-applyPlayerLook(refereeLook, officialIdentity)
+referee.setLook(officialIdentity)
 referee.group.visible = false
 const card = new T.Mesh(
   new T.BoxGeometry(0.137, 0.003, 0.091),
@@ -189,8 +186,17 @@ const card = new T.Mesh(
 // Local X runs from the wrist through the fingers. Keep the bottom edge in the grip.
 card.position.set(0.174, 0.023, 0.012)
 card.rotation.x = 0.55
+card.updateMatrix()
+card.matrixAutoUpdate = false
+card.frustumCulled = false
 card.visible = false
-referee.group.getObjectByName('_R_Hand')!.add(card)
+scene.add(card)
+const cardHand = referee.group.getObjectByName('_R_Hand')!
+// The hand is not in the scene graph, so follow it just before drawing.
+card.onBeforeRender = () => {
+  cardHand.updateWorldMatrix(true, false)
+  card.matrixWorld.multiplyMatrices(cardHand.matrixWorld, card.matrix)
+}
 export function showCard(color: 'yellow' | 'red' | null) {
   card.visible = color !== null
   card.material.color.setHex(color === 'red' ? 0xff1015 : 0xffeb00)
@@ -232,75 +238,13 @@ export function screen(v: V) {
   return { x: ((screenProj.x + 1) * innerWidth) / 2, y: ((1 - screenProj.y) * innerHeight) / 2 }
 }
 
-// Architectural behind-goal fascia floodlight glow banks mounted cleanly under the Tier-1 overhang.
-// Single instanced additive draw with smooth aerial elevation fade so it never clips the crowd tiers.
-const bank = canvas(512, 192),
-  c = bank.ctx
-const flareGrad = c.createRadialGradient(256, 96, 8, 256, 96, 236)
-flareGrad.addColorStop(0, '#dff5ff8c')
-flareGrad.addColorStop(0.35, '#8ac6ff38')
-flareGrad.addColorStop(1, '#3283ff00')
-c.fillStyle = flareGrad
-c.fillRect(0, 0, 512, 192)
-for (let row = 0; row < 2; row++)
-  for (let j = 0; j < 10; j++) {
-    const x = 94 + j * 36,
-      y = 82 + row * 28
-    const glow = c.createRadialGradient(x, y, 2, x, y, 34)
-    glow.addColorStop(0, '#f4ffffe8')
-    glow.addColorStop(0.36, '#b7dcff62')
-    glow.addColorStop(1, '#429aff00')
-    c.fillStyle = glow
-    c.fillRect(x - 34, y - 34, 68, 68)
-    c.fillStyle = '#ffffffd8'
-    c.fillRect(x - 9, y - 5, 18, 10)
-  }
-const overhangGlowMat = new T.MeshBasicMaterial({
-  map: bank.tex,
-  transparent: true,
-  depthWrite: false,
-  blending: T.AdditiveBlending,
-  fog: false,
-})
-overhangGlowMat.customProgramCacheKey = () => 'arena-overhang-glow-v1'
-overhangGlowMat.onBeforeCompile = (shader) => {
-  shader.uniforms.uAerialFade = stadiumUniforms.aerialFade
-  shader.uniforms.uRoar = stadiumUniforms.roar
-  shader.vertexShader = shader.vertexShader.replace(
-    '#include <project_vertex>',
-    `
-    vec4 mvPosition = modelViewMatrix * instanceMatrix[3];
-    mvPosition.xy += position.xy;
-    gl_Position = projectionMatrix * mvPosition;
-  `,
-  )
-  shader.fragmentShader =
-    'uniform float uAerialFade, uRoar;\n' +
-    shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `
-      #include <map_fragment>
-      diffuseColor.rgb *= uAerialFade * (0.72 + 0.24 * uRoar);
-    `,
-    )
-}
-const overhangGlows = new T.InstancedMesh(new T.PlaneGeometry(13.2, 4.6), overhangGlowMat, 4)
-overhangGlows.frustumCulled = false
-const glowPos = new T.Matrix4()
-let glowIdx = 0
-for (const x of [122.8, -17.8]) {
-  for (const side of [-1, 1]) {
-    overhangGlows.setMatrixAt(glowIdx++, glowPos.makeTranslation(x, 11.2, side * 9.8))
-  }
-}
-overhangGlows.instanceMatrix.needsUpdate = true
-nightStands.add(overhangGlows)
 lights[1].color.setHex(0xbfdeff)
 lights[1].intensity = 1.94
 lights[2].intensity = 0.87
 scene.fog = new T.FogExp2(0x213459, 0.0055)
 const rim = new T.DirectionalLight(0x94ceff, 0.86)
 rim.position.set(25, 9, 1)
+rim.visible = !mobileGpu
 scene.add(rim)
 const dotMat = new T.MeshBasicMaterial({ color: 0xfffbe1, transparent: true, opacity: 0.89 })
 const guide = new T.InstancedMesh(new T.SphereGeometry(1, 8, 6), dotMat, 28)
@@ -327,20 +271,31 @@ function trajectory(s: Setup, a: Aim, power: number) {
 }
 
 let lowResolution = false
+// Drop a little sharpness before dropping a whole quality tier: it is far less visible.
+let sharpness = 1
+export function easeResolution() {
+  if (sharpness < 0.7) return false
+  sharpness -= 0.17
+  resize()
+  return true
+}
 export function resize() {
   const cap = mobileGpu
     ? [lowResolution ? 340000 : 520000, 920000, 1650000][quality]
     : [lowResolution ? 390000 : 620000, 1250000, 2350000][quality]
+  const budget = cap * sharpness
   // An old landscape canvas must never enlarge the mobile layout viewport on rotation.
   const { clientWidth: width, clientHeight: height } = document.documentElement
   if (!width || !height) return
-  renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(cap / (width * height)), 2))
+  renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(budget / (width * height)), 2))
   renderer.setSize(width, height, false)
   camera.aspect = width / height
 }
 export function graphics(q: number, conserve = false) {
   lowResolution = conserve
+  sharpness = 1
   level(q)
+  setPlayerDetail(q, mobileGpu)
   resize()
 }
 Object.assign(renderer.domElement.style, {

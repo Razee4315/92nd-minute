@@ -1,6 +1,6 @@
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
 import { clamp, R, smooth } from './play'
-import { clearSpin, stepBallPhysics } from './matchPhysics'
+import { clearSpin, stepBallPhysics, type SpinState } from './matchPhysics'
 
 const cap = MathUtils.clamp
 const TWO_PI = Math.PI * 2
@@ -46,7 +46,7 @@ export function createFlightPath() {
     length: 0,
     out: false,
     body: { p: new V(), v: new V(), q: new Quaternion() },
-    spin: { side: 0, top: 0, rate: 0 },
+    spin: { side: 0, top: 0, rate: 0 } as SpinState,
   }
 }
 
@@ -55,12 +55,18 @@ export function traceFlightPath(
   origin: V,
   velocity: V,
   surface: 'grass' | 'soil',
+  curve = 0,
+  roll?: number,
+  dip = 0,
 ) {
   const { body, spin, points, distances } = path
   body.p.copy(origin)
   body.v.copy(velocity)
   body.q.identity()
   clearSpin(spin)
+  spin.side = curve
+  spin.top = dip
+  spin.roll = roll
   points[0].copy(origin)
   path.count = 1
   path.length = 0

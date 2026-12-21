@@ -1,0 +1,394 @@
+import * as T from 'three'
+import { camera, canvas, renderer, scene } from './stage'
+import { sculpt } from './expressions'
+import {
+  PARAMS,
+  PRINT_COLUMNS,
+  PRINT_ROWS,
+  RIG_WIDTH,
+  faceMaterial,
+  kitMaterial,
+  pack,
+  setRig,
+  shadowMaterial,
+} from './playerShaders'
+
+/**
+ * Draws the whole squad in a handful of instanced calls.
+ *
+ * The old path gave every player three skinned meshes with their own materials and bone
+ * textures, and drew all of them again for each shadow light. That CPU work is what cooked
+ * phones. Here every visible player writes one row of a shared texture, and each mesh type
+ * (body, head shapes, hair, shadow, contact blobs) is submitted once.
+ */
+export const BONES = 81
+const MAX_ROWS = 40
+const PARAM_TEXELS = 9
+
+const rig = new Float32Array(RIG_WIDTH * MAX_ROWS * 4)
+const rigTexture = new T.DataTexture(rig, RIG_WIDTH, MAX_ROWS, T.RGBAFormat, T.FloatType)
+rigTexture.needsUpdate = true
+
+// One cell per player. Red holds the shorts number, green the back of the shirt.
+const CELL = 256
+const print = canvas(CELL * PRINT_COLUMNS, CELL * PRINT_ROWS)
+print.tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy())
+print.tex.colorSpace = T.NoColorSpace
+print.ctx.fillStyle = '#000'
+print.ctx.fillRect(0, 0, CELL * PRINT_COLUMNS, CELL * PRINT_ROWS)
+let cells = 0
+export function printCell(number: number) {
+  const cell = cells++ % (PRINT_COLUMNS * PRINT_ROWS)
+  const { ctx, tex } = print
+  let current: string | undefined
+  return {
+    cell,
+    setName(name: string) {
+      if (name === current) return
+      current = name
+      ctx.save()
+      ctx.translate((cell % PRINT_COLUMNS) * CELL, Math.floor(cell / PRINT_COLUMNS) * CELL)
+      ctx.beginPath()
+      ctx.rect(0, 0, CELL, CELL)
+      ctx.clip()
+      ctx.scale(CELL / 512, CELL / 512)
+      ctx.textAlign = 'center'
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, 512, 512)
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.fillStyle = name ? '#f00' : '#fff'
+      ctx.font = '800 420px Archivo, Arial, sans-serif'
+      ctx.fillText(String(number), 256, 404, 470)
+      if (name) {
+        ctx.fillStyle = '#0f0'
+        ctx.font = '750 80px Archivo, Arial, sans-serif'
+        ctx.fillText(name.toUpperCase(), 256, 96, 470)
+        ctx.font = '850 390px Archivo, Arial, sans-serif'
+        ctx.fillText(String(number), 256, 428, 440)
+      }
+      ctx.restore()
+      tex.needsUpdate = true
+    },
+  }
+}
+setRig(rigTexture, print.tex)
+
+export type Actor = {
+  group: T.Group
+  root: T.Group
+  bones: T.Bone[]
+  parents: Int16Array
+  inverse: Float32Array
+  head: string
+  /** Texels 0..8 after the matrices: packed colours and scalars (see playerShaders). */
+  params: Float32Array
+  morph: number[]
+  blobs: { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> }[]
+}
+const actors: Actor[] = []
+export function addActor(actor: Actor) {
+  actors.push(actor)
+  if (actors.length > MAX_ROWS) throw new Error('Too many players for the shared rig texture')
+}
+
+type Batch = {
+  mesh: T.Mesh<T.InstancedBufferGeometry, T.Material>
+  rows: T.InstancedBufferAttribute
+  count: number
+}
+function batch(geometry: T.BufferGeometry, index: T.BufferAttribute, material: T.Material, name: string): Batch {
+  const g = new T.InstancedBufferGeometry()
+  for (const [key, attribute] of Object.entries(geometry.attributes)) g.setAttribute(key, attribute)
+  g.setIndex(index)
+  const rows = new T.InstancedBufferAttribute(new Float32Array(MAX_ROWS), 1)
+  rows.setUsage(T.DynamicDrawUsage)
+  g.setAttribute('aRow', rows)
+  g.instanceCount = 0
+  const mesh = new T.Mesh(g, material)
+  mesh.name = name
+  mesh.frustumCulled = false
+  mesh.matrixAutoUpdate = false
+  mesh.visible = false
+  scene.add(mesh)
+  return { mesh, rows, count: 0 }
+}
+
+// Bytes are plenty for weights and normals and halve what the vertex stage has to read.
+function compact(source: T.BufferGeometry) {
+  const g = new T.BufferGeometry()
+  const n = source.getAttribute('position').count
+  g.setAttribute('position', source.getAttribute('position'))
+  g.setAttribute('uv', source.getAttribute('uv'))
+  const normal = source.getAttribute('normal').array
+  const normals = new Int8Array(n * 4)
+  const weights = new Uint8Array(n * 4)
+  const from = source.getAttribute('skinWeight').array
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) normals[i * 4 + k] = Math.round(normal[i * 3 + k] * 127)
+    for (let k = 0; k < 4; k++) weights[i * 4 + k] = Math.round(from[i * 4 + k] * 255)
+  }
+  // Heaviest influence first, so the shader's early-outs are valid.
+  const joints = Uint8Array.from(source.getAttribute('skinIndex').array)
+  for (let i = 0; i < n * 4; i += 4)
+    for (let a = 0; a < 3; a++)
+      for (let b = a + 1; b < 4; b++)
+        if (weights[i + b] > weights[i + a]) {
+          ;[weights[i + a], weights[i + b]] = [weights[i + b], weights[i + a]]
+          ;[joints[i + a], joints[i + b]] = [joints[i + b], joints[i + a]]
+        }
+  g.setAttribute('normal', new T.InterleavedBufferAttribute(new T.InterleavedBuffer(normals, 4), 3, 0, true))
+  g.setAttribute('skinIndex', new T.BufferAttribute(joints, 4))
+  g.setAttribute('skinWeight', new T.BufferAttribute(weights, 4, true))
+  return g
+}
+
+const LOD_MESHES = ['m301_body', 'm001_head', 'm007_head', 'm010_head', 'm019_head', 'm021_head', 'm026_head', 'm300_head', 'm301_head']
+const lods = fetch('./players/lods.bin')
+  .then((r) => r.arrayBuffer())
+  .then((data) => {
+    const counts = new Uint32Array(data, 0, LOD_MESHES.length * 2)
+    let at = counts.byteLength
+    const take = (n: number) => {
+      const list = new T.BufferAttribute(new Uint16Array(data, at, n), 1)
+      at += n * 2
+      return list
+    }
+    return Object.fromEntries(LOD_MESHES.map((name, i) => [name, [take(counts[i * 2]), take(counts[i * 2 + 1])]]))
+  })
+
+const bodies: Batch[] = []
+const heads = new Map<string, Batch[]>()
+let casters: Batch[] = []
+
+let bodyReady: Promise<void> | undefined
+export function useBody(geometry: T.BufferGeometry, cloth: T.Texture, normal: T.Texture, head: T.BufferGeometry) {
+  return (bodyReady ??= lods.then((lists) => {
+    const g = compact(geometry)
+    const material = kitMaterial(cloth, normal)
+    const [mid, far] = lists.m301_body
+    for (const [i, index] of [geometry.index!, mid, far].entries())
+      bodies.push(batch(g, index, material, 'players-body-' + i))
+    // One silhouette mesh, body and head together, casts every player's shadow.
+    const h = compact(head)
+    const n = g.getAttribute('position').count
+    const merged = new T.BufferGeometry()
+    for (const [key, size, Type] of [
+      ['position', 3, Float32Array],
+      ['skinIndex', 4, Uint8Array],
+      ['skinWeight', 4, Uint8Array],
+    ] as const) {
+      const a = g.getAttribute(key).array,
+        b = h.getAttribute(key).array
+      const all = new Type(a.length + b.length)
+      all.set(a)
+      all.set(b, a.length)
+      merged.setAttribute(key, new T.BufferAttribute(all, size, key === 'skinWeight'))
+    }
+    casters = [0, 1].map((level) => {
+      const a = lists.m301_body[level].array,
+        b = lists.m301_head[level].array
+      const all = new Uint16Array(a.length + b.length)
+      all.set(a)
+      for (let i = 0; i < b.length; i++) all[a.length + i] = b[i] + n
+      const c = batch(merged, new T.BufferAttribute(all, 1), new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), 'players-shadow-' + level)
+      c.mesh.customDepthMaterial = shadowMaterial()
+      c.mesh.castShadow = true
+      // Present for the shadow pass only: the main pass submits zero instances.
+      c.mesh.onBeforeShadow = () => { c.mesh.geometry.instanceCount = c.count }
+      c.mesh.onBeforeRender = () => { c.mesh.geometry.instanceCount = 0 }
+      return c
+    })
+  }))
+}
+
+const headReady = new Map<string, Promise<void>>()
+export function useHead(
+  name: string,
+  geometry: T.BufferGeometry,
+  map: T.Texture,
+  normal: T.Texture,
+  normalScale: number,
+  hairGate: number,
+  upperLip: number,
+) {
+  if (!headReady.has(name))
+    headReady.set(
+      name,
+      lods.then((lists) => {
+        const g = compact(geometry)
+        const shaped = new T.BufferGeometry()
+        for (const key of ['position', 'uv', 'skinIndex', 'skinWeight']) shaped.setAttribute(key, geometry.getAttribute(key))
+        const targets = sculpt(shaped, upperLip).morphAttributes.position!
+        ;['aOpen', 'aSmile', 'aBrow', 'aBlink'].forEach((key, i) => g.setAttribute(key, targets[i] as T.BufferAttribute))
+        const material = faceMaterial(map, normal, normalScale, hairGate)
+        const [mid, far] = lists[name + '_head']
+        heads.set(name, [geometry.index!, mid, far].map((index, i) => batch(g, index, material, `players-${name}-${i}`)))
+      }),
+    )
+  return headReady.get(name)!
+}
+
+// Soft contact shadows: one under the body and one per foot, all in a single draw.
+const blobGeometry = new T.InstancedBufferGeometry()
+{
+  const quad = new T.PlaneGeometry(1, 0.6)
+  blobGeometry.setIndex(quad.index)
+  blobGeometry.setAttribute('position', quad.getAttribute('position'))
+}
+const blobPlace = new T.InstancedBufferAttribute(new Float32Array(MAX_ROWS * 3 * 4), 4)
+const blobShape = new T.InstancedBufferAttribute(new Float32Array(MAX_ROWS * 3 * 3), 3)
+blobPlace.setUsage(T.DynamicDrawUsage)
+blobShape.setUsage(T.DynamicDrawUsage)
+blobGeometry.setAttribute('aPlace', blobPlace)
+blobGeometry.setAttribute('aShape', blobShape)
+blobGeometry.instanceCount = 0
+const blobs = new T.Mesh(
+  blobGeometry,
+  new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    vertexShader: `
+attribute vec4 aPlace; attribute vec3 aShape; varying vec2 vAt; varying float vFade;
+void main(){
+  vAt=vec2(position.x,position.y/.6)*2.; vFade=aPlace.w;
+  vec2 p=position.xy*aShape.xy; float c=cos(aShape.z), s=sin(aShape.z);
+  gl_Position=projectionMatrix*viewMatrix*vec4(aPlace.x+c*p.x-s*p.y,aPlace.y,aPlace.z-s*p.x-c*p.y,1.);
+}`,
+    fragmentShader: `
+varying vec2 vAt; varying float vFade;
+void main(){
+  float r=length(vAt); if(r>=1.)discard;
+  float a=r<.45?mix(.867,.333,r/.45):mix(.333,0.,(r-.45)/.55);
+  gl_FragColor=vec4(0.,0.,0.,a*vFade);
+}`,
+  }),
+)
+blobs.name = 'players-contact'
+blobs.frustumCulled = false
+blobs.matrixAutoUpdate = false
+blobs.renderOrder = 1
+scene.add(blobs)
+
+const world = new Float32Array(BONES * 12)
+const placed = new T.Matrix4()
+const spot = new T.Vector3()
+
+/** Pose → skin matrices, straight into the actor's row. No scene graph, no allocation. */
+function writeRow(actor: Actor, row: number) {
+  const { bones, parents, inverse, root, group } = actor
+  group.updateWorldMatrix(true, false)
+  root.updateMatrix()
+  const e = placed.multiplyMatrices(group.matrixWorld, root.matrix).elements
+  const base = row * RIG_WIDTH * 4
+  for (let i = 0; i < BONES; i++) {
+    const b = bones[i],
+      q = b.quaternion,
+      p = b.position,
+      s = b.scale
+    const x = q.x, y = q.y, z = q.z, w = q.w
+    const x2 = x + x, y2 = y + y, z2 = z + z
+    const xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2
+    const wx = w * x2, wy = w * y2, wz = w * z2
+    const l0 = (1 - yy - zz) * s.x, l1 = (xy - wz) * s.y, l2 = (xz + wy) * s.z
+    const l4 = (xy + wz) * s.x, l5 = (1 - xx - zz) * s.y, l6 = (yz - wx) * s.z
+    const l8 = (xz - wy) * s.x, l9 = (yz + wx) * s.y, l10 = (1 - xx - yy) * s.z
+    const o = i * 12, parent = parents[i], v = i * 12, at = base + i * 12
+    for (let r = 0; r < 3; r++) {
+      let a: number, c: number, d: number, t: number
+      if (parent < 0) {
+        a = e[r]; c = e[4 + r]; d = e[8 + r]; t = e[12 + r]
+      } else {
+        const k = parent * 12 + r * 4
+        a = world[k]; c = world[k + 1]; d = world[k + 2]; t = world[k + 3]
+      }
+      const m0 = a * l0 + c * l4 + d * l8,
+        m1 = a * l1 + c * l5 + d * l9,
+        m2 = a * l2 + c * l6 + d * l10,
+        m3 = a * p.x + c * p.y + d * p.z + t
+      const n = o + r * 4
+      world[n] = m0; world[n + 1] = m1; world[n + 2] = m2; world[n + 3] = m3
+      const g = at + r * 4
+      rig[g] = m0 * inverse[v] + m1 * inverse[v + 4] + m2 * inverse[v + 8]
+      rig[g + 1] = m0 * inverse[v + 1] + m1 * inverse[v + 5] + m2 * inverse[v + 9]
+      rig[g + 2] = m0 * inverse[v + 2] + m1 * inverse[v + 6] + m2 * inverse[v + 10]
+      rig[g + 3] = m0 * inverse[v + 3] + m1 * inverse[v + 7] + m2 * inverse[v + 11] + m3
+    }
+  }
+  const at = base + PARAMS * 4
+  rig.set(actor.params, at)
+  const morph = at + 6 * 4
+  for (let k = 0; k < 4; k++) rig[morph + k] = actor.morph[k]
+}
+
+function put(b: Batch, row: number) {
+  b.rows.array[b.count++] = row
+}
+function commit(b: Batch) {
+  b.mesh.visible = b.count > 0
+  b.mesh.geometry.instanceCount = b.count
+  if (b.count) b.rows.needsUpdate = true
+}
+
+/** Smaller numbers keep more detail. Set by the quality tier. */
+export const lodBias = { value: 1 }
+export function setPlayerDetail(quality: number, mobile: boolean) {
+  lodBias.value = quality === 2 ? 0.7 : quality === 1 ? (mobile ? 1.15 : 1) : 1.6
+  for (const list of [bodies, ...heads.values()]) for (const b of list) b.mesh.receiveShadow = quality > 0
+  fineShadows = quality > 0 && !mobile
+}
+let fineShadows = true
+const headLod = new Map<string, number>()
+
+function flush() {
+  for (const b of bodies) b.count = 0
+  for (const list of heads.values()) for (const b of list) b.count = 0
+  for (const b of casters) b.count = 0
+  headLod.clear()
+  const tan = Math.tan((camera.fov * Math.PI) / 360) * lodBias.value
+  const pixels = renderer.domElement.height
+  let row = 0,
+    blob = 0
+  for (const actor of actors) {
+    if (!actor.group.visible || !actor.root.visible) continue
+    writeRow(actor, row)
+    const m = placed.elements
+    const distance = Math.hypot(m[12] - camera.position.x, m[13] + 0.9 - camera.position.y, m[14] - camera.position.z)
+    const height = (0.9 * pixels) / Math.max(0.1, distance * tan)
+    const lod = height > 330 ? 0 : height > 105 ? 1 : 2
+    if (bodies.length) put(bodies[lod], row)
+    // A head shape uses one level for everyone, chosen by its nearest owner: fewer draws.
+    headLod.set(actor.head, Math.min(lod, headLod.get(actor.head) ?? 2))
+    if (casters.length) put(casters[fineShadows && lod < 2 ? 0 : 1], row)
+    for (const { mesh } of actor.blobs) {
+      const opacity = mesh.material.opacity
+      if (!mesh.visible || opacity < 0.01) continue
+      spot.copy(mesh.position).applyMatrix4(actor.group.matrixWorld)
+      blobPlace.setXYZW(blob, spot.x, spot.y, spot.z, opacity)
+      blobShape.setXYZ(blob++, mesh.scale.x, mesh.scale.y, mesh.rotation.z + actor.group.rotation.y)
+    }
+    row++
+  }
+  row = 0
+  for (const actor of actors) {
+    if (!actor.group.visible || !actor.root.visible) continue
+    const list = heads.get(actor.head)
+    const lod = headLod.get(actor.head)!
+    if (list) put(list[lod], row)
+    row++
+  }
+  for (const b of bodies) commit(b)
+  for (const list of heads.values()) for (const b of list) commit(b)
+  for (const b of casters) commit(b)
+  blobGeometry.instanceCount = blob
+  blobs.visible = blob > 0
+  if (blob) blobPlace.needsUpdate = blobShape.needsUpdate = true
+  if (row) rigTexture.needsUpdate = true
+}
+// Three calls this after matrices update and before anything is culled or drawn.
+scene.onBeforeRender = flush
+
+export { pack, PARAM_TEXELS }

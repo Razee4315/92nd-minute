@@ -1,13 +1,18 @@
-/* Fixed positions keep Pass, Shoot and their defensive actions under the
-   same part of the thumb when possession changes or a restart hides keys. */
+/* Each action keeps its place under the thumb when possession changes or a
+   restart hides some of the keys. Every size follows --key. */
+#stick,
+#touch {
+  display: none;
+}
 @media (any-pointer: coarse), (max-width: 890px) {
-  .match #onPitch {
-    --key: clamp(46px, min(14.5dvh, 9vw), 74px);
-    --grip: max(5dvh, calc(var(--inset-bottom) + 8px));
+  #onPitch {
+    --key: clamp(48px, min(15.5dvh, 9vw), 78px);
+    --grip: max(4.5dvh, calc(var(--inset-bottom) + 8px));
   }
   @media (orientation: portrait) {
-    .match #onPitch {
-      --key: clamp(46px, 14vw, 70px);
+    #onPitch {
+      --key: clamp(48px, 14.6vw, 76px);
+      --grip: max(5dvh, calc(var(--inset-bottom) + 14px));
     }
   }
   @media (orientation: landscape) {
@@ -16,111 +21,142 @@
       max-width: max(112px, calc(100vw - 2 * var(--edge) - 6 * var(--key) - 12px));
     }
   }
-  .match #touch {
+  #touch,
+  #stick {
+    position: absolute;
     display: block;
+    bottom: var(--grip);
+    touch-action: none;
+  }
+  #touch {
+    right: var(--edge);
     width: calc(3 * var(--key));
     height: calc(3.1 * var(--key));
-    bottom: var(--grip);
     pointer-events: none;
   }
-  .match #touch button {
-    --size: 1;
+  .match[data-stick='right'] #touch {
+    right: auto;
+    left: var(--edge);
+  }
+  #touch button {
+    --size: 1.06;
     position: absolute;
     right: calc(var(--x) * var(--key));
     bottom: calc(var(--y) * var(--key));
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 1px;
     width: calc(var(--size) * var(--key));
     height: calc(var(--size) * var(--key));
+    min-height: 0;
+    padding: 0;
+    border: 2px solid #f4efe4d9;
     border-radius: 50%;
-    font: italic 800 calc(var(--key) * 0.31)/1 var(--display);
+    color: var(--limewash);
+    background: #14201cc7;
+    font-size: max(11px, calc(var(--key) * 0.215));
+    font-weight: 750;
+    font-stretch: 94%;
+    line-height: 1;
     white-space: nowrap;
-    pointer-events: auto;
-    box-shadow: 0 2px 5px #020e284a, inset 0 1px 4px #d2ebff42;
+    touch-action: none;
     transition: none;
   }
   .match[data-stick='right'] #touch button {
     left: calc(var(--x) * var(--key));
     right: auto;
   }
-  .match #touch button:not(.gold) {
-    background: linear-gradient(#183859b0, #04152ed9);
-    border: 1.5px solid #e1f3ffc9;
-    text-shadow: 0 1px 3px #03122a;
+  #touch svg {
+    width: calc(var(--key) * 0.4);
+    height: calc(var(--key) * 0.4);
+    stroke-width: 2.2;
   }
-  .match #touch #shoot {
-    --x: 0.02;
-    --y: 0.06;
-    --size: 1.32;
-    background: linear-gradient(#ffe879f5, #ffcb32ed);
-    border: 2px solid #fff3b2;
-    box-shadow: 0 2px 5px #020e2859, inset 0 0 0 3px #ffda48, inset 0 0 0 4px #99702075;
-    font-size: calc(var(--key) * 0.35);
-    text-transform: none;
+  #touch #shoot {
+    --x: 0;
+    --y: 0.02;
+    --size: 1.42;
+    border-color: var(--ink);
+    color: var(--ink);
+    background: var(--saffron);
+    font-size: calc(var(--key) * 0.29);
+    font-weight: 850;
+  }
+  #touch #shoot svg {
+    width: calc(var(--key) * 0.56);
+    height: calc(var(--key) * 0.56);
   }
   #touch #pass {
-    --x: 1.45;
-    --y: 0.05;
-    --size: 1.14;
-    font-size: calc(var(--key) * 0.34);
+    --x: 1.55;
+    --y: 0;
+    --size: 1.2;
+    border-color: var(--ink);
+    color: var(--ink);
+    background: var(--turquoise);
+    font-size: calc(var(--key) * 0.25);
+    font-weight: 800;
   }
   #touch #dash {
-    --x: 0.08;
-    --y: 1.49;
+    --x: 0.04;
+    --y: 1.58;
   }
   #touch #through {
-    --x: 1.8;
-    --y: 1.24;
-    --size: 1.12;
-    font-size: calc(var(--key) * 0.28);
+    --x: 1.84;
+    --y: 1.33;
+    font-stretch: 78%;
   }
   #touch #lob {
     --x: 1.02;
-    --y: 2.1;
+    --y: 2.14;
   }
-  .match #touch button:is(:active, .held) {
-    transform: scale(0.94);
-    filter: none;
-    border-color: var(--gold);
-    background: #092443e6;
-    box-shadow: 0 0 0 3px #ffda485c, inset 0 2px 8px #020d22;
-  }
-  .match #touch #shoot:is(:active, .held) {
-    background: #fff3a7;
-    box-shadow: 0 0 0 4px #ffda4866, inset 0 0 0 3px #ffda48;
+  /* A pressed key turns to limewash and sinks, visible around the thumb. */
+  #onPitch #touch button:is(:active, .held) {
+    color: var(--ink);
+    border-color: var(--ink);
+    background: var(--limewash);
+    box-shadow: 0 0 0 5px #f4efe48c;
+    transform: scale(0.93);
   }
 
-  /* The stick's travel in steer() is 35% of its diameter. */
-  .match #stick {
-    width: calc(2.24 * var(--key));
-    bottom: calc(var(--grip) + 0.17 * var(--key));
-    border: 1.5px solid #e2f2ffb8;
-    color: #eff8ffcc;
-    background: radial-gradient(circle, #0613298c 0 44%, #0718314d 45% 65%, #0c224a66 66%);
-    box-shadow: inset 0 0 12px #040e2473, 0 1px 3px #020e284d;
-  }
-  .match #stick::before {
-    content: '';
-    position: absolute;
-    inset: 4%;
+  /* The knob travels 35% of the stick's width; steer() relies on it. */
+  #stick {
+    left: var(--edge);
+    bottom: calc(var(--grip) + 0.1 * var(--key));
+    width: calc(2.34 * var(--key));
+    aspect-ratio: 1;
+    border: 2px solid #f4efe4b3;
     border-radius: 50%;
-    background:
-      linear-gradient(currentColor 0 0) center top / 2px 7%,
-      linear-gradient(currentColor 0 0) center bottom / 2px 7%,
-      linear-gradient(currentColor 0 0) left center / 7% 2px,
-      linear-gradient(currentColor 0 0) right center / 7% 2px;
-    background-repeat: no-repeat;
+    background: #14201c73;
+    pointer-events: auto;
   }
-  .match #stick i {
-    inset: 33%;
-    border: 1.5px solid #fff;
-    background: linear-gradient(#f6faffe8, #bcd8f1ce);
-    box-shadow: 0 2px 6px #04122b99, inset 0 -2px 3px #203f623b;
+  .match[data-stick='right'] #stick {
+    right: var(--edge);
+    left: auto;
   }
-  .match #stick.steering {
-    color: var(--gold);
-    border-color: currentColor;
+  #stick i {
+    position: absolute;
+    inset: 30%;
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+    background: var(--limewash);
   }
-  .match #stick.steering i {
-    background: var(--gold);
-    border-color: #fff4b5;
+  #stick.steering {
+    border-color: var(--limewash);
+    background: #14201c99;
+  }
+  #stick.steering i {
+    background: var(--turquoise);
+  }
+  /* Pushed past the rim: running flat out. */
+  #stick.sprinting {
+    border-color: var(--saffron);
+  }
+  #stick.sprinting i {
+    background: var(--saffron);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #stick:not(.steering) i {
+      transition: transform 0.115s ease-out;
+    }
   }
 }

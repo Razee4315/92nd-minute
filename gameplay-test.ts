@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { Quaternion, Vector3 as V } from 'three'
-import { Match, neutral } from './src/match'
+import { chargeSeconds, Match, neutral } from './src/match'
 import { R } from './src/play'
 import {
   clearSpin,
@@ -173,7 +173,7 @@ for (const hz of [90, 120]) {
   m.press('pass', { ...neutral, x: 1 })
   assert.equal(m.target, 6)
   // Step until pass is launched and received while holding stick down (+Z) + sprint
-  step(m, 0.85, 90, { x: 0, z: 1, sprint: true, press: false })
+  step(m, 1.2, 90, { x: 0, z: 1, sprint: true, press: false })
   assert.equal(m.owner, 6)
   assert.ok(m.players[6].face.z > 0.5, 'Receiver should open body toward directional first touch')
   assert.ok(m.ball.p.z > m.players[6].pos.z + 0.15, 'First touch should push ball into new stride')
@@ -220,7 +220,7 @@ for (const hz of [90, 120]) {
     m.spin = -1 // Curl up (-Z on screen in both halves)
     m.press('shot')
     m.aim = -2.5
-    m.charge = m.time - 0.92 * 0.72
+    m.charge = m.time - chargeSeconds * 0.72
     m.release()
     const goalX = d > 0 ? 105 : 0
     const sx = startX + d * 0.5

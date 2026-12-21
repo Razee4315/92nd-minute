@@ -1,15 +1,14 @@
 import { FramePacer } from './frameBudget'
-import '@fontsource/barlow-condensed/latin-800-italic.css'
-import '@fontsource/barlow-condensed/latin-600.css'
-import '@fontsource/barlow/latin-600.css'
-import '@fontsource/barlow/latin-700.css'
 import './game.css'
 import './challenge.css'
+import { wordmark } from './brand'
+import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
 import { controller, hasGamepad, onGamepadConnect } from './pad'
 import { Contest, modes, type Mode } from './contest'
 import { simulate, chargeAt, sweet, sampleShot, type Aim, type Shot } from './freekick'
 import { drawGame, resize, graphics, pitchPoint, screen, applySavedKits } from './arena'
+import { modestGpu } from './stage'
 import { quality } from './lens'
 import * as audio from './gameAudio'
 import {
@@ -52,7 +51,8 @@ const root = document.createElement('main')
 root.className = 'kick'
 document.body.append(root)
 const $ = (id: string) => document.getElementById(id)!
-const brand = '<div class="logo"><i></i><b>92<sup>ND</sup></b> MINUTE</div>'
+const brand = '<div class="logo">' + wordmark + '</div>'
+paintTerrace(document.documentElement)
 const modeNotes = [
   'Five kicks to beat your best score.',
   'Keep scoring from new positions. One miss ends the run.',
@@ -61,7 +61,7 @@ const modeNotes = [
 root.innerHTML = `
 <header>${brand}
 <div class="tracker"><span id="count"></span><div id="attempts"></div></div>
-<nav><a class="break" href="./">11 v 11 ${icon('arrow')}</a><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
+<nav><a class="break" href="./">Main menu</a><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
 <div id="scores"><span id="scoreLabel">Score</span><b id="score"></b><div>${icon('trophy')} <span id="bestLabel">Best</span> <strong id="best"></strong></div></div>
 <div id="aiming">
  <div id="kickBrief" class="challenge-brief" aria-live="polite">
@@ -82,7 +82,7 @@ root.innerHTML = `
   </div></div>
  </footer>
 </div>
-<div id="flying" hidden><div id="kickCallout" hidden></div><span id="speed"></span><button id="skip">Skip replay ${icon('arrow')}</button></div>
+<div id="flying" hidden><div id="kickCallout" hidden></div><span id="speed"></span><button id="skip">Skip</button></div>
 <section id="result" hidden aria-live="polite"><div id="outcome"></div><h1 id="title"></h1><div id="tags" class="challenge-tags" hidden></div><div id="summaryCard" class="challenge-summary" hidden></div><p id="detail"></p>
  <div class="actions"><button id="replay">${icon('replay')} Replay</button><button id="next" class="gold"></button></div>
 </section>
@@ -100,7 +100,7 @@ root.innerHTML = `
  <button id="change">${icon('target')} Change game mode</button>
  <button id="records">${icon('trophy')} Personal bests</button>
  <button id="restart">${icon('replay')} Restart game</button><a href="?film">${icon('film')} Watch original film</a>
- <a href="?break">Counterattack</a><a href="./">${icon('arrow')} Main menu</a><button id="controls">${icon('help')} How to play</button></div></div>
+ <a href="?break">${icon('distance')} Counterattack</a><a href="./">${icon('arrow')} Main menu</a><button id="controls">${icon('help')} How to play</button></div></div>
  <div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
 
 const dialog = $('menu') as HTMLDialogElement
@@ -172,7 +172,7 @@ function autoQuality() {
   const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
   const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  return limited ? 0 : phone ? 1 : 2
+  return limited ? 0 : phone || modestGpu ? 1 : 2
 }
 
 function applyThermal(level: string) {
@@ -281,8 +281,8 @@ function renderSummaryCard() {
   const objTotal = contest.endless ? String(runObjectivesHit[0]) : runObjectivesHit[0] + '/5'
   const deltaText = isNewBest
     ? prevBest > 0
-      ? 'NEW BEST +' + delta
-      : 'NEW BEST'
+      ? 'New best +' + delta
+      : 'New best'
     : prevBest > 0
       ? Math.max(0, prevBest - totalScore(0)) + ' to best'
       : 'First run'
@@ -336,7 +336,7 @@ function updateFormatDescriptions() {
       ? ' Best: ' + progress.bestClassic + ' pts (' + classicTier.name + ').'
       : '',
     progress.bestEndless > 0
-      ? ' Best: ' + progress.bestEndless + ' pts · ' + progress.bestStreak + ' streak (' + endlessTier.name + ').'
+      ? ' Best: ' + progress.bestEndless + ' pts, ' + progress.bestStreak + ' in a row (' + endlessTier.name + ').'
       : '',
     progress.duelWins[0] + progress.duelWins[1] > 0
       ? ' Series: P1 ' + progress.duelWins[0] + ' – ' + progress.duelWins[1] + ' P2.'
@@ -354,9 +354,9 @@ function renderRecordsPanel() {
   $('recordsPanel').innerHTML = `
    <div class="challenge-records">
     <div class="challenge-record-card"><span>Free kick best</span><strong>${progress.bestClassic}</strong><small>${progress.bestClassic > 0 ? classicTier.name + ' tier' : 'No score yet'}</small></div>
-    <div class="challenge-record-card"><span>Sudden death best</span><strong>${progress.bestEndless}</strong><small>${progress.bestStreak > 0 ? progress.bestStreak + ' max streak · ' + endlessTier.name : 'No streak yet'}</small></div>
+    <div class="challenge-record-card"><span>Sudden death best</span><strong>${progress.bestEndless}</strong><small>${progress.bestStreak > 0 ? progress.bestStreak + ' in a row, ' + endlessTier.name : 'No streak yet'}</small></div>
     <div class="challenge-record-card"><span>Fastest goal</span><strong>${progress.fastestGoal ? Math.round(progress.fastestGoal) + ' km/h' : '—'}</strong><small>${progress.bestKick ? 'Best kick: ' + progress.bestKick + ' pts' : 'Take a kick'}</small></div>
-    <div class="challenge-record-card"><span>Bonus targets hit</span><strong>${progress.objectives}</strong><small>${progress.bullseyes} bullseyes · ${progress.goals} goals</small></div>
+    <div class="challenge-record-card"><span>Bonus targets hit</span><strong>${progress.objectives}</strong><small>${progress.bullseyes} bullseyes, ${progress.goals} goals</small></div>
    </div>
    ${
      progress.duelWins[0] + progress.duelWins[1] > 0
@@ -562,15 +562,15 @@ function finish() {
           ? 'Streak ended'
           : 'Challenge complete'
     : shot.scored
-      ? (ev.objectiveHit ? '★ Bonus complete · ' : '') + '+' + ev.totalKickPoints + ' points'
+      ? (ev.objectiveHit ? 'Bonus complete, ' : '') + '+' + ev.totalKickPoints + ' points'
       : 'No points'
   $('title').textContent = final ? (duo ? duelWinnerText() : score + ' points') : shot.result
   const stats = attempts.filter(Boolean).length + (endless ? ' in a row' : ' of 5 scored')
   $('detail').textContent = final
     ? duo
       ? 'Player 1   ' + totalScore(0) + '   –   ' + totalScore(1) + '   Player 2'
-      : stats + '  ·  Last kick: ' + shot.result
-    : Math.round(shot.speed) + ' km/h   ·   ' + ev.tip
+      : stats + '. Last kick: ' + shot.result.toLowerCase()
+    : ev.tip
   renderBadges(final && !duo ? [] : ev.badges)
   renderSummaryCard()
   $('next').innerHTML =
@@ -581,12 +581,12 @@ function finish() {
 
 function replay() {
   if (phase !== 'result') return
-  $('skip').innerHTML = 'Skip replay ' + icon('arrow')
+  $('skip').innerHTML = 'Skip'
   $('kickCallout').hidden = true
   t = -0.72
   audio.scene('replay')
   show('replay')
-  $('speed').textContent = 'Replay   /   0.4×'
+  $('speed').textContent = 'Replay, 0.4×'
 }
 
 function advance() {
@@ -1000,7 +1000,7 @@ function tick(now: number) {
       if (celebrating && t > shot.event + 0.43) {
         setText(speedEl, 'GOAL!')
         $('skip').hidden = false
-        setText($('skip'), 'Continue ›')
+        setText($('skip'), 'Continue')
       }
       if (t >= shot.event + (celebrating ? 2.35 : 0.84)) finish()
       dirty = true

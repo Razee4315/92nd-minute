@@ -192,7 +192,8 @@ function insidePerimeterMargin(x: number, z: number): number {
 // in front of Tier 1/2 overhangs (z <= 52.5), above Tier 0 fascia, and below the roof lip (y < 37.5).
 export function clampGantryInBowl(eye: V) {
   eye.z = softMin(52.2, eye.z, 2.8)
-  if (eye.z > 44) {
+  if (eye.z > 38) {
+    // Climb gradually as play comes to the near side, so the lens clears the front rows.
     const minStandY = 14.2 + (eye.z - 44) * 0.65
     eye.y = softMax(minStandY, eye.y, 1.4)
   }
@@ -257,6 +258,8 @@ export type CameraRigState = {
   zoom: Spring1D
   focusY: Spring1D
   fov: Spring1D
+  /** Upright screens swing round behind the shooter, so the goal is ahead rather than off to one side. */
+  swing: Spring1D
   // Cutaway / replay springs
   cutEye: Spring3D
   cutFocus: Spring3D
@@ -292,6 +295,7 @@ export function createCameraRig(): CameraRigState {
     zoom: { x: 1.32, v: 0 },
     focusY: { x: 0.2, v: 0 },
     fov: { x: 37.5, v: 0 },
+    swing: { x: 0, v: 0 },
     cutEye: { x: 52.5, y: 18, z: 24, vx: 0, vy: 0, vz: 0 },
     cutFocus: { x: 52.5, y: 0.5, z: 0, vx: 0, vy: 0, vz: 0 },
     cutFov: { x: 34, v: 0 },
@@ -851,7 +855,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.aperture = aperture
   } else {
     // Live broadcast gantry camera ('Broadcast' | 'Close' | 'Wide')
-    const baseScale = input.angle === 'Close' ? 0.905 : input.angle === 'Wide' ? 1.56 : 1.32
+    const baseScale = input.angle === 'Close' ? 0.8 : input.angle === 'Wide' ? 1.36 : 1.04
     const inRestart = input.phase === 'restart'
     const enteringLive = !isLiveAngle(rig.priorMode) || timeReset
     const enteringRestart = inRestart && !rig.wasRestart
@@ -878,6 +882,8 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     // Context-aware composition biases for restarts, shot charging, and attacking box action.
     const boxDepth = 1 - smooth((Math.min(anchorX, 105 - anchorX) - 4) / 19)
     let contextZoom = 1
+    let aiming = 0
+    let swing = 0
 
     if (inRestart) {
       rawLeadZ = 0
@@ -930,6 +936,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       if (input.charge >= 0) {
         rawLeadX += input.attackDir0 * (1.65 - portrait * 0.65)
         contextZoom *= reduced ? 1 : 0.975
+        aiming = smooth((time - input.charge) / 0.22)
       }
     }
 
@@ -945,15 +952,31 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       if (active) {
         const baseX = cap(anchorX + rawLeadX, 5.5, 99.5)
         const baseZ = cap(anchorZ + rawLeadZ, -31.5, 31.5)
-        rawCtrlX = cap((active.x - baseX) * (0.22 + portrait * 0.05), -2.35, 2.35)
-        rawCtrlZ = cap((active.z - baseZ) * 0.21, -2.1, 2.1)
+        const pull = 3.8 - portrait * 1.45
+        rawCtrlX = cap((active.x - baseX) * (0.34 - portrait * 0.07), -pull, pull)
+        // Lean harder towards the near side, where the radar and thumbs cover the pitch.
+        rawCtrlZ = cap((active.z - baseZ) * (active.z > baseZ ? 0.42 : 0.24), -2.6, 5.4)
       }
     }
 
-    const desiredZoom = baseScale * contextZoom * (1 + 0.39 * portrait) * (1 + 0.055 * ultraWide)
-    const desiredFocusY = 0.2 + aerial * 1.15
+    let desiredZoom = baseScale * contextZoom * (1 + 0.55 * portrait) * (1 - 0.15 * ultraWide)
+    const desiredFocusY = 0.75 + aerial * 1.6
     const desiredFov =
-      37.5 + portrait * 12.2 + ultraWide * 2.2 - (reduced ? 0 : (s.shot ? 1.4 : 0.8 * boxDepth))
+      32.5 + portrait * 16 + ultraWide * 0.4 - (reduced ? 0 : (s.shot ? 1.4 : 0.8 * boxDepth))
+
+    if (aiming > 0) {
+      // The place being aimed at has to be on screen: slide toward the goal, and only then pull back.
+      const span = Math.abs((input.attackDir0 > 0 ? 105 : 0) - anchorX)
+      const reachable = aiming * (1 - smooth((span - 30) / 8))
+      const lens = Math.tan((desiredFov * Math.PI) / 360) * aspect
+      const half = lens * Math.hypot(12.4 * desiredZoom + 5.2 * portrait, 28 * desiredZoom) * (0.84 - 0.08 * portrait)
+      const wider = cap((span / 2 + 0.9) / half, 1, 1.42)
+      swing = -input.attackDir0 * portrait * reachable * cap(span * 0.9, 0, 21)
+      const toward = input.attackDir0 * Math.min(span * (0.5 + 0.12 * portrait), half * wider + 1.1 * portrait)
+      if (toward * input.attackDir0 > rawLeadX * input.attackDir0)
+        rawLeadX = T.MathUtils.lerp(rawLeadX, toward, reachable * (0.35 + 0.65 * portrait))
+      desiredZoom *= T.MathUtils.lerp(1, wider, reachable)
+    }
 
     const previewX = cap(anchorX + rawLeadX + rawCtrlX, 5.5, 99.5)
     const previewZ = cap(anchorZ + rawLeadZ + rawCtrlZ, -31.5, 31.5)
@@ -969,9 +992,10 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       snapSpring1D(rig.zoom, desiredZoom)
       snapSpring1D(rig.focusY, desiredFocusY)
       snapSpring1D(rig.fov, desiredFov)
+      snapSpring1D(rig.swing, swing)
     } else {
       // Smoothly filter look-ahead & player-switch offsets so turnovers and switches never whip the camera.
-      const leadOmega = s.shot ? 6.8 : 3.2
+      const leadOmega = s.shot ? 6.8 : 3.2 + 3.4 * aiming
       stepSpring1D(rig.leadX, rawLeadX, leadOmega, step)
       stepSpring1D(rig.leadZ, rawLeadZ, 4.4, step)
       stepSpring1D(rig.controlX, rawCtrlX, 5.6, step)
@@ -990,6 +1014,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       stepSpring1D(rig.zoom, desiredZoom, 7.6, step)
       stepSpring1D(rig.focusY, desiredFocusY, 6.2, step)
       stepSpring1D(rig.fov, desiredFov, 6.8, step)
+      stepSpring1D(rig.swing, swing, swing ? 6.4 : 3.4, step)
     }
 
     const px = rig.pitch.x
@@ -998,11 +1023,12 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
 
     // Authentic broadcast gantry perspective: subtle midfield parallax + compressed near-stand Z travel.
     const gantryParallax = 0.088 - 0.02 * portrait
-    eye.set(px + (52.5 - px) * gantryParallax, 17.5 * zScale, pz * 0.91 + 19.7 * zScale)
+    // A low gantry: players read as people, and the far terrace and mountains stay in shot.
+    eye.set(px + (52.5 - px) * gantryParallax + rig.swing.x, 12.4 * zScale + 5.2 * portrait, pz * 0.9 + (25.4 - 4 * portrait) * zScale)
     clampGantryInBowl(eye)
 
     // Keep the action comfortably centered in the unobstructed viewport band on portrait phones.
-    const focusZBias = -1.35 + portrait * 0.95
+    const focusZBias = -3.1 + portrait * 2.3 + ultraWide * 1.5
     focus.set(px, rig.focusY.x, pz + focusZBias)
     out.fov = rig.fov.x
     out.near = 0.35

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { Match, neutral } from './src/match'
+import { chargeSeconds, Match, neutral } from './src/match'
 import { R } from './src/play'
 
 function stepUntil(
@@ -100,7 +100,7 @@ for (const hz of [60, 90, 120]) {
     lowCatch.time = 2
     lowCatch.press('shot')
     lowCatch.aim = 1.6
-    lowCatch.charge = lowCatch.time - 0.92 * 0.04
+    lowCatch.charge = lowCatch.time - chargeSeconds * 0.17
     lowCatch.release()
 
     const savesBefore = lowCatch.tickSounds.filter((s) => s === 'save').length
@@ -140,7 +140,7 @@ for (const hz of [60, 90, 120]) {
     lowParry.time = 2
     lowParry.press('shot')
     lowParry.aim = 2.1
-    lowParry.charge = lowParry.time - 0.92 * 0.22
+    lowParry.charge = lowParry.time - chargeSeconds * 0.22
     lowParry.release()
 
     const parrySavesBefore = lowParry.tickSounds.filter((s) => s === 'save').length

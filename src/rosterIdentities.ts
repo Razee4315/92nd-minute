@@ -20,73 +20,73 @@ export type HeadCalibration = {
 }
 
 /**
- * Empirically measured linear RGB calibration from each m*_head.webp neck/cheek skin
+ * Measured by tools/players/faces.py: linear RGB of each m*_head.webp's cheek and neck skin
  * against fabric.webp forearm/thigh skin so arms and legs match every head with zero seam.
  */
 export const HEAD_CALIBRATION: Record<HeadId, HeadCalibration> = {
   m301: {
-    toneHex: 0xfffefc,
-    bodyResidual: [1.006, 0.992, 0.976],
-    melanin: 0.30,
-    hairGate: 0.24,
+    toneHex: 0xfff1e9,
+    bodyResidual: [1.0, 1.0, 1.0],
+    melanin: 0.34,
+    hairGate: 0.12,
     normalScale: 0.52,
-    bakedBeard: 0.08,
+    bakedBeard: 0.62,
   },
   m001: {
-    toneHex: 0xffffff,
-    bodyResidual: [1.22, 1.25, 1.24],
-    melanin: 0.16,
-    hairGate: 0.34,
-    normalScale: 0.34,
-    bakedBeard: 0.0,
-  },
-  m007: {
-    toneHex: 0x726a64,
-    bodyResidual: [1.0, 1.0, 1.0],
-    melanin: 0.88,
-    hairGate: 0.06,
-    normalScale: 0.34,
-    bakedBeard: 0.05,
-  },
-  m010: {
-    toneHex: 0xecdbd2,
-    bodyResidual: [1.0, 1.0, 1.0],
-    melanin: 0.44,
-    hairGate: 0.20,
+    toneHex: 0xfffffd,
+    bodyResidual: [1.095, 1.0, 1.0],
+    melanin: 0.28,
+    hairGate: 0.14,
     normalScale: 0.34,
     bakedBeard: 0.12,
   },
+  m007: {
+    toneHex: 0xb09c8f,
+    bodyResidual: [1.0, 1.0, 1.0],
+    melanin: 0.70,
+    hairGate: 0.07,
+    normalScale: 0.34,
+    bakedBeard: 0.15,
+  },
+  m010: {
+    toneHex: 0xd8c3ba,
+    bodyResidual: [1.0, 1.0, 1.0],
+    melanin: 0.50,
+    hairGate: 0.10,
+    normalScale: 0.34,
+    bakedBeard: 0.80,
+  },
   m019: {
     toneHex: 0xffffff,
-    bodyResidual: [1.10, 1.23, 1.27],
-    melanin: 0.10,
-    hairGate: 0.52,
+    bodyResidual: [1.288, 1.082, 1.082],
+    melanin: 0.20,
+    hairGate: 0.15,
     normalScale: 0.34,
     bakedBeard: 0.0,
   },
   m021: {
-    toneHex: 0xffffff,
-    bodyResidual: [1.04, 1.07, 1.04],
-    melanin: 0.28,
-    hairGate: 0.26,
+    toneHex: 0xfefaf4,
+    bodyResidual: [1.0, 1.0, 1.0],
+    melanin: 0.32,
+    hairGate: 0.12,
     normalScale: 0.34,
-    bakedBeard: 0.42,
+    bakedBeard: 0.55,
   },
   m026: {
-    toneHex: 0xf8f6f4,
+    toneHex: 0xf9ebe2,
     bodyResidual: [1.0, 1.0, 1.0],
-    melanin: 0.34,
-    hairGate: 0.22,
+    melanin: 0.36,
+    hairGate: 0.12,
     normalScale: 0.34,
-    bakedBeard: 0.10,
+    bakedBeard: 0.35,
   },
   m300: {
-    toneHex: 0xc9bba0,
+    toneHex: 0xe0d4be,
     bodyResidual: [1.0, 1.0, 1.0],
-    melanin: 0.68,
-    hairGate: 0.12,
+    melanin: 0.48,
+    hairGate: 0.10,
     normalScale: 0.26,
-    bakedBeard: 0.15,
+    bakedBeard: 0.40,
   },
 }
 
@@ -216,152 +216,151 @@ type RawClubRoster = {
   captainRole: number
 }
 
-// 96 completely unique fictional players across 6 clubs (11 starters + 5 reserves per club).
-// Starter surnames preserve established fixture/league names (including Bosque GK 'Neto').
-// Club 0 reserves preserve match.ts default bench names ('Cruz', 'Paz', 'Lozano', 'Mendes', 'Santos').
+// 96 invented players across 6 clubs (11 starters + 5 reserves each), with Muslim names
+// that are common around Skardu. No real player is meant.
 const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
-  // 0: Marina FC — Harbour Stripes
+  // 0: Skardu
   {
     captainRole: 3,
     starters: [
-      ['Héctor', 'Bruno', 'GK'],
-      ['Adrián', 'Vega', 'LB'],
-      ['Esteban', 'Marín', 'CB'],
-      ['Damián', 'Sol', 'CB'],
-      ['Rúben', 'Alves', 'RB'],
-      ['Saúl', 'Nico', 'CM'],
-      ['Gael', 'Ibarra', 'DM'],
-      ['Iván', 'Milan', 'CM'],
-      ['Aarón', 'Costa', 'LW'],
-      ['Tomás', 'Silva', 'CF'],
-      ['Martín', 'Ríos', 'RW'],
+      ['Muhammad', 'Sadiq', 'GK'],
+      ['Ghulam', 'Abbas', 'LB'],
+      ['Ghulam', 'Hussain', 'CB'],
+      ['Muhammad', 'Karim', 'CB'],
+      ['Fida', 'Ali', 'RB'],
+      ['Zakir', 'Haidri', 'CM'],
+      ['Muhammad', 'Ibrahim', 'DM'],
+      ['Hassan', 'Askari', 'CM'],
+      ['Kazim', 'Zaidi', 'LW'],
+      ['Ghulam', 'Raza', 'CF'],
+      ['Sajjad', 'Jafri', 'RW'],
     ],
     reserves: [
-      ['Brais', 'Cruz', 'DF'],
-      ['Óscar', 'Paz', 'MF'],
-      ['Darío', 'Lozano', 'FW'],
-      ['Vasco', 'Mendes', 'MF'],
-      ['Simão', 'Santos', 'FW'],
+      ['Baqir', 'Naqvi', 'DF'],
+      ['Muhammad', 'Mehdi', 'MF'],
+      ['Ghulam', 'Rasool', 'FW'],
+      ['Shabbir', 'Ansari', 'MF'],
+      ['Ali', 'Turabi', 'FW'],
     ],
   },
-  // 1: Norte CF — Summit White
+  // 1: Shigar
   {
     captainRole: 3,
     starters: [
-      ['Jordi', 'Ferrer', 'GK'],
-      ['César', 'Valle', 'LB'],
-      ['Lukas', 'Kova', 'CB'],
-      ['Florian', 'Roman', 'CB'],
-      ['Néstor', 'Ramoso', 'RB'],
-      ['Kasper', 'Theo', 'CM'],
-      ['Mads', 'Anders', 'DM'],
-      ['Matteo', 'Neri', 'CM'],
-      ['Sandro', 'Luca', 'LW'],
-      ['Álvaro', 'Vidal', 'CF'],
-      ['Duarte', 'Lopes', 'RW'],
+      ['Akhtar', 'Hassan', 'GK'],
+      ['Muhammad', 'Yousuf', 'LB'],
+      ['Ghulam', 'Nabi', 'CB'],
+      ['Syed', 'Murtaza', 'CB'],
+      ['Muhammad', 'Ismail', 'RB'],
+      ['Liaqat', 'Malik', 'CM'],
+      ['Ghulam', 'Mustafa', 'DM'],
+      ['Muhammad', 'Kazim', 'CM'],
+      ['Ghulam', 'Haider', 'LW'],
+      ['Muhammad', 'Musa', 'CF'],
+      ['Ahmed', 'Mir', 'RW'],
     ],
     reserves: [
-      ['Timo', 'Bauer', 'DF'],
-      ['Jonas', 'Keller', 'MF'],
-      ['Filip', 'Novak', 'FW'],
-      ['Emil', 'Lind', 'MF'],
-      ['Henrik', 'Voss', 'FW'],
+      ['Nazir', 'Ahmed', 'DF'],
+      ['Muhammad', 'Sharif', 'MF'],
+      ['Zahid', 'Bashir', 'FW'],
+      ['Ali', 'Akbar', 'MF'],
+      ['Ghulam', 'Jafar', 'FW'],
     ],
   },
-  // 2: Sol Atlético — Solar Sash
+  // 2: Khaplu
   {
     captainRole: 3,
     starters: [
-      ['Camilo', 'Reyes', 'GK'],
-      ['Ignacio', 'Toro', 'LB'],
-      ['Mauro', 'Félix', 'CB'],
-      ['Sebastián', 'Díaz', 'CB'],
-      ['Ezequiel', 'Correa', 'RB'],
-      ['Facundo', 'Dante', 'CM'],
-      ['Elías', 'Ramiro', 'DM'],
-      ['Agustín', 'Lino', 'CM'],
-      ['Bautista', 'Mesa', 'LW'],
-      ['Joaquín', 'Bravo', 'CF'],
-      ['Santino', 'Peña', 'RW'],
+      ['Muhammad', 'Iqbal', 'GK'],
+      ['Ghulam', 'Qadir', 'LB'],
+      ['Abdul', 'Rahim', 'CB'],
+      ['Muhammad', 'Yaqoob', 'CB'],
+      ['Mehboob', 'Saleem', 'RB'],
+      ['Abdul', 'Hameed', 'CM'],
+      ['Muhammad', 'Ilyas', 'DM'],
+      ['Shah', 'Nawaz', 'CM'],
+      ['Abdul', 'Wahab', 'LW'],
+      ['Muhammad', 'Ishaq', 'CF'],
+      ['Abdul', 'Khaliq', 'RW'],
     ],
     reserves: [
-      ['Leonel', 'Roldán', 'DF'],
-      ['Nicanor', 'Bustos', 'MF'],
-      ['Mateo', 'Quiroga', 'FW'],
-      ['Franco', 'Cisneros', 'MF'],
-      ['Luciano', 'Salgado', 'FW'],
+      ['Muhammad', 'Siddiq', 'DF'],
+      ['Abdul', 'Rauf', 'MF'],
+      ['Noor', 'Anwar', 'FW'],
+      ['Ghulam', 'Rabbani', 'MF'],
+      ['Muhammad', 'Younus', 'FW'],
     ],
   },
-  // 3: Bosque SC — Timber Hoops
+  // 3: Hunza
   {
     captainRole: 3,
     starters: [
-      ['Rafael', 'Neto', 'GK'],
-      ['Henrique', 'Carlo', 'LB'],
-      ['Guilherme', 'Serra', 'CB'],
-      ['Afonso', 'Rocha', 'CB'],
-      ['Bernardo', 'Tavares', 'RB'],
-      ['Filipe', 'Sousa', 'CM'],
-      ['Cauã', 'Luz', 'DM'],
-      ['Heitor', 'Vitor', 'CM'],
-      ['Caio', 'Jota', 'LW'],
-      ['Luan', 'Davi', 'CF'],
-      ['Murilo', 'Lima', 'RW'],
+      ['Karim', 'Baig', 'GK'],
+      ['Amin', 'Khan', 'LB'],
+      ['Sher', 'Aziz', 'CB'],
+      ['Muhammad', 'Rafiq', 'CB'],
+      ['Didar', 'Shah', 'RB'],
+      ['Nasir', 'Hayat', 'CM'],
+      ['Ali', 'Madad', 'DM'],
+      ['Sultan', 'Mahmood', 'CM'],
+      ['Rehmat', 'Nazar', 'LW'],
+      ['Shah', 'Zaman', 'CF'],
+      ['Ghulam', 'Murad', 'RW'],
     ],
     reserves: [
-      ['Renan', 'Bastos', 'DF'],
-      ['Otávio', 'Prado', 'MF'],
-      ['Breno', 'Lemos', 'FW'],
-      ['Ícaro', 'Fonseca', 'MF'],
-      ['Yago', 'Farias', 'FW'],
+      ['Ali', 'Gohar', 'DF'],
+      ['Noor', 'Alam', 'MF'],
+      ['Muhammad', 'Amin', 'FW'],
+      ['Shah', 'Sohail', 'MF'],
+      ['Muhammad', 'Arif', 'FW'],
     ],
   },
-  // 4: Ferro Unión — Foundry Yoke
+  // 4: Olding
   {
     captainRole: 3,
     starters: [
-      ['Bastien', 'Morel', 'GK'],
-      ['Damien', 'Lux', 'LB'],
-      ['Thibault', 'Faure', 'CB'],
-      ['Davide', 'Gallo', 'CB'],
-      ['Edoardo', 'Bassi', 'RB'],
-      ['Giacomo', 'Lupo', 'CM'],
-      ['Romain', 'Elio', 'DM'],
-      ['Claudio', 'Leone', 'CM'],
-      ['Pietro', 'Faro', 'LW'],
-      ['Valerio', 'Flori', 'CF'],
-      ['Cédric', 'Enzo', 'RW'],
+      ['Muhammad', 'Hanif', 'GK'],
+      ['Ghulam', 'Sarwar', 'LB'],
+      ['Muhammad', 'Taqi', 'CB'],
+      ['Syed', 'Baqir', 'CB'],
+      ['Ali', 'Naqi', 'RB'],
+      ['Mehdi', 'Kazmi', 'CM'],
+      ['Muhammad', 'Aslam', 'DM'],
+      ['Haji', 'Qasim', 'CM'],
+      ['Ali', 'Asghar', 'LW'],
+      ['Ghulam', 'Sajjad', 'CF'],
+      ['Muhammad', 'Shabbir', 'RW'],
     ],
     reserves: [
-      ['Stefano', 'Caruso', 'DF'],
-      ['Maxime', 'Roux', 'MF'],
-      ['Niccolò', 'Bellini', 'FW'],
-      ['Adrien', 'Giraud', 'MF'],
-      ['Alessio', 'Sarti', 'FW'],
+      ['Nisar', 'Rizvi', 'DF'],
+      ['Muhammad', 'Ayub', 'MF'],
+      ['Zakir', 'Abidi', 'FW'],
+      ['Ghulam', 'Nasir', 'MF'],
+      ['Muhammad', 'Zaheer', 'FW'],
     ],
   },
-  // 5: Aurora City — Borealis Chevron
+  // 5: Sundus
   {
     captainRole: 3,
     starters: [
-      ['Callum', 'Reed', 'GK'],
-      ['Owen', 'West', 'LB'],
-      ['Zain', 'Khan', 'CB'],
-      ['Minho', 'Park', 'CB'],
-      ['Toby', 'Finch', 'RB'],
-      ['Kieran', 'Dale', 'CM'],
-      ['Declan', 'Cole', 'DM'],
-      ['Rory', 'Ellis', 'CM'],
-      ['Jude', 'Shaw', 'LW'],
-      ['Milo', 'Gray', 'CF'],
-      ['Samir', 'Hayes', 'RW'],
+      ['Muhammad', 'Dawood', 'GK'],
+      ['Ghulam', 'Yaseen', 'LB'],
+      ['Muhammad', 'Ashraf', 'CB'],
+      ['Muhammad', 'Sulaiman', 'CB'],
+      ['Haji', 'Yahya', 'RB'],
+      ['Syed', 'Mujtaba', 'CM'],
+      ['Muhammad', 'Idrees', 'DM'],
+      ['Ali', 'Nazim', 'CM'],
+      ['Muhammad', 'Imran', 'LW'],
+      ['Ali', 'Irfan', 'CF'],
+      ['Muhammad', 'Tahir', 'RW'],
     ],
     reserves: [
-      ['Tunde', 'Okafor', 'DF'],
-      ['Kenji', 'Sato', 'MF'],
-      ['Liam', 'Mercer', 'FW'],
-      ['Cian', 'Byrne', 'MF'],
-      ['Noah', 'Vance', 'FW'],
+      ['Sher', 'Akram', 'DF'],
+      ['Muhammad', 'Riaz', 'MF'],
+      ['Hussain', 'Aqeel', 'FW'],
+      ['Syed', 'Musavi', 'MF'],
+      ['Muhammad', 'Adil', 'FW'],
     ],
   },
 ]
@@ -428,14 +427,6 @@ const BROWN_SHIFTS: readonly RGB[] = [
   [0.96, 0.93, 0.90], // warm mahogany
 ]
 
-const BLONDE_HAIR: readonly RGB[] = [
-  [1.06, 1.04, 0.98], // bright Nordic blonde
-  [1.02, 0.95, 0.82], // golden blonde
-  [0.88, 0.80, 0.68], // dirty / sandy blonde
-  [0.74, 0.64, 0.54], // light ash brown
-  [0.96, 0.82, 0.66], // strawberry-gold
-]
-
 const BROWN_HAIR: readonly RGB[] = [
   [0.64, 0.62, 0.61], // jet / near-black
   [0.78, 0.75, 0.73], // deep espresso
@@ -457,12 +448,12 @@ const MEDIUM_IRISES = [0x7e644a, 0x99805b, 0x8a9d82, 0x6f5a46, 0x8fa8b2] as cons
 const DARK_IRISES = [0x594433, 0x6b513b, 0x4c3a2c, 0x7a5e45] as const
 
 const ARMBAND_STYLES: readonly (readonly [number, number])[] = [
-  [0xffdd4a, 0x102e71], // Marina gold/navy
-  [0x24386c, 0xf8faff], // Norte navy/white
-  [0x251939, 0xffbc16], // Sol plum/gold
-  [0xbaf4cd, 0x00523c], // Bosque mint/emerald
-  [0xfff3db, 0xc21e1a], // Ferro cream/red
-  [0x5be6f4, 0x2c145e], // Aurora cyan/violet
+  [0xe23b2e, 0xf4efe4], // Skardu heart red / limewash
+  [0xf7f4ea, 0x0f7a4a], // Shigar limewash / green
+  [0x0c2f3d, 0xf2b82e], // Khaplu deep river / saffron
+  [0x1b1f24, 0xfbfaf5], // Hunza ink / snow
+  [0xf6ead0, 0xc8281f], // Olding cream / red
+  [0xf2b82e, 0x5a3a8e], // Sundus saffron / violet
 ]
 
 function buildLook(
@@ -503,7 +494,7 @@ function buildLook(
   const skinSheen = +(0.52 + 0.36 * unit(h, 3)).toFixed(3)
 
   const hairPool =
-    head === 'm019' ? BLONDE_HAIR : cal.melanin > 0.55 ? DARK_HAIR : BROWN_HAIR
+    cal.melanin > 0.45 ? DARK_HAIR : BROWN_HAIR
   const hairTint: RGB = isOfficial
     ? [0.86, 0.84, 0.82]
     : hairPool[Math.floor(unit(h, 4) * hairPool.length)]
@@ -515,9 +506,9 @@ function buildLook(
     ? 0.08
     : +(
         cal.bakedBeard > 0.3
-          ? 0.18 + 0.28 * rawBeard
+          ? 0.02 + 0.14 * rawBeard
           : rawBeard > 0.42
-            ? ((rawBeard - 0.42) / 0.58) * 0.64
+            ? ((rawBeard - 0.42) / 0.58) * 0.5
             : 0
       ).toFixed(3)
 
@@ -613,13 +604,13 @@ export const officialIdentity: PlayerIdentity = {
   club: -1,
   role: -1,
   number: 0,
-  firstName: 'Martin',
-  name: 'Alver',
-  fullName: 'Martin Alver',
+  firstName: 'Ahmed',
+  name: 'Nadeem',
+  fullName: 'Ahmed Nadeem',
   kitName: '',
   position: 'REF',
   reserve: false,
-  look: buildLook(rosterHead(0), 'REF:0:MartinAlver', 0, false, false, true),
+  look: buildLook(rosterHead(0), 'REF:0:AhmedNadeem', 0, false, false, true),
 }
 
 export function clubStarterNames(clubIndex: number): string[] {

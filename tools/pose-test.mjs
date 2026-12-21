@@ -149,8 +149,16 @@ try {
       }
     }
     if (!(peak > 0.01 && peak <= 0.02901)) throw Error('Keeper sway out of range ' + peak)
-    keeper(-1.3, { at: pose.at, heading: 0, idle: 1, pace: 0, clock: 6 })
-    if (pelvis.position.x !== restX) throw Error('Keeper sway carried over to outfield pose')
+    // Relaxed players sway with their own capture, so compare with one who never kept goal.
+    const plain = { at: pose.at, heading: 0, idle: 1, pace: 0, clock: 6 }
+    const outfield = await athlete(
+      players.find((p) => p.id === -1),
+      'm019',
+    )
+    keeper(-1.3, plain)
+    outfield(-1.3, plain)
+    const still = outfield.group.getObjectByName('kit--1').skeleton.bones[0].position.x
+    if (Math.abs(pelvis.position.x - still) > 1e-9) throw Error('Keeper sway carried over to outfield pose')
     return { ...result, keeperFrames: 1050, peakSway: peak }
   })
   console.log(report)

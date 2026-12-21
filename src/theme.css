@@ -1,0 +1,441 @@
+/* Shared look for every mode: Archivo, the Skardu wall colours, flat painted
+   surfaces and the controls built from them. */
+@font-face {
+  font-family: 'Archivo';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url('@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2') format('woff2');
+}
+
+:root {
+  --turquoise: #56c2e0;
+  --turquoise-lit: #7ad3ec;
+  --blue: #3f86c4;
+  --saffron: #f2b82e;
+  --heart: #e23b2e;
+  --violet: #7a4fa3;
+  --leaf: #3e9c5c;
+  --green: #0d3b2a;
+  --limewash: #f4efe4;
+  --plaster: #e6dece;
+  --stone: #a3947e;
+  --ink: #14201c;
+  --ink-soft: #4d5650;
+  /* In play the plates stay solid enough to read on dirt and on grass. */
+  --plate: #14201ce6;
+  --line: #14201c26;
+  --good: #57c98a;
+  --bad: #ff7a68;
+  --radius: 4px;
+  --pad: max(var(--sides), clamp(20px, 3vw, 64px));
+  --text: 'Archivo', 'Segoe UI', system-ui, sans-serif;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  font: 500 16px/1.4 var(--text);
+  color: var(--limewash);
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+}
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+body,
+canvas {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+[hidden] {
+  display: none !important;
+}
+main {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+h1,
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+h1,
+h2 {
+  font-weight: 850;
+  font-stretch: 118%;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  flex-shrink: 0;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The name is drawn, not typeset, so it matches the loading screen exactly. */
+.wordmark {
+  width: 100%;
+  height: auto;
+  fill: currentColor;
+  stroke: none;
+}
+.logo {
+  display: block;
+  width: clamp(150px, 13vw, 210px);
+}
+
+/* Controls */
+button,
+select,
+a,
+dialog,
+input {
+  pointer-events: auto;
+  font: inherit;
+  color: inherit;
+}
+button,
+select,
+a {
+  cursor: pointer;
+  text-decoration: none;
+  border: 0;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 20px;
+  font-weight: 650;
+  font-stretch: 105%;
+  line-height: 1.1;
+  color: var(--limewash);
+  background: var(--plate);
+  border-radius: var(--radius);
+  transition:
+    background-color 0.14s,
+    color 0.14s,
+    transform 0.14s var(--ease);
+}
+button:active {
+  transform: scale(0.975);
+}
+@media (hover: hover) {
+  button:hover {
+    background: #2b3a34;
+  }
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid var(--turquoise);
+  outline-offset: 3px;
+}
+/* Turquoise is the wall's main colour and always means "go on". */
+.gold,
+.primary {
+  color: var(--ink);
+  background: var(--turquoise);
+  font-weight: 800;
+  font-stretch: 115%;
+}
+@media (hover: hover) {
+  .gold:hover,
+  .primary:hover {
+    background: var(--turquoise-lit);
+  }
+}
+.gold:focus-visible,
+.primary:focus-visible {
+  outline-color: var(--limewash);
+  box-shadow: 0 0 0 7px var(--ink);
+}
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.75em;
+  height: 1.75em;
+  padding: 0 0.4em;
+  border-radius: 3px;
+  font: 750 0.86em/1 var(--text);
+  color: var(--ink);
+  background: var(--limewash);
+}
+
+header {
+  position: absolute;
+  top: max(calc(var(--inset-top) + 8px), clamp(14px, 3dvh, 34px));
+  left: var(--pad);
+  right: var(--pad);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+nav {
+  display: flex;
+  gap: 8px;
+}
+nav button {
+  width: 46px;
+  min-height: 46px;
+  padding: 0;
+}
+
+/* Sheets: controls, pause and team management */
+dialog {
+  width: min(560px, 94vw);
+  max-height: 92dvh;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--limewash);
+  color-scheme: light;
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog::before {
+  content: '';
+  flex: none;
+  height: 12px;
+  background: var(--course, var(--turquoise)) left / auto 100% repeat-x;
+}
+dialog::backdrop {
+  background: #0a1410b8;
+}
+dialog :focus-visible {
+  outline-color: var(--blue);
+}
+dialog button {
+  color: var(--ink);
+  background: var(--plaster);
+}
+@media (hover: hover) {
+  dialog button:hover {
+    background: #d8cfbb;
+  }
+}
+dialog .gold {
+  background: var(--turquoise);
+}
+.menuHead,
+dialog label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.menuHead {
+  flex: none;
+  padding: 14px 24px 10px;
+}
+.menuHead .logo {
+  width: 142px;
+}
+.menuHead button {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 22px;
+}
+.menuBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 6px 24px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stone) transparent;
+}
+.menuFoot {
+  flex: none;
+  padding: 12px 24px 18px;
+  border-top: 1px solid var(--line);
+}
+#resume {
+  width: 100%;
+  min-height: 54px;
+  font-size: 18px;
+}
+dialog h2 {
+  margin: 2px 0 14px;
+  font-size: clamp(28px, 4vw, 38px);
+}
+dialog dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px 18px;
+  margin: 18px 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+dialog dt {
+  font-weight: 750;
+  color: var(--ink);
+}
+#options > * {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+#options > :is(button, a) {
+  justify-content: flex-start;
+  background: none;
+  font-weight: 600;
+  font-stretch: 100%;
+}
+@media (hover: hover) {
+  #options > :is(button, a):hover {
+    color: #1f5f96;
+  }
+}
+select {
+  min-height: 42px;
+  padding: 0 10px;
+  border-radius: var(--radius);
+  font-weight: 650;
+  color: var(--ink);
+  background: var(--plaster);
+}
+option {
+  color: var(--ink);
+  background: var(--limewash);
+}
+input[type='range'] {
+  accent-color: #1f7f9c;
+}
+input[type='range']:disabled {
+  opacity: 0.4;
+}
+/* A block that slides across a painted track. */
+input[type='checkbox'] {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 30px;
+  margin: 0;
+  appearance: none;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--plaster);
+  cursor: pointer;
+}
+input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: 20px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+input[type='checkbox']:checked {
+  background: var(--turquoise);
+}
+input[type='checkbox']:checked::before {
+  transform: translateX(26px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  input[type='checkbox']::before {
+    transition: transform 0.14s var(--ease);
+  }
+}
+
+/* Power: a plastered trough, painted as it fills */
+.meter {
+  position: relative;
+  width: 100%;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--plate);
+  box-shadow: 0 0 0 2px var(--plate);
+}
+.meter i,
+.meter em,
+.meter b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+.meter i {
+  width: 100%;
+  background: var(--saffron);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+.meter em {
+  left: 61%;
+  width: 21%;
+  border: solid var(--good);
+  border-width: 3px 0;
+  background: #57c98a59;
+}
+.meter b {
+  width: 4px;
+  background: var(--limewash);
+}
+.meter.sweet i {
+  background: var(--good);
+}
+
+@media (max-width: 760px), (max-height: 540px) {
+  .menuHead {
+    padding: 6px 16px 4px;
+  }
+  .menuBody {
+    padding: 4px 16px 14px;
+  }
+  .menuFoot {
+    padding: 8px 16px 10px;
+  }
+  #resume {
+    min-height: 48px;
+  }
+}
+@media (pointer: coarse) {
+  kbd {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

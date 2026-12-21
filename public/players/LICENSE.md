@@ -1,3 +1,5 @@
+Microsoft Rocketbox: the figures, rig and part of the animation in motion.bin.
+
 MIT License
 
 Copyright (c) 2020 Microsoft
@@ -19,3 +21,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Carnegie Mellon University motion capture: the kicks and part of the running and walking in motion.bin.
+
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.

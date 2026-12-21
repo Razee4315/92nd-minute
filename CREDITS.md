@@ -3,10 +3,14 @@
 - Match 267569, event coordinates and shot freeze frame in data/goal.json supplied for this project. Shirt numbers checked against the [StatsBomb open data lineup](https://github.com/statsbomb/open-data/blob/master/data/lineups/267569.json). Match data and [attribution logo](https://github.com/hudl/open-data/tree/master/img) from [StatsBomb Open Data](https://github.com/hudl/open-data). Unofficial, non-commercial use.
 - [Three.js](https://github.com/mrdoob/three.js) including FBXLoader for offline conversion, MIT. [Vite](https://vite.dev), MIT. [TypeScript](https://github.com/microsoft/TypeScript), Apache 2.0.
 - The crowd and turf textures in public were generated for this project with OpenAI image generation and converted to WebP locally. No third-party images were imported. The stadium, net grid, ball, lighting and print masks are original procedural work.
-- [Barlow and Barlow Condensed](https://github.com/jpt/barlow) by Jeremy Tribby, SIL Open Font License 1.1. Latin subsets bundled locally by Fontsource.
+- The menu artwork in public/ui and the soil, terrace, building, mountain and tree textures in public/world were also generated with OpenAI image generation, then trimmed and converted locally. The Skardu buildings and landmarks are original models of real places, simplified and not to scale.
+- Commentary voices, sound effects and music are credited in public/audio/CREDITS.txt and public/music/CREDITS.txt.
+- The eight player faces are the Rocketbox head textures repainted for this project with OpenAI image generation. They do not depict real people.
+- [Archivo](https://github.com/Omnibus-Type/Archivo) by Omnibus-Type, SIL Open Font License 1.1. The Latin variable font is bundled locally by Fontsource.
 - [Playwright Core](https://github.com/microsoft/playwright) under Apache 2.0 drives local export. [FFmpeg](https://ffmpeg.org) with libx264 is used as an installed external encoder, not distributed here.
 - Cinematic audio was synthesized locally from filtered noise and oscillators by mix.mjs. No recordings or music samples were used. The close-up materials, net strands, ball panels and particle effects were built for this project.
 - The figures, skin, boots, uniform fabric, rig and native motion capture come from [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox). Converted from the facial FBX versions of Sports Male 01 through 04 and Male Adult 11, 12, 13 and 16. Kits are recoloured and numbered in the shader. All faces are generic. No broadcast footage or photographed likenesses are used.
+- Turns, stops, idles, claps and cheers are further Rocketbox animations under the same licence. Kicks and several runs and walks come from the Carnegie Mellon University motion capture database: "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217." They were read from the BVH files in [una-dinosauria/cmu-mocap](https://github.com/una-dinosauria/cmu-mocap), then retargeted, trimmed and resampled by tools/motion/build.mjs into public/players/motion.bin.
 
 ## Microsoft Rocketbox
 

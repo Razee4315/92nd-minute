@@ -68,13 +68,14 @@ export function fixture(root: HTMLElement) {
       const box = selects[i].closest<HTMLElement>('.club')!
       box.style.setProperty('--club-primary', team.primary)
       box.style.setProperty('--club-secondary', team.secondary)
+      box.style.setProperty('--club-ink', team.ink)
       box.querySelector('strong')!.textContent = team.name
       const star = box.querySelector<HTMLElement>('.clubStar')
       if (star) {
         const title = honours[id]
         star.hidden = !title
         if (title) {
-          const label = `Night League · ${levels[title - 1]} champions`
+          const label = `League champions, ${levels[title - 1]}`
           star.title = label
           star.setAttribute('aria-label', label)
         }
@@ -84,21 +85,17 @@ export function fixture(root: HTMLElement) {
       const kitHost = box.querySelector('.clubKit')
       if (kitHost) kitHost.innerHTML = shirtSvg(id)
       const metaHost = box.querySelector('.clubMeta')
-      if (metaHost) metaHost.textContent = `${team.ground} · ${team.tagline}`
+      if (metaHost) metaHost.textContent = team.tagline + ', ' + team.ground
       sides[i].querySelector('span')!.textContent =
-        (side === i ? 'YOU · ' : 'CPU · ') + (i ? 'AWAY' : 'HOME')
+        side === i ? 'Your team' : 'Play as ' + team.name
       sides[i].setAttribute('aria-pressed', String(side === i))
       codes[i].textContent = team.code
-      codes[i].style.background = team.primary
-      codes[i].style.borderColor = team.secondary
-      codes[i].style.color = id === 1 || id === 2 ? '#061329' : '#fff'
+      codes[i].style.setProperty('--club-primary', team.primary)
+      codes[i].style.setProperty('--club-secondary', team.secondary)
     }
+    const row = (id: number) => `<span class="side">${crest(id)}<b>${teams[id].name}</b></span>`
     root.querySelector('#summary .fixture')!.innerHTML =
-      crest(picked[0]) +
-      teams[picked[0]].name +
-      '<strong id="finalScore"></strong>' +
-      teams[picked[1]].name +
-      crest(picked[1])
+      row(picked[0]) + '<strong id="finalScore"></strong>' + row(picked[1])
     listeners.forEach((fn) => fn())
   }
   selects.forEach((el, i) => {
@@ -158,7 +155,7 @@ export function fixture(root: HTMLElement) {
       return squads[picked[side]]
     },
     get ink() {
-      return codes[side].style.color
+      return teams[picked[side]].ink
     },
     get away() {
       return side === 1
@@ -182,12 +179,11 @@ export function fixture(root: HTMLElement) {
     lineup(m: Match) {
       const team = teams[picked[side]]
       return (
-        `<h2>${crest(picked[side])}${team.name} <b>${m.shape}</b></h2><div>` +
+        `<h2>${crest(picked[side])}${team.name} <b>${m.shape}</b></h2><div class="boardPitch" style="--club-primary:${team.primary};--club-secondary:${team.secondary};--club-ink:${team.ink}">` +
         formations[m.shape]
           .map(([x, z], i) => {
             const p = m.players[i]
-            return `<span style="left:${50 + 1.44 * z}%;bottom:${6 + 1.75 * x}%;animation-delay:${i * 68}ms">
-            <b style="background:${team.primary};color:${codes[side].style.color}">${p.number}</b>${p.name}</span>`
+            return `<span style="left:${50 + 1.44 * z}%;bottom:${7 + 1.72 * x}%;--i:${i}"><b>${p.number}</b><em>${p.name}</em></span>`
           })
           .join('') +
         '</div>'

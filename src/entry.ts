@@ -1,7 +1,7 @@
 const params = new URLSearchParams(location.search)
 if (['film', 'real', 't', 'view'].some((k) => params.has(k))) {
   document.getElementById('boot')!.remove()
-  document.title = '92nd Minute · Madrid 2017'
+  document.title = 'Madrid, April 2017 - 92nd Minute'
   await import('./main')
 } else {
   const loading = document.getElementById('boot')!
@@ -16,7 +16,7 @@ if (['film', 'real', 't', 'view'].some((k) => params.has(k))) {
             if (item.name.includes('/players/')) resources.add(item.name)
           }
           if (!resources.size) return
-          label.textContent = resources.size >= 22 ? 'Lighting the stadium' : 'Preparing squads'
+          label.textContent = resources.size >= 22 ? 'Opening the gates' : 'Getting the players ready'
           loading.style.setProperty('--loaded', Math.min(94, 12 + resources.size * 3.5) + '%')
         })
   progress?.observe({ entryTypes: ['resource'] })
@@ -25,13 +25,13 @@ if (['film', 'real', 't', 'view'].some((k) => params.has(k))) {
     if (params.has('break')) await import('./attackGame')
     else if (params.has('kick')) await import('./game')
     else await import('./matchGame')
-    label.textContent = 'Stadium ready'
+    label.textContent = 'Ready'
     loading.style.setProperty('--loaded', '100%')
     loading.classList.add('ready')
     setTimeout(() => loading.remove(), 320)
   } catch (error) {
     loading.innerHTML =
-      '<p>Could not load the pitch. Check your connection and WebGL support.</p><button>Try again</button>'
+      '<p>The game could not load. Check your connection, and that this browser has WebGL switched on.</p><button>Try again</button>'
     loading.querySelector('button')!.onclick = () => location.reload()
     throw error
   } finally {

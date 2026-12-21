@@ -108,45 +108,9 @@ export function cameraFocusX(): number {
 const cachedNumbers: number[] = []
 const cachedActors: ((typeof squad)[number] | undefined)[] = []
 const wasLight = new Uint8Array(32)
-
-type ActorMeshes = {
-  body: T.SkinnedMesh | null
-  portrait: T.SkinnedMesh | null
-  extras: T.SkinnedMesh[]
-}
-const actorMeshCache = new WeakMap<(typeof squad)[number], ActorMeshes>()
-function getActorMeshes(actor: (typeof squad)[number]): ActorMeshes {
-  let cached = actorMeshCache.get(actor)
-  if (cached) return cached
-  let body: T.SkinnedMesh | null = null
-  let portrait: T.SkinnedMesh | null = null
-  const extras: T.SkinnedMesh[] = []
-  actor.group.traverse((obj) => {
-    if (!(obj instanceof T.SkinnedMesh)) return
-    if (obj.name.startsWith('kit-')) body = obj
-    else if (obj.morphTargetInfluences && obj.morphTargetInfluences.length > 0) portrait = obj
-    else extras.push(obj)
-  })
-  cached = { body, portrait, extras }
-  actorMeshCache.set(actor, cached)
-  return cached
-}
-
-function applyShadowLOD(actor: (typeof squad)[number], isLight: boolean) {
-  const meshes = getActorMeshes(actor)
-  const recv = !isLight && quality > 0
-  if (meshes.portrait) {
-    meshes.portrait.castShadow = !isLight
-    meshes.portrait.receiveShadow = recv
-  }
-  if (meshes.body) {
-    meshes.body.receiveShadow = recv
-  }
-  for (let i = 0; i < meshes.extras.length; i++) {
-    meshes.extras[i].castShadow = !isLight
-    meshes.extras[i].receiveShadow = recv
-  }
-}
+// Dirt picked up by sliding and falling, on top of what everyone gathers over a match.
+const grime = new Float32Array(32)
+let lastGrimeTime = -1
 
 let latchedSaveOwner = -1
 let latchedSaveHeld = 0
@@ -235,8 +199,9 @@ export function resetPitchEffects() {
   grass()
   resetCameraRig(rig)
   wasLight.fill(0)
-  for (let i = 0; i < squad.length; i++) applyShadowLOD(squad[i], false)
-  applyShadowLOD(referee, false)
+  grime.fill(0)
+  lastGrimeTime = -1
+  for (const actor of squad) actor.setDust(0)
   latchedSaveOwner = -1
   latchedSaveHeld = 0
   latchedSaveReach = 0
@@ -439,6 +404,9 @@ export function drawMatch(
   for (let i = 0; i < squad.length; i++) squad[i].group.visible = false
 
   const runners = s.runners
+  const grimeStep = lastGrimeTime < 0 ? 0 : cap(time - lastGrimeTime, 0, 0.1)
+  if (!replay) lastGrimeTime = time
+  const worn = cap((m.half - 1 + m.elapsed / Math.max(1, m.minutes * 30)) / 2, 0, 1)
   let impact = 1
   for (let i = 0; i < runners.length; i++) {
     const r = runners[i]
@@ -519,7 +487,11 @@ export function drawMatch(
       }
     }
     wasLight[i] = isLight ? 1 : 0
-    applyShadowLOD(actor, isLight)
+
+    if (m.surface === 'soil') {
+      if (!replay && grimeStep > 0 && (r.slide > 0 || r.fall > 0)) grime[i] = Math.min(0.55, grime[i] + grimeStep * 0.35)
+      actor.setDust(Math.min(0.95, 0.12 + 0.4 * worn + grime[i]))
+    }
 
     livePose.at = r.at
     livePose.heading = r.heading
@@ -603,7 +575,6 @@ export function drawMatch(
     refPose.idle = 1 - smooth(official.pace / 3)
     refPose.watch = foul ? s.runners[foul.offender].at : ball
     refPose.light = quality === 0 && !foul
-    applyShadowLOD(referee, refPose.light)
     referee(-1.3, refPose)
   }
 
@@ -911,7 +882,7 @@ export function drawMatch(
     }
   }
   const scorerPlayer = s.scorer >= 0 ? m.players[s.scorer] : undefined
-  const defaultGoalBanner = scorerPlayer ? `GOAL! · ${scorerPlayer.name.toUpperCase()}` : 'GOAL!'
+  const defaultGoalBanner = scorerPlayer ? `Goal, ${scorerPlayer.name}` : 'Goal'
   updateJumbotron(
     clubCodes?.[0] ?? 'HOM',
     clubCodes?.[1] ?? 'AWY',
