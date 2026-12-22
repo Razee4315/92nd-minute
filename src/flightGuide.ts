@@ -3,22 +3,28 @@ import { camera, mobileGpu, scene } from './stage'
 import { computeViewScale, createFlightPath, sampleFlightPath, traceFlightPath } from './indicatorMath'
 import { restartRoll, restartVelocity, type RestartAim } from './restartStrike'
 
-// Two draw calls: one ribbon holding the flight and its shadow on the pitch, one target mark.
+// Two draw calls: one mesh for the shadow, dotted flight and launch arrow, one target mark.
 const path = createFlightPath()
 const guide = new T.Group()
 guide.visible = false
 scene.add(guide)
 
 const SECTIONS = 48
-const positions = new T.BufferAttribute(new Float32Array(SECTIONS * 12), 3).setUsage(T.DynamicDrawUsage)
-const shapes = new T.BufferAttribute(new Float32Array(SECTIONS * 12), 3).setUsage(T.DynamicDrawUsage)
+const ARROW_SECTIONS = 14
+const ARROW_OFFSET = SECTIONS * 2
+const STRIP_SECTIONS = ARROW_OFFSET + ARROW_SECTIONS
+const positions = new T.BufferAttribute(new Float32Array(STRIP_SECTIONS * 6), 3).setUsage(T.DynamicDrawUsage)
+const shapes = new T.BufferAttribute(new Float32Array(STRIP_SECTIONS * 6), 3).setUsage(T.DynamicDrawUsage)
 const ribbonGeometry = new T.BufferGeometry()
 const indices: number[] = []
-for (let strip = 0; strip < 2; strip++)
-  for (let i = 1; i < SECTIONS; i++) {
-    const j = (strip * SECTIONS + i) * 2
+let stripOffset = 0
+for (const sections of [SECTIONS, SECTIONS, ARROW_SECTIONS]) {
+  for (let i = 1; i < sections; i++) {
+    const j = (stripOffset + i) * 2
     indices.push(j - 2, j - 1, j, j, j - 1, j + 1)
   }
+  stripOffset += sections
+}
 ribbonGeometry.setAttribute('position', positions)
 ribbonGeometry.setAttribute('shape', shapes)
 ribbonGeometry.setIndex(indices)
@@ -26,8 +32,8 @@ const ribbonMaterial = new T.ShaderMaterial({
   side: T.DoubleSide,
   transparent: true,
   depthWrite: false,
-  uniforms: { length: { value: 1 }, dash: { value: 1 } },
-  // shape: across the strip (-1 to 1), metres travelled, 1 for the flight and 0 for its shadow.
+  uniforms: { length: { value: 1 }, dash: { value: 1 }, arrowTip: { value: 0 } },
+  // shape: across the strip (-1 to 1), distance along it, and strip kind (shadow, flight or arrow).
   vertexShader: `
     attribute vec3 shape;
     varying vec3 s;
@@ -39,6 +45,7 @@ const ribbonMaterial = new T.ShaderMaterial({
   fragmentShader: `
     uniform float length;
     uniform float dash;
+    uniform float arrowTip;
     varying vec3 s;
     void main() {
       float edge = abs(s.x);
@@ -46,13 +53,20 @@ const ribbonMaterial = new T.ShaderMaterial({
       float ends = smoothstep(.15, 1.1, s.y) * smoothstep(0., .5, length - s.y);
       if (s.z < .5) {
         gl_FragColor = vec4(.003, .006, .005, .3 * (1. - smoothstep(.2, 1., edge)) * ends);
+      } else if (s.z > 1.5) {
+        float core = 1. - smoothstep(.69 - aa, .69 + aa, edge);
+        float rim = 1. - smoothstep(1. - aa, 1., edge);
+        vec3 gold = mix(vec3(.80, .39, .035), vec3(1., .79, .29), s.y);
+        gl_FragColor = vec4(mix(vec3(.035, .020, .009), gold, core), rim * smoothstep(0., .15, s.y));
       } else {
-        float along = abs(fract(s.y / dash) - .5) * 2.;
+        float afterTip = s.y - arrowTip;
+        float along = abs(fract(afterTip / dash) - .5) * 2.;
         float da = max(fwidth(s.y / dash) * 2., .02);
         float gap = 1. - smoothstep(.62 - da, .62 + da, along);
         float core = 1. - smoothstep(.56 - aa, .56 + aa, edge);
         float rim = 1. - smoothstep(1. - aa, 1., edge);
-        gl_FragColor = vec4(mix(vec3(.007, .014, .012), vec3(.905, .863, .776), core), max(core, rim * .55) * gap * ends);
+        float alpha = max(core, rim * .55) * gap * ends * step(0., afterTip);
+        gl_FragColor = vec4(mix(vec3(.007, .014, .012), vec3(.905, .863, .776), core), alpha);
       }
       if (gl_FragColor.a < .004) discard;
       #include <colorspace_fragment>
@@ -136,6 +150,27 @@ function trace(origin: T.Vector3, aim: RestartAim, surface: 'grass' | 'soil') {
   traceFlightPath(path, origin, velocity, surface, curve, restartRoll(velocity), dip)
 }
 
+function orientStrip(distance: number, first: boolean) {
+  sampleFlightPath(path, distance, center)
+  sampleFlightPath(path, distance + 0.08, ahead)
+  sampleFlightPath(path, distance - 0.08, tangent)
+  tangent.subVectors(ahead, tangent)
+  view.subVectors(camera.position, center)
+  side.crossVectors(tangent, view)
+  if (side.lengthSq() < 1e-7) side.crossVectors(tangent, up)
+  side.normalize()
+  if (!first && side.dot(previousSide) < 0) side.negate()
+  previousSide.copy(side)
+}
+
+function writeStripPair(section: number, width: number, distance: number, kind: number) {
+  const j = section * 2
+  positions.setXYZ(j, center.x - side.x * width, center.y - side.y * width, center.z - side.z * width)
+  positions.setXYZ(j + 1, center.x + side.x * width, center.y + side.y * width, center.z + side.z * width)
+  shapes.setXYZ(j, -1, distance, kind)
+  shapes.setXYZ(j + 1, 1, distance, kind)
+}
+
 export function drawFlightGuide(origin: T.Vector3, aim: RestartAim, surface: 'grass' | 'soil') {
   trace(origin, aim, surface)
   // A pass along the ground is drawn to the chosen place, not to where it would finally stop.
@@ -145,38 +180,40 @@ export function drawFlightGuide(origin: T.Vector3, aim: RestartAim, surface: 'gr
   if (!guide.visible) return
 
   const perPixel = 2 * Math.tan((camera.fov * Math.PI) / 360) / Math.max(1, innerHeight)
-  const halfPixels = mobileGpu ? 4.6 : 4
+  const scale = computeViewScale(camera.position.distanceTo(origin), camera.fov, camera.aspect, mobileGpu)
+  const halfPixels = mobileGpu ? 3.6 : 3
   for (let i = 0; i < SECTIONS; i++) {
     const distance = (length * i) / (SECTIONS - 1)
-    sampleFlightPath(path, distance, center)
-    sampleFlightPath(path, distance + 0.08, ahead)
-    sampleFlightPath(path, distance - 0.08, tangent)
-    tangent.subVectors(ahead, tangent)
-    view.subVectors(camera.position, center)
-    const width = halfPixels * perPixel * view.length()
-    side.crossVectors(tangent, view)
-    if (side.lengthSq() < 1e-7) side.crossVectors(tangent, up)
-    side.normalize()
-    if (i > 0 && side.dot(previousSide) < 0) side.negate()
-    previousSide.copy(side)
-    const j = i * 2
-    positions.setXYZ(j, center.x - side.x * width, center.y - side.y * width, center.z - side.z * width)
-    positions.setXYZ(j + 1, center.x + side.x * width, center.y + side.y * width, center.z + side.z * width)
-    shapes.setXYZ(j, -1, distance, 1)
-    shapes.setXYZ(j + 1, 1, distance, 1)
+    orientStrip(distance, i === 0)
+    writeStripPair(SECTIONS + i, halfPixels * perPixel * view.length(), distance, 1)
     // The shadow tells the eye how high the ball is.
     const flat = Math.hypot(tangent.x, tangent.z) || 1
     const nx = (-tangent.z / flat) * 0.11, nz = (tangent.x / flat) * 0.11
-    const k = (SECTIONS + i) * 2
+    const k = i * 2
     positions.setXYZ(k, center.x - nx, 0.035, center.z - nz)
     positions.setXYZ(k + 1, center.x + nx, 0.035, center.z + nz)
     shapes.setXYZ(k, -1, distance, 0)
     shapes.setXYZ(k + 1, 1, distance, 0)
   }
+
+  const arrowTip = Math.min(length * 0.72, scale * (1.65 + velocity.length() * 0.065))
+  const arrowStart = Math.min(0.23, arrowTip * 0.2)
+  const arrowLength = arrowTip - arrowStart
+  const shoulder = 0.72
+  for (let i = 0; i < ARROW_SECTIONS; i++) {
+    const tip = i === ARROW_SECTIONS - 1
+    const head = i === ARROW_SECTIONS - 2
+    const shaft = Math.min(1, i / (ARROW_SECTIONS - 3))
+    const progress = tip ? 1 : shoulder * shaft
+    orientStrip(arrowStart + arrowLength * progress, i === 0)
+    const maxWidth = Math.min((mobileGpu ? 12 : 10) * perPixel * view.length(), arrowLength * 0.32)
+    const halfWidth = maxWidth * (tip ? 0 : head ? 1 : T.MathUtils.lerp(0.2, 0.42, shaft))
+    writeStripPair(ARROW_OFFSET + i, halfWidth, progress, 2)
+  }
   positions.needsUpdate = shapes.needsUpdate = true
-  const scale = computeViewScale(camera.position.distanceTo(origin), camera.fov, camera.aspect, mobileGpu)
   ribbonMaterial.uniforms.length.value = length
   ribbonMaterial.uniforms.dash.value = Math.max(1.15 * scale, length / 40)
+  ribbonMaterial.uniforms.arrowTip.value = arrowTip
 
   // A shot crossing the goal line shows its height at the net; a cross its landing place.
   sampleFlightPath(path, length, mark.position)
