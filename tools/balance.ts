@@ -46,7 +46,7 @@ if (what === 'shots') {
             if (keeper.holding) held++
             if (Math.abs(keeper.dive) > 0.3) {
               dives++
-              const glove = keeper.pos.z - d * Math.sign(keeper.dive) * diveStretch(keeper.height) * diveThrown(keeper.dive)
+              const glove = keeper.pos.z + d * Math.sign(keeper.dive) * diveStretch(keeper.height) * diveThrown(keeper.dive)
               const off = Math.abs(glove - at.z)
               gap += off
               wide = Math.max(wide, off)

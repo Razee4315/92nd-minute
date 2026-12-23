@@ -365,7 +365,7 @@
   #force {
     width: min(260px, 33vw);
   }
-  .attack .logo {
+  .attack header .logo {
     display: none;
   }
   .attack #match {

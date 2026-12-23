@@ -927,6 +927,8 @@ function openMenu(first: View) {
   $('recent').hidden = home || summary || !m.live || review >= 0 || frames.length < 3
   show(first)
   menu.showModal()
+  // A closed dialog cannot be scrolled, so a long page is put back to its top here.
+  menu.querySelector('.menuBody')!.scrollTop = 0
   // Start on the way back to the game, never on the way out of it.
   $('resume').focus({ preventScroll: true })
   audio.quiet(true)

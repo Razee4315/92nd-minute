@@ -776,6 +776,10 @@ body:has(.match) canvas {
   background: var(--ink);
   font-size: 15px;
 }
+/* Four arrows stay on one line. */
+#page-keys li {
+  grid-template-columns: 136px 1fr;
+}
 /* The same discs as the buttons on the pitch. */
 .guidePage .dot {
   display: grid;
@@ -971,8 +975,9 @@ body:has(.match) canvas {
   max-height: 32px;
   object-fit: contain;
 }
-#options h3 + * {
-  border-top: 1px solid var(--line);
+#menu #options h3 {
+  min-height: 0;
+  border: 0;
 }
 
 /* Phones use the whole height. */
@@ -1042,8 +1047,9 @@ body:has(.match) canvas {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 22px;
   }
-  .guidePage li {
-    grid-template-columns: 66px 1fr;
+  .guidePage li,
+  #page-keys li {
+    grid-template-columns: 68px 1fr;
     column-gap: 10px;
   }
 }
