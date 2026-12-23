@@ -36,6 +36,8 @@ import { FrameBudget, FramePacer } from './frameBudget'
 import * as audio from './gameAudio'
 import * as commentary from './commentary'
 import { surfaceOf, type Weather } from './weather'
+import { guide, guideHtml } from './guide'
+import { Coach } from './coach'
 
 const main = document.createElement('main')
 main.className = 'match'
@@ -69,12 +71,13 @@ main.innerHTML = `
  <nav>${menuTools}
  <button id="view" aria-label="Change camera" hidden>${icon('M3 6h12v12H3zM15 10l6-3v10l-6-3Z')}</button>
  <button id="audio" aria-label="Toggle sound"></button>
- <button id="pause" aria-label="Pause match" hidden>${icon('M8 6v12m8-12v12')}</button></nav>
+ <button id="pause" aria-label="Pause match" hidden>${icon('M8 6v12m8-12v12')}<span>Pause</span></button></nav>
 </header>
 ${lobby}
 <div id="onPitch" hidden>
  <span id="carrierName"></span>
  <section id="notice" hidden><b></b><span></span></section>
+ <section id="coach" hidden role="status"><span></span><button id="coachOff">Hide tips</button></section>
  <div id="subToast" hidden role="status" aria-live="polite"></div>
  <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>${icon('M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 2v6M12 16v6M2 12h6M16 12h6')}</div>
  <div id="strength" hidden><small></small><div class="meter"><i id="power"></i><em></em><b id="needle"></b></div></div>
@@ -123,41 +126,43 @@ ${lobby}
 <p id="caption" hidden></p>
 <div id="replayBug" hidden aria-hidden="true"><b>Replay</b><em id="replayCamTag"></em></div>
 <div id="replayWipe" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close">${icon('M6 6l12 12M6 18L18 6')}</button></div>
-<div class="menuBody"><h2 id="menuTitle">Controls</h2>
-<div id="pauseStats"></div>
-<button id="manage">Manage team</button>
-<button id="recent" hidden>Replay last play</button>
+<dialog id="menu" aria-labelledby="menuTitle"><div class="menuHead"><button id="menuBack" hidden>${icon('M15 5l-7 7 7 7')}Back</button><h2 id="menuTitle">Paused</h2><button id="close" aria-label="Close">${icon('M6 6l12 12M6 18L18 6')}</button></div>
+<div class="menuBody">
+<section id="pauseList" hidden>
+ <div id="pauseStats"></div>
+ <button id="manage">${icon('M8 4l4 2 4-2 5 4-3 4-2-1v9H8v-9l-2 1-3-4z')}<span><b>Team</b><small>Substitutes and formation</small></span></button>
+ <button id="recent" hidden>${icon('M4 12a8 8 0 1 0 3-6.2M4 4v5h5M11 9l4 3-4 3z')}<span><b>Replay last play</b><small>Slow it down and look again</small></span></button>
+ <button id="toGuide">${icon('M9.5 9a2.6 2.6 0 1 1 3.6 2.4c-.8.4-1.1 1-1.1 2M12 17h.1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0')}<span><b>How to play</b><small>Every button, explained</small></span></button>
+ <button id="toSettings">${icon('M4 7h9m5 0h2M4 17h2m5 0h9M13 4v6M9 14v6')}<span><b>Settings</b><small>Sound, camera, graphics and controls</small></span></button>
+</section>
+<section id="leave" hidden><p id="leaveNote"></p></section>
 <section id="teamSheet" hidden>
  <label>Formation<select id="shape"><option>4-3-3</option><option>4-4-2</option><option>3-5-2</option></select></label>
+ <label>Tactics<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High press</option></select></label>
  <div id="lineup"></div>
  <div id="playerDetails" aria-live="polite"></div>
  <label>Coming on<select id="reserve"></select></label>
  <button id="replace" class="gold"></button>
  <p id="changes" aria-live="polite"></p>
 </section>
-<dl><dt>Touch</dt><dd>Put your thumb down anywhere low on the stick’s side and push to move. Push past the rim, or hold Sprint, to run faster. Hold Shoot and release in green for a Star Strike. Slide that thumb to place the shot.</dd>
-<dt>Saving a penalty</dt><dd>Tap one of the six zones in your goal, or choose with the arrow keys or stick. You can change your mind until the strike. The kicker tends to run towards the side he is aiming for, but not always. Make no choice and your keeper guesses.</dd>
-<dt>Restarts</dt><dd>Tap the spot you want, or drag the pitch or steer to move the target. Tap Pass for a short ball, or Shoot for a cross, clearance or shot, and hold for more speed. Slide sideways off the button, or hold J or L, to bend it. The sliders set exact height and speed.</dd>
-<dt>Keeper</dt><dd>Saves are automatic. With the ball in your keeper’s hands, move with the stick or arrows, then S throws, E rolls it out, A kicks and D kicks long. Your team moves upfield while you choose. After eight seconds the keeper clears it. Without the ball, hold E or Keeper to bring them off the line. On a goal kick, use Pass to build from the back or hold Long to clear. Pass back to control the keeper at their feet.</dd>
-<dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
-<dt>Pass</dt><dd>S or Enter passes, A lobs. Hold for power. For manual aim, drag from Pass or Lob, or hold S or A and turn with J or L. The white ring suggests a receiver. Amber warns of offside. Hold Q with S for a 1–2. E plays into space.</dd>
-<dt>Shoot</dt><dd>Hold D or Space and aim up or down; release in green. Hold Q finesse, C driven, or Z chip.</dd>
-<dt>Defend</dt><dd>Hold D, or the Tackle button, to run to the ball carrier and stay with them. Tap it to tackle. S or Q switches players. Hold C to contain on foot. A slides and can give away a foul.</dd>
-<dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Hold LB for finesse or 1–2, RB for driven shots, LT to shield or contain; without the ball, hold bottom to chase and right to bring the keeper out; bumpers switch replay cam.</dd>
-<dt>View</dt><dd>V changes camera or replay angle. T cycles tactics. R replays the last goal. Esc pauses.</dd></dl>
-<div id="options"><label>Mentality<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High press</option></select></label>
-<label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
+${guideHtml}
+<div id="options" hidden>
+<h3>Picture</h3>
 <label>Camera<select id="angle"><option>Broadcast</option><option>Close</option><option>Wide</option></select></label>
+<label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
+<label>Lightning flashes<input id="lightning" type="checkbox"></label>
+<h3>Controls</h3>
 <label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label>
+<label>Tips while playing<input id="tips" type="checkbox"></label>
+<h3>Sound</h3>
 <label>Stadium volume<input id="mix" type="range" min="0" max="100" value="80"></label>
 <label>Commentary<input id="commentary" type="checkbox"></label>
 <label>Commentary volume<input id="commentaryMix" type="range" min="0" max="100" step="5"></label>
 <label>Commentary captions<input id="captions" type="checkbox"></label>
-<label>Lightning flashes<input id="lightning" type="checkbox"></label>
-<a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Data credit <img src="./statsbomb.png" alt="StatsBomb" width="132" height="28"></a>
-<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music credits</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound credits</a><button id="quit">End match and return to menu</button></div></div>
-<div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
+<h3>Credits</h3>
+<a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Match data <img src="./statsbomb.png" alt="StatsBomb" width="132" height="28"></a>
+<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound</a></div></div>
+<div class="menuFoot"><button id="quit" hidden>${icon('M14 4H5v16h9M10 12h11m-4-4 4 4-4 4')}Leave match</button><button class="gold" id="resume">Resume</button></div></dialog>`
 
 const setup = fixture(main)
 const flight = aimControls(main)
@@ -514,6 +519,32 @@ lightning.onchange = () => {
   if (pitch) pitch.setFlashes(lightning.checked)
   else try { localStorage.setItem('92.lightning', lightning.checked ? 'on' : 'off') } catch { /* Session only. */ }
 }
+const tips = $('tips') as HTMLInputElement
+const coachEl = $('coach')
+const coachText = coachEl.querySelector('span')!
+/** Somebody who has already played a match does not need telling. */
+const newPlayer = () => {
+  try {
+    const saved = localStorage.getItem('92.tips')
+    return saved ? saved === 'on' : !localStorage.getItem('92.club')
+  } catch {
+    return true
+  }
+}
+function saveTips(on: boolean) {
+  tips.checked = coach.on = on
+  try { localStorage.setItem('92.tips', on ? 'on' : 'off') } catch { /* Session only. */ }
+}
+const coach = new Coach(newPlayer(), () => saveTips(false))
+if (coach.on) saveTips(true)
+tips.onchange = () => {
+  coach.begin()
+  saveTips(tips.checked)
+}
+$('coachOff').onclick = () => {
+  coach.stop()
+  coachEl.hidden = true
+}
 commentary.onWords((_who, words, seconds) => {
   if (!captionsOn.checked) return
   hideCaption()
@@ -684,7 +715,7 @@ function layout() {
   const watching = intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal' || !!m.incident
   $('formationBoard').hidden = intro < 0 || intro < pitch.lineupTime
   $('highlight').removeAttribute('data-card')
-  $('lobby').hidden = $('expand').hidden = $('help').hidden = !home
+  $('lobby').hidden = $('expand').hidden = $('settings').hidden = !home
   $('expand').hidden ||= !document.fullscreenEnabled
   $('back').hidden = !home || flow.page === 0
   $('scorebug').hidden = home || summary || intro >= 0 || (finale >= 0 && scenic === 'on')
@@ -833,6 +864,8 @@ async function start() {
   leagueResult = undefined
   clip = []
   $('formationBoard').innerHTML = setup.lineup(m)
+  coach.begin()
+  coachEl.hidden = true
   caption(ground === 'skardu' ? 'Shaheen Ground, Skardu' : grounds.find(g => g.id === ground)!.name, setup.title)
   prev = performance.now()
   layout()
@@ -850,37 +883,63 @@ main.addEventListener(
   },
   true,
 )
-$('exit').onclick = $('quit').onclick = () => toMenu()
-function pause() {
+$('exit').onclick = () => toMenu()
+// One dialog, one thing at a time. Every screen below the first has Back, and the first says how to leave.
+type View = 'pause' | 'guide' | 'settings' | 'team' | 'leave'
+const views: Record<View, [part: string, title: string]> = {
+  pause: ['pauseList', 'Paused'],
+  guide: ['guide', 'How to play'],
+  settings: ['options', 'Settings'],
+  team: ['teamSheet', 'Team'],
+  leave: ['leave', 'Leave this match?'],
+}
+let view: View = 'pause'
+/** The screen the dialog opened on. Back returns here, and from here it closes. */
+let firstView: View = 'pause'
+const howTo = guide(menu)
+function show(next: View) {
+  view = next
+  for (const [name, [part]] of Object.entries(views)) $(part).hidden = name !== next
+  menu.dataset.view = next
+  $('menuTitle').textContent = next === 'team' ? clubs[0] : next === 'pause' && summary ? 'Half time' : views[next][1]
+  $('menuBack').hidden = next === firstView || next === 'leave'
+  $('quit').hidden = home || (next !== 'pause' && next !== 'leave')
+  $('quit').lastChild!.textContent = next === 'leave' ? 'Leave' : 'Leave match'
+  $('quit').classList.toggle('danger', next === 'leave')
+  $('resume').textContent = next === 'leave' ? 'Keep playing' : home ? 'Done' : summary ? 'Back to half time' : 'Resume'
+  if (next === 'guide') howTo.open()
+  if (next === 'team') openTeam()
+  if (next === 'leave')
+    $('leaveNote').textContent = flow.league.current
+      ? 'This match will not count. You can play it again from the league table.'
+      : 'The score is ' + clubs[0] + ' ' + m.stats[0].goals + ' – ' + m.stats[1].goals + ' ' + clubs[1] + '. It will not be kept.'
+  menu.querySelector('.menuBody')!.scrollTop = 0
+}
+function openMenu(first: View) {
   if (menu.open) return
   clear()
   accumulator = 0
+  firstView = first
   $('pauseStats').textContent = home
     ? ''
     : clubs[0] + ' ' + m.stats[0].goals + ' – ' + m.stats[1].goals + ' ' + clubs[1]
-  $('quit').hidden = home
-  $('resume').textContent = home ? 'Got it' : 'Resume'
-  $('manage').hidden = intro >= 0 || home || !m.live || review >= 0
-  teamScreen(false)
+  $('manage').hidden = intro >= 0 || !m.live || review >= 0
+  $('recent').hidden = home || summary || !m.live || review >= 0 || frames.length < 3
+  show(first)
   menu.showModal()
-  menu.querySelector('.menuBody')!.scrollTop = 0
+  // Start on the way back to the game, never on the way out of it.
+  $('resume').focus({ preventScroll: true })
   audio.quiet(true)
   suspendIfIdle()
 }
+/** One step back: to the first screen of the dialog, or out of it. */
+function menuBack() {
+  if (view === firstView) closeMenu()
+  else show(firstView)
+}
+const pause = () => openMenu('pause')
 let selected = 9
-function teamScreen(show: boolean) {
-  $('teamSheet').hidden = !show
-  $('recent').hidden = show || home || summary || !m.live || review >= 0 || frames.length < 3
-  menu.querySelector('dl')!.hidden = $('options').hidden = show
-  $('manage').textContent = show ? 'Controls and settings' : 'Manage team'
-  $('menuTitle').textContent = show
-    ? clubs[0]
-    : home
-      ? 'Controls'
-      : summary
-        ? 'Half time'
-        : 'Paused'
-  if (!show) return
+function openTeam() {
   select('shape').value = m.shape
   selected = m.players
     .slice(1, 11)
@@ -961,20 +1020,25 @@ select('shape').onchange = () => {
   m.shape = select('shape').value as Shape
   teamSheet()
 }
-$('manage').onclick = () => teamScreen(!!$('teamSheet').hidden)
-$('halfTeam').onclick = () => {
-  pause()
-  $('manage').hidden = false
-  $('resume').textContent = 'Back to half time'
-  teamScreen(true)
-}
-$('pause').onclick = $('help').onclick = pause
+$('manage').onclick = () => show('team')
+$('toGuide').onclick = () => show('guide')
+$('toSettings').onclick = () => show('settings')
+$('menuBack').onclick = menuBack
+$('quit').onclick = () => (view === 'leave' ? toMenu() : show('leave'))
+$('halfTeam').onclick = () => openMenu('team')
+$('pause').onclick = pause
+$('help').onclick = () => openMenu('guide')
+$('settings').onclick = () => openMenu('settings')
 function closeMenu() {
   audio.quiet(document.hidden)
   menu.close()
 }
 $('resume').onclick = $('close').onclick = closeMenu
-menu.oncancel = () => audio.quiet(document.hidden)
+menu.oncancel = (e) => {
+  // Escape goes back one screen, as Back does everywhere else.
+  e.preventDefault()
+  menuBack()
+}
 menu.onclose = () => {
   prev = performance.now()
   accumulator = 0
@@ -987,6 +1051,8 @@ menu.onclose = () => {
 function finish() {
   const [a, b] = m.stats
   const abandoned = m.forfeitedBy
+  // One whole match is enough of the tips, whatever was left to say.
+  coach.stop()
   leagueResult =
     abandoned === null
       ? flow.league.finish(a.goals, b.goals)
@@ -1530,6 +1596,12 @@ function action(k: string, source = k) {
   }
   if (!live()) return
   if (m.duel?.nudge(k)) return
+  if (m.phase === 'play' && coach.on) {
+    if (m.holder?.team === 0 || m.receiving) {
+      if (k === 'KeyS' || k === 'Enter') coach.did('pass')
+    } else if (k === 'KeyD' || k === 'Space') coach.did('tackle')
+    else if (k === 'KeyS' || k === 'KeyQ') coach.did('switch')
+  }
   if (k === 'KeyJ' || k === 'KeyL') turnPass(k === 'KeyJ' ? -0.015 : 0.015)
   if (k === 'KeyV') changeCamera()
   if (k === 'KeyT') {
@@ -1610,10 +1682,8 @@ window.onkeyup = (e) => {
 window.onblur = clear
 function minuteBack() {
   if (starting || recovering || document.getElementById('graphicsRecovery')) return true
-  if (menu.open) {
-    if (!$('teamSheet').hidden && !summary) teamScreen(false)
-    else closeMenu()
-  } else if (home) {
+  if (menu.open) menuBack()
+  else if (home) {
     if (!flow.page) return false
     flow.back()
   } else if (summary) {
@@ -1782,6 +1852,8 @@ function score() {
   return m.stats[first].goals + ' – ' + m.stats[1 - first].goals
 }
 let nextMap = 0
+// Time since the tips were last looked at.
+let coachDt = 0
 let hasPad = false
 const touching = matchMedia('(any-pointer: coarse)')
 function setText(node: Element, value: string) {
@@ -1925,7 +1997,7 @@ function hud(point: { x: number; y: number }) {
           ? 'Pass or kick long'
           : m.restart === 'Free kick'
             ? 'Pass or shoot'
-            : 'Pass to play'
+            : hasPad ? 'Press the left button to start' : touching.matches ? 'Tap Pass to start' : 'Press S to start'
   const lead = m.keeperAI || (hands && m.held < 3)
     ? clubs[m.possession]
     : restart || facing
@@ -1942,6 +2014,14 @@ function hud(point: { x: number; y: number }) {
   setText(noticeLeadEl, lead)
   setText(noticeMoreEl, more)
   const aiming = m.charge >= 0
+  const attacking = m.holder ? m.holder.team === 0 : m.possession === 0
+  if (coach.on && m.stats[0].shots > 0) coach.did('shoot')
+  const advice = m.phase === 'play' && !hands && !aiming && !delivery && !m.keeperAI
+    ? coach.step(coachDt, hasPad ? 'pad' : touching.matches ? 'touch' : 'keys', attacking, m.dir(0) > 0 ? 105 - m.ball.p.x : m.ball.p.x, m.active.vel.lengthSq() > 4 && (sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0 || keyX !== 0 || keyZ !== 0))
+    : ''
+  coachDt = 0
+  coachEl.hidden = !advice
+  if (advice) setText(coachText, advice)
   const inSweet = aiming && !m.manualAim && sweet(m.power)
   markerEl.classList.toggle('hot', inSweet)
   meterEl.classList.toggle('sweet', inSweet)
@@ -2098,6 +2178,7 @@ function sounds() {
 let spareFrame: Frame | undefined
 let replayFrame: Frame | undefined
 function play(dt: number) {
+  coachDt += dt
   steerFlight(dt)
   m.duel?.steer(sx + axisX, -sz - axisY)
   turnPass((Number(held.has('KeyL')) - Number(held.has('KeyJ'))) * 2.65 * dt)
@@ -2216,7 +2297,7 @@ function menuPad(pad: ReturnType<typeof controller>) {
     else if (menu.open) closeMenu()
     else action('Enter')
   } else {
-    const items = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, a, select, input:enabled'))
+    const items = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, a, select, input:enabled, summary'))
       .filter(el => el.getClientRects().length)
     const index = current ? items.indexOf(current) : -1
     const next = items[index < 0 ? 0 : (index + (down || across) + items.length) % items.length]

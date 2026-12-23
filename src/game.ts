@@ -42,7 +42,6 @@ const paths = {
   straight: 'M12 21V3M6 9l6-6 6 6',
   arrow: 'M4 12h16M14 6l6 6-6 6',
   close: 'M5 5l14 14M5 19 19 5',
-  film: 'M3 5h18v14H3zM3 9h18M7 5l3 4m4-4 3 4',
   mouse: 'M5 10a7 7 0 0 1 14 0v5a7 7 0 0 1-14 0zM12 6v4',
 }
 const icon = (key: keyof typeof paths) =>
@@ -99,9 +98,9 @@ root.innerHTML = `
  <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
  <button id="change">${icon('target')} Change game mode</button>
  <button id="records">${icon('trophy')} Personal bests</button>
- <button id="restart">${icon('replay')} Restart game</button><a href="?film">${icon('film')} Watch original film</a>
- <a href="?break">${icon('distance')} Counterattack</a><a href="./">${icon('arrow')} Main menu</a><button id="controls">${icon('help')} How to play</button></div></div>
- <div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
+ <button id="restart">${icon('replay')} Restart game</button>
+ <a href="?break">${icon('distance')} Counterattack</a><button id="controls">${icon('help')} How to play</button></div></div>
+ <div class="menuFoot"><a class="leave" href="./">Main menu</a><button class="gold" id="resume">Resume</button></div></dialog>`
 
 const dialog = $('menu') as HTMLDialogElement
 const canvas = document.querySelector('canvas')!

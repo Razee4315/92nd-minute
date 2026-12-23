@@ -33,14 +33,59 @@ jobs:
           name: web-build
           path: dist
           retention-days: 7
-      - run: npm test
+      - name: Every unit test, even after a failure
+        run: |
+          failed=0
+          run() { if npx tsx "$1" > "$1.log" 2>&1; then echo "ok $1"; else echo "FAILED $1"; tail -25 "$1.log"; return 1; fi; }
+          export -f run
+          ls ./*test.ts | sort > want.txt
+          grep -o '[a-z-]*test\.ts' package.json | sed 's|^|./|' | sort > have.txt
+          diff want.txt have.txt
+          xargs -P 4 -I{} bash -c 'run {}' < want.txt || failed=1
+          exit $failed
+
+  balance:
+    name: Balance, before and after
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [shots, matches]
+        version: [main, branch]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.version == 'main'
+        with:
+          ref: main
+          path: before
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx tsx tools/balance.ts ${{ matrix.what }} ${{ matrix.version == 'main' && 'before/src' || 'src' }}
 
   pictures:
     name: Play through the game
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: desk, run: node tools/tour.mjs shots/desk 1366 768 }
+          - { name: phone, run: node tools/tour.mjs shots/phone 844 390 touch }
+          - { name: tall, run: node tools/tour.mjs shots/tall 390 844 touch }
+          - { name: keeper, run: 'node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12' }
+          - { name: suite, run: npm run test:browser -- menu match broadcast league }
     env:
       MATCH_URL: http://127.0.0.1:4391/
+      REVIEW: '1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,25 +97,16 @@ jobs:
       - run: npm ci
       - name: Serve the game
         run: |
-          npx vite --host 127.0.0.1 --port 4391 --strictPort > vite.log 2>&1 &
+          mkdir -p .capture shots
+          npx vite --host 127.0.0.1 --port 4391 --strictPort > shots/vite.log 2>&1 &
           for i in $(seq 60); do curl -sf -o /dev/null "$MATCH_URL" && break; sleep 1; done
-      - name: Wide screen
-        if: always()
-        run: node tools/tour.mjs shots/desk 1366 768
-      - name: Phone on its side
-        if: always()
-        run: node tools/tour.mjs shots/phone 844 390 touch
-      - name: Upright phone
-        if: always()
-        run: node tools/tour.mjs shots/tall 390 844 touch
-      - name: Goalkeeper frame by frame
-        if: always()
-        run: node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12
+      - run: ${{ matrix.run }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.name }}
           path: |
             shots
-            vite.log
+            .capture/*.png
+          include-hidden-files: true
           retention-days: 7

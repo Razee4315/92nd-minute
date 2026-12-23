@@ -89,8 +89,8 @@ main.innerHTML = `
  <dt>Pass</dt><dd>Face a teammate. S passes along the ground, A lobs. On a pad use the left or top face button.</dd>
  <dt>Shoot</dt><dd>Hold D, Space or the bottom face button. Steer the crosshair while charging. Release in green for a star strike.</dd>
  <dt>Spin</dt><dd>Z / C, shoulder buttons, or sliding your thumb on Shoot bends left or right.</dd></dl></div>
- <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kicks</a><a href="./">Main menu</a></div></div>
- <div class="menuFoot"><button id="resume" class="gold">Resume</button></div></dialog>`
+ <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kicks</a></div></div>
+ <div class="menuFoot"><a class="leave" href="./">Main menu</a><button id="resume" class="gold">Resume</button></div></dialog>`
 
 const dots = Array.from(document.querySelectorAll<HTMLElement>('#radar i'))
 const menu = $('menu') as HTMLDialogElement

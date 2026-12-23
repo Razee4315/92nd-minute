@@ -258,11 +258,23 @@ dialog label {
 .menuHead .logo {
   width: 142px;
 }
+.menuHead h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(22px, 3vw, 30px);
+}
 .menuHead button {
   width: 44px;
   min-height: 44px;
   padding: 0;
   font-size: 22px;
+}
+.menuHead #menuBack {
+  width: auto;
+  gap: 4px;
+  padding: 0 16px 0 8px;
+  font-size: 16px;
 }
 .menuBody {
   flex: 1 1 auto;
@@ -275,14 +287,40 @@ dialog label {
   scrollbar-color: var(--stone) transparent;
 }
 .menuFoot {
+  display: flex;
+  gap: 10px;
   flex: none;
   padding: 12px 24px 18px;
   border-top: 1px solid var(--line);
 }
 #resume {
-  width: 100%;
+  flex: 1 1 60%;
   min-height: 54px;
   font-size: 18px;
+}
+/* The way out sits beside the way back in, on every pause screen. */
+.menuFoot :is(#quit, .leave) {
+  flex: 1 1 40%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  color: #a3221a;
+  background: var(--plaster);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.menuFoot #quit.danger {
+  color: #fff;
+  background: #b3271c;
+}
+@media (hover: hover) {
+  .menuFoot #quit.danger:hover {
+    background: #98201a;
+  }
 }
 dialog h2 {
   margin: 2px 0 14px;
@@ -422,8 +460,10 @@ input[type='checkbox']:checked::before {
   .menuFoot {
     padding: 8px 16px 10px;
   }
-  #resume {
+  #resume,
+  .menuFoot :is(#quit, .leave) {
     min-height: 48px;
+    font-size: 16px;
   }
 }
 @media (pointer: coarse) {

@@ -22,7 +22,7 @@ Pushing to `android/match-night` starts a universal test build. Once the workflo
 
 ## Device checks
 
-- Press Back during play to pause. Use Back again to close the pause panel. From the main menu, Back hands control to Android.
+- Press Back during play to pause. Inside the pause menu, Back goes up one screen and then returns to the match. From the main menu, Back hands control to Android.
 - Hold Sprint or Shoot and switch apps. Audio should stop and play should stay paused after returning. Resume and confirm no action is still held.
 - In Settings, swap the movement stick, change camera and adjust stadium volume. Reopen the app and check the saved preferences.
 - Finish a league match, close the game, then reopen Valley league. Verify that points were counted once. A completed fixture survives a restart. An unfinished fixture starts over.

@@ -11,9 +11,7 @@ const path = (d: string) =>
 const next = path('M9 5l7 7-7 7')
 const prev = path('M15 5l-7 7 7 7')
 const arrow = path('M4 12h15M13 6l6 6-6 6')
-const pad = path(
-  'M7 5h10q3 0 4 6l1 6q-1 5-6-1H8q-5 6-6 1l1-6q1-6 4-6z M6 11h4m-2-2v4m7-1h.1m2.8-2h.1',
-)
+const sliders = path('M4 7h9m5 0h2M4 17h2m5 0h9M13 4v6M9 14v6')
 const full = path('M4 9V4h5M15 4h5v5m0 6v5h-5m-6 0H4v-5')
 const star = path('M12 3l2.7 5.8 6.3.8-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.6l6.3-.8z')
 const shapes = Object.keys(formations) as Shape[]
@@ -36,8 +34,10 @@ export const stepper = (label: string, id: string, options: string) =>
 
 const chip = (label: string, id: string, options: string) =>
   `<label class="chip"><span>${label}</span><select id="${id}">${options}</select></label>`
+/** Match length and difficulty are kept between visits, as the ground and the weather are. */
+const remembered = ['duration', 'difficulty']
 
-export const menuTools = `<button id="help" aria-label="Controls and settings">${pad}<span>Controls</span></button>
+export const menuTools = `<button id="settings" aria-label="Settings">${sliders}<span>Settings</span></button>
 <button id="expand" aria-label="Full screen">${full}</button>`
 export const lobby = `
 <section id="lobby">
@@ -46,8 +46,9 @@ export const lobby = `
     <div id="menuList">
       <button id="playMatch"><b>Play match</b><small id="nextFixture"></small></button>
       <button id="playLeague"><b>League</b><small id="leagueTag"></small></button>
-      <a href="?kick"><b>Free kicks</b></a>
-      <a href="?break"><b>Counterattack</b></a>
+      <a href="?kick"><b>Free kicks</b><small>Beat the wall and the keeper</small></a>
+      <a href="?break"><b>Counterattack</b><small>Score within 14 seconds</small></a>
+      <button id="help"><b>How to play</b><small>The buttons in one minute</small></button>
     </div>
   </section>
   ${leaguePanel}
@@ -117,6 +118,16 @@ export function lobbyControls(
   } catch { /* Dry when storage is unavailable. */ }
   weather.onchange = () => {
     try { localStorage.setItem('92.weather', weather.value) } catch { /* Session only. */ }
+  }
+  for (const id of remembered) {
+    const choice = el(id) as HTMLSelectElement
+    try {
+      const saved = localStorage.getItem('92.' + id)
+      if ([...choice.options].some((o) => o.value === saved)) choice.value = saved!
+    } catch { /* The usual match when storage is unavailable. */ }
+    choice.onchange = () => {
+      try { localStorage.setItem('92.' + id, choice.value) } catch { /* Session only. */ }
+    }
   }
   setup.onChange(showGround)
   showGround()

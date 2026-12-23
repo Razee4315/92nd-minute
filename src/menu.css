@@ -164,7 +164,7 @@
     from { transform: scale(0.82); opacity: 0.2; }
   }
 }
-/* The settings are one quiet line. What is there already is right for a first match. */
+/* The settings are one line, each with its name. What is there already is right for a first match. */
 #matchSettings {
   display: flex;
   flex-wrap: wrap;
@@ -174,16 +174,17 @@
 .chip {
   position: relative;
   display: block;
+  min-width: 0;
   border: 1px solid #f4efe438;
-  border-radius: 99px;
+  border-radius: var(--radius);
   background: #f4efe41f;
 }
 /* A small arrow says that it opens. */
 .chip::after {
   content: '';
   position: absolute;
-  top: calc(50% - 5px);
-  right: 16px;
+  bottom: 15px;
+  right: 15px;
   width: 7px;
   height: 7px;
   border: solid var(--limewash);
@@ -194,23 +195,27 @@
 }
 .chip span {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  top: 8px;
+  left: 14px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+  opacity: 0.78;
+  pointer-events: none;
 }
 .chip select {
-  min-height: 44px;
-  padding: 0 34px 0 18px;
+  width: 100%;
+  min-width: 128px;
+  min-height: 56px;
+  padding: 20px 34px 4px 14px;
   appearance: none;
   -webkit-appearance: none;
-  border-radius: 99px;
+  border-radius: var(--radius);
   color: var(--limewash);
   background: none;
-  font-size: 16px;
-  font-weight: 650;
-  text-align: center;
-  text-align-last: center;
+  font-size: 17px;
+  font-weight: 700;
+  text-align: left;
   cursor: pointer;
 }
 .chip option {
@@ -369,9 +374,9 @@
 @media (max-aspect-ratio: 1/1) {
   .match[data-page='landing'] {
     /* The photo fills the upper part, so the ball at his feet stays clear of the menu. */
-    --photo: linear-gradient(#0b1512b3, #0b151200 24%, #0b151200 50%, #0b1512 61%), url('/ui/hero.webp') no-repeat #0b1512;
+    --photo: linear-gradient(#0b1512b3, #0b151200 24%, #0b151200 46%, #0b1512 56%), url('/ui/hero.webp') no-repeat #0b1512;
     --at: center, 80% 0;
-    --zoom: cover, auto 62dvh;
+    --zoom: cover, auto 57dvh;
     align-items: safe end;
   }
   #landing {
@@ -385,10 +390,16 @@
     margin: 0;
   }
   #menuList > * {
-    min-height: clamp(44px, 6.4dvh, 64px);
+    min-height: clamp(44px, 6dvh, 60px);
   }
   #menuList > #playMatch {
-    min-height: clamp(62px, 10dvh, 96px);
+    min-height: clamp(62px, 9.4dvh, 92px);
+  }
+  /* Five choices and one picture. The short lines go when the phone is not tall. */
+  @media (max-height: 760px) {
+    #menuList > :not(#playMatch) small {
+      display: none;
+    }
   }
   #matchSettings {
     display: grid;
@@ -482,22 +493,34 @@
     padding-top: 34px;
   }
   .clubRole {
-    display: none;
+    font-size: 12px;
+    line-height: 1.1;
+  }
+  .club {
+    gap: 3px;
   }
   .emblem .badge {
-    width: min(13vw, 27dvh);
+    width: min(12vw, 22dvh);
   }
   /* One row of settings, however small the phone. */
   #matchSettings {
     flex-wrap: nowrap;
     gap: 6px;
   }
+  .chip span {
+    top: 6px;
+    left: 10px;
+    font-size: 11px;
+  }
   .chip select {
-    max-width: 27vw;
-    padding: 0 26px 0 12px;
+    min-width: 0;
+    max-width: 24vw;
+    min-height: 46px;
+    padding: 17px 26px 2px 10px;
     font-size: 14px;
   }
   .chip::after {
+    bottom: 11px;
     right: 11px;
   }
   .go {
@@ -529,6 +552,21 @@
   }
 }
 /* The smallest phones held sideways: more pitch, less column. */
+@media (max-height: 340px) and (min-aspect-ratio: 1/1) {
+  #matchTitle {
+    width: 92px;
+    margin-bottom: 4px;
+  }
+  .match[data-page='landing'] #menuList > * {
+    min-height: 40px;
+  }
+  .match[data-page='landing'] #menuList > #playMatch {
+    min-height: 54px;
+  }
+  #teams {
+    gap: 6px;
+  }
+}
 @media (max-height: 340px) and (max-width: 640px) and (min-aspect-ratio: 1/1) {
   #tactics {
     grid-template-columns: 196px minmax(0, 1fr);

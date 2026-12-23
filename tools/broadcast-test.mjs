@@ -120,6 +120,8 @@ try {
   await checkVisible(['pass', 'shoot', 'dash', 'lob', 'stick', 'pause'])
   await el('pause').tap()
   await el('quit').tap()
+  await el('leave').waitFor()
+  await el('quit').tap()
   await el('playMatch').tap()
   await el('next').tap()
   // The same club comes back with the changes you made, until you reset them.

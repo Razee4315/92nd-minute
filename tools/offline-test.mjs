@@ -108,6 +108,7 @@ try {
   await snapshot('match')
   await checkTaps(['stick','dash','pass','shoot','through','pause'])
   await pause()
+  await el('toSettings').tap()
   await p.locator('#options a[href*="music"]').tap()
   await p.waitForFunction(() => document.querySelector('#offlineCredits pre').textContent.includes('composed for 92nd Minute'))
   assert.equal(await back(), true)
@@ -116,6 +117,9 @@ try {
   await el('stickSide').selectOption('right')
   await el('angle').selectOption('Wide')
   await el('quality').selectOption('0')
+  // Back goes up one screen, then into the game.
+  assert.equal(await back(), true)
+  assert.equal(await el('pauseList').isVisible(), true)
   assert.equal(await back(), true)
   await el('menu').waitFor({state:'hidden'})
   await snapshot('right')

@@ -23,6 +23,19 @@ body:has(.match) canvas {
   width: 44px;
   min-height: 44px;
 }
+#pause span {
+  display: none;
+}
+@media (min-width: 891px) {
+  .match:not([data-scene='menu']) nav #pause {
+    width: auto;
+    gap: 6px;
+    padding: 0 16px 0 10px;
+  }
+  #pause span {
+    display: inline;
+  }
+}
 
 /* Score */
 #scorebug {
@@ -658,14 +671,203 @@ body:has(.match) canvas {
 #pauseStats:empty {
   display: none;
 }
-#manage,
-#recent,
 #replace {
   width: 100%;
   margin-top: 8px;
 }
-#menu:has(#teamSheet:not([hidden])) #menuTitle {
+/* The pause screen is a short list of places to go. */
+#pauseList {
+  display: grid;
+  gap: 8px;
+}
+#pauseList button {
+  justify-content: flex-start;
+  gap: 16px;
+  min-height: 64px;
+  padding: 8px 18px;
+  text-align: left;
+}
+#pauseList button > span,
+#pauseList small {
+  display: block;
+}
+#pauseList b {
+  font-size: 18px;
+  font-weight: 750;
+}
+#pauseList small {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 500;
+  font-stretch: 100%;
+}
+#leave p {
+  padding: 6px 0 10px;
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+/* How to play */
+#guideTabs {
+  position: sticky;
+  top: -6px;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 0 8px;
+  background: var(--limewash);
+}
+#guideTabs button {
+  min-height: 44px;
+  padding: 0 6px;
+}
+#guideTabs [aria-selected='true'] {
+  color: var(--limewash);
+  background: var(--green);
+}
+#menu h3 {
+  margin: 18px 0 4px;
+  font-size: 15px;
+  font-weight: 750;
+  color: var(--ink-soft);
+}
+#menu :is(.guidePage, #options) > h3:first-of-type {
+  margin-top: 6px;
+}
+.guidePage ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guidePage li {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 14px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.35;
+}
+.guidePage li b {
+  align-self: end;
+  font-size: 17px;
+  font-weight: 750;
+}
+.guidePage li > span:last-child {
+  align-self: start;
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+.guidePage .key {
+  grid-row: 1 / 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+.guidePage .key kbd {
+  display: inline-grid;
+  min-width: 30px;
+  height: 30px;
+  color: var(--limewash);
+  background: var(--ink);
+  font-size: 15px;
+}
+/* The same discs as the buttons on the pitch. */
+.guidePage .dot {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  color: var(--limewash);
+  background: #35413b;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 750;
+  font-stretch: 88%;
+}
+.guidePage .dot.go {
+  color: var(--ink);
+  background: var(--turquoise);
+}
+.guidePage .dot.hot {
+  color: var(--ink);
+  background: var(--saffron);
+}
+.guidePage .dot.stick {
+  color: var(--ink);
+  background: radial-gradient(var(--limewash) 58%, #a7a898 60%);
+}
+.guidePage details {
+  border-bottom: 1px solid var(--line);
+}
+.guidePage summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 50px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.guidePage summary::-webkit-details-marker {
   display: none;
+}
+.guidePage summary::after {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: 0 6px 4px;
+  border: solid var(--ink);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.guidePage [open] > summary::after {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+.guidePage details p {
+  padding: 0 0 14px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+/* First-match tips: one line, out of the way of the ball. */
+#coach {
+  position: absolute;
+  top: calc(var(--under-bar) + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: min(92vw, 640px);
+  padding: 4px 4px 4px 16px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--limewash);
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+#coach button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  color: var(--ink);
+  background: var(--plaster);
+  font-size: 14px;
+}
+#notice:not([hidden]) + #coach {
+  margin-top: 48px;
 }
 #teamSheet label {
   min-height: 48px;
@@ -769,12 +971,11 @@ body:has(.match) canvas {
   max-height: 32px;
   object-fit: contain;
 }
-#options #quit {
-  color: #b3271c;
-  border-bottom: 0;
+#options h3 + * {
+  border-top: 1px solid var(--line);
 }
 
-/* Settings come before the long controls reference on phones. */
+/* Phones use the whole height. */
 @media (pointer: coarse), (max-width: 620px), (max-height: 560px) {
   .match #menu {
     inset: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
@@ -785,39 +986,26 @@ body:has(.match) canvas {
     height: 8px;
   }
   .match #menu .menuHead {
-    padding: 0 6px 0 14px;
+    padding: 4px 6px 2px 14px;
   }
-  .match #menu .logo {
-    width: 104px;
+  .match #menu .menuHead:has(#menuBack:not([hidden])) {
+    padding-left: 6px;
   }
-  .match #menu .menuHead button {
+  .match #menu .menuHead #close {
     background: none;
   }
   .match #menu .menuFoot {
     padding: 6px 14px 8px;
   }
   .match #menu .menuBody {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-content: start;
-    column-gap: 8px;
     padding: 6px 14px 10px;
   }
-  .match .menuBody > * {
-    grid-column: 1 / -1;
-  }
   .match #menuTitle {
-    margin: 0 0 4px;
-    font-size: 26px;
+    font-size: 22px;
   }
   .match #pauseStats {
     margin-bottom: 4px;
     font-size: 16px;
-  }
-  .match .menuBody dl {
-    order: 1;
-    margin-top: 20px;
-    gap: 12px;
   }
   .match #options > * {
     min-height: 48px;
@@ -828,21 +1016,35 @@ body:has(.match) canvas {
   }
 }
 @media (max-height: 560px) and (min-width: 500px) {
-  .match .menuBody :is(#manage, #recent) {
-    grid-column: auto;
-    margin-top: 4px;
+  /* On its side a phone is wide and low, so the lists stand two abreast. */
+  .match #menu {
+    width: min(720px, 94vw);
   }
-  .match #options {
-    display: grid;
+  .match #pauseList {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 18px;
   }
-  .match #options > * {
+  .match #pauseStats {
     grid-column: 1 / -1;
   }
-  .match #options > label:nth-child(-n + 4) {
-    grid-column: auto;
-    gap: 4px;
+  .match #pauseList button {
+    min-height: 58px;
+    padding: 6px 12px;
+    gap: 12px;
+  }
+  .match #pauseList b {
+    font-size: 16px;
+  }
+  .match #pauseList small {
+    font-size: 13px;
+  }
+  .guidePage ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 22px;
+  }
+  .guidePage li {
+    grid-template-columns: 66px 1fr;
+    column-gap: 10px;
   }
 }
 
@@ -913,6 +1115,15 @@ body:has(.match) canvas {
   #notice.keeper {
     max-width: min(56vw, 440px);
   }
+  #coach {
+    top: var(--under-bar);
+    max-width: 62vw;
+    padding: 2px 2px 2px 12px;
+    font-size: 14px;
+  }
+  #notice:not([hidden]) + #coach {
+    margin-top: 40px;
+  }
 }
 @media (max-aspect-ratio: 1/1) {
   .match.setPiece #notice {
@@ -971,6 +1182,12 @@ body:has(.match) canvas {
   .match.setPiece #notice {
     top: calc(var(--under-bar) + 6px);
     font-size: 13px;
+  }
+  #coach {
+    top: calc(var(--under-bar) + 70px);
+    width: calc(100vw - 2 * var(--edge));
+    justify-content: space-between;
+    font-size: 15px;
   }
   #notice.keeper {
     max-width: 75vw;

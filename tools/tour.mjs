@@ -60,9 +60,10 @@ try {
   })
   await step('pause', async () => {
     await press('#pause'); await wait(500); await shot('pause')
-    await end('.menuBody'); await wait(200); await shot('pause-end')
-    await page.evaluate(() => { document.querySelector('.menuBody').scrollTop = 0 })
-    if (await seen('#manage')) { await press('#manage'); await wait(500); await shot('team-sheet') }
+    for (const [id, name] of [['#toGuide', 'pause-guide'], ['#toSettings', 'pause-settings'], ['#manage', 'team-sheet']])
+      if (await seen(id)) { await press(id); await wait(500); await shot(name); await press('#menuBack'); await wait(200) }
+    await press('#quit'); await wait(300); await shot('leave')
+    await press('#quit'); await page.locator('#playMatch').waitFor(); await wait(500); await shot('home-again')
   })
   for (const [name, query] of [['free-kick', '?kick'], ['counterattack', '?break']])
     await step(name, async () => {
