@@ -626,6 +626,8 @@ export function drawMatch(
     livePose.frustrated = s.emoteKind === 1 ? emoteOn : 0
     livePose.relief = s.emoteKind === 2 ? emoteOn : 0
     livePose.light = isLight
+    // Beyond the action and only a few millimetres tall: a slow phone may skip every other pose.
+    livePose.far = isLight && quality < 2 && eye.distanceToSquared(r.at) * fovScaleSq > 900
     livePose.ballTarget = r.holding ? ball : undefined
     if (keeper) {
       gkPose.dive = r.dive

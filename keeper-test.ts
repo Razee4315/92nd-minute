@@ -316,8 +316,8 @@ for (const hz of [60, 90, 120]) {
     m.shot = true
     m.time = 5
     m.lastTouch = 9
-    m.kickerTeam = m.possession = 0
-    m.shotOrigin.copy(m.ball.p)
+    Object.assign(m, { kickerTeam: 0, possession: 0 })
+    ;(m as unknown as { shotOrigin: typeof m.ball.p }).shotOrigin.copy(m.ball.p)
     for (let i = 0; i < 90 && m.phase === 'play'; i++) {
       const v = m.ball.v.clone(), ball = m.ball.p.clone()
       m.tick(1 / 60, neutral)

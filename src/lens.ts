@@ -123,6 +123,10 @@ export function level(q: number) {
   resurface()
   const size = mobileGpu ? [768, 1024, 1280][q] : [1024, 1280, 2048][q]
   lights[0].shadow.mapSize.set(size, size)
+  // The highest level throws shadows across the whole view, the others only around the play.
+  const reach = [27, 30, 36][q]
+  Object.assign(lights[0].shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach })
+  lights[0].shadow.camera.updateProjectionMatrix()
   lights[0].shadow.map?.dispose()
   lights[0].shadow.map = null
   shadowDirty = true

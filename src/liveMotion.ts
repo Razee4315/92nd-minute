@@ -52,6 +52,8 @@ export type LivePose = {
   signal?: number
   anthem?: number
   light?: boolean
+  /** Small on screen and away from the play. */
+  far?: boolean
   goalkeeping?: GoalkeepingPose
   jockey?: number
   shield?: number
@@ -407,7 +409,7 @@ export function animateLive(
     live.celebrate === undefined && anthem < 0.01 && !(live.trap ?? 0) && !(live.load ?? 0) &&
     (live.kicking === undefined || Math.abs(live.kicking) > 0.8) && throwing > 0.4 &&
     (live.header === undefined || Math.abs(live.header) > 0.53) && !((live.stagger ?? 0) > 0.27)
-  if (quiet && !jumped && a.held && dt < 0.026) {
+  if (quiet && !jumped && a.held && dt < (live.far ? 0.045 : 0.026)) {
     a.held = false
     root.rotation.set(0, s.visualHeading, 0, 'YXZ')
     root.position.copy(live.at)
