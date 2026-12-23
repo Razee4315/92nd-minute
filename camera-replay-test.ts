@@ -458,6 +458,24 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
     }
   }
 
+  // The ground looks as big as it is: a wide screen shows as much of it as a television picture does,
+  // and as much near the stand as in the middle, where the gantry has no room to move back.
+  for (const [angle, least, most] of [['Close', 26, 36], ['Broadcast', 38, 48], ['Wide', 46, 60]] as const)
+    for (const z of [-20, 0, 12, 24]) {
+      const m = new Match()
+      m.phase = 'play'
+      const f = createEmptyFrame(22)
+      f.time = 5
+      f.owner = -1
+      f.ball.set(52.5, R, z)
+      f.runners[m.control].at.set(52.5, 0, z)
+      const out = updateCameraRig(createCameraRig(), makeInput(m, f, { angle, aspect: 16 / 9, phase: 'play', live: true }))
+      const a = projectPoint(out.eye, out.focus, out.fov, 16 / 9, out.near, new V(47.5, R, z))
+      const b = projectPoint(out.eye, out.focus, out.fov, 16 / 9, out.near, new V(57.5, R, z))
+      const metres = 20 / Math.abs(b.x - a.x)
+      assert.ok(metres > least && metres < most, `${angle} shows ${metres.toFixed(1)} m across at z=${z}`)
+    }
+
   // Penalty framing: both penalty taker AND goalkeeper must fit inside screen on desktop AND portrait phone!
   for (const [label, w, h] of [
     ['desktop', 1366, 768],

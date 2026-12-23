@@ -83,6 +83,9 @@ jobs:
           - { name: tall, run: node tools/tour.mjs shots/tall 390 844 touch }
           - { name: keeper, run: 'node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12' }
           - { name: suite, run: npm run test:browser -- menu match broadcast league }
+          - { name: suite2, run: npm run test:browser -- ground pose attack kick }
+          - { name: speed, run: 'MATCH_GROUND=skardu node tools/frame-test.mjs' }
+          - { name: speed-main, ref: main, run: 'MATCH_GROUND=skardu node tools/frame-test.mjs' }
     env:
       MATCH_URL: http://127.0.0.1:4391/
       REVIEW: '1'
@@ -95,10 +98,16 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - uses: actions/checkout@v7
+        if: matrix.ref
+        with:
+          ref: ${{ matrix.ref }}
+          path: before
+          persist-credentials: false
       - name: Serve the game
         run: |
           mkdir -p .capture shots
-          npx vite --host 127.0.0.1 --port 4391 --strictPort > shots/vite.log 2>&1 &
+          npx vite ${{ matrix.ref && 'before' || '.' }} --host 127.0.0.1 --port 4391 --strictPort > shots/vite.log 2>&1 &
           for i in $(seq 60); do curl -sf -o /dev/null "$MATCH_URL" && break; sleep 1; done
       - run: ${{ matrix.run }}
       - uses: actions/upload-artifact@v7
