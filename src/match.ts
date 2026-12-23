@@ -2676,8 +2676,9 @@ export class Match {
               // The feet cover only what the arms cannot, and the dive is as big as what is left.
               const left = Math.max(0, dt)
               const arms = diveStretch(p.height) * 0.83
-              // With time to spare he steps across first and only reaches for the last of it.
-              const ground = Math.max(0, wide - arms * (1 - 0.75 * smooth((left - 0.27) / 0.24)))
+              // A slow shot leaves time to step across and only reach for the last of it. A firm one is dived for.
+              const step = 0.75 * smooth((21 - speed) / 5) * smooth((left - 0.2) / 0.24)
+              const ground = Math.max(0, wide - arms * (1 - step))
               const run = Math.min(ground, (gkPace + 0.95 * gkLongRange) * left)
               const size = Math.max(0.2, (2 / Math.PI) * Math.asin(Math.min(1, (wide - run) / arms)))
               // The captured dive grows by this clock, so it plays at the speed it was recorded.

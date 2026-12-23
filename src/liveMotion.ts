@@ -2169,7 +2169,8 @@ function keep(
     if (size < 0.02) s.diveSize = s.fell = 0
   }
   let shift = 0
-  const full = smooth((s.diveSize - 0.2) / 0.55)
+  // Anything more than a lean is a whole dive that ends on the ground, never one that hangs in between.
+  const full = smooth((s.diveSize - 0.2) / 0.32)
   if (full > 0.002 && act.dives) {
     const left2 = s.diveSide > 0
     // A dive grows tenfold in about a quarter of a second; read back from that.
