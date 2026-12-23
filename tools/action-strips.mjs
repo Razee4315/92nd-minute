@@ -5,11 +5,12 @@
 // A gap below zero means the ball is inside a leg, a boot, a glove or the head.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 
 const [folder, only, count = '8'] = process.argv.slice(2)
 if (!folder) throw Error('Usage: node tools/action-strips.mjs <folder> [actions] [frames]')
 mkdirSync(folder, { recursive: true })
-const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--use-angle=d3d11'] })
+const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
   const page = await browser.newPage({ viewport: { width: 640, height: 640 } })
   page.setDefaultTimeout(60000)

@@ -1,0 +1,76 @@
+name: Check a polish branch
+
+# Runs the tests and plays the real game on every pushed polish branch. It publishes nothing:
+# the pictures and the web build are only attached to the run.
+on:
+  push:
+    branches: ['polish/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: polish-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Types, unit tests and web build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- --base=./
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-build
+          path: dist
+          retention-days: 7
+      - run: npm test
+
+  pictures:
+    name: Play through the game
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      MATCH_URL: http://127.0.0.1:4391/
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Serve the game
+        run: |
+          npx vite --host 127.0.0.1 --port 4391 --strictPort > vite.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null "$MATCH_URL" && break; sleep 1; done
+      - name: Wide screen
+        if: always()
+        run: node tools/tour.mjs shots/desk 1366 768
+      - name: Phone on its side
+        if: always()
+        run: node tools/tour.mjs shots/phone 844 390 touch
+      - name: Upright phone
+        if: always()
+        run: node tools/tour.mjs shots/tall 390 844 touch
+      - name: Goalkeeper frame by frame
+        if: always()
+        run: node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: |
+            shots
+            vite.log
+          retention-days: 7

@@ -1,8 +1,9 @@
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch({
   channel: 'chrome',
-  args: ['--enable-gpu', '--use-angle=d3d11'],
+  args: gpu,
 })
 const errors = []
 try {

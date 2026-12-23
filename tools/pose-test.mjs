@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 
 // Pose the same skinned meshes that are drawn in a match. A wrist joint alone
 // cannot tell us whether the back of the hand or the palm is on the grass.
-const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11'] })
+const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
   const page = await browser.newPage()
   await page.route('**/pose-check', (r) =>

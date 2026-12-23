@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 
 // Opt-in benchmark. This probes Chrome's measured rendered frame intervals,
 // including the GPU, without a fixture in the shipped JavaScript.
 const browser = await chromium.launch({
   channel: 'chrome',
-  args: ['--enable-gpu','--use-angle=d3d11','--enable-precise-memory-info'],
+  args: [...gpu, '--enable-precise-memory-info'],
 })
 try {
   const p = await browser.newPage({

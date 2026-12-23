@@ -4,12 +4,13 @@
 // Needs the dev server. MOTION=<file> looks at another motion.bin; SIZE=390x700 at another shape.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 
 const [folder, only, rate = '2', seed = '1'] = process.argv.slice(2)
 if (!folder) throw Error('Usage: node tools/scene-strips.mjs <folder> [scenes] [frames a second] [seed]')
 mkdirSync(folder, { recursive: true })
 const [width, height] = (process.env.SIZE ?? '960x540').split('x').map(Number)
-const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--use-angle=d3d11'] })
+const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
   const page = await browser.newPage({ viewport: { width, height } })
   const errors = []

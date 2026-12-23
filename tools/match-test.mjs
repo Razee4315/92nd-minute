@@ -1,8 +1,9 @@
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch({
   channel: 'chrome',
-  args: ['--enable-gpu', '--use-angle=d3d11'],
+  args: gpu,
 })
 try {
   const p = await browser.newPage({ viewport: { width: 1366, height: 768 }, hasTouch: true })
