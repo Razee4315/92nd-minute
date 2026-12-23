@@ -122,6 +122,12 @@ export function throwCenter(out: V, at: V, facing: V, scale: number, time: numbe
     .addScaledVector(facing, (-0.19 + u * 0.85) * scale)
     .setY((1.99 + 0.07 * Math.sin(Math.PI * u) - 0.23 * u) * scale)
 }
+/** Before a throw the ball waits behind the head, on bent elbows. Only drawn: the match releases it as above. */
+export function throwLoad(out: V, facing: V, scale: number, time: number) {
+  const w = 1 - smooth((time + 0.25) / 0.2)
+  out.y -= 0.17 * scale * w
+  return out.addScaledVector(facing, -0.13 * scale * w)
+}
 function route(id: number, height: number, index: number, path: Key[], end: Key) {
   if (index >= 0) {
     const p = pitch(shot.freeze_frame[index].location)

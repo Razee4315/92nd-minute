@@ -10,15 +10,16 @@ import { crest } from './crests'
 import { fixture } from './fixture'
 import { lobby, backButton, grounds, leagueGround, menuTools, lobbyControls } from './lobby'
 import './lobby.css'
+import './menu.css'
 import './league.css'
 import './touchControls.css'
 import './aimControls.css'
 import { aimControls } from './aimControls'
+import { diveName, penaltyOverlay } from './penaltyOverlay'
 import { Vector3 as V } from 'three'
 import {
   Match,
   neutral,
-  booking,
   formations,
   type Shape,
   type Input,
@@ -26,6 +27,7 @@ import {
   type ShotStyle,
   type GoalMeta,
 } from './match'
+import { cardUp } from './foulScene'
 import type { Frame, Angle } from './matchView'
 import type { ReplayAngle } from './cameraRig'
 import type { ClipAnalysis } from './replayMotion'
@@ -33,6 +35,7 @@ import { controller, hasGamepad, onGamepadConnect } from './pad'
 import { FrameBudget, FramePacer } from './frameBudget'
 import * as audio from './gameAudio'
 import * as commentary from './commentary'
+import { surfaceOf, type Weather } from './weather'
 
 const main = document.createElement('main')
 main.className = 'match'
@@ -46,6 +49,7 @@ const keyArt = {
   shoot: 'M20 9a5 5 0 1 1-10 0 5 5 0 0 1 10 0M3 21l6-6M3 14l4-3M10 21l3-4',
   pass: 'M3 12h13M11 7l5 5-5 5M20.5 12h.1',
   lob: 'M3 19Q8 1 19 14M19.5 7v7.5H12',
+  keeper: 'M4 20V6h16v14M12 9v8m-3-3 3 3 3-3',
   through: 'M12 3v5m0 8v5M3 12h17M15 7l5 5-5 5',
   sprint: 'M5 5l7 7-7 7M12 5l7 7-7 7',
   tackle: 'M2.5 12h7M6 8l4 4-4 4M21.5 12h-7M18 8l-4 4 4 4',
@@ -133,13 +137,14 @@ ${lobby}
  <p id="changes" aria-live="polite"></p>
 </section>
 <dl><dt>Touch</dt><dd>Put your thumb down anywhere low on the stick’s side and push to move. Push past the rim, or hold Sprint, to run faster. Hold Shoot and release in green for a Star Strike. Slide that thumb to place the shot.</dd>
+<dt>Saving a penalty</dt><dd>Tap one of the six zones in your goal, or choose with the arrow keys or stick. You can change your mind until the strike. The kicker tends to run towards the side he is aiming for, but not always. Make no choice and your keeper guesses.</dd>
 <dt>Restarts</dt><dd>Tap the spot you want, or drag the pitch or steer to move the target. Tap Pass for a short ball, or Shoot for a cross, clearance or shot, and hold for more speed. Slide sideways off the button, or hold J or L, to bend it. The sliders set exact height and speed.</dd>
-<dt>Keeper</dt><dd>Keepers distribute automatically after saves. On a goal kick, use Pass to build from the back or hold Long to clear. Pass back to control the keeper at their feet.</dd>
+<dt>Keeper</dt><dd>Saves are automatic. With the ball in your keeper’s hands, move with the stick or arrows, then S throws, E rolls it out, A kicks and D kicks long. Your team moves upfield while you choose. After eight seconds the keeper clears it. Without the ball, hold E or Keeper to bring them off the line. On a goal kick, use Pass to build from the back or hold Long to clear. Pass back to control the keeper at their feet.</dd>
 <dt>Move</dt><dd>Arrow keys or left stick. Hold W or Shift to sprint. Hold C on the ball to shield.</dd>
 <dt>Pass</dt><dd>S or Enter passes, A lobs. Hold for power. For manual aim, drag from Pass or Lob, or hold S or A and turn with J or L. The white ring suggests a receiver. Amber warns of offside. Hold Q with S for a 1–2. E plays into space.</dd>
 <dt>Shoot</dt><dd>Hold D or Space and aim up or down; release in green. Hold Q finesse, C driven, or Z chip.</dd>
-<dt>Defend</dt><dd>S or Q switches players. Hold E to press. D tackles. A slides and can give away a foul.</dd>
-<dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Hold LB for finesse or 1–2, RB for driven shots, LT to shield or jockey; bumpers switch replay cam.</dd>
+<dt>Defend</dt><dd>Hold D, or the Tackle button, to run to the ball carrier and stay with them. Tap it to tackle. S or Q switches players. Hold C to contain on foot. A slides and can give away a foul.</dd>
+<dt>Gamepad</dt><dd>Use the D-pad to move through menus. Left and right change settings. Bottom selects or shoots, left passes, top lobs, right goes back or plays through. Hold LB for finesse or 1–2, RB for driven shots, LT to shield or contain; without the ball, hold bottom to chase and right to bring the keeper out; bumpers switch replay cam.</dd>
 <dt>View</dt><dd>V changes camera or replay angle. T cycles tactics. R replays the last goal. Esc pauses.</dd></dl>
 <div id="options"><label>Mentality<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High press</option></select></label>
 <label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
@@ -149,12 +154,14 @@ ${lobby}
 <label>Commentary<input id="commentary" type="checkbox"></label>
 <label>Commentary volume<input id="commentaryMix" type="range" min="0" max="100" step="5"></label>
 <label>Commentary captions<input id="captions" type="checkbox"></label>
-<a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Film data <img src="./statsbomb.png" alt="StatsBomb" width="132" height="28"></a>
+<label>Lightning flashes<input id="lightning" type="checkbox"></label>
+<a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Data credit <img src="./statsbomb.png" alt="StatsBomb" width="132" height="28"></a>
 <a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music credits</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound credits</a><button id="quit">End match and return to menu</button></div></div>
 <div class="menuFoot"><button class="gold" id="resume">Resume</button></div></dialog>`
 
 const setup = fixture(main)
 const flight = aimControls(main)
+const diveZones = penaltyOverlay($('onPitch'), () => haptic(8))
 let pitch: typeof import('./pitch')
 let loading: Promise<void> | undefined
 let starting = false
@@ -164,6 +171,8 @@ function prepare() {
     loading = import('./pitch')
       .then((module) => {
         pitch = module
+        // The player's choice counts even when it could not be stored, or was made while this loaded.
+        pitch.setFlashes(lightning.checked)
         graphicsSetting()
         const canvas = document.querySelector('canvas')
         canvas?.addEventListener('webglcontextlost', () => {
@@ -319,7 +328,8 @@ let m = new Match(),
   padRun = false,
   padFinesse = false,
   padDriven = false,
-  padShield = false
+  padShield = false,
+  padStrike = false
 let prev = performance.now(),
   clock = 0,
   conserve = false,
@@ -352,6 +362,8 @@ let frames: Frame[] = [],
   intro = -1,
   // Seconds into the scene after the final whistle.
   finale = -1,
+  /** What `finale` is counting: the closing scene, or one side of the break. */
+  scenic: 'end' | 'off' | 'on' = 'end',
   leagueResult: string | false | undefined
 const pendingSubLog = new Map<number, { outName: string; inName: string; inNumber: number }>()
 let toast = '',
@@ -495,6 +507,12 @@ captionsOn.onchange = () => {
   try {
     localStorage.setItem('92.captions', captionsOn.checked ? 'on' : 'off')
   } catch { /* Session only. */ }
+}
+const lightning = $('lightning') as HTMLInputElement
+try { lightning.checked = localStorage.getItem('92.lightning') !== 'off' } catch { lightning.checked = true }
+lightning.onchange = () => {
+  if (pitch) pitch.setFlashes(lightning.checked)
+  else try { localStorage.setItem('92.lightning', lightning.checked ? 'on' : 'off') } catch { /* Session only. */ }
 }
 commentary.onWords((_who, words, seconds) => {
   if (!captionsOn.checked) return
@@ -665,12 +683,11 @@ function clear() {
 function layout() {
   const watching = intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal' || !!m.incident
   $('formationBoard').hidden = intro < 0 || intro < pitch.lineupTime
-  $('skip').hidden = !!m.incident && review < 0
   $('highlight').removeAttribute('data-card')
   $('lobby').hidden = $('expand').hidden = $('help').hidden = !home
   $('expand').hidden ||= !document.fullscreenEnabled
   $('back').hidden = !home || flow.page === 0
-  $('scorebug').hidden = home || summary || intro >= 0
+  $('scorebug').hidden = home || summary || intro >= 0 || (finale >= 0 && scenic === 'on')
   $('view').hidden = home || summary || watching
   $('pause').hidden = home || summary
   $('onPitch').hidden = home || summary || watching
@@ -782,9 +799,11 @@ async function start() {
     Math.random() * Math.PI * 2,
   )
   const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
-  m.surface = ground === 'skardu' ? 'soil' : 'grass'
-  pitch.setGround(ground)
+  const sky = flow.league.current ? flow.league.weather : (select('weather').value as Weather)
+  m.surface = surfaceOf(ground === 'skardu', sky)
+  pitch.setGround(ground, sky)
   audio.ground(ground as audio.Ground)
+  audio.setWeather(sky)
   pitch.warm()
   pitch.setKits(ours, theirs, m.away)
   pitch.resetPitchEffects()
@@ -985,9 +1004,27 @@ function finish() {
   clearReplayWipe()
   setGoalBanner(null, null)
   finale = 0
+  scenic = 'end'
   layout()
   audio.intensity(won > 0 || champions ? 0.7 : 0.2)
   caption(champions ? 'League champions' : 'Full time', champions || won > 0 ? clubs[0] : won < 0 ? clubs[1] : score())
+  wake()
+}
+/** Walks the players off at the break, or back out for the second half. */
+function breakScene(kind: 'off' | 'on') {
+  if (prefersReduced.matches) {
+    if (kind === 'off') report()
+    return
+  }
+  accumulator = 0
+  clear()
+  clearReplayWipe()
+  setGoalBanner(null, null)
+  finale = 0
+  scenic = kind
+  layout()
+  audio.intensity(kind === 'on' ? 0.45 : 0.25)
+  caption(kind === 'on' ? 'Second half' : 'Half time', score())
   wake()
 }
 function report() {
@@ -1117,6 +1154,7 @@ function proceed() {
     summary = false
     layout()
     wake()
+    breakScene('on')
   } else if (flow.league.current) toMenu(3)
   else start()
 }
@@ -1274,7 +1312,26 @@ function skip() {
   }
   if (finale >= 0) {
     finale = -1
-    report()
+    if (scenic === 'on') {
+      clear()
+      layout()
+      wake()
+    } else report()
+    return
+  }
+  if (m.incident && review < 0) {
+    // A tap meant for the tackle must not throw the whole scene away.
+    if (m.incident.age < 0.9) return
+    m.skipIncident()
+    sounds()
+    // The whistle may have gone while the scene ran.
+    if (m.phase === 'full') finish()
+    else if (m.phase === 'interval') breakScene('off')
+    else {
+      clear()
+      layout()
+      wake()
+    }
     return
   }
   clip = []
@@ -1288,8 +1345,11 @@ function skip() {
     sounds()
     frames = []
   }
-  if (m.phase === 'full') finish()
-  else if (m.phase === 'interval') report()
+  // Watching a goal again from the results must not celebrate the win twice.
+  if (m.phase === 'full') {
+    if (advance) finish()
+    else report()
+  } else if (m.phase === 'interval') report()
   else {
     layout()
     wake()
@@ -1339,12 +1399,16 @@ function input(): Input {
   // including the pan back to broadcast coverage after a dead ball.
   const yaw = pitch?.cameraInputYaw() ?? 0
   const cos = Math.cos(yaw), sin = Math.sin(yaw)
+  // The same keys mean something else without the ball: Shoot chases, Through calls the keeper out.
+  const defending = m.holder?.team !== 0 && !m.receiving
   return {
     x: x * cos - z * sin,
     z: x * sin + z * cos,
     analog: sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0,
     sprint: sprint || rimRun || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
-    press: held.has('KeyE') || (padShield && m.holder?.team !== 0),
+    press: defending && (held.has('KeyC') || padShield),
+    chase: defending && (held.has('KeyD') || held.has('Space') || contacts.has('shoot') || padStrike),
+    rush: defending && (held.has('KeyE') || contacts.has('through')),
     giveAndGo: held.has('KeyQ') || padFinesse,
     shield: held.has('KeyC') || padShield,
   }
@@ -1459,12 +1523,13 @@ function action(k: string, source = k) {
       proceed()
       return
     }
-    if (intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal') {
+    if (intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal' || m.incident) {
       skip()
       return
     }
   }
   if (!live()) return
+  if (m.duel?.nudge(k)) return
   if (k === 'KeyJ' || k === 'KeyL') turnPass(k === 'KeyJ' ? -0.015 : 0.015)
   if (k === 'KeyV') changeCamera()
   if (k === 'KeyT') {
@@ -1717,6 +1782,8 @@ function score() {
   return m.stats[first].goals + ' – ' + m.stats[1 - first].goals
 }
 let nextMap = 0
+let hasPad = false
+const touching = matchMedia('(any-pointer: coarse)')
 function setText(node: Element, value: string) {
   if (node.textContent !== value) node.textContent = value
 }
@@ -1782,32 +1849,41 @@ function hud(point: { x: number; y: number }) {
   const goalKick = m.phase === 'restart' && m.restart === 'Goal kick' && offence
   const corner = m.phase === 'restart' && m.restart === 'Corner' && offence
   const free = m.phase === 'restart' && m.restart === 'Free kick' && offence
-  const tip = penalty ? 'D Shoot' : free ? 'S Pass|D Shoot' : throwing
+  const hands = m.phase === 'play' && offence && Boolean(m.holder?.holding) && !m.keeperAI
+  const facing = m.duel && !m.duel.struck ? m.duel : null
+  const head = m.phase === 'play' && !hands && m.headIn >= 0
+  const tip = m.duel ? '← Left|→ Right|↑ High|↓ Low' : penalty ? 'D Shoot' : free ? 'S Pass|D Shoot' : throwing
     ? 'S Throw|A Long throw'
     : corner ? 'S Short|A Cross'
     : goalKick ? 'S Pass|A Long kick'
+    : hands ? 'S Throw|E Roll|A Kick|D Long kick'
+    : head ? 'D Header|S Head pass|A Head clear'
     : offence
       ? 'W Sprint|S Pass|A Lob|E Through|D Shoot|T Tactics'
-      : 'Q Switch|E Press|D Tackle|A Slide|T Tactics'
+      : 'D Tackle, hold to chase|A Slide|Q Switch|E Keeper out|C Contain'
+  shortcutsEl.classList.toggle('quiet', m.time > 75 && m.phase === 'play' && !hands && !head)
   if (tip !== previousTip) {
     previousTip = tip
     shortcutsEl.innerHTML = tip
       .split('|')
       .map((t) => '<span><kbd>' + t[0] + '</kbd>' + t.slice(1) + '</span>')
       .join('')
-    $('through').hidden = !offence || throwing || penalty || corner || goalKick || free
-    $('lob').hidden = $('dash').hidden = throwing || penalty || corner || goalKick || free
+    $('through').hidden = throwing || penalty || corner || goalKick || free
+    $('lob').hidden = throwing || penalty || corner || goalKick || free
+    $('dash').hidden = $('lob').hidden || hands
     $('pass').hidden = penalty
-    if (throwing) touchKey('pass', 'Throw', 'pass')
+    if (throwing || hands) touchKey('pass', 'Throw', 'pass')
+    else if (head) touchKey('pass', 'Head pass', 'pass')
     else if (offence) touchKey('pass', 'Pass', 'pass')
     else touchKey('pass', 'Switch', 'swap')
     if (corner) touchKey('shoot', 'Cross', 'lob')
-    else if (throwing || goalKick) touchKey('shoot', 'Long', 'lob')
+    else if (throwing || goalKick || hands) touchKey('shoot', 'Long', 'lob')
+    else if (head) touchKey('shoot', 'Header', 'shoot')
     else if (offence) touchKey('shoot', 'Shoot', 'shoot')
     else touchKey('shoot', 'Tackle', 'tackle')
-    touchKey('through', 'Through', 'through')
+    touchKey('through', hands ? 'Roll' : offence ? 'Through' : 'Keeper', offence ? 'through' : 'keeper')
     touchKey('dash', 'Sprint', 'sprint')
-    touchKey('lob', offence ? 'Lob' : 'Slide', offence ? 'lob' : 'slide')
+    touchKey('lob', hands ? 'Kick' : head ? 'Clear' : offence ? 'Lob' : 'Slide', offence ? 'lob' : 'slide')
   }
   if (clock >= nextMap) {
     nextMap = clock + 1 / 20
@@ -1834,8 +1910,11 @@ function hud(point: { x: number; y: number }) {
     }
   }
   const restart = m.phase === 'restart'
-  main.classList.toggle('setPiece', (restart || Boolean(m.pending?.fromSet)) &&
+  main.classList.toggle('setPiece', (restart || Boolean(m.pending?.fromSet) || !!m.duel) &&
     m.restart !== 'Kick-off' && m.restart !== 'Offside')
+  main.classList.toggle('penaltyDuel', !!m.duel)
+  main.classList.toggle('penaltyKick', penalty)
+  diveZones.sync(m, live(), pitch.screen)
   const instruction = throwing
     ? 'Aim and throw'
     : m.restart === 'Penalty'
@@ -1847,15 +1926,18 @@ function hud(point: { x: number; y: number }) {
           : m.restart === 'Free kick'
             ? 'Pass or shoot'
             : 'Pass to play'
-  const lead = m.keeperAI
+  const lead = m.keeperAI || (hands && m.held < 3)
     ? clubs[m.possession]
-    : restart
+    : restart || facing
       ? m.restart + ', ' + clubs[m.possession]
       : clock < until
         ? toast
         : ''
-  const more = m.keeperAI ? 'Keeper has the ball' : restart ? (offence ? instruction : m.reason) : ''
-  noticeEl.classList.toggle('keeper', m.keeperAI)
+  const more = hands ? 'Your keeper: move, then throw, roll or kick' : m.keeperAI ? 'Keeper has the ball' : facing ? (facing.choice
+    ? 'Diving ' + diveName(facing.choice).toLowerCase()
+    : hasPad ? 'Pick your dive with the stick' : touching.matches ? 'Tap where to dive' : 'Pick your dive with the arrow keys')
+    : restart ? (offence ? instruction : m.reason) : ''
+  noticeEl.classList.toggle('keeper', m.keeperAI || hands)
   noticeEl.hidden = !lead
   setText(noticeLeadEl, lead)
   setText(noticeMoreEl, more)
@@ -2017,6 +2099,7 @@ let spareFrame: Frame | undefined
 let replayFrame: Frame | undefined
 function play(dt: number) {
   steerFlight(dt)
+  m.duel?.steer(sx + axisX, -sz - axisY)
   turnPass((Number(held.has('KeyL')) - Number(held.has('KeyJ'))) * 2.65 * dt)
   const before = m.phase,
     incident = m.incident,
@@ -2041,8 +2124,8 @@ function play(dt: number) {
   if (m.incident) {
     const { offender, card, age } = m.incident
     const booked = m.players[offender]
-    const shown = age >= booking.first && card
-    const red = card === 'red' || (card === 'second' && age >= booking.red)
+    const shown = cardUp(card, age)
+    const red = shown === 'red'
     if (shown) $('highlight').dataset.card = red ? 'red' : 'yellow'
     caption(
       shown
@@ -2057,7 +2140,7 @@ function play(dt: number) {
   if (before !== m.phase) {
     if (m.phase === 'interval' || m.phase === 'full') {
       if (m.phase === 'full') finish()
-      else report()
+      else breakScene('off')
       return
     }
     if (
@@ -2162,6 +2245,13 @@ function wake() {
   }
 }
 onGamepadConnect(wake)
+/** Lightning belongs to live play. It waits while somebody aims or picks a dive. */
+function storm(dt: number) {
+  const playing = live()
+  const aiming = Boolean(m.duel) || (m.phase === 'restart' && (m.restart === 'Penalty' || m.restart === 'Free kick'))
+  const strike = pitch.stepStorm(playing ? dt : 0, aiming)
+  if (strike) audio.thunder(pitch.thunderDelay(strike), strike.far, Math.sin((strike.turn - 0.5) * 6.283))
+}
 function tick(now: number) {
   rafId = 0
   if (!shouldRun()) return
@@ -2179,11 +2269,13 @@ function tick(now: number) {
   if (pad.press(9)) menu.open ? closeMenu() : !summary && pause()
   if (!home && !menu.open && !document.hidden) {
     clock += dt
+    storm(dt)
     axisX = pad.right
     axisY = -pad.forward
+    hasPad = pad.connected
     padRun = pad.sprint
     if (!pad.connected || usingMenu || review >= 0) {
-      padFinesse = padDriven = padShield = false
+      padFinesse = padDriven = padShield = padStrike = false
     }
     if (!usingMenu && review >= 0) {
       if (pad.press(0) || pad.press(1)) skip()
@@ -2203,7 +2295,8 @@ function tick(now: number) {
       if (pad.release(5)) padDriven = false
       if (pad.press(6)) padShield = true
       if (pad.release(6)) padShield = false
-      if (pad.press(0)) action(intro >= 0 || finale >= 0 || m.phase === 'goal' ? 'Enter' : 'KeyD', 'pad0')
+      padStrike = pad.connected && (pad.press(0) || (padStrike && !pad.release(0)))
+      if (pad.press(0)) action(intro >= 0 || finale >= 0 || m.phase === 'goal' || m.incident ? 'Enter' : 'KeyD', 'pad0')
       if (pad.release(0) && live()) {
         releasePass('pad0')
         const style = currentShotStyle()
@@ -2220,7 +2313,8 @@ function tick(now: number) {
       if (pad.release(1)) held.delete('KeyE')
     }
     if (menu.open) {
-      if (shouldRun()) rafId = requestAnimationFrame(tick)
+      // A scene that ends by itself may have asked for the next frame already.
+      if (!rafId && shouldRun()) rafId = requestAnimationFrame(tick)
       return
     }
     if (intro >= 0) {
@@ -2239,7 +2333,10 @@ function tick(now: number) {
     } else if (finale >= 0) {
       const champions = leagueResult === 'League champions'
       finale += dt
-      if (finale >= pitch.finaleLength(champions)) skip()
+      if (scenic !== 'end') {
+        if (finale >= pitch.breakLength[scenic]) skip()
+        else pitch.halfTime(m, finale, scenic)
+      } else if (finale >= pitch.finaleLength(champions)) skip()
       else pitch.fullTime(m, finale, champions)
     } else if (review >= 0) {
       const stepRate =
@@ -2325,7 +2422,7 @@ function tick(now: number) {
       play(dt)
     }
   }
-  if (shouldRun()) rafId = requestAnimationFrame(tick)
+  if (!rafId && shouldRun()) rafId = requestAnimationFrame(tick)
 }
 layout()
 await document.fonts.ready

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { Kit, Layer, makeRandom, mixHex, shadeHex, type P } from './skarduKit'
+import { flagLean, Kit, Layer, makeRandom, mixHex, shadeHex, type P } from './skarduKit'
 import { heart, letter, textWidth } from './skarduLetters'
 import type { Crowd } from './skarduCrowd'
 
@@ -212,7 +212,7 @@ export function buildStand(kit: Kit, crowd: Crowd) {
   disc(kit, 41.3, top + 0.78, bandZ + 0.06, 0.42, 0x2d7a55)
   star(kit, 41.3, top + 0.78, bandZ + 0.075, 0.3, 0xf3eee0)
   const flagX = 43.6 + textWidth(slogan, 0.24) * slogH + 6
-  painted(kit, flagX, top + 0.14, bandZ + 0.05, 4.3, 1.28)
+  painted(kit, flagX, top + 0.14, bandZ + 0.05, 1.92, 1.28)
 
   // --- I love SKARDU, facing the pitch
   const big = 3.15, thick = 0.62
@@ -260,9 +260,9 @@ export function buildStand(kit: Kit, crowd: Crowd) {
   // --- flags along the plateau
   const pole = (x: number, fz: number, h: number, stripes: [number, number][], emblem = 0) => {
     kit.box(x - 0.045, x + 0.045, py, py + h, fz - 0.045, fz + 0.045, 0xd9d6cc, {}, 'ub')
-    kit.cloth([x + 0.05, py + h - 1.35, fz], [1, 0, 0], 2.1, 1.3, stripes, emblem)
+    kit.cloth([x + 0.05, py + h - 1.45, fz], [1, 0, 0], 2.1, 1.4, stripes, emblem)
   }
-  const pakistan: [number, number][] = [[0.25, 0xf6f4ec], [1, 0x0f5c37]]
+  const pakistan: [number, number][] = [[0.25, 0xfbfaf4], [1, 0x01411c]]
   pole(44.4, z - 3, 7.4, pakistan, 0xf6f4ec)
   pole(74.4, z - 3, 7.4, pakistan, 0xf6f4ec)
   pole(5.6 + inset(tiers), z - 0.6, 4.6, [[1, 0xd8382c]])
@@ -277,7 +277,7 @@ export function buildStand(kit: Kit, crowd: Crowd) {
     const y = 1.62 + s * 0.27, rowZ = wall - 0.82 - s * 0.97
     for (let x = left - 1.4; x < right + 1.4; x += 0.4 + random() * 0.1) {
       if (inGate(x) || random() < 0.03) continue
-      if (s === 0 && random() < 0.4) crowd.sit(x, 1.4, wall + 0.04, 0, 0.98)
+      if (s === 0 && random() < 0.4) crowd.sit(x, 1.4, wall + 0.04, 4, 0.98)
       else crowd.stand(x, y, rowZ + random() * 0.3, 0, 0.72 + s * 0.06)
     }
   }
@@ -329,13 +329,14 @@ function star(kit: Kit, x: number, y: number, z: number, r: number, hex: number,
 
 /** The national flag painted flat on the band. */
 function painted(kit: Kit, x: number, y: number, z: number, w: number, h: number) {
-  const white = 0xf4f1e6, green = 0x12804a
+  const white = 0xfbfaf4, green = 0x01411c
   kit.quad([x, y, z], [x + w * 0.25, y, z], [x + w * 0.25, y + h, z], [x, y + h, z], white)
   kit.quad([x + w * 0.25, y, z], [x + w, y, z], [x + w, y + h, z], [x + w * 0.25, y + h, z], green)
-  const cx = x + w * 0.62, cy = y + h / 2, r = h * 0.31
-  disc(kit, cx, cy, z + 0.015, r, white)
-  disc(kit, cx + r * 0.3, cy + r * 0.22, z + 0.03, r * 0.84, green)
-  star(kit, cx + r * 0.52, cy + r * 0.46, z + 0.045, r * 0.42, white, -0.5)
+  // Same construction as the cloth flags in Kit.cloth.
+  const cx = x + w * 0.625, cy = y + h / 2, dx = Math.cos(flagLean) * h, dy = Math.sin(flagLean) * h
+  disc(kit, cx, cy, z + 0.015, h * 0.3, white)
+  disc(kit, cx + dx * 0.1026, cy + dy * 0.1026, z + 0.03, h * 0.275, green)
+  star(kit, cx + dx * 0.2, cy + dy * 0.2, z + 0.045, h * 0.1, white, flagLean - Math.PI / 2)
 }
 
 /** White tiered monument with the eagle on top. */

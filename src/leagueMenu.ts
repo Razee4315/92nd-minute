@@ -4,6 +4,7 @@ import {
   awardTitle, clubForm, finishRound, fixtures, honoursKey, lengths, levels, rank, readHonours,
   readSeason, rounds, seasonKey, standings, titleStake, userFixture, type Season,
 } from './league'
+import { leagueWeather, type Weather } from './weather'
 
 const arrow = (d: string) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`
 const stepper = (label: string, id: string, options: string) =>
@@ -87,7 +88,8 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     const title = honours[s.club]
     el('leagueStatus').textContent = draft ? 'Play the other five clubs once each. Most points wins the cup.'
       : done ? (rank(s) === 1 ? team.name + ' are champions' : team.name + ' finished ' + ordinal(rank(s)))
-      : `Match ${week + 1} of ${rounds}, ${s.minutes} minutes, ${levels[s.difficulty]}`
+      : `Match ${week + 1} of ${rounds}, ${s.minutes} minutes, ${levels[s.difficulty]}` +
+        { sunny: '', rain: ', rain', snow: ', snow' }[leagueWeather(s.seed, week)]
     el('leagueStake').textContent = draft
       ? team.name + (title ? '. Best title: ' + levels[title - 1] : ', ' + team.tagline.replace(/^The/, 'the')) : titleStake(s)
     el('leagueAction').textContent = draft ? 'Start season' : done ? 'New season' : 'Set formation'
@@ -172,6 +174,7 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     },
     leave() { activeRound = -1 },
     get current() { return activeRound >= 0 ? season : undefined },
+    get weather(): Weather { return season && activeRound >= 0 ? leagueWeather(season.seed, activeRound) : 'sunny' },
     finish(forGoals: number, against: number) {
       if (activeRound < 0 || !season) return
       season = finishRound(season, activeRound, [forGoals, against])

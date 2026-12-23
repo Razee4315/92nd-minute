@@ -24,7 +24,7 @@ for (const who of ['lead', 'co'])
   for (const file of readdirSync('public/voice/' + who)) assert(files.has(`public/voice/${who}/${file}`), 'unused ' + file)
 
 const covers = (event: string) =>
-  ['skardu', 'night', 'valley'].every((ground) =>
+  ['skardu', 'night'].every((ground) =>
     [event, `${event}.${ground}`, ground === 'skardu' ? '' : event + '.grass'].some((key) => lead[key]?.length))
 for (const event of Object.keys(rules)) assert(covers(event), 'no line for ' + event)
 for (const event of ['goal.home', 'goal.rival', 'level', 'late', 'late.92', 'rout', 'own', 'goalfar', 'goalhead', 'goalcool',

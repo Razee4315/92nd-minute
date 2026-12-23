@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import { Vector3 as V } from 'three'
-import { chargeSeconds, booking, Match, neutral } from './src/match'
+import { chargeSeconds, Match, neutral } from './src/match'
+import { foulCues, foulShot } from './src/foulScene'
 import { R, slideDuration } from './src/play'
 import { createEmptyFrame, interpolateFrame, type Frame } from './src/replayMotion'
 import {
@@ -709,11 +710,14 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
     f.official.at.set(54, 0, 32.45)
 
     let prevBookingEye: V | null = null
-    for (let i = 0; i < 120; i++) {
-      const age = booking.approach + i / 60
+    let shot = -1
+    let cuts = 0
+    const { end } = foulCues('yellow')
+    for (let i = 0; i < end * 60; i++) {
+      const age = i / 60
       f.time = 20 + age
       // Move referee slightly across z = 32.5 so cross product flips sign mid-shot!
-      f.official.at.set(52.2, 0, 32.45 + i * 0.002)
+      f.official.at.set(52.2, 0, 32.45 + i * 0.0006)
       const out = updateCameraRig(
         rig,
         makeInput(m, f, {
@@ -722,16 +726,21 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
         }),
       )
       assert.ok(Math.abs(out.eye.z) <= 36.5, `Touchline foul camera clipped boards: z=${out.eye.z}`)
-      if (prevBookingEye) {
+      if (foulShot('yellow', age) !== shot) {
+        // A planned cut. In between the picture may only drift.
+        shot = foulShot('yellow', age)
+        cuts++
+      } else if (prevBookingEye) {
         assert.ok(
-          out.eye.distanceTo(prevBookingEye) < 0.8,
+          out.eye.distanceTo(prevBookingEye) < 0.1,
           `Booking camera flipped mid-shot! jump=${out.eye.distanceTo(prevBookingEye).toFixed(2)}m`,
         )
       }
       prevBookingEye = out.eye.clone()
     }
+    assert.ok(cuts >= 3 && cuts <= 5, `A booking has ${cuts} shots`)
     // Transition from foul -> restart triggers fade-in from 0 -> 1
-    f.time = 20 + booking.end + 0.01
+    f.time = 20 + end + 0.01
     const fadeStart = updateCameraRig(
       rig,
       makeInput(m, f, { phase: 'restart', restart: 'Free kick', incident: null }),

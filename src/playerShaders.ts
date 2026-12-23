@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { flat, has, planes } from './looks'
 import { detail, mobileGpu } from './stage'
 
 /**
@@ -93,6 +94,22 @@ function rigged(s: T.WebGLProgramParametersWithUniforms, declare: string, begin:
       .replace('#include <skinning_vertex>', 'transformed = rigPoint(transformed);' + end)
 }
 
+// Knit, seams and pores for close-ups and replays. Only the HD set carries them.
+const weave = has('detail/fabric.webp') ? { value: flat(128, 128, 255) as T.Texture } : null
+const pores = has('detail/skin.webp') ? { value: flat(128, 128, 255) as T.Texture } : null
+if (weave) void planes('detail/fabric.webp', true).then((art) => { if (art) weave.value = art.texture })
+if (pores) void planes('detail/skin.webp', true).then((art) => { if (art) pores.value = art.texture })
+/** Adds the fine relief to the normal map. `size` is how often the swatch repeats across the atlas. */
+const withRelief = (size: string, on: string, strength: string) =>
+  T.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', `mapN.xy *= normalScale;
+    {
+      vec2 fineAt = vNormalMapUv * ${size};
+      vec2 stepX = dFdx(fineAt), stepY = dFdy(fineAt);
+      // Gone long before it could shimmer.
+      float near = (${on}) * (1. - smoothstep(.004, .016, max(length(stepX), length(stepY)))) * step(1.5, uDetail);
+      if (near > .01) mapN.xy += (textureGrad(fineRelief, fineAt, stepX, stepY).rg * 2. - 1.) * near * ${strength};
+    }`)
+
 export function kitMaterial(cloth: T.Texture, normal: T.Texture) {
   const m = new T.MeshStandardMaterial({
     map: cloth,
@@ -108,7 +125,9 @@ export function kitMaterial(cloth: T.Texture, normal: T.Texture) {
       `vec3 transformed = position; rest = position;
       vA = param(0); vB = param(1); vC = param(2); vD = param(3);`,
     )
+    if (weave) s.uniforms.fineRelief = weave
     s.fragmentShader =
+      (weave ? 'uniform sampler2D fineRelief;\n' : '') +
       kitDeclare +
       s.fragmentShader
         .replace('void main() {', kitUnpack)
@@ -116,7 +135,7 @@ export function kitMaterial(cloth: T.Texture, normal: T.Texture) {
         .replace('#include <color_fragment>', kitColor)
         .replace('#include <roughnessmap_fragment>', kitRough)
         .replace('#include <metalnessmap_fragment>', kitMetal)
-        .replace('#include <normal_fragment_maps>', kitNormal)
+        .replace('#include <normal_fragment_maps>', weave ? kitNormal.replace('#include <normal_fragment_maps>', withRelief('26.', 'skin || shoe ? 0. : 1.', '.55')) : kitNormal)
         .replace('#include <aomap_fragment>', kitScatter)
   }
   return m
@@ -141,7 +160,9 @@ export function faceMaterial(map: T.Texture, normal: T.Texture, normalScale: num
       vA = param(4); vB = param(5); vC = vec2(param(2).x, param(3).x);`,
     )
     s.uniforms.hairGate = { value: hairGate }
+    if (pores) s.uniforms.fineRelief = pores
     s.fragmentShader =
+      (pores ? 'uniform sampler2D fineRelief;\n' : '') +
       faceDeclare +
       s.fragmentShader
         .replace('void main() {', faceUnpack)
@@ -151,6 +172,7 @@ export function faceMaterial(map: T.Texture, normal: T.Texture, normalScale: num
         .replace('#include <metalnessmap_fragment>', faceMetal)
         .replace('#include <aomap_fragment>', faceScatter)
         .replace('#include <opaque_fragment>', faceOut)
+        .replace('#include <normal_fragment_maps>', pores ? withRelief('15.', 'lkEye || lkMouthIn ? 0. : lkSkinMask', '.40') : '#include <normal_fragment_maps>')
   }
   return m
 }

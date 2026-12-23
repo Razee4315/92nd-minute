@@ -2,6 +2,8 @@ import * as T from 'three'
 import { camera, mobileGpu, scene } from './stage'
 import { computeViewScale, createFlightPath, sampleFlightPath, traceFlightPath } from './indicatorMath'
 import { restartRoll, restartVelocity, type RestartAim } from './restartStrike'
+import { air } from './skarduKit'
+import type { Surface } from './weather'
 
 // Two draw calls: one mesh for the shadow, dotted flight and launch arrow, one target mark.
 const path = createFlightPath()
@@ -32,7 +34,7 @@ const ribbonMaterial = new T.ShaderMaterial({
   side: T.DoubleSide,
   transparent: true,
   depthWrite: false,
-  uniforms: { length: { value: 1 }, dash: { value: 1 }, arrowTip: { value: 0 } },
+  uniforms: { length: { value: 1 }, dash: { value: 1 }, arrowTip: { value: 0 }, snow: air.snow },
   // shape: across the strip (-1 to 1), distance along it, and strip kind (shadow, flight or arrow).
   vertexShader: `
     attribute vec3 shape;
@@ -46,6 +48,7 @@ const ribbonMaterial = new T.ShaderMaterial({
     uniform float length;
     uniform float dash;
     uniform float arrowTip;
+    uniform float snow;
     varying vec3 s;
     void main() {
       float edge = abs(s.x);
@@ -66,7 +69,7 @@ const ribbonMaterial = new T.ShaderMaterial({
         float core = 1. - smoothstep(.56 - aa, .56 + aa, edge);
         float rim = 1. - smoothstep(1. - aa, 1., edge);
         float alpha = max(core, rim * .55) * gap * ends * step(0., afterTip);
-        gl_FragColor = vec4(mix(vec3(.007, .014, .012), vec3(.905, .863, .776), core), alpha);
+        gl_FragColor = vec4(mix(vec3(.007, .014, .012), mix(vec3(.905, .863, .776), vec3(.012, .05, .12), snow), core), alpha);
       }
       if (gl_FragColor.a < .004) discard;
       #include <colorspace_fragment>
@@ -130,7 +133,7 @@ export function hideFlightGuide() {
 }
 
 /** Traces again only when something about the kick changed. */
-function trace(origin: T.Vector3, aim: RestartAim, surface: 'grass' | 'soil') {
+function trace(origin: T.Vector3, aim: RestartAim, surface: Surface) {
   const curve = aim.curve ?? 0
   const dip = aim.dip ?? 0
   if (traced.x === origin.x && traced.y === origin.y && traced.z === origin.z && traced.ax === aim.x &&
@@ -171,7 +174,7 @@ function writeStripPair(section: number, width: number, distance: number, kind: 
   shapes.setXYZ(j + 1, 1, distance, kind)
 }
 
-export function drawFlightGuide(origin: T.Vector3, aim: RestartAim, surface: 'grass' | 'soil') {
+export function drawFlightGuide(origin: T.Vector3, aim: RestartAim, surface: Surface) {
   trace(origin, aim, surface)
   // A pass along the ground is drawn to the chosen place, not to where it would finally stop.
   const rolling = aim.elevation < 2 && aim.reach !== undefined

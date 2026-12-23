@@ -11,12 +11,13 @@ AI-GENERATED SOUND EFFECTS
 Generated from written prompts with ElevenLabs sound generation, then cut,
 layered and levelled by tools/audio/effects.py:
 terrace, terrace-goal, terrace-ooh, terrace-rise, applause, volley, clash,
-mesh, dirtslide, dirtbounce, soil1, soil2, soil3
+mesh, dirtbounce, soil1, soil2, soil3
 
 MADE FOR THIS GAME, NO RECORDINGS
 dhol.mp3 (terrace drums and reed) is composed and synthesised by
 tools/audio/score.py. turf1, turf2, turf3 are synthesised by
-tools/audio/effects_build.py.
+tools/audio/effects_build.py. slide and dirtslide are synthesised by
+tools/audio/slides.py.
 
 RECORDINGS
 All sources below were released under CC0 1.0 Universal
@@ -40,9 +41,6 @@ https://freesound.org/people/amsaenz03/sounds/788268/
 
 whistle.mp3 | Rosa-Orenes256 | Referee whistle sound.wav
 https://freesound.org/people/Rosa-Orenes256/sounds/538422/
-
-slide.mp3 | saangosu | running on wet grass
-https://freesound.org/people/saangosu/sounds/781080/
 
 impact.mp3 | JonasTisell | Light Body thud (on clothing)
 https://freesound.org/people/JonasTisell/sounds/496187/

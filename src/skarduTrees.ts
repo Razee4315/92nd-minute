@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { has, picture } from './looks'
 import { air, airGlsl, lateTexture, worldFile } from './skarduKit'
 import { stadiumUniforms } from './stadiumAtmosphere'
 
@@ -18,6 +19,20 @@ const cuts = {
 } as const
 export type Cut = keyof typeof cuts
 
+let page: { value: T.Texture } | undefined
+let green: T.Texture | undefined
+let season = 0
+/** Trees and the far street in winter dress, when that picture was shipped. */
+export async function dressTrees(snowy: boolean) {
+  const mine = ++season
+  if (page && green) page.value = green
+  if (!snowy || !page || !has('world/cutouts-snow.webp')) return
+  const white = await picture('world/cutouts-snow.webp', true, false)
+  if (!white || mine !== season) return
+  green ??= page.value
+  page.value = white.texture
+}
+
 let material: T.ShaderMaterial | undefined
 function cutMaterial() {
   return (material ??= new T.ShaderMaterial({
@@ -25,7 +40,7 @@ function cutMaterial() {
     uniforms: {
       ...air,
       motion: stadiumUniforms.motion,
-      page: lateTexture(worldFile('cutouts'), [86, 92, 58, 0]),
+      page: (page = lateTexture(worldFile('cutouts'), [86, 92, 58, 0], (t) => { green = t })),
     },
     vertexShader: `
       attribute vec4 spot;   // foot of the cut-out and its height

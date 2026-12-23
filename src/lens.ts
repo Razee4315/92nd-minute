@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { camera, scene, renderer, lights, detail, mobileGpu, resurface, throttleShadows } from './stage'
 import { lawn, stadium, type NetHit } from './stadium'
+import { stepWeather } from './weatherView'
 
 const maxSamples = Math.min(2, renderer.capabilities.maxSamples || 0)
 const output = new T.WebGLRenderTarget(1, 1, {
@@ -154,6 +155,7 @@ export function render(
   film?: { bars: number; fade: number; aperture: number; hit?: NetHit },
 ) {
   stadium(t, film?.hit)
+  stepWeather(film !== undefined && (film.bars > 0 || film.aperture > 3))
   lawn.visible = lawn.visible && (mobileGpu ? quality > 1 : quality > 0)
   const bars = film?.bars || 0
   const fade = film?.fade ?? 1

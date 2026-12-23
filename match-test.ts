@@ -79,9 +79,14 @@ corner.press('lob')
 tick(corner, 0.7)
 assert.equal(corner.offside.size, 0)
 assert.ok(corner.ball.p.y > 1.8)
-for (let i = 0; i < 270 && corner.owner < 0; i++) corner.tick(1 / 90)
-assert.ok(corner.owner >= 0)
-assert.equal(corner.phase, 'play')
+const met = corner.lastTouch
+let where = -1
+for (let i = 0; i < 540 && corner.owner < 0 && corner.phase === 'play'; i++) {
+  corner.tick(1 / 90)
+  if (where < 0 && corner.lastTouch !== met) where = corner.distance(0, corner.ball.p.x)
+}
+assert.ok(where > 0 && where < 20, 'somebody meets the corner in the box: ' + where)
+assert.ok(corner.owner >= 0 || corner.phase !== 'play', 'the second ball is picked up')
 
 // A hard, straight finish is parried into play. The same keeper holds a soft one.
 for (const speed of [12, 29]) {

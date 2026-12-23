@@ -229,27 +229,28 @@ def menu():
 
 
 def walkout():
-    """Eighteen seconds, cut to walkout.ts: tunnel at 2 s, anthem at 8 s, team board at 13 s."""
-    m = Mix(19.6, 120, loop=False)
+    """Thirty-two seconds, cut to walkout.ts: out of the gate at 2 s, anthem at 14 s, handshakes and the coin
+    from 24 s over drums alone, team board at 27 s."""
+    m = Mix(34, 120, loop=False)
     at = lambda s: s / m.beat
     for n in ('D2', 'A2', 'D3'):
-        m.add('pad', 0, ensemble(n, 7.6, 0.7, 'strings', 1.2, 0.5), 0.2, 0, 0)
+        m.add('pad', 0, ensemble(n, 13.6, 0.7, 'strings', 1.2, 0.5), 0.2, 0, 0)
     for e, l, n in ((0, 3, 'A4'), (3, 1, 'C5'), (4, 3, 'D5')):  # a reed calls across the valley
         m.add('reed', 0.5 + e / 2, surna(n, l / 2 * m.beat, 0.8, shift(n, 3 if n[0] == 'A' else 2)), 0.32, 0.25, 0)
     m.add('boom', 0, boom(0.8), 0.6, 0, 0)
     m.add('boom', at(2), boom(1), 0.85, 0, 0)
     m.add('cym', at(2), shimmer(2.4, 0.4, False), 0.3, 0, 0)
-    for b in range(3):  # the march builds bar by bar
-        line = ['D...D...D..kD.TT', 'D.kTD.kTD.kTD.TT', 'DkkTDkkTDkTkGTGT'][b]
+    for b in range(6):  # the march builds bar by bar
+        line = ['D.......D.....T.', 'D...D...D..kD.TT', 'D...D..kD..kD.TT', 'D.kTD.kTD.kTD.TT', 'DkkTD.kTDkkTD.TT', 'DkkTDkkTDkTkGTGT'][b]
         for s, c in enumerate(line):
             if c != '.':
-                m.add('dhol', 4 + b * 4 + s / 4, dhol(c, 0.62 + 0.12 * b + 0.12 * (s % 4 == 0)), 0.62, 0.12 if c != 'D' else -0.1, 0.004)
+                m.add('dhol', 4 + b * 4 + s / 4, dhol(c, 0.56 + 0.06 * b + 0.12 * (s % 4 == 0)), 0.62, 0.12 if c != 'D' else -0.1, 0.004)
         for q in range(4):
-            m.add('claps', 4 + b * 4 + q, clap(0.6 + 0.1 * b, 9, 0.012), 0.2 + 0.05 * b, 0.2 * (-1) ** q)
-    for i, n in enumerate(('D3', 'D3', 'C3', 'D3', 'F3', 'G3')):
-        m.add('horns', 4 + i * 2, ensemble(n, 1.7 * m.beat, 0.8, 'horns', 0.07, 0.16, 4), 0.2 + 0.035 * i, -0.2, 0.004)
-    lute_riff(m, 8, 2, 0.34, 0.34)
-    m.add('cym', at(8) - 5, shimmer(5 * m.beat, 0.6), 0.45, 0, 0)
+            m.add('claps', 4 + b * 4 + q, clap(0.5 + 0.06 * b, 9, 0.012), 0.1 + 0.04 * b, 0.2 * (-1) ** q)
+    for i, n in enumerate(('D3', 'D3', 'C3', 'D3', 'F3', 'D3', 'C3', 'D3', 'F3', 'G3')):
+        m.add('horns', 8 + i * 2, ensemble(n, 1.7 * m.beat, 0.8, 'horns', 0.07, 0.16, 4), 0.15 + 0.025 * i, -0.2, 0.004)
+    lute_riff(m, 12, 4, 0.34, 0.34)
+    m.add('cym', at(14) - 5, shimmer(5 * m.beat, 0.6), 0.45, 0, 0)
 
     def anthem(start, notes, chords, big):
         m.add('boom', start, boom(1), 0.9, 0, 0)
@@ -274,11 +275,20 @@ def walkout():
                 m.add('dhol', start + q + s / 4, dhol(c, 0.8 if s == 0 else 0.5), 0.46, 0.1 if c != 'D' else -0.1, 0.004)
 
     c = {k: CHORDS[i] for i, k in enumerate(('Dm', 'C', 'Bb', 'F'))}
-    anthem(at(8), [(0, 3, 'D5'), (3, 3, 'C5'), (6, 2, 'A4'), (8, 2, 'G4'), (10, 1, 'A4'), (11, 3, 'C5'), (14, 5, 'A4')],
+    anthem(at(14), [(0, 3, 'D5'), (3, 3, 'C5'), (6, 2, 'A4'), (8, 2, 'G4'), (10, 1, 'A4'), (11, 3, 'C5'), (14, 5, 'A4')],
            [(0, 8, c['Dm']), (8, 6, c['C']), (14, 6, c['F'])], False)
-    anthem(at(13), [(0, 3, 'D5'), (3, 3, 'F5'), (6, 1, 'E5'), (7, 1, 'D5'), (8, 2, 'C5'), (10, 1, 'D5'), (11, 3, 'E5')],
+    anthem(at(19), [(0, 3, 'D5'), (3, 3, 'F5'), (6, 2, 'E5'), (8, 2, 'D5'), (10, 1, 'C5'), (11, 3, 'A4'), (14, 5, 'D5')],
+           [(0, 8, c['Bb']), (8, 6, c['F']), (14, 6, c['Dm'])], False)
+    for q in range(6):  # captains and coin: the drums walk on alone
+        for s, d in enumerate('D.kT' if q % 2 == 0 else 'D.TT'):
+            if d != '.':
+                m.add('dhol', at(24) + q + s / 4, dhol(d, 0.5 + 0.05 * q), 0.42, 0.1 if d != 'D' else -0.1, 0.004)
+    for n in ('D3', 'A3', 'E4'):
+        m.add('pad', at(24), ensemble(n, 3, 0.6, 'strings', 0.4, 0.4), 0.2, 0, 0)
+    m.add('cym', at(27) - 4, shimmer(4 * m.beat, 0.6), 0.4, 0, 0)
+    anthem(at(27), [(0, 3, 'D5'), (3, 3, 'F5'), (6, 1, 'E5'), (7, 1, 'D5'), (8, 2, 'C5'), (10, 1, 'D5'), (11, 3, 'E5')],
            [(0, 6, c['Bb']), (6, 2, c['F']), (8, 6, c['C'])], True)
-    end = at(13) + 7
+    end = at(27) + 7
     for n in ('D3', 'A3', 'D4', 'F#4', 'A4', 'D5'):  # the last chord opens to major
         kind = 'horns' if n in ('D3', 'A3', 'D4') else 'choir'
         m.add(kind, end, ensemble(n, 1.75, 0.8, kind, 0.05, 0.4, 6), 0.32, 0, 0)

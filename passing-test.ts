@@ -4,8 +4,8 @@ import { R } from './src/play'
 import { stepBallPhysics } from './src/matchPhysics'
 import { restartVelocity } from './src/restartStrike'
 
-function setup() {
-  const m = new Match()
+function setup(difficulty = 1) {
+  const m = new Match(4, difficulty)
   m.phase = 'play'
   m.time = 2
   m.owner = m.control = 9
@@ -17,8 +17,8 @@ function setup() {
   return m
 }
 
-function delivery(power: number, z = 0, run = 0, pressure = false) {
-  const m = setup()
+function delivery(power: number, z = 0, run = 0, pressure = false, difficulty = 1) {
+  const m = setup(difficulty)
   m.holder.vel.z = run
   if (pressure) m.players[12].pos.set(40, 0, -1)
   m.press('pass', { ...neutral, x: 1, z }, 'normal', power)
@@ -35,8 +35,17 @@ for (const z of [-0.27, -0.08, 0.12, 0.33]) {
 }
 assert.ok(delivery(1).x > delivery(0.25).x + 4)
 assert.ok(delivery(0.65, 1).z > 4, 'Wide aim should play into space')
-assert.ok(delivery(0.65, 0, 8).z > 0.5)
-assert.ok(delivery(0.65, 0, -8).z < -0.5)
+// Unassisted on Pro, a pass carries the passer's sideways run.
+assert.ok(delivery(0.65, 0, 8, false, 2).z > 0.5)
+assert.ok(delivery(0.65, 0, -8, false, 2).z < -0.5)
+// Aimed 25 degrees off a teammate, it is pulled to that teammate on Rookie, partly on Regular, barely on Pro.
+{
+  const off = [0, 1, 2].map((difficulty) => {
+    const v = delivery(0.65, Math.tan(0.44), 0, false, difficulty)
+    return Math.abs(Math.atan2(v.z, v.x))
+  })
+  assert.ok(off[0] < 0.05 && off[0] < off[1] && off[1] < off[2], `pass help fades with difficulty: ${off.map((a) => a.toFixed(2))}`)
+}
 assert.ok(delivery(0.65, 0, 0, true).x < clean.x)
 for (const power of [0.25, 1]) {
   const m = setup()

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
-import { scene, mesh, canvas, camera, mobileGpu } from './stage'
+import { scene, mesh, canvas, camera, mobileGpu, weather } from './stage'
 import { sampleShot, sweet, type Shot } from './freekick'
 import { turfSpray } from './grass'
 import { hideFlightGuide } from './flightGuide'
@@ -63,7 +63,7 @@ const pointer = mesh(
 pointer.visible = false
 pointer.renderOrder = 4
 
-// Aim arrow ahead of the ball: a slim flat stem and head with an ink rim, drawn in one call from
+// Aim arrow ahead of the ball: a bold flat stem and head with a solid ink rim, drawn in one call from
 // world-metre distances so its edges stay even at any camera height. Charging a shot fills it.
 const groundArrowMat = new T.ShaderMaterial({
   transparent: true,
@@ -77,6 +77,7 @@ const groundArrowMat = new T.ShaderMaterial({
     uOpacity: { value: 0.92 },
     uPower: { value: 0.0 },
     uSweet: { value: 0.0 },
+    uSweetColor: { value: new T.Color(0x4fe08a) },
     uSpin: { value: 0.0 },
     uStrokeBoost: { value: 1.0 },
   },
@@ -95,6 +96,7 @@ const groundArrowMat = new T.ShaderMaterial({
     uniform float uOpacity;
     uniform float uPower;
     uniform float uSweet;
+    uniform vec3 uSweetColor;
     uniform float uSpin;
     uniform float uStrokeBoost;
     varying vec2 vUv;
@@ -107,28 +109,32 @@ const groundArrowMat = new T.ShaderMaterial({
       float ax = abs((vUv.x - 0.5) * uSize.x - uSpin * 0.24 * yn * yn);
       float aa = max(fwidth(ax), fwidth(y)) * 0.75 + 0.004;
 
-      float yTip = L - 0.05 * boost;
-      float headH = min(L * 0.5, 0.36 * boost);
-      float headW = 0.23 * boost;
+      float yTip = L - 0.11 * boost;
+      float headH = min(L * 0.5, 0.46 * boost);
+      float headW = 0.3 * boost;
       float yBase = yTip - headH;
       float head = max((ax * headH + (y - yTip) * headW) / length(vec2(headW, headH)), yBase - y);
-      float stem = max(ax - 0.055 * boost, y - yBase - 0.02);
+      float stem = max(ax - 0.088 * boost, y - yBase - 0.02);
       float d = min(head, stem);
       float body = 1.0 - smoothstep(-aa, aa, d);
-      float rim = 1.0 - smoothstep(0.035 * boost - aa, 0.035 * boost + aa, d);
+      float rim = 1.0 - smoothstep(0.052 * boost - aa, 0.052 * boost + aa, d);
 
       vec3 col = uColor;
       if (uPower > 0.001) {
         float filled = 1.0 - smoothstep(uPower - 0.02, uPower + 0.02, yn);
-        col = mix(mix(uColor, uOutlineColor, 0.45), mix(uChargeColor, uColor, uSweet * 0.55), filled);
+        col = mix(mix(uColor, uOutlineColor, 0.62), mix(uChargeColor, uSweetColor, uSweet), filled);
       }
-      float alpha = max(body, rim * 0.6) * smoothstep(0.0, 0.3, yn) * uOpacity;
+      float alpha = max(body, rim * 0.92) * smoothstep(0.0, 0.16, yn) * uOpacity;
       if (alpha < 0.004) discard;
       gl_FragColor = vec4(mix(uOutlineColor, col, body), alpha);
       #include <colorspace_fragment>
     }
   `,
 })
+// Yellow reads on grass, soil and in rain. On white it has to be dark.
+const arrowOnPitch = new T.Color(0xffd23c)
+const arrowOnSnow = new T.Color(0x0a48c2)
+const ringOnSnow = new T.Color(0x0f7fd4)
 const groundArrow = mesh(new T.PlaneGeometry(1, 1), groundArrowMat)
 groundArrow.visible = false
 groundArrow.renderOrder = 4
@@ -177,7 +183,7 @@ const circleMat = new T.ShaderMaterial({
       tri = mix(1.0, tri, uPointer);
       float body = max((1.0 - smoothstep(-aa, aa, d)) * mix(0.0, 1.0, lit), 1.0 - smoothstep(-aa, aa, tri));
       float rim = max(1.0 - smoothstep(0.035 - aa, 0.035 + aa, d), 1.0 - smoothstep(0.035 - aa, 0.035 + aa, tri));
-      float alpha = max(body, rim * 0.55) * uOpacity;
+      float alpha = max(body, rim * 0.8) * uOpacity;
       if (alpha < 0.004) discard;
       gl_FragColor = vec4(mix(vec3(0.007, 0.014, 0.012), uColor, body), alpha);
       #include <colorspace_fragment>
@@ -641,7 +647,7 @@ export function indicators(
     const smoothDirX = Math.sin(step.yaw)
     const smoothDirZ = Math.cos(step.yaw)
     const compactOffBall = ctx.isMatch11v11 && !ctx.onBall
-    const baseWidth = 0.62
+    const baseWidth = 0.86
     const spinPad = ctx.charging ? Math.abs(ctx.spin) * 0.56 : 0
     const quadWidth = baseWidth * cap(viewScale, 0.94, 1.28) + spinPad
     const subtleBreath =
@@ -659,9 +665,9 @@ export function indicators(
     )
 
     const dirSign = smoothDirX < -1e-4 ? -1 : 1
-    groundArrowMat.uniforms.uColor.value.copy(ctx.offside && !ctx.charging ? heart : limewash)
+    groundArrowMat.uniforms.uColor.value.copy(ctx.offside && !ctx.charging ? heart : weather.value === 'snow' ? arrowOnSnow : arrowOnPitch)
     groundArrowMat.uniforms.uSize.value.set(quadWidth, step.arrowLength)
-    groundArrowMat.uniforms.uOpacity.value = ctx.isCorner || ctx.isThrowIn || ctx.charging ? 0.95 : 0.8
+    groundArrowMat.uniforms.uOpacity.value = ctx.isCorner || ctx.isThrowIn || ctx.charging ? 1 : 0.94
     groundArrowMat.uniforms.uPower.value = ctx.charging ? ctx.chargePower : 0.0
     groundArrowMat.uniforms.uSweet.value = ctx.charging && ctx.sweetSpot ? 1.0 : 0.0
     groundArrowMat.uniforms.uSpin.value = ctx.charging ? -dirSign * ctx.spin : 0.0
@@ -677,7 +683,7 @@ export function indicators(
     const stamina = energy === undefined ? 1 : clamp(energy)
     const ringColor = circleMat.uniforms.uColor.value as T.Color
     if (stamina < 0.35) ringColor.lerpColors(heart, saffron, stamina / 0.35)
-    else ringColor.lerpColors(saffron, turquoise, clamp((stamina - 0.35) / 0.2))
+    else ringColor.lerpColors(saffron, weather.value === 'snow' ? ringOnSnow : turquoise, clamp((stamina - 0.35) / 0.2))
     circleMat.uniforms.uEnergy.value = stamina
     circleMat.uniforms.uPointer.value = compactOffBall ? 1 : 0
     circleMat.uniforms.uStrokeBoost.value = strokeBoost

@@ -1,15 +1,14 @@
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { snapShadowTarget } from './cameraRig'
 import { soilHeader, soilUniforms } from './skarduPitch'
+import { drawBlades, drawClouds, pitchArt, pitchLight, pitchRelief, rainPitch, snowNoise, snowPitch } from './weatherPitch'
+import type { Weather } from './weather'
 export const detail = { value: 2 }
 export const mobileGpu =
   typeof window !== 'undefined' &&
   (Boolean(window.matchMedia?.('(any-pointer: coarse)').matches) ||
     (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)))
-export const preserveBuffer =
-  /[?&](film|real|t|view)(=|&|$)/.test(location.search) || location.pathname.endsWith('realism.html')
-export const throttleShadows = mobileGpu && !preserveBuffer
+export const throttleShadows = mobileGpu
 export const scene = new T.Scene()
 // The scene never moves. Leaving this on would force every child matrix to rebuild each frame.
 scene.matrixAutoUpdate = false
@@ -18,11 +17,10 @@ export const nightStands = new T.Group()
 scene.add(nightStands)
 export const soil = { value: false }
 export const daylight = { value: false }
+export const weather: { value: Weather } = { value: 'sunny' }
 export const camera = new T.PerspectiveCamera(36, 1, 0.05, 300)
 export const renderer = new T.WebGLRenderer({
   antialias: false,
-  // Only the film/export tools read pixels back from the drawing buffer.
-  preserveDrawingBuffer: preserveBuffer,
   powerPreference: mobileGpu ? 'default' : 'high-performance',
 })
 // Reading shader logs forces the driver to finish compiling on the spot. Ask with ?debug.
@@ -182,20 +180,43 @@ turf.defines = {}
 turf.onBeforeCompile = (shader) => {
   shader.uniforms.grass = { value: grass }
   if (turf.defines!.SOIL) Object.assign(shader.uniforms, soilUniforms())
+  if (turf.defines!.RAIN) Object.assign(shader.uniforms, pitchLight)
+  if (turf.defines!.ART) Object.assign(shader.uniforms, pitchArt.uniforms)
+  if (turf.defines!.SNOW) {
+    drawClouds()
+    drawBlades(grass)
+    Object.assign(shader.uniforms, snowNoise)
+  }
   shader.fragmentShader =
     'uniform sampler2D grass;\n' +
+    (turf.defines!.ART ? 'uniform sampler2D turfArt, fallMap, powderArt, troddenArt, relief;\n' : '') +
     (turf.defines!.SOIL ? soilHeader : '') +
+    (turf.defines!.RAIN ? 'uniform vec3 mirror; uniform float lamps;\n' : '') +
+    (turf.defines!.SNOW ? 'uniform sampler2D clouds, blades;\n' : '') +
     shader.fragmentShader.replace(
       '#include <map_fragment>',
       `
  diffuseColor *= texture2D(map, vec2(vMapUv.x*2.,1.-vMapUv.y*2.));
  float white=smoothstep(.18,.42,diffuseColor.r);
  vec2 uvG=vMapUv*vec2(120.,75.);
+#ifdef ART
+#if !defined(SOIL) || defined(RAIN) || defined(SNOW)
+ // Over the whole field. Red: where water stands. Green: where snow is trodden away. Blue: wear.
+ vec3 fall=texture2D(fallMap,uvG/vec2(120.,75.)).rgb;
+#endif
+#endif
 #ifdef SOIL
  diffuseColor.rgb=skarduSoil(uvG, white)*1.04;
 #else
+#ifdef ART
+ vec3 leaf=texture2D(turfArt,uvG*.5).rgb;
+ float g=leaf.g;
+ // The wear map takes the place of the second, coarser look at the grass.
+ float m=.41+(fall.b-.5)*.55;
+#else
  float g=texture2D(grass,uvG*.245).g;
  float m=texture2D(grass,uvG*.038).g;
+#endif
  diffuseColor.rgb*=vec3(1.08,.98,.93)*clamp(1.+(g-.41)*2.2+(m-.41)*.85,.32,1.68);
  vec2 field=uvG-vec2(60.,37.5);
  // Directional nap reverses on either side of the halfway line.
@@ -215,8 +236,13 @@ turf.onBeforeCompile = (shader) => {
  float cut=g,nap=m;
 #ifdef FINE
  vec2 fiber=mat2(.8,.6,-.6,.8)*uvG;
+#ifdef ART
+ cut=texture2D(turfArt,fiber*.41).g;
+ nap=mix(m,texture2D(turfArt,uvG*vec2(.13,.3)).g,.6);
+#else
  cut=texture2D(grass,fiber*vec2(.54,.84)).g;
  nap=texture2D(grass,uvG*vec2(.086,.22)).g;
+#endif
 #endif
  float recess=1.-smoothstep(.22,.32,nap*.6+cut*.4);
  vec2 mouth=(abs(field)-vec2(51.,0.))*vec2(.46,.31);
@@ -224,17 +250,38 @@ turf.onBeforeCompile = (shader) => {
  vec3 green=vec3(1.18,1.55,.83)*clamp(1.+(cut-.41)*1.54+(nap-.41)*.69,.48,1.48);
  green=mix(green,vec3(1.88,1.16,.68),wear*.7+recess*.29);
  diffuseColor.rgb*=mix(green,vec3(.85+cut*.23),white);
+#ifdef ART
+ // Living turf is warmer and less even than one green.
+ float lit=dot(diffuseColor.rgb,vec3(.3,.6,.1));
+ vec3 alive=mix(vec3(lit),diffuseColor.rgb,.86)*vec3(1.13,.94,.96)*(leaf/max(leaf.g,.05)*.35+.65);
+ alive*=mix(vec3(.90,.97,.92),vec3(1.16,1.02,.82),fall.b);
+ diffuseColor.rgb=mix(diffuseColor.rgb,alive,1.-white);
 #endif
 #endif
- `,
+#endif
+ ${turf.defines!.RAIN ? rainPitch : turf.defines!.SNOW ? snowPitch : ''}`,
     )
+  // Dry earth does not shine. The sky mirrored in it washed the tan out to a pale pink, and
+  // the blue light of the reflections needs the warmth back that phones get from plain lights.
+  if (turf.defines!.SOIL && turf.defines!.ART && !turf.defines!.RAIN && !turf.defines!.SNOW)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+#ifdef USE_ENVMAP
+ reflectedLight.indirectSpecular*=.12;
+ reflectedLight.indirectDiffuse*=vec3(.71,.57,.36); reflectedLight.directDiffuse*=vec3(.84,.785,.70);
+#endif`)
+  if (turf.defines!.RELIEF)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + pitchRelief)
 }
-/** Pick the pitch surface. Call after changing soil, matchNight, daylight or detail. */
+/** Pick the pitch surface. Call after changing soil, weather, matchNight, daylight or detail. */
 export function resurface() {
-  const next = soil.value ? { SOIL: 1 } : { ...(daylight.value && { DAYLIGHT: 1 }), ...(matchNight.value && { MATCH_GRASS: 1 }), ...(detail.value > 1.5 && { FINE: 1 }) }
+  const ground = soil.value ? { SOIL: 1 } : { ...(daylight.value && { DAYLIGHT: 1 }), ...(matchNight.value && { MATCH_GRASS: 1 }), ...(detail.value > 1.5 && { FINE: 1 }) }
+  const art = pitchArt.on && (soil.value || matchNight.value)
+  const next = { ...ground, ...(art && { ART: 1 }), ...(art && pitchArt.relief && detail.value > 1.5 && weather.value !== 'snow' && { RELIEF: 1 }), ...(weather.value === 'rain' && { RAIN: 1 }), ...(weather.value === 'snow' && { SNOW: 1 }) }
   const key = JSON.stringify(next)
   if (key === turf.userData.key) return
   turf.userData.key = key
+  // A program from an earlier match would come back without this surface's own uniforms.
+  turf.dispose()
   turf.defines = next
   turf.needsUpdate = true
 }
@@ -242,18 +289,6 @@ resurface()
 const field = mesh(new T.PlaneGeometry(120, 75), turf, 52.5)
 field.rotation.x = -Math.PI / 2
 field.receiveShadow = true
-const frame: T.BufferGeometry[] = []
-for (const x of [0, 105]) {
-  for (const z of [-3.66, 3.66])
-    frame.push(new T.CylinderGeometry(0.06, 0.06, 2.5, 16).translate(x, 1.25, z))
-  frame.push(new T.CylinderGeometry(0.06, 0.06, 7.44, 16).rotateX(Math.PI / 2).translate(x, 2.5, 0))
-}
-const posts = mesh(
-  mergeGeometries(frame),
-  new T.MeshStandardMaterial({ color: 0xf6f8ff, roughness: 0.38 }),
-)
-posts.receiveShadow = true
-
 const shadowGeo = new T.PlaneGeometry(1, 0.6)
 const shadowTexture = (() => {
   const { ctx, tex } = canvas(64, 64),

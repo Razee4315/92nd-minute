@@ -1,8 +1,11 @@
+import { castFoul, fallOf, foulCues, stepFoul, type FoulScene } from './foulScene'
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
 import { restartRoll, restartVelocity, type RestartAim } from './restartStrike'
 import { advance, R, smooth, slideDuration, playerHeight, throwCenter } from './play'
 import { jump, sweet } from './freekick'
 import { dominantFoot } from './motionHelpers'
+import { catchBall } from './netShape'
+import { PenaltyDuel, runUpSeconds } from './penaltyDuel'
 import {
   clearSpin,
   dragFlightTime,
@@ -11,6 +14,8 @@ import {
   lateralPerp,
   launchHorizontalSpeed,
   PASS_ROLL,
+  CROSSBAR_Y,
+  POST_Z,
   resolveWoodworkCollision,
   roleTraits,
   stepBallPhysics,
@@ -41,6 +46,7 @@ import {
   fullLengthTackleCheck,
   fullLengthThinkDelay,
 } from './fullLength'
+import { feel, type Surface } from './weather'
 
 export const formations = {
   '4-3-3': [
@@ -152,6 +158,10 @@ export type Input = {
   press: boolean
   giveAndGo?: boolean
   shield?: boolean
+  /** Tackle held down while defending: run to the ball carrier and stay with them. */
+  chase?: boolean
+  /** Brings your own goalkeeper off the line while held. */
+  rush?: boolean
   /** The direction came from a stick, so while charging it points at a place in the goal. */
   analog?: boolean
 }
@@ -170,6 +180,14 @@ const _kinOpts: KinematicOpts = {
 }
 const _chase = new V()
 const _wish = new V()
+const _headDir = new V()
+const _headTo = new V()
+/** Where the ball is met on the way down, at the top of an easy jump. */
+const headHeight = 2.02
+/** Above this nobody's forehead reaches it. */
+const highestHeader = 2.24
+const _markGoal = new V()
+const _markSpot = new V()
 const _intercept = new V()
 const _jockeyDest = new V()
 const _toGoal = new V()
@@ -195,8 +213,6 @@ const lungeSeconds = 0.24
 const strideBrake = 0.16
 const meanStrideSpeed = 1 - strideBrake / 2
 const _refTarget = new V()
-const _refLane = new V()
-const _refSide = new V()
 const _refWish = new V()
 const _flyAway = new V()
 const _prevBallPos = new V()
@@ -258,6 +274,8 @@ function runner(i: number) {
     trap: 0,
     trapHeight: 0,
     kickStyle: 0,
+    /** The foot he strikes with: 0 left, 1 right. */
+    kickFoot: dominantFoot(numbers[team][role]),
     header: -5,
     passRun: 0,
     // Motion state owned by the step: acceleration, yaw rate, last intention, eased destination.
@@ -279,20 +297,13 @@ const wobble = (a: number, b: number) => {
   return (n - Math.floor(n)) * 2 - 1
 }
 export type Footballer = ReturnType<typeof runner>
-export const booking = { approach: 0.92, first: 1.53, red: 2.42, end: 3.35 } as const
 
 export class Match {
   forfeitedBy: 0 | 1 | null = null
   players = Array.from({ length: 22 }, (_, i) => runner(i))
   stats = [stats(), stats()]
-  incident: {
-    offender: number
-    victim: number
-    card: 'yellow' | 'second' | 'red' | null
-    at: V
-    age: number
-    arrivals: Map<number, { slot: V; previous: V }>
-  } | null = null
+  /** The scene after a foul: see foulScene.ts. */
+  incident: FoulScene | null = null
   referee = { pos: v(45, 8), face: v(1, 0), vel: new V(), cycle: 0 }
   private backpass = -1
   wallJump = -5
@@ -330,7 +341,7 @@ export class Match {
   }[] = []
   ball = { p: new V(), v: new V(), q: new Quaternion() }
   phase: Phase = 'restart'
-  surface: 'grass' | 'soil' = 'grass'
+  surface: Surface = 'grass'
   restart: Restart = 'Kick-off'
   manualAim: RestartAim | null = null
   reason = ''
@@ -376,6 +387,8 @@ export class Match {
     giveAndGo?: boolean
     shotType?: ShotType
     knuckle?: number
+    strikeYaw?: number
+    arc?: { angle: number; radius: number; duration: number }
     fromSet?: Restart | null
     approach?: { start: V; plant: V; duration: number }
     stride?: { start: V; travel: V; duration: number }
@@ -417,6 +430,19 @@ export class Match {
   private headerAt = -9
   /** A standing tackle asked for early waits until this time for the ball to come within reach. */
   private tackleOrder = -1
+  private tackleOrderAt = -9
+  /** The stick as it was when a pass left. Until it changes it belongs to the passer, not the receiver. */
+  private passStickX = 0
+  private passStickZ = 0
+  private stickFree = true
+  private chaseTime = 0
+  /** The opponent each player is looking after, or -1. */
+  private readonly marks = new Int8Array(22).fill(-1)
+  private marksAt = -1
+  /** While a corner is in the air, both sides finish the runs they started. */
+  private cornerUntil = -1
+  /** How well the markers read this corner, 0 to 1. No two are defended alike. */
+  private cornerRead = 0.5
   /** The shot was placed by hand, so the stick no longer moves it. */
   private placed = false
   private touchKick = new V()
@@ -443,6 +469,8 @@ export class Match {
   }))
   private readonly cpuShape: Shape
   private hasWall = false
+  /** A penalty against the player, from the whistle until the kick is decided. */
+  duel: PenaltyDuel | null = null
   private tacticalCtx: TacticalContext | null = null
   private tacticalCtxTime = -1
   private tacticalCtxOwner = -2
@@ -482,10 +510,51 @@ export class Match {
   private get fullLength() {
     return this.minutes === 90
   }
+  /** Help for the human side: full on Rookie, some on Regular, none on Pro or between computers. */
+  private get ease() {
+    return this.auto || this.difficulty >= 2 ? 0 : this.difficulty === 1 ? 0.65 : 1
+  }
   get receiving() {
     return (
       !this.holder && this.intendedPass && this.target === this.control && this.possession === 0
     )
+  }
+  /** Seconds until a high ball drops to your player's forehead, or -1 when there is nothing to head. */
+  get headIn() {
+    const b = this.ball
+    if (this.shot || this.holder || this.pending || this.phase !== 'play' || this.active.team || !this.active.role) return -1
+    const under = b.v.y * b.v.y + 19.62 * (b.p.y - headHeight)
+    if (under < 0) return -1
+    const t = (b.v.y + Math.sqrt(under)) / 9.81
+    if (t < -0.02 || t > 2.4) return -1
+    // He has to be able to get there.
+    const away = Math.hypot(b.p.x + b.v.x * t - this.active.pos.x, b.p.z + b.v.z * t - this.active.pos.z)
+    // A ball meant for you is yours from afar. Any other high ball only once it is about to reach you.
+    const yours = this.receiving || this.looseApproach
+    return away < (yours ? 1.1 + 5.5 * Math.max(0, t) : 0.9 + 3 * Math.max(0, t)) && (yours || t < 0.9) ? Math.max(0, t) : -1
+  }
+  /** You have asked for this ball first time, so he goes up for it. */
+  private wantsHeader(p: Footballer) {
+    return !p.team && p.role > 0 && p.i === this.control && !this.auto && !this.holder && (this.firstTouch !== null || this.charge >= 0)
+  }
+  /** Seconds until this player meets a high ball with his head, by the same rules as the contact itself, or -1. */
+  private headerDue(p: Footballer) {
+    const { p: at, v } = this.ball
+    if (Math.abs(p.pos.x - at.x) > 7 || Math.abs(p.pos.z - at.z) > 7) return -1
+    const wants = this.wantsHeader(p)
+    const target = p.i === this.target
+    for (let t = 1 / 60; t < 0.42; t += 1 / 60) {
+      const y = at.y + v.y * t - 4.905 * t * t
+      if (y < 1.4) return -1
+      if (y > highestHeader) continue
+      const x = p.pos.x - at.x + (p.vel.x - v.x) * t
+      const z = p.pos.z - at.z + (p.vel.z - v.z) * t
+      const dist = Math.hypot(x, z)
+      if (wants) {
+        if (dist < 0.95 && ((dist < 0.36 && y < 2.16) || x * v.x + z * v.z <= 0 || (y < 1.72 && v.y < 9.81 * t))) return t
+      } else if (dist < (target ? 0.96 : 0.87) && y < 2.12) return y > (target ? 1.62 : 1.48) ? t : -1
+    }
+    return -1
   }
   private get looseApproach() {
     if (this.holder || this.shot || this.phase !== 'play' || this.active.team !== 0) return false
@@ -644,7 +713,7 @@ export class Match {
       if (this.players[slot].sentOff) continue
       const index = this.bench.findIndex((r) => r.number === number)
       const sub = this.bench.splice(index, 1)[0]
-      Object.assign(this.players[slot], sub, { energy: 1, yellows: 0 })
+      Object.assign(this.players[slot], sub, { energy: 1, yellows: 0, kickFoot: dominantFoot(sub.number) })
       if (
         this.phase === 'restart' &&
         this.restart === 'Throw-in' &&
@@ -702,6 +771,7 @@ export class Match {
   }
   private begin(kind: Restart, team: number, x: number, z: number, reason = '') {
     this.manualAim = null
+    this.duel = null
     if (this.elapsed >= this.minutes * 30 && this.checkTime()) return
     this.applyChanges()
     this.incident = null
@@ -727,6 +797,14 @@ export class Match {
     }
     this.passSpot = null
     this.cornerRuns.length = 0
+    this.cornerUntil = -1
+    if (kind !== 'Kick-off') {
+      // The next goal is not described by the last shot.
+      this.shotSpeedMps = this.shotCurve = 0
+      this.shotType = 'normal'
+      this.shotWasStar = false
+    }
+    this.marks.fill(-1)
     this.postGrace = 0
     this.hasWall = false
     this.tacticalCtx = null
@@ -793,6 +871,7 @@ export class Match {
         [18, 4.5, 16.4, 2.9], [7.3, 24.8, 4.9, 26.4],
       ]
       routes.forEach(([depth, width, toDepth, toWidth], i) => {
+        if (attack[i] && defence[i]) this.marks[defence[i].i] = attack[i].i
         for (const marking of [false, true]) {
           const p = (marking ? defence : attack)[i]
           if (!p) continue
@@ -855,8 +934,18 @@ export class Match {
         p.pos.z = cap(p.pos.z, -33, 33)
       }
     }
+    // At a dead ball everyone watches the ball, whichever way they are playing.
+    for (const p of this.players) {
+      if (p === this.holder || p.sentOff || gap(p.pos, spot) < 0.6) continue
+      p.face.set(spot.x - p.pos.x, 0, spot.z - p.pos.z).normalize()
+    }
     if (kind === 'Goal kick' && team === 0 && !this.auto) this.manualKeeper = taker
     this.control = team === 0 && (this.holder.role || this.manualKeeper === taker) ? taker : this.nearest(0, spot)
+    if (kind === 'Penalty' && team === 1 && !this.auto && !this.players[0].sentOff) {
+      this.duel = new PenaltyDuel(-d, this.difficulty, this.variation * 31.7 + this.time * 7.3 + this.elapsed + x)
+      this.duel.stance(spot, this.holder.pos)
+      this.control = 0
+    }
     this.switchTime = 0
     this.referee.pos.set(cap(x - d * 9, 5, 100), 0, z > 0 ? z - 7 : z + 7)
     this.referee.vel.setScalar(0)
@@ -872,6 +961,7 @@ export class Match {
   switchPlayer() {
     if (
       !this.live ||
+      this.duel ||
       this.holder?.team === 0 ||
       this.receiving ||
       (this.pending && this.possession === 0)
@@ -964,14 +1054,16 @@ export class Match {
     shotStyle: ShotStyle = 'normal',
     passPower = 0.65,
   ) {
-    if (!this.live || this.keeperAI) return
+    if (!this.live || this.keeperAI || this.duel) return
     // Ordered during your own backswing: it belongs to whoever receives the ball.
     const queued = this.pending && this.possession === 0 && !this.shot && !this.pending.fromSet
     if (this.pending && !queued && this.possession === 0) return
     // All other players start behind the spot. A targeted pass would
     // send the penalty backwards, so only offer a strike here.
     if (this.phase === 'restart' && this.restart === 'Penalty' && action !== 'shot') return
-    const canBuffer = this.receiving || this.looseApproach || queued
+    const header = this.headIn
+    const canBuffer = this.receiving || this.looseApproach || header >= 0 || queued
+    const until = this.time + Math.max(bufferSeconds, header + 0.3)
     if (canBuffer && action !== 'shot') {
       this.charge = -1
       this.firstTouch = {
@@ -979,7 +1071,7 @@ export class Match {
         dir: this.aimDirection(input),
         aimed: Math.hypot(input.x, input.z) > 0.15,
         power: passPower,
-        until: this.time + bufferSeconds,
+        until,
         giveAndGo: Boolean(input.giveAndGo),
       }
       return
@@ -987,15 +1079,22 @@ export class Match {
     if (!canBuffer && this.holder?.team !== 0) {
       if (action === 'pass' || action === 'through') this.switchPlayer()
       else if (this.phase === 'play') {
-        const reach = this.holder ? gap(this.active.pos, this.ball.p) : 0
-        // Pressed a stride early: hold the tackle until the ball is within reach.
-        if (action !== 'lob' && reach > 2.05 && reach < 4.6) this.tackleOrder = this.time + 0.5
-        else this.challenge(this.active, action === 'lob', this.tackleDirection(input, action === 'lob'))
+        const reach = gap(this.active.pos, this.ball.p)
+        // Pressed too early to touch it: run at the ball and tackle on arrival, or give it up unharmed.
+        if (action !== 'lob' && (!this.holder || reach > 2.05)) {
+          this.tackleOrderAt = this.time
+          this.tackleOrder = this.time + cap(0.5 + (reach - 2) * 0.12, 0.5, 0.9)
+        } else this.challenge(this.active, action === 'lob', this.tackleDirection(input, action === 'lob'))
       }
       return
     }
     if (action === 'shot' && this.phase === 'restart' && this.restart === 'Kick-off')
       action = 'pass'
+    // From the keeper's hands the long button is a full punt.
+    if (action === 'shot' && this.holder?.holding) {
+      action = 'lob'
+      passPower = 0.95
+    }
     if (action === 'shot' && !this.exempt) {
       if (this.charge < 0) {
         this.firstTouch = null
@@ -1032,12 +1131,12 @@ export class Match {
     if (tap && !this.aimed) {
       this.aim = this.openSide() * 2.55
     }
-    if (this.receiving || this.looseApproach || (this.pending && this.possession === 0 && !this.shot))
+    if (this.receiving || this.looseApproach || this.headIn >= 0 || (this.pending && this.possession === 0 && !this.shot))
       this.firstTouch = {
         action: 'shot',
         dir: this.active.face.clone(),
         power,
-        until: this.time + bufferSeconds,
+        until: this.time + Math.max(bufferSeconds, this.headIn + 0.3),
         shotStyle: style,
       }
     if (this.holder?.team === 0 && !this.holder.holding && !this.pending && this.live) {
@@ -1089,6 +1188,23 @@ export class Match {
     error += 0.03 * cap(this.touchSettle / 0.3, 0, 1) + (weak ? 0.017 * rushed : 0) + 0.014 * smooth((0.4 - p.energy) / 0.3)
     return (error * (style === 'finesse' ? 0.78 : style === 'driven' ? 1.15 : 1)) / this.traits(p).technique
   }
+  /**
+   * No two strikes are the same. Every shot varies a little with its distance, and one struck at
+   * the very edge of the goal, inside or out, may find the frame. A Star Strike stays true.
+   */
+  private fine(p: Footballer, aim: V, height: number, distance: number) {
+    if (this.star) return height
+    const vary = 0.17 * cap(distance / 18, 0.3, 1.5)
+    const roll = (salt: number) => wobble(this.time * 1.31 + salt, p.i + this.elapsed)
+    aim.z += vary * roll(1.7)
+    height = Math.max(0.12, height + vary * 0.7 * roll(4.9))
+    const wide = Math.abs(Math.abs(aim.z) - POST_Z)
+    const high = Math.abs(height - CROSSBAR_Y)
+    const chance = (roll(8.3) + 1) / 2
+    if (wide < 0.75 && height < CROSSBAR_Y && chance < 0.42) aim.z = Math.sign(aim.z) * (POST_Z + 0.13 * roll(6.1))
+    else if (high < 0.6 && Math.abs(aim.z) < POST_Z && chance < 0.42) return CROSSBAR_Y + 0.12 * roll(6.1)
+    return height
+  }
   /** Lean a tackle toward the ball when the request already points roughly that way. */
   private tackleDirection(input: Input, slide: boolean) {
     const dir = this.aimDirection(input)
@@ -1123,6 +1239,9 @@ export class Match {
     const throwIn = set === 'Throw-in'
     const manual = set && set !== 'Kick-off' && !cpu && p.team === 0 && !this.auto &&
       !this.keeperAI ? this.manualAim : null
+    // Rolled out along the floor to a nearby teammate.
+    const bowl = p.holding && action === 'through'
+    if (bowl) action = 'pass'
     const distribute = p.holding && action === 'pass'
     const punt = p.holding && action === 'lob'
     if (set === 'Kick-off' && action === 'shot') action = 'pass'
@@ -1186,7 +1305,7 @@ export class Match {
         // Receiver intent follows the flight without steering the ball toward a teammate.
         this.target = this.receiver(p, dir, action, false, power)
         const receiver = this.players[this.target]
-        if (receiver) {
+        if (receiver && !(set === 'Corner' && action === 'lob')) {
           const along = receiver.pos.clone().sub(spot).dot(dir)
           const projected = { p: spot.clone(), v: velocity.clone(), q: new Quaternion() }
           const spin = { side: curve, top: topSpin, rate: 1, roll: restartRoll(velocity) }
@@ -1199,6 +1318,14 @@ export class Match {
           this.passSpot = projected.p.setY(0)
           if (along <= 0 || gap(this.passSpot, receiver.pos) > 3 + Math.min(4, along * 0.12))
             this.target = -1
+        }
+        if (set === 'Corner' && action === 'lob') {
+          // Whoever is running where the cross will drop goes to meet it, and you go with him.
+          const ball = { p: spot.clone(), v: velocity.clone(), q: new Quaternion() }
+          const spin = { side: curve, top: topSpin, rate: 1, roll: restartRoll(velocity) }
+          for (let i = 0; i < 400 && (ball.p.y > 0.45 || ball.v.y > 0); i++) stepBallPhysics(ball, spin, 1 / 90, false, this.surface)
+          this.passSpot = ball.p.setY(0)
+          this.target = this.cornerRunner(p, this.passSpot)
         }
       }
     } else if (this.shot) {
@@ -1246,7 +1373,7 @@ export class Match {
           knuckle = cap((power - 0.72) / 0.28, 0, 1) * 0.92
         }
       }
-      const placed = !cpu && this.aimY >= 0
+      const placed = (!cpu || !!this.duel) && this.aimY >= 0
       if (placed) height = this.aimY + Math.max(0, power - 0.86) * 5
       if (!cpu && !this.auto && !set) {
         const error = this.shotError(p, shotStyle, power) * gap(aim, p.pos)
@@ -1254,6 +1381,7 @@ export class Match {
         // Rushed shots are leaned back on more often than they are topped.
         height = Math.max(0.12, height + error * 0.42 * (wobble(this.time + 3.1, p.pos.z) + 0.3))
       }
+      if (!this.duel) height = this.fine(p, aim, height, gap(aim, p.pos))
       const speedScale = Math.pow(cap((speed * 0.87) / 22, 0.2, 1.35), 0.62)
       const travelTime = () => dragFlightTime(Math.max(2.2, gap(aim, spot)), speed)
       if (curve && !set) {
@@ -1317,6 +1445,11 @@ export class Match {
         to.z = cap(to.z, -32, 32)
         to.x = cap(to.x, 2, 103)
       }
+      if (set === 'Corner' && fieldLob) {
+        // Played to where the runner is going, not to where he waits.
+        const run = this.cornerRuns.find((c) => c.p === r)
+        if (run) to.copy(run.target)
+      }
       let qualityLoss = 0
       if (manualDelivery) {
         // Preserve the requested bearing outside a small assistance cone. A balanced
@@ -1352,9 +1485,12 @@ export class Match {
         qualityLoss = cap((pressure * 0.42 + running * running * 0.32 +
           Math.abs(crossSpeed) * 0.2 + hurried * 0.38) / this.traits(p).technique, 0, 1)
         const angle = Math.atan2(line.dot(lateral), line.dot(bearing))
-        const assist = freePass ? 0 : Math.min(Math.abs(angle) * (0.85 - qualityLoss * 0.48),
-          (throwIn ? 0.48 : fieldLob ? 0.23 : 0.39) * (1 - qualityLoss * 0.65))
-        const drift = crossSpeed * 0.074 + away * pressure * 0.052
+        // Below Pro a ground pass aimed roughly at a teammate is meant for that teammate. A wide aim still means space.
+        const guide = set || fieldLob || action !== 'pass' ? 0 : this.ease * (1 - smooth((Math.abs(angle) - 0.5) / 0.26))
+        const assist = freePass ? 0 : Math.min(
+          Math.abs(angle) * MathUtils.lerp(0.85 - qualityLoss * 0.48, 1, guide),
+          MathUtils.lerp((throwIn ? 0.48 : fieldLob ? 0.23 : 0.39) * (1 - qualityLoss * 0.65), 0.95, guide))
+        const drift = (crossSpeed * 0.074 + away * pressure * 0.052) * (freePass ? 1 : 1 - 0.6 * guide * guide)
         const turn = Math.sign(angle) * assist + drift
         bearing.multiplyScalar(Math.cos(turn)).addScaledVector(lateral, Math.sin(turn))
         let reach = range
@@ -1376,7 +1512,10 @@ export class Match {
         // A ball played into empty space is live for everyone. Don't switch
         // control to a distant teammate and pull them off their run.
         const catchment = fieldLob ? 2.5 + Math.min(4, reach * 0.12) : 3 + Math.min(5, reach * 0.23)
-        if (gap(to, r.pos) > catchment) this.target = -1
+        if (set === 'Corner' && fieldLob) {
+          // You take over whoever the cross is meant for, wherever along the runs it was aimed.
+          this.target = this.cornerRunner(p, to)
+        } else if (gap(to, r.pos) > catchment) this.target = -1
       }
       if (this.fullLength && cpu && !set && !p.holding) {
         fullLengthPassScatter(p, r, to, action, this.players, this.time, this.variation)
@@ -1384,14 +1523,14 @@ export class Match {
       if (gap(spot, to) < 0.1) to.copy(r.pos)
       if (distribute) {
         const forward = to.clone().sub(p.pos).setY(0).normalize()
-        spot.copy(p.pos).addScaledVector(forward, 0.48).setY(1.25)
+        spot.copy(p.pos).addScaledVector(forward, bowl ? 0.66 : 0.5).setY(bowl ? R : 1.68)
       } else if (throwIn) {
         const forward = to.clone().sub(p.pos).setY(0).normalize()
         throwCenter(spot, p.pos, forward, playerHeight(p.number) / 1.821, 0)
       } else alignBoot(to)
       this.passSpot = to.clone()
       const length = Math.max(1, gap(spot, to))
-      const loft = action === 'lob' || throwIn || distribute || (!manualDelivery && length > 30)
+      const loft = action === 'lob' || throwIn || (distribute && !bowl) || (!manualDelivery && !bowl && length > 30)
       const loftInfo = loft
         ? classifyLoft(spot, to, d, set, action)
         : { whippedCross: false, curve: 0, backspin: 0 }
@@ -1421,7 +1560,7 @@ export class Match {
       const passed = !loft && action === 'pass'
       const hSpeed = passed
         ? Math.min(28, groundLaunchSpeed(Math.max(1.5, length - 0.6), arrive, this.surface))
-        : launchHorizontalSpeed(length, duration, !loft)
+        : launchHorizontalSpeed(length, duration, !loft, feel[this.surface].roll)
       const travel = passed ? groundPassTime(length, hSpeed, this.surface) : duration
       this.pendingRoll = loft ? topSpin * 3 : hSpeed * (passed ? PASS_ROLL : 0.94)
       const line = to.clone().sub(spot).setY(0)
@@ -1444,11 +1583,11 @@ export class Match {
       this.stats[p.team].passes++
     }
     const facing = velocity.clone().setY(0).normalize()
-    const approach = set === 'Corner' || set === 'Goal kick' || set === 'Free kick'
+    const approach = set === 'Corner' || set === 'Goal kick' || set === 'Free kick' || this.duel
       ? {
           start: p.pos.clone(),
           plant: spot.clone().setY(0).addScaledVector(facing, -0.56),
-          duration: set === 'Goal kick' ? 0.45 : set === 'Free kick' ? 0.39 : 0.34,
+          duration: this.duel ? runUpSeconds : set === 'Goal kick' ? 0.45 : set === 'Free kick' ? 0.39 : 0.34,
         }
       : undefined
     if (set && !throwIn && !approach) p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
@@ -1461,7 +1600,18 @@ export class Match {
       const yaw = curYaw + cap(diff, -0.1, 0.1)
       p.face.set(Math.sin(yaw), 0, Math.cos(yaw))
     }
-    const at = this.time + (approach?.duration ?? windup)
+    const strikeYaw = throwIn || distribute ? undefined : set ? Math.atan2(facing.x, facing.z)
+      : Math.atan2(spot.x - plant.x, spot.z - plant.z)
+    // A cut-back must leave enough time to face the strike before the foot lands.
+    // Keep the planned endpoint and let the approach slow down on a sharp turn.
+    let duration = approach?.duration ?? windup
+    if (!set && !punt && strikeYaw !== undefined) {
+      const delta = strikeYaw - Math.atan2(p.face.x, p.face.z)
+      const turn = Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)))
+      duration = Math.max(duration, turn / 19 + 0.03)
+      if (stride) stride.duration = duration
+    }
+    const at = this.time + duration
     if (set === 'Free kick') this.wallJump = this.shot ? at : -1
     if (throwIn) p.throwing = at
     else if (distribute) {
@@ -1471,6 +1621,23 @@ export class Match {
     this.pendingTopSpin = topSpin
     if (manual) this.pendingRoll = restartRoll(velocity)
     else if (this.shot) this.pendingRoll = velocity.y > 0.6 ? topSpin * 3 : velocity.length() * 0.45
+    let arc: { angle: number; radius: number; duration: number } | undefined
+    if (strikeYaw !== undefined) {
+      // Whichever foot the ball is nearer. The other one can then land beside it, not in its way.
+      const across = (this.ball.p.x - p.pos.x) * Math.cos(strikeYaw) - (this.ball.p.z - p.pos.z) * Math.sin(strikeYaw)
+      p.kickFoot = !set && !punt && Math.abs(across) > 0.09 ? (across > 0 ? 0 : 1) : dominantFoot(p.number)
+    }
+    // A straight chord on a cut-back runs through the standing leg.
+    // Ease the dribble around the player in the same frame as the stride.
+    if (!set && !punt && strikeYaw !== undefined) {
+      const dx = this.ball.p.x - p.pos.x, dz = this.ball.p.z - p.pos.z
+      const delta = Math.atan2(dx, dz) - strikeYaw
+      const angle = Math.atan2(Math.sin(delta), Math.cos(delta))
+      // Near a full reversal the lateral projection is almost zero. Use the
+      // side the ball travels around, so it misses the supporting boot.
+      if (Math.abs(angle) > Math.PI / 2) p.kickFoot = angle > 0 ? 0 : 1
+      if (Math.abs(angle) > 0.4) arc = { angle, radius: Math.hypot(dx, dz), duration }
+    }
     this.pending = {
       action,
       at,
@@ -1485,6 +1652,8 @@ export class Match {
       shotType: this.shot ? shotType : undefined,
       knuckle,
       fromSet: set,
+      strikeYaw,
+      arc,
       approach,
       stride,
     }
@@ -1517,7 +1686,7 @@ export class Match {
     this.ballSpin.knuckle = k.knuckle ?? 0
     this.pendingTopSpin = 0
     this.lastKickSpeed = k.velocity.length()
-    this.strikeAt = this.time
+    this.strikeAt = k.at
     this.lastStrikePower = cap((this.lastKickSpeed - 8) / 24, 0, 1)
     this.aimY = -1
     this.tickSounds.push(k.throwIn || this.holder.holding ? 'touch' : this.shot ? 'kick' : 'pass')
@@ -1537,13 +1706,22 @@ export class Match {
       if (k.giveAndGo && this.holder.role > 0) this.holder.passRun = 2.6
     }
     this.kickerTeam = this.holder.team
+    this.cornerUntil = k.fromSet === 'Corner' ? this.time + 3.6 : -1
+    if (k.fromSet === 'Corner') {
+      const luck = Math.sin(this.time * 91.7 + this.variation * 13.1 + this.ball.p.z) * 4375.85
+      this.cornerRead = cap(luck - Math.floor(luck) + (this.auto ? 0 : this.holder.team ? 0.15 * this.ease : 0.04 - 0.2 * this.ease), 0, 1)
+    }
     this.holder.holding = false
     this.manualKeeper = -1
     this.backpass = this.target === this.kickerTeam * 11 ? this.target : -1
     this.owner = -1
     this.pending = null
     this.spin = 0
+    this.duel?.strike(k.at, this.ball, this.ballSpin, this.players[0], this.surface)
     if (this.kickerTeam === 0 && this.target >= 0) {
+      this.passStickX = this.lastInput.x
+      this.passStickZ = this.lastInput.z
+      this.stickFree = Math.hypot(this.passStickX, this.passStickZ) < 0.2
       this.control = this.target
       this.switchTime = 0.85
     }
@@ -1583,7 +1761,7 @@ export class Match {
       this.ball.p.x = cap(this.ball.p.x, 0.45, 104.55)
     }
     p.holding = hands
-    this.manualKeeper = p.i === this.backpass ? p.i : -1
+    this.manualKeeper = p.i === this.backpass || (!p.role && !p.team && !this.auto) ? p.i : -1
     this.backpass = -1
     this.owner = this.lastTouch = p.i
     this.possession = p.team
@@ -1723,7 +1901,7 @@ export class Match {
     p.tackle = 0.78
     const live = other && other.team !== p.team && this.time >= this.blockedUntil && !this.pending
     const dist = gap(p.pos, this.ball.p)
-    if (live && dist <= 1.08) {
+    if (live && dist <= 1.08 + (p.team ? 0 : 0.25 * this.ease)) {
       this.dispute(p, dir)
       return
     }
@@ -1760,7 +1938,7 @@ export class Match {
     if (live && gap(p.pos, this.ball.p) < (p.lunge > 0.02 ? 1.08 : 1.36) && this.time >= this.blockedUntil) {
       p.lunge = 0
       this.dispute(p, _meetLine.set(p.wantX / len, 0, p.wantZ / len))
-    } else if (!p.lunge) p.stun = Math.max(p.stun, 0.24)
+    } else if (!p.lunge) p.stun = Math.max(p.stun, p.team ? 0.24 : 0.24 - 0.12 * this.ease)
   }
   /** The boot is within reach. Position and timing decide who comes away with the ball. */
   private dispute(p: Footballer, dir: V) {
@@ -1779,7 +1957,7 @@ export class Match {
     const front = -(other.face.x * ox + other.face.z * oz) / Math.max(0.1, Math.hypot(ox, oz))
     const hidden = (front < -0.5 || other.shield > 0.4) && along > 0 && along < dist - 0.08 &&
       past < 0.25 * (0.96 + 0.06 * strength + 0.2 * other.shield)
-    const reach = 1.37 - 0.2 * other.shield
+    const reach = 1.37 - 0.2 * other.shield + (p.team ? 0 : 0.22 * this.ease)
     if (hidden || dist > reach || (dist > 0.39 && (dir.x * bx + dir.z * bz) * inv < 0.28) || this.ball.p.y > 0.62) {
       p.vel.multiplyScalar(0.7)
       p.stun = Math.max(p.stun, 0.24)
@@ -1837,7 +2015,7 @@ export class Match {
     p.slide = Math.max(0, p.slide - h)
     // Getting up costs time either way, and more when the ball was missed.
     if (p.slide === 0) p.stun = Math.max(p.stun, p.connected ? 0.14 : 0.34)
-    const speed = p.slideSpeed * cap(1 - (age + h / 2) / 0.54, 0, 1)
+    const speed = p.slideSpeed * cap(1 - (age + h / 2) / (0.54 * feel[this.surface].slide), 0, 1)
     p.vel.copy(p.face).multiplyScalar(speed)
     p.pos.addScaledVector(p.vel, h)
     p.pos.x = cap(p.pos.x, 0, 105)
@@ -1892,14 +2070,16 @@ export class Match {
       this.lastImpactSpeed = speed
       this.impactAt = this.time
       this.impactPower = cap(speed / 11, 0.4, 1)
-      this.incident = {
+      this.incident = castFoul({
+        players: this.players,
+        referee: this.referee,
         offender: p.i,
         victim: victim.i,
-        at: victim.pos.clone(),
         card,
-        age: 0,
-        arrivals: new Map(),
-      }
+        seed: this.time * 7.31 + p.i * 3.1 + this.variation * 17.9 + victim.i,
+        late: smooth(this.clock / 5400),
+        margin: Math.abs(this.stats[0].goals - this.stats[1].goals),
+      })
       this.restart =
         this.distance(victim.team, victim.pos.x) <= 16.5 && Math.abs(victim.pos.z) <= 20.16
           ? 'Penalty'
@@ -1936,33 +2116,15 @@ export class Match {
 
   private officiate(h: number) {
     const r = this.referee
-    const scene = this.incident
-    const spot = scene ? this.players[scene.offender].pos : this.ball.p
+    const spot = this.ball.p
     const target = _refTarget.copy(spot).setY(0)
-    if (scene) {
-      // Compress distant runs at the cut, leaving the final strides in shot.
-      const lane = _refLane.copy(r.pos).sub(target)
-      if (scene.card && scene.age >= booking.approach && scene.age - h < booking.approach) {
-        const victim = this.players[scene.victim].pos
-        const side = _refSide.set(victim.z - spot.z, 0, spot.x - victim.x)
-        if (side.lengthSq() > 1e-8) side.normalize()
-        else side.set(0, 0, 1)
-        if (side.dot(lane) < 0) side.negate()
-        const distance = cap(lane.length(), 3.2, 4.6)
-        r.pos.copy(target).addScaledVector(side, distance)
-        r.vel.copy(side).multiplyScalar(-Math.min(7, (distance - 1.85) * 4))
-        lane.copy(side)
-      }
-      target.addScaledVector(lane.normalize(), 1.85)
-    } else {
-      target.x = cap(target.x - this.dir(this.possession) * 8, 7, 98)
-      target.z = target.z * 0.55 + 6 * Math.cos(target.x / 26)
-    }
+    target.x = cap(target.x - this.dir(this.possession) * 8, 7, 98)
+    target.z = target.z * 0.55 + 6 * Math.cos(target.x / 26)
     const wish = _refWish
       .copy(target)
       .sub(r.pos)
-      .multiplyScalar(scene ? 5 : 2.7)
-      .clampLength(0, this.incident ? 8 : 6.9)
+      .multiplyScalar(2.7)
+      .clampLength(0, 6.9)
     r.vel.add(wish.sub(r.vel).clampLength(0, 21 * h))
     r.pos.addScaledVector(r.vel, h)
     r.face.copy(spot).sub(r.pos).setY(0).normalize()
@@ -1970,96 +2132,60 @@ export class Match {
     r.cycle += h * Math.min(0.62 + 0.536 * Math.sqrt(rSpeed), rSpeed * 0.6)
   }
 
-  // The booking cuts forward to the referee's arrival. Give the closest
-  // teammates their last few strides too, leaving space for the injured player.
-  private gather(scene: NonNullable<Match['incident']>, victim: Footballer, offender: Footballer) {
-    const towardRef = this.referee.pos.clone().sub(offender.pos).normalize()
-    const behind = victim.pos.clone().sub(offender.pos).setY(0).normalize()
-    for (const team of [victim.team, offender.team]) {
-      const nearby = this.players
-        .filter(
-          (p) =>
-            p.team === team &&
-            p.role &&
-            !p.sentOff &&
-            p !== victim &&
-            p !== offender &&
-            gap(p.pos, scene.at) < 24,
-        )
-        .sort((a, b) => gap(a.pos, scene.at) - gap(b.pos, scene.at))
-        .slice(0, 2)
-      for (const [rank, p] of nearby.entries()) {
-        const friend = team === victim.team
-        const slot = offender.pos
-          .clone()
-          .addScaledVector(behind, friend ? 2.65 + rank * 1.3 : 1.2 + rank * 2.5)
-          .addScaledVector(towardRef, friend ? (rank ? 1.8 : -0.92) : rank ? 3.95 : 3.2)
-        const stride = p.pos
-          .clone()
-          .sub(slot)
-          .setY(0)
-          .clampLength(0, 2.8 + rank * 2)
-        // Approach from the perimeter, without crossing the official.
-        if (stride.dot(behind) < 0) stride.addScaledVector(behind, -1.6 * stride.dot(behind))
-        if (stride.dot(towardRef) * (friend ? -1 : 1) < 0)
-          stride.addScaledVector(towardRef, -1.6 * stride.dot(towardRef))
-        scene.arrivals.set(p.i, { slot, previous: p.pos.clone() })
-        p.pos.copy(slot).add(stride)
-        p.face.copy(stride).negate().normalize()
-        p.vel.copy(p.face).multiplyScalar(Math.min(stride.length() * 2, 4.2))
-      }
-    }
-  }
-
   private stoppage(h: number) {
     const scene = this.incident!
     const victim = this.players[scene.victim]
     const offender = this.players[scene.offender]
-    scene.age += h
-    this.officiate(h)
+    const cues = foulCues(scene.card)
+    stepFoul(scene, this.players, this.referee, h)
     const crossed = (at: number) => scene.age >= at && scene.age - h < at
-    if (scene.card && crossed(booking.approach) && !this.auto) this.gather(scene, victim, offender)
-    if (scene.card && (crossed(booking.first) || (scene.card === 'second' && crossed(booking.red))))
-      this.tickSounds.push('card')
-    if (offender.slide) this.slideStep(offender, h)
-    else {
-      const look = this.referee.pos.clone().sub(offender.pos).normalize()
-      offender.face.lerp(look, 1 - Math.exp(-h * 5)).normalize()
+    if (crossed(cues.card) || crossed(cues.red)) this.tickSounds.push('card')
+    if (offender.slide) {
+      this.slideStep(offender, h)
+      scene.parts[offender.i].home.copy(offender.pos)
     }
-    offender.tackle = Math.max(0, offender.tackle - h)
+    // Whatever the others were in the middle of, they finish it instead of freezing in it.
+    for (const p of this.players) {
+      p.tackle = Math.max(0, p.tackle - h)
+      p.stun = Math.max(0, p.stun - h)
+      p.trap = Math.max(0, p.trap - h * 6)
+      p.jockey *= Math.exp(-h * 8)
+      p.shield *= Math.exp(-h * 8)
+      p.bank *= Math.exp(-h * 8)
+      p.dive *= Math.exp(-h * 4)
+      if (p.header > -1) {
+        p.header += h
+        if (p.header > 0.85) p.header = -5
+      }
+      if (p === offender || p === victim) continue
+      p.slide = Math.max(0, p.slide - h)
+      if (p.fall > 0) p.fall = p.fall + h / 2.25 >= 1 ? 0 : p.fall + h / 2.25
+    }
     advance(this.ball, h, 0.23)
     this.ball.v.multiplyScalar(Math.exp(-h * 1.25))
-    victim.fall = Math.min(1, scene.age / 2.25)
-    victim.pos.addScaledVector(victim.vel, h)
-    victim.vel.multiplyScalar(Math.exp(-h * 6))
-    for (const q of this.players) {
-      if (q === victim || q === offender || q.sentOff) continue
-      const slot = scene.arrivals.get(q.i)?.slot
-      const toward = (slot ?? scene.at).clone().sub(q.pos)
-      const distance = toward.length()
-      const react = scene.age - 0.12 - (q.i % 5) * 0.06
-      const speed = slot
-        ? Math.min(4.6, distance * 2.8)
-        : react < 0
-          ? 0
-          : !q.role
-            ? react < 1.45 && distance > 7
-              ? 1.14
-              : 0
-            : distance < 14
-              ? cap((distance - 3.8 - (q.i % 3) * 0.5) * 2, -1.4, 3.8)
-              : react < 1.1
-                ? 0.65
-                : 0
-      q.vel.lerp(toward.normalize().multiplyScalar(speed), 1 - Math.exp(-h * 7))
-      q.pos.addScaledVector(q.vel, h)
-      q.cycle += h * Math.min(q.vel.length() * 0.59, 0.62 + 0.536 * Math.sqrt(q.vel.length()))
-      const watch = scene.card && scene.age > booking.approach ? this.referee.pos : scene.at
-      if (!slot || speed < 2) toward.copy(watch).sub(q.pos)
-      q.face.lerp(toward.normalize(), 1 - Math.exp(-h * 5)).normalize()
+    victim.fall = fallOf(scene)
+    if (scene.age < 2) {
+      victim.pos.addScaledVector(victim.vel, h)
+      victim.vel.multiplyScalar(Math.exp(-h * 6))
+      scene.parts[victim.i].home.copy(victim.pos)
     }
-    if (scene.age < (scene.card ? booking.end : 2.32)) return
-    for (const [i, { previous }] of scene.arrivals) this.players[i].pos.copy(previous)
+    if (scene.age >= cues.end) this.endStoppage()
+  }
+  /** Leave the scene now, whenever that is. Card, fouls and restart are already decided. */
+  skipIncident() {
+    if (this.incident) this.endStoppage()
+  }
+  private endStoppage() {
+    const scene = this.incident!
+    const victim = this.players[scene.victim]
+    const offender = this.players[scene.offender]
+    // The walk to the referee was only for show: play resumes from where everyone was.
+    // How shaken a man is helps to choose who takes the kick, so that counts as it was, too.
+    for (const p of this.players) {
+      p.pos.copy(scene.parts[p.i].home)
+      p.stun = scene.parts[p.i].stun
+    }
+    offender.slide = 0
     this.incident = null
     // Show the dismissal before ending the match. Never try to reposition
     // or select a restart taker for a side with fewer than seven players.
@@ -2083,6 +2209,14 @@ export class Match {
 
   private think(p: Footballer) {
     const set = this.phase === 'restart' ? this.restart : null
+    if (this.duel) {
+      const { z, y, power } = this.duel.kick
+      this.aim = z
+      this.aimY = y
+      this.spin = 0
+      this.kick('shot', p.face, power, true)
+      return
+    }
     const chance = Math.sin(++this.turn * 71.52 + this.time * 7.7 + this.variation)
     const profile = difficultyProfile(this.difficulty, p.team, this.auto)
     const decision = chooseAIDecision(
@@ -2101,6 +2235,12 @@ export class Match {
       this.variation,
     )
     if (decision.type === 'kick') {
+      if (this.phase === 'restart' && this.restart === 'Corner') {
+        // Near post, penalty spot or far post, never the same one every time.
+        const runs = this.cornerRuns.filter((c) => c.p.team === p.team && !c.p.sentOff)
+        const pick = wobble(this.time * 3.1, this.variation + p.pos.z)
+        decision.targetId = runs[Math.min(2, Math.floor((pick + 1) * 1.5))]?.p.i ?? -1
+      }
       if (decision.aim !== undefined) this.aim = decision.aim
       if (decision.spin !== undefined) this.spin = decision.spin
       this.kick(
@@ -2153,8 +2293,10 @@ export class Match {
   private updatePlayers(h: number, input: Input) {
     const b = this.ball.p
     if (this.tackleOrder > 0) {
-      if (this.time > this.tackleOrder || this.holder?.team !== 1) this.tackleOrder = -1
-      else if (gap(this.active.pos, b) < 1.95) {
+      // Still holding means contain. Only a tap commits to the challenge.
+      const containing = input.chase && this.time > this.tackleOrderAt + 0.22
+      if (this.time > this.tackleOrder || this.holder?.team === 0 || containing) this.tackleOrder = -1
+      else if (this.holder && gap(this.active.pos, b) < 1.95) {
         this.tackleOrder = -1
         this.challenge(this.active, false, this.tackleDirection(input, false))
       }
@@ -2198,10 +2340,11 @@ export class Match {
     const pressers = ctx.pressers
     if (
       !this.auto &&
+      !this.duel &&
       (this.possession === 1 || loose) &&
       this.switchTime <= 0 &&
       pressers[0] >= 0 &&
-      gap(this.players[pressers[0]].pos, chase) + (loose ? 1 : 4.2) < gap(this.active.pos, chase)
+      gap(this.players[pressers[0]].pos, chase) + (input.chase ? 7 : loose ? 1 : 4.2) < gap(this.active.pos, chase)
     ) {
       this.control = pressers[0]
       this.switchTime = 1.05
@@ -2212,6 +2355,14 @@ export class Match {
     const tackleBucketTime = (Math.floor(this.time * 4) + 0.5) / 4
     for (const p of this.players) {
       if (p.sentOff) continue
+      if (this.duel) {
+        // The keeper is committed. Everyone else keeps out of the area until the ball is struck.
+        if (this.duel.struck && !p.i) {
+          this.duel.fly(p, this.time)
+          continue
+        }
+        if (this.pending && p !== this.holder) continue
+      }
       const manual =
         p.team === 0 && !this.auto && p === chosen && (!!p.role || this.manualKeeper === p.i)
       const cpu = p.team === 1 || this.auto
@@ -2314,7 +2465,16 @@ export class Match {
         const k = this.pending
         p.ax = p.az = 0
         p.bank *= Math.exp(-h * 6)
-        if (!k.throwIn) turnToward(p, Math.atan2(k.velocity.x, k.velocity.z), h, 15, 17)
+        const yaw = k.strikeYaw ?? Math.atan2(k.velocity.x, k.velocity.z)
+        const before = k.at - this.time
+        if (k.strikeYaw !== undefined && (before < 0.1 || (!k.fromSet && !k.punt))) {
+          const now = Math.atan2(p.face.x, p.face.z)
+          const delta = Math.atan2(Math.sin(yaw - now), Math.cos(yaw - now))
+          // As fast as a man can swing round, never a snap.
+          const angle = now + cap(delta * Math.min(1, h / Math.max(h, before - 0.022)), -19 * h, 19 * h)
+          p.face.set(Math.sin(angle), 0, Math.cos(angle))
+          p.turn = 0
+        } else if (!k.throwIn) turnToward(p, this.duel ? this.duel.bodyYaw(yaw, before) : yaw, h, 15, 17)
         if (k.approach || k.stride) continue
         if (!k.throwIn && !k.punt && !p.holding && p.vel.lengthSq() > 0.04) {
           _carryStep.copy(p.vel).multiplyScalar(h * 0.28)
@@ -2346,14 +2506,29 @@ export class Match {
         this.ball.v.length() < 8.5 &&
         gap(p.pos, b) < gap(this.players[pressers[p.team]].pos, b) + 0.6
       const chaseEnergy = 0.86 + 0.14 * p.energy
+      const tilt = Math.hypot(input.x, input.z)
+      const rushing = !p.role && !p.team && !this.auto && !own && Boolean(input.rush) && !this.shot &&
+        this.holder?.team !== 0 && this.distance(1, b.x) < 42
+      const hunting = manual && !own && p.role > 0 && this.holder?.team !== 0 && !this.receiving &&
+        !this.shot && (Boolean(input.chase) || this.tackleOrder > 0)
       if (own && p.holding) {
-        const step = cap(9 - this.distance(1 - p.team, p.pos.x), 0, 3.4)
-        wish.set(d * step, 0, -0.32 * p.pos.z).clampLength(0, 3.7)
+        if (manual) {
+          if (tilt > 0.16) this.carryInBox(p, wish.set(input.x, 0, input.z).setLength((input.sprint ? 5.2 : 3.9) * Math.min(1, tilt)))
+        } else {
+          const step = cap(9 - this.distance(1 - p.team, p.pos.x), 0, 3.4)
+          wish.set(d * step, 0, -0.32 * p.pos.z).clampLength(0, 3.7)
+        }
         if (this.held < 0.38 || p.recovery >= 0) wish.setScalar(0)
+      } else if (rushing) {
+        this.rushOut(p, wish)
+      } else if (hunting) {
+        this.hunt(p, wish, input, (6.2 + 2.2 * p.energy) * traits.pace)
+        closeControl = wish.length() < 5.2
       } else if (claim) {
         wish.copy(chase).sub(p.pos).multiplyScalar(5).clampLength(0, 5.9)
       } else if (
         loose &&
+        this.time >= this.cornerUntil &&
         p.i === pressers[p.team] &&
         (!manual || Math.hypot(input.x, input.z) <= 0.16)
       ) {
@@ -2362,7 +2537,11 @@ export class Match {
           .sub(p.pos)
           .multiplyScalar(3.6)
           .clampLength(0, 7.1 * traits.pace * chaseEnergy)
-      } else if ((!this.holder || this.pending?.stride) && p.i === this.target) {
+      } else if (
+        (!this.holder || this.pending?.stride) &&
+        p.i === this.target &&
+        !(manual && tilt > 0.25 && this.steersReceiver(p))
+      ) {
         this.meetBall(p, wish, 7.1 * traits.pace * chaseEnergy)
         // Keep the receiving run assisted while letting the stick bias the first touch.
         if (manual)
@@ -2396,7 +2575,8 @@ export class Match {
           this.variation,
         )
         closeControl = wish.length() < 5.0
-      } else if (!own && (!manual || input.press || !p.role)) {
+      } else if (!own && (!manual || input.press || !p.role || (this.time < this.cornerUntil && !this.holder))) {
+        // With the stick left alone at a corner, your own man attacks the ball like everyone else.
         let target: V
         let urgency: number
         if (manual && input.press) {
@@ -2444,6 +2624,8 @@ export class Match {
           )
           target = offBall.dest
           urgency = offBall.urgency
+          if (p.role) urgency = this.markOrRun(p, target, urgency, profile.pressTightness, pressers[p.team])
+          if (p.role && this.holder?.holding && this.possession === p.team) urgency = this.pushUp(p, target, urgency, ctx)
         }
         let gkLongRange = 0
         let gkPace = 4.75
@@ -2560,14 +2742,14 @@ export class Match {
           }
         }
       }
-      if (!this.holder && this.charge >= 0 && !this.receiving && !this.looseApproach) {
+      if (!this.holder && this.charge >= 0 && !this.receiving && !this.looseApproach && this.headIn < 0) {
         this.charge = -1
       }
       if (!p.role && p.recovery >= 0) wish.multiplyScalar(smooth((p.recovery - 0.48) / 0.52))
       const jockeying =
         !own &&
         manual &&
-        input.press &&
+        (input.press || hunting) &&
         !!this.holder &&
         this.holder.team !== p.team &&
         gap(p.pos, this.holder.pos) < 3.5
@@ -2627,7 +2809,7 @@ export class Match {
         // Active shielding from slow/rest: pivot carrier's back squarely toward the nearest defender.
         turnToward(p, Math.atan2(p.pos.x - nearestOpp.pos.x, p.pos.z - nearestOpp.pos.z), h, 11)
       } else if (own && p.holding) {
-        turnToward(p, (d * Math.PI) / 2, h, 6)
+        turnToward(p, manual ? (tilt > 0.16 ? Math.atan2(input.x, input.z) : Math.atan2(p.face.x, p.face.z)) : (d * Math.PI) / 2, h, 6)
       } else if (watching) {
         // Every few seconds, at their own time, players glance over a shoulder.
         const scan = Math.sin(this.time * 0.71 + p.i * 2.4)
@@ -2642,12 +2824,14 @@ export class Match {
         p.tackle === 0 &&
         this.time >= this.blockedUntil
       ) {
-        if (this.holder.holding || (!manual && this.held < 0.48) || (manual && !input.press)) continue
+        // Contain long enough and, below Pro, the foot goes in by itself once the ball is there to be won.
+        const poke = hunting && this.ease > 0 && this.chaseTime > 1.5 - 0.9 * this.ease
+        if (this.holder.holding || (!manual && this.held < 0.48) || (manual && !input.press && !poke)) continue
         if (!p.role) {
-          const exposed = gap(this.holder.pos, p.pos) > gap(b, p.pos) + 0.24
+          const exposed = gap(this.holder.pos, p.pos) > gap(b, p.pos) + (rushing ? 0.1 : 0.24)
           if (
             exposed &&
-            gap(b, p.pos) < 0.76 &&
+            gap(b, p.pos) < (rushing ? 1 : 0.76) &&
             b.y < 0.65 &&
             this.distance(1 - p.team, b.x) <= 16.5 &&
             Math.abs(b.z) <= 20.16
@@ -2710,11 +2894,182 @@ export class Match {
           faceDotBall > 0.85 &&
           aggressiveness > slideThreshold
         // Holding Press contains; it only sticks a foot in when the ball is there to be won.
-        const reach = manual ? (ballExposed ? 1.24 : 0.9) : profile.tackleReach
+        const reach = manual ? (ballExposed ? 1.24 + 0.2 * this.ease : 0.9) : profile.tackleReach
         if (slide || (range < reach && (manual || aggressiveness > profile.tackleGate)))
           this.challenge(p, slide)
       }
     }
+  }
+  /** A keeper with the ball in their hands stays inside the area. */
+  private carryInBox(p: Footballer, wish: V) {
+    const d = this.dir(p.team)
+    // Allow for the steps it takes to stop.
+    const out = this.distance(1 - p.team, p.pos.x) + p.vel.x * d * 0.24
+    const wide = Math.abs(p.pos.z + p.vel.z * 0.24)
+    if ((out > 15.6 && wish.x * d > 0) || (out < 0.8 && wish.x * d < 0)) wish.x = 0
+    if (wide > 19.3 && wish.z * p.pos.z > 0) wish.z = 0
+  }
+  /** Where a runner can first get to a free ball, allowing for it slowing down. */
+  private meetPoint(p: Footballer, pace: number, out: V) {
+    for (let t = 0.1; t < 2.2; t += 0.1) {
+      const roll = t * (1 - 0.06 * t)
+      out.set(this.ball.p.x + this.ball.v.x * roll, 0, this.ball.p.z + this.ball.v.z * roll)
+      if (gap(p.pos, out) < pace * t) break
+    }
+    return out
+  }
+  /** Tackle held: sprint to get goal-side of the carrier, then match their run a stride away. */
+  private hunt(p: Footballer, wish: V, input: Input, top: number) {
+    const carrier = this.holder
+    if (!carrier) wish.copy(this.meetPoint(p, top * 0.92, _jockeyDest)).sub(p.pos).multiplyScalar(4)
+    else if (this.tackleOrder > 0) {
+      // A tap has committed: straight at the place the ball is going.
+      const lead = cap(gap(p.pos, this.ball.p) / 9, 0.05, 0.4)
+      wish.copy(this.ball.p).setY(0).addScaledVector(carrier.vel, lead).sub(p.pos).multiplyScalar(5)
+    } else {
+      const d = this.dir(p.team)
+      _toGoal.set((d > 0 ? 0 : 105) - carrier.pos.x, 0, -carrier.pos.z * 0.6)
+      if (_toGoal.lengthSq() > 0.01) _toGoal.normalize()
+      const away = gap(p.pos, carrier.pos)
+      _jockeyDest.copy(carrier.pos).setY(0)
+        .addScaledVector(_toGoal, away > 4 ? 1.7 : 1.3)
+        .addScaledVector(carrier.vel, cap(away / 10, 0, 0.6))
+      wish.copy(_jockeyDest).sub(p.pos).multiplyScalar(3.4).addScaledVector(carrier.vel, smooth((5 - away) / 3) * 0.8)
+    }
+    wish.y = 0
+    // The stick still shades the approach to one side.
+    wish.addScaledVector(_inputVec.set(input.x, 0, input.z), 1.2).clampLength(0, top)
+  }
+  /** Keeper called off the line: at the carrier's feet, or first to a free ball. */
+  private rushOut(p: Footballer, wish: V) {
+    const d = this.dir(p.team)
+    const carrier = this.holder
+    const spot = _jockeyDest
+    if (carrier) {
+      spot.copy(this.ball.p).setY(0).addScaledVector(carrier.vel, cap(gap(p.pos, this.ball.p) / 12, 0, 0.5))
+    } else this.meetPoint(p, 6.8, spot)
+    // Hands are no use outside the area, so only a free ball draws the keeper beyond it.
+    const limit = carrier ? 15.6 : 25
+    spot.x = d > 0 ? cap(spot.x, 0.5, limit) : cap(spot.x, 105 - limit, 104.5)
+    spot.z = cap(spot.z, -19, 19)
+    wish.copy(spot).sub(p.pos).setY(0).multiplyScalar(4.5).clampLength(0, 7)
+  }
+  /** True once the stick means the receiver and there is still time to run somewhere else. */
+  private steersReceiver(p: Footballer) {
+    if (!this.stickFree || this.pending || this.charge >= 0 || this.firstTouch) return false
+    // On the point of arrival the stick shapes the first touch instead of walking away from it.
+    const speed = Math.hypot(this.ball.v.x, this.ball.v.z)
+    return gap(p.pos, this.ball.p) > Math.max(1.6, speed * 0.3)
+  }
+  /** With the ball in the keeper's hands the whole side moves out, forwards furthest. */
+  private pushUp(p: Footballer, target: V, urgency: number, ctx: TacticalContext) {
+    const d = this.dir(p.team)
+    const go = smooth((this.held - 0.15) / 0.8)
+    const out = this.distance(1 - p.team, target.x)
+    // Defenders open passing angles outside the area; the rest stay a stride onside.
+    const back = p.role <= 4
+    const line = Math.max(52, this.distance(1 - p.team, ctx.defLineX[1 - p.team]) - 1.2)
+    const to = back ? Math.max(out, 20 + (p.role === 1 || p.role === 4 ? 9 : 0)) : Math.min(line, out + (p.role > 7 ? 18 : 13))
+    target.x += d * (to - out) * go
+    return Math.max(urgency, 1.02 * go)
+  }
+  /** The teammate whose run ends nearest to where a corner will drop, or -1. */
+  private cornerRunner(taker: Footballer, drop: V) {
+    let nearest = 7.5
+    let id = -1
+    for (const { p, target } of this.cornerRuns) {
+      const far = Math.min(gap(target, drop), gap(p.pos, drop))
+      if (p.team !== taker.team || p.sentOff || far >= nearest) continue
+      nearest = far
+      id = p.i
+    }
+    return id
+  }
+  /** Where a dropping cross comes through head height: a little short of where it would land. */
+  private headingSpot(out: V) {
+    const spot = this.passSpot!
+    const x = spot.x - this.ball.p.x
+    const z = spot.z - this.ball.p.z
+    const far = Math.hypot(x, z)
+    const back = Math.min(far, Math.hypot(this.ball.v.x, this.ball.v.z) * 0.235)
+    return out.set(spot.x - (far > 0.1 ? (x / far) * back : 0), 0, spot.z - (far > 0.1 ? (z / far) * back : 0))
+  }
+  /** Gives every dangerous opponent a marker: the nearest free defender, who then keeps him. */
+  private pickUp(team: number, presser: number) {
+    const taken = new Set<number>([presser])
+    if (!team && !this.auto) taken.add(this.control)
+    const men = this.players
+      .filter((q) => q.team !== team && q.role && !q.sentOff && q !== this.holder && this.distance(1 - team, q.pos.x) < 50)
+      .sort((a, b) => this.distance(1 - team, a.pos.x) + Math.abs(a.pos.z) * 0.35 - this.distance(1 - team, b.pos.x) - Math.abs(b.pos.z) * 0.35)
+    const before = this.marks.slice(team * 11, team * 11 + 11)
+    this.marks.fill(-1, team * 11, team * 11 + 11)
+    for (const man of men) {
+      let best = 13, id = -1
+      for (const p of this.players) {
+        if (p.team !== team || !p.role || p.sentOff || taken.has(p.i)) continue
+        const goalSide = (man.pos.x - p.pos.x) * this.dir(team) > -0.5
+        const cost = gap(p.pos, man.pos) + (goalSide ? 0 : 3) + (p.role > 7 ? 5 : 0) - (before[p.role] === man.i ? 3 : 0)
+        if (cost < best) {
+          best = cost
+          id = p.i
+        }
+      }
+      if (id < 0) continue
+      taken.add(id)
+      this.marks[id] = man.i
+    }
+  }
+  /**
+   * Off the ball a defender stays goal-side of his man, a stride away in the box and looser further
+   * out. While a corner is in the air both sides see their runs through instead of trotting home.
+   */
+  private markOrRun(p: Footballer, target: V, urgency: number, tightness: number, presser: number) {
+    const corner = this.pending?.fromSet === 'Corner' || (this.time < this.cornerUntil && !this.holder)
+    if (corner && p.team === this.kickerTeam) {
+      const run = this.cornerRuns.find((c) => c.p === p)
+      if (!run) return urgency
+      // Whoever is best placed attacks the ball. The rest arrive around him for the second one.
+      const spot = this.passSpot && !this.pending ? this.headingSpot(_markSpot) : null
+      const first = spot && !this.cornerRuns.some((c) => c.p !== p && c.p.team === p.team && gap(c.p.pos, spot) < gap(p.pos, spot))
+      // A well-read corner catches the runner leaving late.
+      const late = this.time < this.cornerUntil && this.flight < (this.auto ? 0.92 : p.team ? 1.15 : 0.7) * this.cornerRead
+      if (first && !late && gap(p.pos, spot) < 7) target.copy(spot).setY(0)
+      else target.copy(run.target)
+      return first ? 1.2 - 0.22 * this.cornerRead : 1.1
+    }
+    if (p.team === this.possession && !corner) return urgency
+    if (!corner && this.time - this.marksAt > 0.3) {
+      this.marksAt = this.time
+      this.pickUp(p.team, presser)
+    }
+    const man = this.marks[p.i] < 0 ? null : this.players[this.marks[p.i]]
+    if (!man || man.sentOff || (p.i === presser && !corner)) return urgency
+    if (!corner && !this.holder && gap(p.pos, this.ball.p) < 5) return urgency
+    const spot = corner && this.passSpot && !this.pending ? this.headingSpot(_markSpot) : null
+    if (corner && spot && this.flight > 0.75 - 0.7 * this.cornerRead && gap(p.pos, spot) < 4.5 + 2 * this.cornerRead && (man.i === this.target || gap(p.pos, spot) < 1.8 + 1.6 * this.cornerRead)) {
+      // It is coming to his man, so he goes for the ball, sooner or later as he has read it.
+      target.copy(spot).setY(0)
+      return 0.96 + 0.28 * this.cornerRead
+    }
+    const deep = this.distance(1 - p.team, man.pos.x)
+    const tight = corner ? 1 : 1 - smooth((deep - 24) / 32)
+    const goal = _markGoal.set(this.dir(p.team) > 0 ? 0 : 105, 0, 0).sub(man.pos).setY(0)
+    if (goal.lengthSq() > 0.01) goal.normalize()
+    const room = 0.95 + 2.6 * (1 - tight)
+    const x = man.pos.x + goal.x * room + man.vel.x * 0.22
+    const z = man.pos.z + goal.z * room + man.vel.z * 0.22 + cap((this.ball.p.z - man.pos.z) * 0.05, -0.6, 0.6)
+    const keep = (p.team && !this.auto ? (0.35 + 0.6 * tightness) * (corner ? 1 : 1 - 0.55 * this.ease) : 0.8) * (0.4 + 0.6 * tight)
+    target.x += (x - target.x) * keep
+    target.z += (z - target.z) * keep
+    // Anyone who has let his man go sprints to get back to him.
+    const lost = smooth((gap(p.pos, man.pos) - 2.6) / 3.5) * tight
+    return Math.max(urgency, 0.88 + (0.24 * tight + 0.16 * lost) * (p.team ? 1 - 0.5 * this.ease : 1))
+  }
+  /** An opponent close enough to the ball to win it if it runs loose. */
+  private contested(p: Footballer, range: number) {
+    for (const q of this.players)
+      if (q.team !== p.team && !q.sentOff && !(q.stun > 0.3) && gap(q.pos, this.ball.p) < range) return true
+    return false
   }
   private carry(h: number) {
     const p = this.holder,
@@ -2766,16 +3121,24 @@ export class Match {
       const t = Math.max(left, 0.1)
       const ball = Math.max(0, v0 - 0.5 * this.touchDrag * t) * t
       const inv = v0 > 0.01 ? 1 / v0 : 0
-      const missX = p.pos.x + (p.vel.x * 0.4 + p.wantX * 0.6) * t + dir.x * this.touchGap + dir.z * this.touchSide - (b.p.x + b.v.x * inv * ball)
-      const missZ = p.pos.z + (p.vel.z * 0.4 + p.wantZ * 0.6) * t + dir.z * this.touchGap - dir.x * this.touchSide - (b.p.z + b.v.z * inv * ball)
+      let missX = p.pos.x + (p.vel.x * 0.4 + p.wantX * 0.6) * t + dir.x * this.touchGap + dir.z * this.touchSide - (b.p.x + b.v.x * inv * ball)
+      let missZ = p.pos.z + (p.vel.z * 0.4 + p.wantZ * 0.6) * t + dir.z * this.touchGap - dir.x * this.touchSide - (b.p.z + b.v.z * inv * ball)
+      // Already far enough in front, it only needs catching: correct its line, not its length.
+      const short = missX * dir.x + missZ * dir.z
+      if (manual && spread > 0.8 && short > 0) {
+        missX -= dir.x * short
+        missZ -= dir.z * short
+      }
       const miss = Math.hypot(missX, missZ)
-      const reach = sprinting ? 1.25 : 1.05
+      const reach = (sprinting ? 1.25 : 1.05) + (manual && !this.contested(p, 2.4) ? 0.35 : 0)
       const free = !p.stun && b.p.y < 0.55
       const due = left <= 0 || (since > 0.13 && this.touchSettle <= 0 && miss > (sprinting ? 0.42 : 0.24))
       if (free && due && spread < reach) {
         // Longer strides push it further. A touch lands on a foot strike, never mid-air.
         const rate = 0.62 + 0.536 * Math.sqrt(Math.max(speed, want * 0.7))
-        const cycles = sprinting && speed > 6.3 ? 2 : 1
+        // Only a straight run earns the long push. Through a turn, or reaching for it, every stride takes a touch.
+        const straight = speed > 0.1 ? (p.vel.x * dir.x + p.vel.z * dir.z) / speed : 0
+        const cycles = sprinting && speed > 6.3 && (!manual || (straight > 0.94 && spread < 1.15)) ? 2 : 1
         // Under a challenge the touches come short and quick.
         const seconds = cap(cycles / rate, 0.3, 0.95)
         const roll = sprinting ? 0.1 + 0.062 * speed : 0.045 + 0.026 * speed
@@ -2795,6 +3158,18 @@ export class Match {
         const help = Math.min(sprinting ? 5 : 10, (2 * miss) / (t * t))
         b.v.x += (missX / miss) * help * h
         b.v.z += (missZ / miss) * help * h
+      }
+    }
+    // Nobody runs away from their own dribble. As a turn opens the gap, the ball is dragged with them.
+    if (spread > 1.2 && !p.stun && b.p.y < 0.6) {
+      const nx = (b.p.x - p.pos.x) / spread
+      const nz = (b.p.z - p.pos.z) / spread
+      const away = (b.v.x - p.vel.x) * nx + (b.v.z - p.vel.z) * nz
+      if (away > 0) {
+        const grip = (manual ? 34 : 14) * smooth((spread - 1.2) / 0.35)
+        const hold = Math.min(away, grip * h)
+        b.v.x -= nx * hold
+        b.v.z -= nz * hold
       }
     }
     b.v.y -= 9.81 * h
@@ -2839,7 +3214,8 @@ export class Match {
     this.rollWithPlayer(old, h)
     b.v.y = lift
     // A touch that has run away belongs to whoever gets there first.
-    if (near > 2.3 && p.role) {
+    // With nobody near enough to take it, it is still theirs to catch up with.
+    if (p.role && (near > 3.6 || (near > 2.3 && this.contested(p, 3.2)))) {
       const spare = this.assistCandidate
       this.owner = -1
       this.lastTouch = p.i
@@ -2861,8 +3237,15 @@ export class Match {
     const vel = this.pending ? this.pending.velocity : this.ball.v
     const speed = Math.hypot(vel.x, vel.z)
     const spot = this.passSpot
+    const rise = this.wantsHeader(p) ? this.headIn : -1
+    if (rise >= 0) {
+      // Be under it as it comes down to head height, not where it would land.
+      wish.set(b.x + vel.x * rise * 0.97 - p.pos.x, 0, b.z + vel.z * rise * 0.97 - p.pos.z).multiplyScalar(5).clampLength(0, top * 1.05)
+      return
+    }
     if (this.pending || speed < 1.5 || b.y > 0.9 || vel.y > 1.5) {
-      const dest = spot && gap(b, spot) > 1.3 ? spot : _intercept.copy(b).addScaledVector(this.ball.v, 0.12).setY(0)
+      const crossed = spot && !this.pending && this.time < this.cornerUntil
+      const dest = crossed ? this.headingSpot(_markSpot) : spot && gap(b, spot) > 1.3 ? spot : _intercept.copy(b).addScaledVector(this.ball.v, 0.12).setY(0)
       wish.copy(dest).sub(p.pos).multiplyScalar(3.6).clampLength(0, top)
       return
     }
@@ -2931,6 +3314,73 @@ export class Match {
       b.q.premultiply(_carryQ.setFromAxisAngle(_carryAxis.divideScalar(axisLen), (axisLen * h) / R))
     }
   }
+  /** Whoever is beyond the last man when a team-mate heads it is offside, as from the foot. */
+  private headerOffside(p: Footballer) {
+    this.offside.clear()
+    for (const r of this.players)
+      if (!r.sentOff && r.team === p.team && r !== p && this.isOffside(r, this.ball.p)) this.offside.add(r.i)
+  }
+  /** The pass that found his head was a completed one. */
+  private creditPass(p: Footballer) {
+    if (!this.intendedPass || this.kickerTeam !== p.team || p.i === this.lastTouch || this.prevPasser < 0) return
+    this.stats[p.team].completed++
+    this.playerMetrics[this.prevPasser].passesCompleted++
+  }
+  /** Head it the way you asked: at goal, to a teammate, or up and away. */
+  private headBall(p: Footballer) {
+    const order = this.firstTouch
+    const b = this.ball
+    const d = this.dir(p.team)
+    if ((!order || order.action === 'shot') && this.distance(p.team, b.p.x) < 19 && Math.abs(b.p.z) < 15) {
+      this.executeHeaderOnGoal(p)
+      return
+    }
+    const away = order?.action === 'lob' || !order || order.action === 'shot'
+    const dir = _headDir.copy(order?.aimed && order.action !== 'shot' ? order.dir : _inputVec.set(d, 0, -p.pos.z * 0.02)).setY(0).normalize()
+    // A clearance never goes back towards your own goal.
+    if (away && dir.x * d < 0.25) {
+      dir.x = d * 0.65
+      dir.normalize()
+    }
+    let mate = away ? -1 : this.receiver(p, dir, 'pass', false, order!.power)
+    if (mate >= 0 && gap(this.players[mate].pos, p.pos) > 15) mate = -1
+    const to = _headTo
+    this.creditPass(p)
+    if (mate >= 0) to.copy(this.players[mate].pos).addScaledVector(this.players[mate].vel, 0.55)
+    else to.copy(p.pos).addScaledVector(dir, away ? 17 : 8)
+    const x = to.x - b.p.x
+    const z = to.z - b.p.z
+    const far = Math.max(1, Math.hypot(x, z))
+    const reach = Math.min(far, away ? 19 : 15)
+    const time = away ? 1.45 : cap(reach / 11, 0.42, 1.15)
+    b.v.set((x / far) * (reach / time) * 1.04, (0.25 - b.p.y) / time + 4.9 * time, (z / far) * (reach / time) * 1.04)
+    p.face.set(x / far, 0, z / far)
+    p.header = 0
+    this.headerOffside(p)
+    if (!away) this.stats[p.team].passes++
+    this.prevPasser = this.lastTouch = p.i
+    this.lastPassTime = this.headerAt = this.time
+    this.kickerTeam = this.possession = p.team
+    this.lastKickSpeed = b.v.length()
+    this.firstTouch = null
+    this.charge = -1
+    this.shot = false
+    this.flight = 0
+    this.bend = 0
+    clearSpin(this.ballSpin)
+    this.intendedPass = mate >= 0
+    this.target = mate
+    this.passSpot = mate >= 0 ? to.clone().setY(0) : null
+    this.cornerUntil = this.marksAt = -1
+    this.tickSounds.push('header')
+    if (mate >= 0) {
+      this.passStickX = this.lastInput.x
+      this.passStickZ = this.lastInput.z
+      this.stickFree = Math.hypot(this.passStickX, this.passStickZ) < 0.2
+      this.control = mate
+      this.switchTime = 0.85
+    }
+  }
   private executeHeaderOnGoal(actor: Footballer) {
     const p = this.ball.p
     const vel = this.ball.v
@@ -2947,14 +3397,17 @@ export class Match {
     }
     const oppGK = this.players[(1 - actor.team) * 11]
     const goalX = d > 0 ? 105 : 0
-    const humanHeader = (this.receiving || this.looseApproach) && actor.i === this.control
+    const humanHeader = !this.auto && !actor.team && actor.i === this.control
     const hdrProfile = difficultyProfile(this.difficulty, actor.team, this.auto)
     const cornerSide = humanHeader
       ? Math.sign(this.aim || this.lastInput.z || -oppGK.pos.z || 1)
       : oppGK && Math.abs(oppGK.pos.z) > 0.35
         ? -Math.sign(oppGK.pos.z)
         : -Math.sign(p.z || 1)
-    const hdrScatter = humanHeader ? 0.45 : hdrProfile.shotScatter * 1.15
+    // Ask for the shot and he picks his corner. Left alone he only gets something on it.
+    const asked = humanHeader && (this.firstTouch?.action === 'shot' || this.charge >= 0)
+    const glance = actor.team === 0 && !this.auto && !asked
+    const hdrScatter = glance ? 3.4 : humanHeader ? (this.time < this.cornerUntil ? 1.5 : 0.45) : hdrProfile.shotScatter * 1.15
     const flHeader =
       this.fullLength && !humanHeader
         ? fullLengthHeaderAim(
@@ -2970,13 +3423,13 @@ export class Match {
     const aimZ = flHeader
       ? flHeader.aimZ
       : cap(
-          cornerSide * (humanHeader ? 2.4 : 1.95) +
+          cornerSide * (glance ? 0.4 : humanHeader ? 2.4 : 1.95) +
             Math.sin(this.time * 17.3 + actor.i * 2.7 + this.variation) * hdrScatter,
-          -4.2,
-          4.2,
+          glance ? -5 : -4.2,
+          glance ? 5 : 4.2,
         )
     const aimPt = v(goalX, aimZ)
-    const headerSpeed = 11.4 + 2.6 * this.traits(actor).strength
+    const headerSpeed = (glance ? 9.6 : 11.4) + 2.6 * this.traits(actor).strength
     const duration = dragFlightTime(Math.max(2, gap(aimPt, p)), headerSpeed)
     const targetH = flHeader
       ? flHeader.targetH
@@ -2986,6 +3439,8 @@ export class Match {
     vel.y = (targetH - p.y) / duration + 4.75 * duration
     actor.face.copy(dirToGoal)
     actor.header = 0
+    this.creditPass(actor)
+    this.headerOffside(actor)
     this.shot = true
     this.star = false
     this.intendedPass = false
@@ -3010,6 +3465,7 @@ export class Match {
     this.stats[actor.team].shots++
     this.stats[actor.team].xg += this.computeShotXG(actor, p, 'header', false)
     this.headerAt = this.time
+    this.cornerUntil = this.marksAt = -1
     this.tickSounds.push('header')
   }
   private fly(h: number) {
@@ -3057,6 +3513,8 @@ export class Match {
     }
     this.bend = this.ballSpin.side
     const { p, v: vel } = b
+    // In a duel the drawn gloves and body decide, not the usual reach.
+    const met = this.duel ? this.duel.meets(this.players[0], p) : null
     if (this.boundary()) return
     // A missed pass becomes loose as it passes its intended landing point.
     if (
@@ -3067,47 +3525,15 @@ export class Match {
       this.passSpot = null
       this.target = -1
     }
-    // Predict aerial arrival up to 0.24s ahead so targeted/contesting players play
-    // a smooth takeoff leap and spine wind-back before head contact at header = 0.
-    if (!this.shot && p.y > 1.15) {
-      for (let i = 0; i < this.players.length; i++) {
-        const cand = this.players[i]
-        if (
-          cand.sentOff ||
-          !cand.role ||
-          cand.slide ||
-          cand.header > -0.5 ||
-          cand.stun > 0.01 ||
-          this.time - cand.kick < 0.2 ||
-          (cand.i === this.lastTouch && this.flight < 0.26)
-        )
-          continue
-        const dx = cand.pos.x - p.x
-        const dz = cand.pos.z - p.z
-        if (dx * dx + dz * dz > 25) continue
-        const relVx = vel.x - cand.vel.x
-        const relVz = vel.z - cand.vel.z
-        const relSq = relVx * relVx + relVz * relVz
-        let timeToImpact = -1
-        if (relSq > 0.25) {
-          const tHit = cap((dx * relVx + dz * relVz) / relSq, 0, 0.26)
-          if (tHit > 0.02 && tHit <= 0.24) {
-            const missDist = Math.hypot(dx - relVx * tHit, dz - relVz * tHit)
-            const predY = p.y + vel.y * tHit - 4.905 * tHit * tHit
-            if (missDist < (cand.i === this.target ? 1.55 : 1.25) && predY > 1.28 && predY < 2.3) {
-              timeToImpact = tHit
-            }
-          }
-        } else if (dx * dx + dz * dz < 1.96 && p.y > 1.85 && vel.y < -0.5) {
-          const disc = vel.y * vel.y + 19.62 * (p.y - 1.85)
-          const tFall = (vel.y + Math.sqrt(Math.max(0, disc))) / 9.81
-          if (tFall > 0.02 && tFall <= 0.24) timeToImpact = tFall
-        }
-        if (timeToImpact > 0) {
-          cand.header = -Math.min(0.24, timeToImpact)
-        }
+    // See the header coming, so that he crouches, takes off and winds up before it. This only sets
+    // the clock the picture runs on; who gets the ball is decided below as before.
+    if (!this.shot && p.y > 1.15)
+      for (const cand of this.players) {
+        if (cand.sentOff || !cand.role || cand.slide || cand.header > -0.5 || cand.stun > 0.01 || this.time - cand.kick < 0.2 ||
+          (cand.i === this.lastTouch && this.flight < 0.26)) continue
+        const due = this.headerDue(cand)
+        if (due > 0) cand.header = -due
       }
-    }
     // Resolve contested balls by proximity, independent of roster order.
     _flyNearby.length = 0
     _flyNearbyDist.length = 0
@@ -3173,7 +3599,9 @@ export class Match {
           const posScore = (1.55 - cDist) * 1.15
           const strengthScore = tr.strength * 2.4
           const momentumScore = Math.min(5.5, approach) * 0.24
-          const targetBonus = c.i === this.target ? 0.08 : 0
+          // A runner who has timed his jump has the better of a marker who is watching two things.
+          const meeting = this.time < this.cornerUntil && c.team === this.kickerTeam
+          const targetBonus = (c.i === this.target ? 0.08 : 0) + (meeting ? 0.75 - 1.5 * this.cornerRead : 0)
           const poise = Math.sin(this.time * 13.7 + c.i * 4.3 + this.variation) * 0.18
           return strengthScore + momentumScore + posScore + targetBonus + poise
         }
@@ -3185,6 +3613,10 @@ export class Match {
         if (this.offside.has(winner.i)) {
           this.stats[winner.team].offsides++
           this.begin('Offside', 1 - winner.team, winner.pos.x, winner.pos.z)
+          return
+        }
+        if (this.wantsHeader(winner)) {
+          this.headBall(winner)
           return
         }
         const wd = this.dir(winner.team)
@@ -3215,6 +3647,7 @@ export class Match {
           if (wasOpponent) this.playerMetrics[winner.i].tackles++
           this.lastKickSpeed = vel.length()
           this.headerAt = this.time
+          this.cornerUntil = this.marksAt = -1
           this.tickSounds.push('header')
           return
         }
@@ -3222,7 +3655,8 @@ export class Match {
         if (
           this.distance(winner.team, p.x) < 14.5 &&
           Math.abs(p.z) < 11.5 &&
-          (((this.receiving || this.looseApproach) &&
+          ((winner.team === 0 && this.kickerTeam === 0 && this.ease > 0 && this.time < this.cornerUntil) ||
+((this.receiving || this.looseApproach) &&
             winner.i === this.control &&
             (this.firstTouch?.action === 'shot' || this.charge >= 0)) ||
             ((winner.team === 1 || this.auto) &&
@@ -3257,6 +3691,7 @@ export class Match {
         this.passSpot = null
         this.lastKickSpeed = vel.length()
         this.headerAt = this.time
+        this.cornerUntil = this.marksAt = -1
         this.tickSounds.push('header')
         return
       }
@@ -3264,7 +3699,7 @@ export class Match {
     for (let ni = 0; ni < _flyNearby.length; ni++) {
       const actor = _flyNearby[ni]
       if (
-        (leaving && actor.role && p.y > 1.2) ||
+        (leaving && actor.i === this.lastTouch && p.y > 1.2) ||
         actor.stun > 0.01 ||
         this.time - actor.kick < 0.2 ||
         (actor.i === this.lastTouch && this.flight < 0.26)
@@ -3285,9 +3720,12 @@ export class Match {
         (p.x - actor.pos.x) * -d > 0.38 || ((p.x - actor.pos.x) * -d > 0.22 && p.y > 1.85)
       if (
         gk &&
-        !pastKeeper &&
-        dist < 0.66 + reaching * (0.47 + 0.18 * longShot) &&
-        p.y < 1.96 + (0.35 + 0.12 * longShot) * Math.max(reaching, overhead)
+        (met ??
+          (!pastKeeper &&
+            // A shot is saved where the gloves are, not a metre before it gets to them.
+            (!this.shot || (p.x - actor.pos.x) * d < 0.55) &&
+            dist < 0.66 + reaching * (0.47 + 0.18 * longShot) &&
+            p.y < 1.96 + (0.35 + 0.12 * longShot) * Math.max(reaching, overhead)))
       ) {
         actor.height = cap(p.y, 0.2, 2.3)
         if (actor.height < 0.52 && !actor.dive)
@@ -3315,7 +3753,11 @@ export class Match {
         this.lastSaveSpeed = speed
         this.lastImpactSpeed = speed
         if (speed > 9) this.tickSounds.push('save')
-        const isParry = speed > 16 && (dist > 0.73 || speed > 23 || reaching > 0.44)
+        // Firm shots are not always held, least of all with a wet ball.
+        const ground = feel[this.surface].weather
+        const slips = speed > 11 && wasShot &&
+          (wobble(this.time * 2.3, actor.i + speed) + 1) / 2 < (ground === 'rain' ? 0.32 : ground === 'snow' ? 0.22 : 0.12)
+        const isParry = slips || (speed > 16 && (dist > 0.73 || speed > 23 || reaching > 0.44))
         if (wasShot && actor.team !== this.kickerTeam && onTarget) {
           if (isParry || reaching > 0.35 || speed > 18) {
             this.emotePlayer = actor.i
@@ -3372,9 +3814,20 @@ export class Match {
         this.take(actor, true)
         return
       }
+      if (!gk && !this.shot && p.y > 1.42 && dist < 1.3 && this.wantsHeader(actor) && !this.offside.has(actor.i)) {
+        // Meet it at the forehead: when it is on him, or at the last moment before it goes by.
+        const closing = (actor.pos.x - p.x) * vel.x + (actor.pos.z - p.z) * vel.z
+        if (p.y < highestHeader && dist < 0.95 && ((dist < 0.36 && p.y < 2.16) || closing <= 0 || (p.y < 1.72 && vel.y < 0))) {
+          this.headBall(actor)
+          return
+        }
+        if (closing > 0) continue
+      }
       const facingBall = ((p.x - actor.pos.x) * actor.face.x +
         (p.z - actor.pos.z) * actor.face.z) / Math.max(0.01, dist)
-      const reach = 0.87 + 0.12 * facingBall + (actor.i === this.target ? 0.09 : 0)
+      // Below Pro your side reads a loose pass a little sooner and theirs a little later.
+      const read = actor.team === this.kickerTeam ? 0 : (actor.team ? -0.2 : 0.3) * this.ease
+      const reach = 0.87 + 0.12 * facingBall + (actor.i === this.target ? 0.09 : 0) + read
       if (
         !gk &&
         dist < (this.shot ? 0.43 : reach) &&
@@ -3408,7 +3861,8 @@ export class Match {
           !this.offside.has(actor.i) &&
           this.distance(actor.team, p.x) < 14.5 &&
           Math.abs(p.z) < 11.5 &&
-          (((this.receiving || this.looseApproach) &&
+          ((actor.team === 0 && this.kickerTeam === 0 && this.ease > 0 && this.time < this.cornerUntil) ||
+((this.receiving || this.looseApproach) &&
             actor.i === this.control &&
             (this.firstTouch?.action === 'shot' || this.charge >= 0)) ||
             ((actor.team === 1 || this.auto) &&
@@ -3432,6 +3886,7 @@ export class Match {
           } else if (knockDir.lengthSq() < 1e-4) knockDir.set(d, 0, 0)
           else knockDir.normalize()
           const opponent = actor.team !== this.kickerTeam
+          this.possession = actor.team
           vel.multiplyScalar(opponent ? 0.24 : 0.18).addScaledVector(knockDir, inOwnBox ? 5.2 : opponent ? 2.6 : 1.7).setY(inOwnBox ? 2.1 : 0.3)
           actor.header = 0
           this.lastTouch = actor.i
@@ -3451,6 +3906,7 @@ export class Match {
           this.passSpot = null
           this.lastKickSpeed = vel.length()
           this.headerAt = this.time
+          this.cornerUntil = this.marksAt = -1
           this.tickSounds.push('header')
         } else if (
           !this.shot &&
@@ -3632,79 +4088,18 @@ export class Match {
     const path = this.celebrationRun
     const across = v(path.z, -path.x)
     const b = this.ball
-    // Realistic goal-net bag deceleration across all 4 net boundaries (back, top, left/right side netting)
-    // with spring-damper catching, damped boundary bounces, and continued visual ball spin.
+    // The net gives, takes the pace off the ball and lets it drop. src/netShape.ts draws the same net.
     const preNetSpeed = b.v.length()
-    const maxDepth = 1.69
-    const depth = (b.p.x - 52.5) * this.goalSide - 52.5
-    let touchedNet = false
-    if (depth > 1.48) {
-      touchedNet = true
-      const pen = depth - 1.48
-      const inwardVel = b.v.x * this.goalSide
-      b.v.x -= this.goalSide * (pen * 195 + Math.max(0, inwardVel) * 14.5) * h
-      b.v.y *= Math.exp(-h * 5.5)
-      b.v.z *= Math.exp(-h * 6.5)
-    }
-    if (depth >= 0 && Math.abs(b.p.z) > 3.28) {
-      touchedNet = true
-      const sideSign = Math.sign(b.p.z)
-      const sidePen = Math.abs(b.p.z) - 3.28
-      const outwardZ = b.v.z * sideSign
-      b.v.z -= sideSign * (sidePen * 170 + Math.max(0, outwardZ) * 13.5) * h
-      b.v.x *= Math.exp(-h * 6.0)
-      b.v.y *= Math.exp(-h * 4.5)
-    }
-    if (depth >= 0 && b.p.y > 2.22) {
-      touchedNet = true
-      const topPen = b.p.y - 2.22
-      b.v.y -= (topPen * 155 + Math.max(0, b.v.y) * 12.5) * h
-      b.v.x *= Math.exp(-h * 5.5)
-      b.v.z *= Math.exp(-h * 5.5)
-    }
-    b.v.y -= 9.81 * h
-    let nextX = b.p.x + b.v.x * h
-    const nextDepth = (nextX - 52.5) * this.goalSide - 52.5
-    if (nextDepth >= 0) {
-      if (nextDepth > maxDepth) {
-        touchedNet = true
-        nextX = 52.5 + (52.5 + maxDepth) * this.goalSide
-        if (b.v.x * this.goalSide > 0) b.v.x *= -0.18
-      }
-      const nextZ = b.p.z + b.v.z * h
-      if (Math.abs(nextZ) > 3.52) {
-        touchedNet = true
-        const sideSign = Math.sign(nextZ)
-        b.p.z = sideSign * 3.52
-        if (b.v.z * sideSign > 0) b.v.z *= -0.22
-      } else {
-        b.p.z = nextZ
-      }
-      const nextY = b.p.y + b.v.y * h
-      if (nextY > 2.38) {
-        touchedNet = true
-        b.p.y = 2.38
-        if (b.v.y > 0) b.v.y *= -0.2
-      } else {
-        b.p.y = Math.max(R, nextY)
-      }
-    } else {
-      b.p.z = cap(b.p.z + b.v.z * h, -34, 34)
-      b.p.y = Math.max(R, b.p.y + b.v.y * h)
-    }
-    b.p.x = nextX
+    const touchedNet = catchBall(b.p, b.v, this.goalSide > 0 ? 1 : -1, h)
     if (touchedNet && !this.netHit) {
       this.netHit = true
       this.lastNetSpeed = preNetSpeed
       this.lastImpactSpeed = preNetSpeed
       this.tickSounds.push('net')
     }
-    b.v.x *= Math.exp(-h * (touchedNet ? 3.8 : 1.6))
-    b.v.z *= Math.exp(-h * (touchedNet ? 4.2 : 2.1))
+    b.v.x *= Math.exp(-h * 1.6)
+    b.v.z *= Math.exp(-h * 2.1)
     if (b.p.y <= R + 1e-5) {
-      b.p.y = R
-      if (Math.abs(b.v.y) < 0.35) b.v.y = 0
-      else b.v.y = Math.abs(b.v.y) * 0.34
       b.v.x *= Math.exp(-h * 2.4)
       b.v.z *= Math.exp(-h * 2.4)
     }
@@ -3780,6 +4175,13 @@ export class Match {
     this.timer += h
     this.switchTime -= h
     this.lastInput = input
+    if (this.firstTouch && this.time > this.firstTouch.until) this.firstTouch = null
+    this.chaseTime = input.chase ? this.chaseTime + h : 0
+    if (!this.stickFree) {
+      const tilt = Math.hypot(input.x, input.z)
+      const was = Math.hypot(this.passStickX, this.passStickZ)
+      this.stickFree = tilt < 0.2 || input.x * this.passStickX + input.z * this.passStickZ < 0.8 * tilt * was
+    }
     if (this.phase === 'goal') {
       this.celebrate(h)
       return
@@ -3823,7 +4225,7 @@ export class Match {
           p.face.copy(this.ball.p).sub(p.pos).setY(0).normalize()
         }
       }
-      const restartDelay =
+      const restartDelay = this.duel ? this.duel.wait :
         this.restart === 'Kick-off' ||
         this.restart === 'Penalty' ||
         (this.restart === 'Free kick' && this.hasWall)
@@ -3849,6 +4251,7 @@ export class Match {
       return
     this.stats[this.possession].seconds += h
     this.stats[this.possession].possessionTime += h
+    let flightStep = h
     if (this.pending) {
       const k = this.pending
       // During a run-up only the player moves. Decelerate into the plant
@@ -3875,8 +4278,17 @@ export class Match {
         const settle = smooth(t)
         _carryOld.copy(this.ball.p)
         this.ball.p.lerpVectors(k.from, k.spot, settle).addScaledVector(travel, progress - settle)
-        this.rollWithPlayer(_carryOld, h)
       } else this.ball.p.lerpVectors(k.from, k.spot, smooth(1 - (k.at - this.time) / 0.12))
+      if (k.arc && k.strikeYaw !== undefined) {
+        const u = smooth(1 - (k.at - this.time) / k.arc.duration)
+        const angle = k.strikeYaw + k.arc.angle * (1 - u * u * u)
+        // Leave one ball radius of clearance around the planted toe on a sharp turn.
+        const radius = MathUtils.lerp(k.arc.radius, 0.56, u) +
+          R * 4 * u * (1 - u) * smooth((Math.abs(k.arc.angle) - 0.6) / 1.3)
+        this.ball.p.x = this.holder.pos.x + radius * Math.sin(angle)
+        this.ball.p.z = this.holder.pos.z + radius * Math.cos(angle)
+      }
+      if (k.stride) this.rollWithPlayer(_carryOld, h)
       if (k.throwIn) {
         const face = this.holder.face
         const delta = Math.atan2(k.velocity.x, k.velocity.z) - Math.atan2(face.x, face.z)
@@ -3902,7 +4314,11 @@ export class Match {
         if (t > 0) this.holder.holding = false
         this.ball.p.lerpVectors(k.from, k.spot, t / drop).setY(k.from.y - 4.905 * t * t)
       }
-      if (this.time >= k.at) this.launch()
+      if (this.time >= k.at) {
+        // Only the fraction of this tick after contact belongs to the outgoing ball.
+        flightStep = Math.min(h, this.time - k.at)
+        this.launch()
+      }
     }
     if (this.holder && !this.pending) {
       this.held += h
@@ -3927,14 +4343,22 @@ export class Match {
             ? 0.42 + 0.1 * smooth((distToGoal - 16) / 16)
             : 0.65 + 0.23 * smooth((distToGoal - 32) / 48)) + rookieBoost
       }
-      if (cpu && !this.holder.stun && this.held > minHold && this.time >= this.nextAI)
+      // Eight seconds in the hands is the law, so an idle keeper clears it themselves.
+      const overdue = !cpu && this.holder.holding && this.held > 8
+      if (((cpu && this.held > minHold) || overdue) && !this.holder.stun && this.time >= this.nextAI)
         this.think(this.holder)
     }
     this.officiate(h)
     this.updatePlayers(h, input)
     if (this.phase !== 'play' || this.incident) return
-    if (!this.holder) this.fly(h)
-    else if (!this.pending) {
+    if (!this.holder) {
+      if (flightStep > 0) this.fly(flightStep)
+      // Saved, off the frame, in the net or out of play: from here on it is an ordinary ball.
+      if (this.duel?.struck && !(this.shot && this.phase === 'play')) {
+        this.duel = null
+        if (!this.holder) this.control = this.nearest(0, this.ball.p)
+      }
+    } else if (!this.pending) {
       this.carry(h)
       this.boundary()
     }

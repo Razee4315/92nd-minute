@@ -1,4 +1,4 @@
-import { Kit, Layer, makeRandom, mixHex, shadeHex, type P } from './skarduKit'
+import { facades, Kit, Layer, makeRandom, mixHex, shadeHex, type P } from './skarduKit'
 import { letter } from './skarduLetters'
 import type { Crowd } from './skarduCrowd'
 import type { Cutouts } from './skarduTrees'
@@ -40,16 +40,23 @@ export function house(kit: Kit, crowd: Crowd | null, random: () => number, x: nu
         const door = s === 0 && !shutters && i === Math.floor(n / 2)
         const ww = shop ? (w / n) * 0.78 : door ? 1.1 : 1.5, y1 = y0 + (shop || door ? 0.08 : 0.95), y2 = y0 + (shop || door ? 2.45 : 2.35)
         kit.quad([cx - ww / 2 - 0.12, y1 - 0.08, f + 0.02], [cx + ww / 2 + 0.12, y1 - 0.08, f + 0.02], [cx + ww / 2 + 0.12, y2 + 0.12, f + 0.02], [cx - ww / 2 - 0.12, y2 + 0.12, f + 0.02], shop ? shadeHex(trim, 0.8) : mixHex(trim, 0x6d4630, 0.55))
-        kit.quad([cx - ww / 2, y1, f + 0.04], [cx + ww / 2, y1, f + 0.04], [cx + ww / 2, y2, f + 0.04], [cx - ww / 2, y2, f + 0.04], shop ? [0x8f9aa0, 0x5f8f96, 0xa58a5c][i % 3] : door ? 0x5a3d2b : [0x33414b, 0x2b333a, 0x47555c][Math.floor(random() * 3)], shop ? { layer: Layer.tin, ao: [0.8, 0.9] } : { ao: [1, 0.7] })
+        const glass = shop ? [0x8f9aa0, 0x5f8f96, 0xa58a5c][i % 3] : door ? 0x5a3d2b : [0x33414b, 0x2b333a, 0x47555c][Math.floor(random() * 3)]
+        // Every house has its own kind of window, and now and then one that was replaced.
+        const kind = Math.abs(Math.floor(x * 3 + z * 5)) + (glass === 0x47555c ? 1 : 0)
+        const at = [[cx - ww / 2, y1, f + 0.04], [cx + ww / 2, y1, f + 0.04], [cx + ww / 2, y2, f + 0.04], [cx - ww / 2, y2, f + 0.04]] as const
+        if (facades()) kit.panel(...at, shop || door ? Layer.door : Layer.window, shop ? 2 + ((i + kind) % 2) : door ? kind % 2 : kind % 4)
+        else kit.quad(...at, glass, shop ? { layer: Layer.tin, ao: [0.8, 0.9] } : { ao: [1, 0.7] })
         if (!shop && !door) for (const m of [-0.25, 0.25])
-          kit.quad([cx + m - 0.04, y1, f + 0.05], [cx + m + 0.04, y1, f + 0.05], [cx + m + 0.04, y2, f + 0.05], [cx + m - 0.04, y2, f + 0.05], mixHex(trim, 0x6d4630, 0.4))
+          if (facades()) kit.panel([cx + m - 0.04, y1, f + 0.05], [cx + m + 0.04, y1, f + 0.05], [cx + m + 0.04, y2, f + 0.05], [cx + m - 0.04, y2, f + 0.05], Layer.window, kind % 4, [(m - 0.04) / ww + 0.5, 0, (m + 0.04) / ww + 0.5, 1])
+          else kit.quad([cx + m - 0.04, y1, f + 0.05], [cx + m + 0.04, y1, f + 0.05], [cx + m + 0.04, y2, f + 0.05], [cx + m - 0.04, y2, f + 0.05], mixHex(trim, 0x6d4630, 0.4))
       }
       for (const [px, sign] of [[l, -1], [r, 1]] as const) {
         if (d < 5) continue
         const cz = (random() - 0.5) * d * 0.4
         const q: P[] = [[px + sign * 0.03, y0 + 0.95, cz - 0.7], [px + sign * 0.03, y0 + 0.95, cz + 0.7], [px + sign * 0.03, y0 + 2.3, cz + 0.7], [px + sign * 0.03, y0 + 2.3, cz - 0.7]]
-        if (sign < 0) kit.quad(q[0], q[1], q[2], q[3], 0x343f47)
-        else kit.quad(q[1], q[0], q[3], q[2], 0x343f47)
+        const side = sign < 0 ? [q[0], q[1], q[2], q[3]] as const : [q[1], q[0], q[3], q[2]] as const
+        if (facades()) kit.panel(...side, Layer.window, Math.abs(Math.floor(x * 3 + z * 5)) % 4)
+        else kit.quad(...side, 0x343f47)
       }
     }
     if (roof !== undefined) {
@@ -96,7 +103,7 @@ function pylon(kit: Kit, x: number, y: number, z: number, h: number) {
   for (const k of [0.82, 0.92]) kit.box(x - 0.9, x + 0.9, y + h * k, y + h * k + 0.08, z - 0.05, z + 0.05, steel)
 }
 
-export function buildTown(kit: Kit, crowd: Crowd, cuts: Cutouts) {
+export function buildTown(kit: Kit, crowd: Crowd, cuts: Cutouts, fence: Kit) {
   const random = makeRandom(3307)
 
   // ------------------------------------------------ near side: broad pale steps
@@ -141,31 +148,35 @@ export function buildTown(kit: Kit, crowd: Crowd, cuts: Cutouts) {
   }
   for (let i = 0; i < 130; i++) crowd.stand(L + 2 + random() * (R - L - 4), high, zEnd + 0.5 + random() * 2.6, 1, 0.95)
 
-  // The bright green block everyone knows, with its yellow bays.
+  // The tall block, plastered like its neighbours. It used to be bright green, which looked
+  // like a texture that had failed to load.
   {
     const x = 84, z = 78, w = 18, d = 15, h = 13.2, y = high
-    const green = 0x46cf3c, dark = 0x2f3a33
+    const plaster = 0xe2d6bd, dark = 0x2f3a33
     kit.blockers.push([x - w / 2, x + w / 2, y + h, z - d / 2, z + d / 2])
     kit.local(x, y, z, Math.PI, () => {
       const l = -w / 2, r = w / 2, f = d / 2, b = -d / 2
-      kit.box(l, r, 0, h, b, f, green, { layer: Layer.plaster, ao: [0.7, 1] }, 'u', 0xc9c4b8, Layer.concrete)
+      kit.box(l, r, 0, h, b, f, plaster, { layer: Layer.plaster, ao: [0.7, 1] }, 'u', 0xc9c4b8, Layer.concrete)
       for (let s = 0; s < 4; s++) {
         const y1 = s * 3.3
         kit.box(l - 0.3, r + 0.3, y1 + 2.95, y1 + 3.3, b - 0.1, f + 0.55, 0xdaf3cf, { ao: [0.6, 1] })
         for (let i = 0; i < 5; i++) {
           const cx = l + 1.9 + i * 3.55
-          kit.quad([cx - 1.25, y1 + 0.5, f + 0.03], [cx + 1.25, y1 + 0.5, f + 0.03], [cx + 1.25, y1 + 2.75, f + 0.03], [cx - 1.25, y1 + 2.75, f + 0.03], i % 2 ? 0xf0c92f : dark, { ao: [0.9, 0.65] })
-          kit.quad([cx - 0.95, y1 + 0.8, f + 0.05], [cx + 0.95, y1 + 0.8, f + 0.05], [cx + 0.95, y1 + 2.6, f + 0.05], [cx - 0.95, y1 + 2.6, f + 0.05], 0x33444a, { ao: [1, 0.7] })
+          kit.quad([cx - 1.25, y1 + 0.5, f + 0.03], [cx + 1.25, y1 + 0.5, f + 0.03], [cx + 1.25, y1 + 2.75, f + 0.03], [cx - 1.25, y1 + 2.75, f + 0.03], i % 2 ? 0xb98d62 : dark, { ao: [0.9, 0.65] })
+          const pane = [[cx - 0.95, y1 + 0.8, f + 0.05], [cx + 0.95, y1 + 0.8, f + 0.05], [cx + 0.95, y1 + 2.6, f + 0.05], [cx - 0.95, y1 + 2.6, f + 0.05]] as const
+          if (facades()) kit.panel(...pane, Layer.window, (i * 3 + s) % 5 === 0 ? 0 : 1)
+          else kit.quad(...pane, 0x33444a, { ao: [1, 0.7] })
         }
         for (const s2 of [-1, 1]) for (let i = 0; i < 3; i++) {
           const cz = b + 2.6 + i * 4.6, px = s2 * (w / 2 + 0.03)
           const q: P[] = [[px, y1 + 0.8, cz - 1], [px, y1 + 0.8, cz + 1], [px, y1 + 2.6, cz + 1], [px, y1 + 2.6, cz - 1]]
-          if (s2 < 0) kit.quad(q[0], q[1], q[2], q[3], 0x33444a)
-          else kit.quad(q[1], q[0], q[3], q[2], 0x33444a)
+          const side = s2 < 0 ? [q[0], q[1], q[2], q[3]] as const : [q[1], q[0], q[3], q[2]] as const
+          if (facades()) kit.panel(...side, Layer.window, 1)
+          else kit.quad(...side, 0x33444a)
         }
       }
       kit.box(-3, 2, h, h + 2.6, b + 1, b + 6, 0xd4cfc3, { layer: Layer.plaster, ao: [0.7, 1] })
-      kit.box(l, r, h, h + 0.8, f - 0.2, f, 0x57d64c, {}, 'u')
+      kit.box(l, r, h, h + 0.8, f - 0.2, f, 0xcfc2a8, {}, 'u')
     })
     for (let i = 0; i < 16; i++) crowd.stand(x - w / 2 + 1 + random() * (w - 2), y + h, z - d / 2 + 0.7, 1)
   }
@@ -217,10 +228,10 @@ export function buildTown(kit: Kit, crowd: Crowd, cuts: Cutouts) {
   const fx = 113.2, fh = 4.5
   kit.box(fx - 0.18, fx + 0.18, 0, 0.42, -44, 38, 0xd9cdb6, { layer: Layer.limewash, ao: [0.55, 1] })
   for (let z = -44; z <= 38.1; z += 4.1) {
-    kit.box(fx - 0.05, fx + 0.05, 0.4, fh + 0.1, z - 0.05, z + 0.05, 0x77756f, {}, 'u')
-    if (z < 37) kit.mesh(fx, z, fx, z + 4.1, 0.42, fh)
+    fence.box(fx - 0.05, fx + 0.05, 0.4, fh + 0.1, z - 0.05, z + 0.05, 0x77756f, {}, 'u')
+    if (z < 37) fence.mesh(fx, z, fx, z + 4.1, 0.42, fh)
   }
-  for (const y of [0.5, 2.4, fh]) kit.box(fx - 0.035, fx + 0.035, y - 0.035, y + 0.035, -44, 38, 0x82807a, {}, 'fb')
+  for (const y of [0.5, 2.4, fh]) fence.box(fx - 0.035, fx + 0.035, y - 0.035, y + 0.035, -44, 38, 0x82807a, {}, 'fb')
   for (let row = 0; row < 6; row++) {
     const x = fx + 1.1 + row * 0.95, y = row * 0.24
     kit.box(x - 0.45, x + 0.5, 0, y + 0.02, -44, 38, 0xa8967a, { layer: Layer.earth, ao: [0.5, 0.8] }, 'ubfr')

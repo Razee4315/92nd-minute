@@ -333,6 +333,10 @@ function shell(close: boolean) {
 }
 const detailed = shell(true),
   distant = shell(false)
+/** A bright ball for snow. White keeps the print as it is. */
+export function tintBall(hex: number) {
+  for (const o of [detailed, distant]) (o.material as T.MeshStandardMaterial).color.setHex(hex)
+}
 export function matchBall(p: V, q: T.Quaternion, t: number) {
   const near = camera.position.distanceToSquared(p) < (detail.value === 0 ? 16 : 36)
   detailed.visible = near

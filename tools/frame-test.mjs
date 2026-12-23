@@ -27,6 +27,7 @@ try {
   await p.locator('#playMatch').click()
   const ground = process.env.MATCH_GROUND ?? 'night'
   await p.locator('#ground').selectOption(ground)
+  await p.locator('#weather').selectOption(process.env.MATCH_WEATHER ?? 'sunny')
   await p.locator('#duration').selectOption('2')
   await p.locator('#next').click()
   await p.locator('#start').click()

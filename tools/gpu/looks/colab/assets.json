@@ -1,0 +1,233 @@
+{
+ "licence": "CC0 1.0, https://polyhaven.com/license",
+ "files": {
+  "soil_diff_1k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_diff_1k.jpg",
+   "md5": "9a7970ae5c1a633a99aeb16d7aff4ff4",
+   "size": 905761
+  },
+  "soil_diff_2k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_diff_2k.jpg",
+   "md5": "88d90fa831bf0ad67d6077c1dc626ce7",
+   "size": 3640011
+  },
+  "soil_nor_1k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_nor_gl_1k.jpg",
+   "md5": "d91771dd45ae9d0d8c8ac628fc21b3cf",
+   "size": 1304289
+  },
+  "soil_nor_2k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_nor_gl_2k.jpg",
+   "md5": "c36ef3f089e4747ecee760c3a5aab567",
+   "size": 5001869
+  },
+  "soil_ao_1k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_ao_1k.jpg",
+   "md5": "75ddc74f4061b32efcbfd806b0e62a1e",
+   "size": 933968
+  },
+  "soil_ao_2k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_ao_2k.jpg",
+   "md5": "4b6b14d063b3c428be046020dcf61aaa",
+   "size": 3356003
+  },
+  "soil_disp_1k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_disp_1k.jpg",
+   "md5": "5f954778e71faee3e2535d7248af98ae",
+   "size": 509088
+  },
+  "soil_disp_2k": {
+   "asset": "stadium_limestone_gravel_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_disp_2k.jpg",
+   "md5": "c0f46f214e4c50a95be963cd9e05b700",
+   "size": 1487693
+  },
+  "soil2_diff_1k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/baseball_playground/baseball_playground_diff_1k.jpg",
+   "md5": "032c577d7c54de5e8e7909765e43581d",
+   "size": 590006
+  },
+  "soil2_diff_2k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/baseball_playground/baseball_playground_diff_2k.jpg",
+   "md5": "97bd29a73a7fdcd10772ea62be02fa05",
+   "size": 2768106
+  },
+  "soil2_nor_1k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/baseball_playground/baseball_playground_nor_gl_1k.jpg",
+   "md5": "7fff1952467d5324c83ad56f05e66038",
+   "size": 1058573
+  },
+  "soil2_nor_2k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/baseball_playground/baseball_playground_nor_gl_2k.jpg",
+   "md5": "0397e72fda6a734ce3c06e8eabe2d5fb",
+   "size": 4312389
+  },
+  "soil2_ao_1k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/baseball_playground/baseball_playground_ao_1k.jpg",
+   "md5": "a7f55f8ef9c0a9e1b548ab2e63997680",
+   "size": 561395
+  },
+  "soil2_ao_2k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/baseball_playground/baseball_playground_ao_2k.jpg",
+   "md5": "71f06cabaf626ee336e04a0021f47ec9",
+   "size": 2203306
+  },
+  "soil2_disp_1k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/baseball_playground/baseball_playground_disp_1k.jpg",
+   "md5": "10e0e3e9c7fa1ebe3e5f0f67c3400e0d",
+   "size": 563888
+  },
+  "soil2_disp_2k": {
+   "asset": "baseball_playground",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/baseball_playground/baseball_playground_disp_2k.jpg",
+   "md5": "abeff959d69242e47c0db27f5bdd5132",
+   "size": 1773815
+  },
+  "snow_diff_1k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_02/snow_02_diff_1k.jpg",
+   "md5": "fc54766c6b36ff298699115a619d440b",
+   "size": 325497
+  },
+  "snow_diff_2k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_diff_2k.jpg",
+   "md5": "5541e5601951b071691238ddc70632c0",
+   "size": 1314409
+  },
+  "snow_nor_1k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_02/snow_02_nor_gl_1k.jpg",
+   "md5": "f16b5701f9ad521cdd6af10c1d6d2b48",
+   "size": 1081858
+  },
+  "snow_nor_2k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_nor_gl_2k.jpg",
+   "md5": "ef128fbdf1b31932c792eb6472c84574",
+   "size": 4761595
+  },
+  "snow_ao_1k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_02/snow_02_ao_1k.jpg",
+   "md5": "c3cbf062262bc7ac6ecc9099ac81b4a3",
+   "size": 289832
+  },
+  "snow_ao_2k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_ao_2k.jpg",
+   "md5": "7d41f091dd46e66d6023804d030e682c",
+   "size": 1356103
+  },
+  "snow_disp_1k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_02/snow_02_disp_1k.jpg",
+   "md5": "d2133b5c5a7fb3515ae538ceb4e25308",
+   "size": 143888
+  },
+  "snow_disp_2k": {
+   "asset": "snow_02",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_disp_2k.jpg",
+   "md5": "c7c8e7848b76819012cbac660a90a61c",
+   "size": 432399
+  },
+  "trodden_diff_1k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_floor/snow_floor_diff_1k.jpg",
+   "md5": "47e32b0128c41d3c8f7bffbc32377a47",
+   "size": 987280
+  },
+  "trodden_diff_2k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_floor/snow_floor_diff_2k.jpg",
+   "md5": "b8c3bb29d8b0e327550674d2e6b15a35",
+   "size": 4009804
+  },
+  "trodden_nor_1k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_floor/snow_floor_nor_gl_1k.jpg",
+   "md5": "92e513995894d27c846e0473ef6efa69",
+   "size": 1061278
+  },
+  "trodden_nor_2k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_floor/snow_floor_nor_gl_2k.jpg",
+   "md5": "f0a91ebad3074600bc63da8081e288e5",
+   "size": 4563856
+  },
+  "trodden_ao_1k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_floor/snow_floor_ao_1k.jpg",
+   "md5": "9926bcd7e1acffb1ff998713322eb17d",
+   "size": 510175
+  },
+  "trodden_ao_2k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_floor/snow_floor_ao_2k.jpg",
+   "md5": "d2c615a62d85d7429709e84628d22ac7",
+   "size": 2147023
+  },
+  "trodden_disp_1k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_floor/snow_floor_disp_1k.jpg",
+   "md5": "b84d78c11600f3c2f7b13edbaf1b5a2d",
+   "size": 334727
+  },
+  "trodden_disp_2k": {
+   "asset": "snow_floor",
+   "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_floor/snow_floor_disp_2k.jpg",
+   "md5": "440ec65782d8bbb968f769755d54d25e",
+   "size": 1088790
+  },
+  "sunny_sky_1k": {
+   "asset": "kloofendal_48d_partly_cloudy_puresky",
+   "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_48d_partly_cloudy_puresky_1k.hdr",
+   "md5": "c69498687e876bf68d2a8b8a62234eb9",
+   "size": 1435119
+  },
+  "sunny_sky_8k": {
+   "asset": "kloofendal_48d_partly_cloudy_puresky",
+   "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/8k/kloofendal_48d_partly_cloudy_puresky_8k.hdr",
+   "md5": "28091ec4839b564f57f780c316d6e9fd",
+   "size": 74844926
+  },
+  "rain_sky_1k": {
+   "asset": "overcast_soil_puresky",
+   "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/overcast_soil_puresky_1k.hdr",
+   "md5": "7fbca6264f4618a787092b9e1679a578",
+   "size": 1195816
+  },
+  "rain_sky_8k": {
+   "asset": "overcast_soil_puresky",
+   "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/8k/overcast_soil_puresky_8k.hdr",
+   "md5": "26570377f6ce8eec5ee6d0d789527b6d",
+   "size": 59735239
+  },
+  "snow_sky_1k": {
+   "asset": "snow_field_2_puresky",
+   "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/snow_field_2_puresky_1k.hdr",
+   "md5": "eb0c783f3358a8d1dcdbe263b0e9d342",
+   "size": 1012239
+  },
+  "snow_sky_8k": {
+   "asset": "snow_field_2_puresky",
+   "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/8k/snow_field_2_puresky_8k.hdr",
+   "md5": "390cf262e62a82686101806f8dc5c8b3",
+   "size": 60714612
+  }
+ }
+}

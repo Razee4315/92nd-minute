@@ -133,6 +133,7 @@ body:has(.match) canvas {
   transform: scale(var(--open, 1));
 }
 #carrierName {
+  margin-top: -6px;
   padding: 3px 7px 4px;
   border-radius: 3px;
   color: var(--ink);
@@ -176,7 +177,8 @@ body:has(.match) canvas {
 #notice.keeper {
   left: var(--edge);
   transform: none;
-  max-width: 35vw;
+  justify-content: flex-start;
+  max-width: min(56vw, 460px);
 }
 
 /* Power */
@@ -317,6 +319,13 @@ body:has(.match) canvas {
   justify-content: flex-end;
   gap: 6px;
   max-width: 42%;
+}
+/* Once the keys are familiar they step back. Pausing always lists them. */
+#shortcuts {
+  transition: opacity 0.6s;
+}
+#shortcuts.quiet {
+  opacity: 0.38;
 }
 #shortcuts span {
   display: flex;
@@ -857,8 +866,11 @@ body:has(.match) canvas {
     font-size: 15px;
     padding: 6px 12px 7px;
   }
+  /* Above the action: a thumb on Shoot must never hide the shooter behind their own power bar. */
   #strength {
-    bottom: max(25%, 106px);
+    top: calc(var(--under-bar) + 6px);
+    bottom: auto;
+    width: min(300px, 44vw);
   }
 }
 @media (max-height: 540px) {
@@ -867,9 +879,9 @@ body:has(.match) canvas {
     --under-bar: calc(var(--bar-top) + 48px);
   }
   #scorebug {
-    height: 34px;
+    height: 38px;
     font-size: 15px;
-    line-height: 34px;
+    line-height: 38px;
   }
   #scorebug > * {
     padding: 0 8px;
@@ -899,7 +911,7 @@ body:has(.match) canvas {
     max-width: 27vw;
   }
   #notice.keeper {
-    max-width: 30vw;
+    max-width: min(56vw, 440px);
   }
 }
 @media (max-aspect-ratio: 1/1) {

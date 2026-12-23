@@ -3,7 +3,6 @@ import { Vector3 as V } from 'three'
 import { squad, byNumber, gameBall, screen, referee, showCard } from './arena'
 import { scene, moveLights, camera, mesh, box } from './stage'
 import {
-  net,
   setLateDrama,
   setScoringClub,
   updateJumbotron,
@@ -13,12 +12,17 @@ import { stadiumMood, updateBallTelemetry } from './stadiumAtmosphere'
 import { render, quality } from './lens'
 import { indicators, liveTrail, resetIndicators, type TrailStyle } from './indicators'
 import { drawFlightGuide } from './flightGuide'
-import { playerHeight, smooth, throwCenter } from './play'
+import { playerHeight, smooth, throwCenter, throwLoad } from './play'
 import { sweet } from './freekick'
-import { booking, type Match, type Input } from './match'
+import type { Match, Input } from './match'
+import { cardArm, cardUp, gazeOf } from './foulScene'
+import type { Performance, Reaction } from './gestures'
 import type { LivePose, GoalkeepingPose } from './liveMotion'
 import { clearTurfBursts, emitTurfBurst, slideSpray } from './slideSpray'
 import { cutGrass } from './grass'
+import { clearEndFence } from './ground'
+import { feel } from './weather'
+import { clearPrints, tread } from './weatherView'
 import { createEmptyFrame, interpolateFrame, type Frame } from './replayMotion'
 import {
   createCameraRig,
@@ -51,11 +55,6 @@ type Cycle2CameraInput = CameraInput & {
 
 const cap = T.MathUtils.clamp
 
-const opposite = net.clone()
-opposite.position.x = 105
-opposite.scale.x = -1
-scene.add(opposite)
-for (const z of [-3.74, 3.74]) box(-2.16, 1.44, z, 0.055, 2.88, 0.055, 0x8b99ad)
 const spot = mesh(
   new T.RingGeometry(0.96, 1.04, 48),
   new T.MeshBasicMaterial({
@@ -89,6 +88,12 @@ const coarsePointer =
     ? matchMedia('(any-pointer: coarse)')
     : { matches: false }
 
+const reactions = new Set<string>(['appeal', 'protest', 'calm', 'hurt', 'warn', 'disbelief', 'dismiss'])
+const isReaction = (act: string): act is Reaction => reactions.has(act)
+/** Gestures that end on somebody else. */
+const reaches = new Set<Performance>(['pat', 'pull', 'help', 'helped'])
+const touchAt = new V()
+const gaze = new V()
 const frustum = new T.Frustum()
 const projection = new T.Matrix4()
 const boxTest = new T.Sphere(new V(), 2.85)
@@ -196,6 +201,7 @@ export function resetPitchEffects() {
   dropZone.visible = false
   slideSpray()
   clearTurfBursts()
+  clearPrints()
   grass()
   resetCameraRig(rig)
   wasLight.fill(0)
@@ -292,7 +298,9 @@ export function capture(m: Match, frame = createEmptyFrame(m.players.length)): F
     r.trap = p.trap
     r.trapHeight = p.trapHeight
     r.kickStyle = p.kickStyle
+    r.kickFoot = p.kickFoot
     r.header = p.header
+    r.stagger = p.stun
     const cp = p as Cycle2Footballer
     const cr = r as Cycle2RunnerFrame
     cr.shieldSide = cp.shieldSide ?? 0
@@ -316,6 +324,77 @@ function frameCamera(at: V) {
 
 const REF_TAN_HALF_FOV = Math.tan((38.5 * Math.PI) / 360)
 
+// Where each man is drawn. In a challenge the match lets two of them share a spot; the picture may not.
+const drawAt = Array.from({ length: 22 }, () => new V())
+const aside = Array.from({ length: 22 }, () => new V())
+const asideWant = Array.from({ length: 22 }, () => new V())
+let asideTime = -1
+function keepApart({ runners, time, owner, ball }: Frame, on: number) {
+  const dt = time - asideTime
+  asideTime = time
+  const blend = dt < 0 || dt > 0.25 ? 1 : 1 - Math.exp(-dt * 16)
+  for (let i = 0; i < runners.length; i++) asideWant[i].set(0, 0, 0)
+  if (on)
+    for (let i = 0; i < runners.length; i++) {
+      const a = runners[i]
+      if (a.sentOff || a.slide > 0 || a.fall > 0) continue
+      for (let j = i + 1; j < runners.length; j++) {
+        const b = runners[j]
+        const x = a.at.x - b.at.x, z = a.at.z - b.at.z
+        const d2 = x * x + z * z
+        if (d2 > 0.5 || b.sentOff || b.slide > 0 || b.fall > 0) continue
+        const d = Math.sqrt(d2)
+        // Face to face they need less room than shoulder to shoulder.
+        const by = Math.min(0.34, 0.7 - d)
+        const nx = d > 0.02 ? x / d : Math.cos(a.heading), nz = d > 0.02 ? z / d : -Math.sin(a.heading)
+        // Whoever is on the ball stays with it, and so does a man in the middle of his kick or header.
+        const firm = (r: Runner, k: number) => (k === owner || Math.abs(r.kicking) < 0.25 || Math.abs(r.header) < 0.2 ? 0.25 : 1)
+        const fa = firm(a, i), fb = firm(b, j)
+        asideWant[i].x += (nx * by * fa) / (fa + fb)
+        asideWant[i].z += (nz * by * fa) / (fa + fb)
+        asideWant[j].x -= (nx * by * fb) / (fa + fb)
+        asideWant[j].z -= (nz * by * fb) / (fa + fb)
+      }
+    }
+  // Chest and thigh go to a dropping ball: a short step under it as he takes it down.
+  const r = on && owner >= 0 ? runners[owner] : undefined
+  if (r && r.trap > 0 && r.trapHeight > 0.62 && r.trapHeight < 1.7) {
+    const x = ball.x - r.at.x, z = ball.z - r.at.z, far = Math.hypot(x, z)
+    const step = Math.min(0.34, Math.max(0, far - 0.34)) * smooth(r.trap / 0.5)
+    if (far > 0.1) {
+      asideWant[owner].x += (x / far) * step
+      asideWant[owner].z += (z / far) * step
+    }
+  }
+  for (let i = 0; i < runners.length; i++) {
+    aside[i].lerp(asideWant[i].clampLength(0, 0.36), blend)
+    if (aside[i].lengthSq() < 1e-6) aside[i].set(0, 0, 0)
+    drawAt[i].copy(runners[i].at).add(aside[i])
+  }
+}
+type Runner = Frame['runners'][number]
+const palm = new V()
+const elbow = new V()
+const handBall = new V()
+const facing = new V()
+/** A keeper about to throw has the ball in his throwing hand. The match only moves it from chest to release. */
+function inHand(r: Runner | undefined, ball: V) {
+  if (r && r.throwing < 0 && r.throwing > -0.46) {
+    facing.set(Math.sin(r.heading), 0, Math.cos(r.heading))
+    return throwLoad(handBall.copy(ball), facing, playerHeight(r.number) / 1.821, r.throwing)
+  }
+  if (!r || !r.holding || r.distribute < -0.29 || r.distribute > 0) return ball
+  const { group } = byNumber.get(r.number)!
+  const hand = group.getObjectByName('_R_Hand'), fore = group.getObjectByName('_R_Forearm')
+  if (!hand || !fore) return ball
+  hand.updateWorldMatrix(true, false)
+  palm.setFromMatrixPosition(hand.matrixWorld)
+  elbow.setFromMatrixPosition(fore.matrixWorld)
+  // On the fingers, a little beyond the wrist.
+  handBall.copy(palm).sub(elbow).normalize().multiplyScalar(0.15).add(palm)
+  handBall.y = Math.max(0.11, handBall.y)
+  return handBall.lerp(ball, 1 - smooth((r.distribute + 0.29) / 0.1) * (1 - smooth((r.distribute + 0.06) / 0.06)))
+}
 export function drawMatch(
   m: Match,
   s: Frame,
@@ -343,6 +422,7 @@ export function drawMatch(
   camInput.reducedMotion = noMotion.matches
   camInput.phase = m.pending?.fromSet && !replay ? 'restart' : m.phase
   camInput.restart = m.restart
+  camInput.penalty = m.restart === 'Penalty' && !m.auto && !replay ? (m.duel ? 'save' : 'score') : undefined
   camInput.live = m.live
   camInput.control = m.control
   camInput.charge = m.charge
@@ -387,6 +467,7 @@ export function drawMatch(
   camera.near = cam.near
   const focus = cam.focus
   frameCamera(focus)
+  clearEndFence(eye.x)
 
   // Scale LOD distance by FOV so light animation tracks screen-space player height consistently on phones.
   const fovScale = Math.tan((camera.fov * Math.PI) / 360) / REF_TAN_HALF_FOV
@@ -398,6 +479,7 @@ export function drawMatch(
   const lightExitSq = baseLightDistSq * 0.86
 
   const hero = s.runners[s.scorer]
+  keepApart(s, foul || goal >= 0 ? 0 : 1)
   const scoreboardTeam = s.scorer < 0 ? -1 : m.players[s.scorer].team
   const victimTeam = foul ? m.players[foul.victim].team : -1
 
@@ -414,6 +496,7 @@ export function drawMatch(
     if (absKick < impact) impact = absKick
 
     if (r.sentOff) continue
+    if (!replay) tread(i, r.at, r.heading, r.cycle, r.pace, r.slide > 0, time)
 
     let actor = cachedNumbers[i] === r.number ? cachedActors[i] : undefined
     if (!actor) {
@@ -434,25 +517,30 @@ export function drawMatch(
 
     let reaction: LivePose['reaction']
     let reactionTime = 0
-    if (foul) {
-      reactionTime = foul.age - 0.12 - (i % 5) * 0.06
-      if (i === foul.victim) {
-        reaction = 'hurt'
-      } else if (i === foul.offender) {
-        const dismissal = foul.card === 'second' ? booking.red : booking.first
-        const shocked = p.sentOff && foul.age >= dismissal
-        reaction = shocked ? 'disbelief' : 'protest'
-        reactionTime = foul.age - (shocked ? dismissal : 0.5)
-      } else if (p.role === 0) {
-        reaction = p.team === victimTeam ? 'appeal' : 'calm'
-        reactionTime -= 0.22
-      } else {
-        const arrived = foul.arrivals.has(i)
-        const distSq = r.at.distanceToSquared(foul.at)
-        if (arrived || distSq < 160) {
-          reaction = p.team === victimTeam ? 'appeal' : i % 2 ? 'calm' : 'protest'
-          if (arrived && distSq > 12) reaction = undefined
-          if (arrived) reactionTime -= 0.56 + (i % 3) * 0.18
+    let perform: LivePose['perform']
+    let performTime = 0
+    livePose.touch = undefined
+    livePose.zeal = 1
+    const part = foul?.parts[i]
+    if (part) {
+      const { act, since } = part.now
+      livePose.zeal = part.zeal
+      if (isReaction(act)) {
+        reaction = act
+        reactionTime = since
+      } else if (act) {
+        perform = act
+        performTime = since
+      }
+      if (part.touch >= 0 && perform && reaches.has(perform)) {
+        const other = runners[part.touch].at
+        if (r.at.distanceToSquared(other) > 1.9) perform = perform === 'helped' ? perform : undefined
+        else {
+          // Hand in hand on the way up, otherwise on his shoulder.
+          const joined = perform === 'help' || perform === 'helped'
+          livePose.touch = joined
+            ? touchAt.lerpVectors(r.at, other, 0.5).setY(0.62 + 0.42 * smooth((foul.age - foul.up) / 0.9))
+            : touchAt.lerpVectors(other, r.at, 0.16).setY(1.45)
         }
       }
     }
@@ -463,7 +551,7 @@ export function drawMatch(
         : 0
 
     const featured =
-      Boolean(reaction) ||
+      Boolean(reaction || perform) ||
       cheer ||
       keeper ||
       i === m.control ||
@@ -472,7 +560,7 @@ export function drawMatch(
       r.fall > 0 ||
       r.slide > 0 ||
       absKick < 0.35 ||
-      Math.abs(r.header) < 0.45 ||
+      Math.abs(r.header) < 0.55 ||
       r.trap > 0.01 ||
       emoteOn > 0.01 ||
       Math.abs(r.throwing) < 0.35 ||
@@ -488,12 +576,12 @@ export function drawMatch(
     }
     wasLight[i] = isLight ? 1 : 0
 
-    if (m.surface === 'soil') {
+    if (feel[m.surface].soil) {
       if (!replay && grimeStep > 0 && (r.slide > 0 || r.fall > 0)) grime[i] = Math.min(0.55, grime[i] + grimeStep * 0.35)
       actor.setDust(Math.min(0.95, 0.12 + 0.4 * worn + grime[i]))
     }
 
-    livePose.at = r.at
+    livePose.at = drawAt[i]
     livePose.heading = r.heading
     livePose.pace = r.pace
     livePose.cycle = r.cycle
@@ -510,7 +598,9 @@ export function drawMatch(
     livePose.trap = r.trap
     livePose.trapHeight = r.trapHeight
     livePose.kickStyle = r.kickStyle
+    livePose.kickFoot = r.kickFoot
     livePose.header = r.header
+    livePose.stagger = r.stagger
     const cr = r as Cycle2RunnerFrame
     const cPose = livePose as Cycle2LivePose
     cPose.shieldSide = cr.shieldSide ?? 0
@@ -518,10 +608,11 @@ export function drawMatch(
     livePose.reaction = reaction
     livePose.reactionTime = reactionTime
     livePose.clock = time
-    livePose.watch = foul
-      ? foul.age < booking.approach || i === foul.victim
-        ? foul.at
-        : s.official.at
+    livePose.perform = perform
+    livePose.relaxed = Boolean(foul)
+    livePose.performTime = performTime
+    livePose.watch = foul && part
+      ? gazeOf(foul, part.now.look, runners, s.official.at, r.at, gaze)
       : cheer
         ? i === s.scorer
           ? undefined
@@ -557,23 +648,24 @@ export function drawMatch(
   boxTest.center.set(official.at.x, 1, official.at.z)
   referee.group.visible = frustum.intersectsSphere(boxTest)
   if (referee.group.visible) {
-    const age = foul?.age ?? 0
-    const red = foul?.card === 'red' || (foul?.card === 'second' && age >= booking.red - 0.2)
-    const cue = red && foul?.card === 'second' ? booking.red : booking.first
-    const lower = foul?.card === 'second' && !red ? booking.red - 0.24 : booking.end - 0.13
-    const signal = foul?.card ? smooth((age - cue + 0.2) / 0.33) * smooth((lower - age) / 0.26) : 0
-    showCard(signal > 0.45 ? (red ? 'red' : 'yellow') : null)
+    const signal = foul ? cardArm(foul.card, foul.age) : 0
+    showCard(foul && signal > 0.4 ? cardUp(foul.card, foul.age + 0.3) : null)
+    const doing = foul?.official.now
 
     refPose.at = official.at
     refPose.heading = official.heading
     refPose.pace = official.pace
     refPose.cycle = official.cycle
     refPose.signal = signal
-    refPose.reaction = foul ? (red && age > cue ? 'dismiss' : 'warn') : undefined
-    refPose.reactionTime = age - (red && age > cue ? cue : booking.approach)
+    refPose.reaction = doing && isReaction(doing.act) ? doing.act : undefined
+    refPose.reactionTime = doing?.since ?? 0
+    refPose.relaxed = Boolean(foul)
+    refPose.zeal = foul?.official.zeal
+    refPose.perform = doing && doing.act && !isReaction(doing.act) ? doing.act : undefined
+    refPose.performTime = doing?.since ?? 0
     refPose.clock = time
     refPose.idle = 1 - smooth(official.pace / 3)
-    refPose.watch = foul ? s.runners[foul.offender].at : ball
+    refPose.watch = foul && doing ? gazeOf(foul, doing.look, runners, official.at, official.at, gaze) : ball
     refPose.light = quality === 0 && !foul
     referee(-1.3, refPose)
   }
@@ -607,7 +699,7 @@ export function drawMatch(
     s.trailAge > 0 ? s.trailAge : isCrossTrail || isPowerTrail ? freeAge : 0
 
   if (!noMotion.matches) {
-    if (m.surface === 'soil' && freeAge === 0 && time > lastBurstFrameTime &&
+    if (m.surface !== 'grass' && freeAge === 0 && time > lastBurstFrameTime &&
         goal < 0 && s.owner < 0 && ball.y < .55 && ballSpeed > 6 && !isPowerTrail) {
       emitTurfBurst('kick', ball.x, .02, ball.z, s.velocity.x, s.velocity.z, cap(ballSpeed / 18, .45, 1.2), time)
     }
@@ -723,6 +815,8 @@ export function drawMatch(
       direction = aimDir.copy(m.pending.velocity).setY(0).normalize()
     }
   }
+  // White marks vanish on snow, so they turn dark there.
+  const snowy = feel[m.surface].weather === 'snow'
   let offside = false
   spot.visible = show && ours && !manualAim && m.owner === m.control && !m.pending && m.charge < 0
   if (spot.visible) {
@@ -754,7 +848,7 @@ export function drawMatch(
       spot.position.copy(m.players[id].pos).y = 0.053
       const originX = m.holder ? m.holder.pos.x : ball.x
       offside = isReceiverOffside(m, id, originX)
-      spot.material.color.setHex(offside ? 0xffb84d : 0xf6faff)
+      spot.material.color.setHex(offside ? (snowy ? 0xd97a00 : 0xffb84d) : snowy ? 0x0d3a6b : 0xf6faff)
       spot.material.opacity = offside ? 0.88 : 0.82
     } else {
       spot.visible = false
@@ -820,6 +914,7 @@ export function drawMatch(
       dropZone.position.set(dropX, 0.048, dropZ)
       const scale = 0.72 + 0.45 * smooth((ball.y - 0.5) / 5.5)
       dropZone.scale.setScalar(scale)
+      dropZone.material.color.setHex(snowy ? 0x0d3a6b : 0xe6f6ff)
       dropZone.material.opacity = 0.22 + 0.34 * smooth((ball.y - 0.45) / 1.4)
     } else {
       dropZone.visible = false
@@ -838,7 +933,7 @@ export function drawMatch(
   const prevBallVz = stadiumMood.ballVz
   const prevBallSpeed = stadiumMood.ballSpeed
   const prevLastBallTime = stadiumMood.lastBallTime
-  gameBall(ball, s.spin, impact, ballHeld)
+  gameBall(inHand(ownerRunner, ball), s.spin, impact, ballHeld)
   stadiumMood.hasBall = prevHasBall
   stadiumMood.ballX = prevBallX
   stadiumMood.ballZ = prevBallZ

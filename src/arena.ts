@@ -193,8 +193,16 @@ card.visible = false
 scene.add(card)
 const cardHand = referee.group.getObjectByName('_R_Hand')!
 // The hand is not in the scene graph, so follow it just before drawing.
-card.onBeforeRender = () => {
+// Fingers turn it far enough that the lens sees its face and never just the edge.
+const cardLens = new V()
+const cardSeen = 0.7
+card.onBeforeRender = (_renderer, _scene, lens) => {
   cardHand.updateWorldMatrix(true, false)
+  cardHand.worldToLocal(cardLens.setFromMatrixPosition(lens.matrixWorld)).sub(card.position)
+  let off = Math.atan2(cardLens.z, cardLens.y) - 0.55
+  off -= Math.PI * Math.round(off / Math.PI)
+  card.rotation.x = 0.55 + Math.sign(off) * Math.max(0, Math.abs(off) - cardSeen)
+  card.updateMatrix()
   card.matrixWorld.multiplyMatrices(cardHand.matrixWorld, card.matrix)
 }
 export function showCard(color: 'yellow' | 'red' | null) {

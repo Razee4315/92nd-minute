@@ -1,5 +1,6 @@
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
 import { R, smooth } from './play'
+import { feel, type Surface } from './weather'
 
 const cap = MathUtils.clamp
 const up = new V(0, 1, 0)
@@ -77,10 +78,12 @@ export function stepBallPhysics(
   spin: SpinState,
   h: number,
   net = false,
-  surface: 'grass' | 'soil' = 'grass',
+  surface: Surface = 'grass',
 ): { bounced: boolean; impactSpeed: number } {
   const { p, v, q } = ball
   const ground = p.y <= R + 1e-4 && v.y <= 0.01
+  const pitch = feel[surface]
+  const soil = pitch.soil
   const speed = v.length()
   const hSpeed = Math.hypot(v.x, v.z)
 
@@ -93,20 +96,19 @@ export function stepBallPhysics(
 
   if (ground) {
     if (hSpeed > 1e-4) {
-      const soil = surface === 'soil'
       const slip = hSpeed - roll
       let decel: number
       if (Math.abs(slip) > 0.06) {
         // Struck balls skid first. Sliding friction trades travel for spin until the
         // leather grips, then only the gentler rolling resistance is left.
-        const lost = Math.min((soil ? SKID_SOIL : SKID_GRASS) * h, Math.abs(slip) * SHELL)
+        const lost = Math.min((soil ? SKID_SOIL : SKID_GRASS) * pitch.skid * h, Math.abs(slip) * SHELL)
         decel = (Math.sign(slip) * lost) / h
         roll += Math.sign(slip) * lost * ((1 - SHELL) / SHELL)
       } else {
         // Slightly higher turf resistance at low rolling speeds so gentle passes settle crisply.
         const lowFactor = 1 - smooth((hSpeed - 1.2) / 3.4)
         const mu = TURF_FRICTION + (SLOW_TURF_FRICTION - TURF_FRICTION) * lowFactor
-        decel = Math.min(mu * (soil ? SOIL_FRICTION : 1), hSpeed / h)
+        decel = Math.min(mu * (soil ? SOIL_FRICTION : 1) * pitch.roll, hSpeed / h)
         roll = Math.max(0, hSpeed - decel * h)
       }
       a.x -= (v.x / hSpeed) * decel
@@ -170,16 +172,16 @@ export function stepBallPhysics(
       bounced = true
       // Lively pitch restitution, slightly more damped on heavy slams. Packed earth is
       // livelier and never quite level: the same pebble always throws the ball the same way.
-      const soil = surface === 'soil'
       let restitution = cap(0.55 - 0.011 * impactSpeed, 0.41, 0.55) + (soil ? 0.055 : 0)
       if (soil) restitution *= 1 + 0.09 * Math.sin(p.x * 7.3 + p.z * 11.9)
+      restitution *= pitch.bounce
       v.y = impactSpeed * restitution
 
       // The contact patch grips against the slip between travel and spin. Backspin checks
       // up, topspin kicks on, and a flat skidding ball picks up forward roll.
       if (hSpeed > 1e-3) {
         const slip = hSpeed - roll
-        const grip = Math.min((soil ? 0.3 : 0.25) * (1 + restitution) * impactSpeed, SHELL * Math.abs(slip))
+        const grip = Math.min((soil ? 0.3 : 0.25) * pitch.grip * (1 + restitution) * impactSpeed, SHELL * Math.abs(slip))
         const kick = Math.sign(slip) * grip
         const keep = Math.max(0.3, (hSpeed - kick) / hSpeed) * (1 - 0.018 * Math.min(1.4, impactSpeed / 5))
         roll += kick * ((1 - SHELL) / SHELL)
@@ -430,11 +432,12 @@ export function dragFlightTime(distance: number, speed: number) {
 /**
  * Required horizontal speed to cover `distance` on grass or air in `duration`,
  * compensating for aerodynamic drag and (on ground passes) turf rolling resistance.
+ * `roll` is how hard this weather makes the pitch hold the ball, against dry turf.
  */
-export function launchHorizontalSpeed(distance: number, duration: number, ground: boolean) {
+export function launchHorizontalSpeed(distance: number, duration: number, ground: boolean, roll = 1) {
   const dragSpeed = Math.expm1(DRAG_K * distance) / (DRAG_K * Math.max(0.15, duration))
   // Compensate gently for rolling turf friction so ground passes reach target in stride.
-  const turfComp = ground ? 0.48 * TURF_FRICTION * Math.min(duration, 1.35) : 0.35
+  const turfComp = ground ? 0.48 * TURF_FRICTION * roll * Math.min(duration, 1.35) : 0.35
   return cap(dragSpeed + turfComp, 2.5, 32)
 }
 
@@ -445,15 +448,18 @@ const _run = { t: 0 }
 export const PASS_ROLL = 0.62
 
 /** Speed left after a side-footed ball has run `distance` metres, 0 when it stops short. */
-function groundRun(distance: number, launch: number, surface: 'grass' | 'soil') {
+function groundRun(distance: number, launch: number, surface: Surface) {
   _probeBall.p.set(0, R, 0)
   _probeBall.v.set(launch, 0, 0)
   _probeSpin.side = _probeSpin.top = _probeSpin.rate = 0
   _probeSpin.roll = launch * PASS_ROLL
   _run.t = 0
+  // The coarse step reads long, hard passes up to 1 m/s fast. Dry pitches are tuned around
+  // that; rain and snow use the match's own step, or the error would grow with the friction.
+  const h = feel[surface].weather === 'sunny' ? 0.02 : 1 / 90
   while (_probeBall.p.x < distance && _run.t < 6) {
-    stepBallPhysics(_probeBall, _probeSpin, 0.02, false, surface)
-    _run.t += 0.02
+    stepBallPhysics(_probeBall, _probeSpin, h, false, surface)
+    _run.t += h
     if (_probeBall.v.x < 0.15) return 0
   }
   return _probeBall.v.x
@@ -462,7 +468,7 @@ function groundRun(distance: number, launch: number, surface: 'grass' | 'soil') 
  * Launch speed for a ground pass that should still travel at `arrive` m/s when it reaches
  * `distance`, through the skid, the roll and the air. Runs once per kick.
  */
-export function groundLaunchSpeed(distance: number, arrive: number, surface: 'grass' | 'soil') {
+export function groundLaunchSpeed(distance: number, arrive: number, surface: Surface) {
   let lo = arrive
   let hi = 34
   for (let i = 0; i < 9; i++) {
@@ -472,7 +478,7 @@ export function groundLaunchSpeed(distance: number, arrive: number, surface: 'gr
   }
   return hi
 }
-export function groundPassTime(distance: number, launch: number, surface: 'grass' | 'soil') {
+export function groundPassTime(distance: number, launch: number, surface: Surface) {
   groundRun(distance, launch, surface)
   return _run.t
 }

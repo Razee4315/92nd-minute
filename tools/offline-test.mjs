@@ -42,7 +42,7 @@ try {
   })
   await p.addInitScript(() => {
     // Android can deliver the current temperature before the module loads.
-    if (location.search === '?film') window.__minuteThermal = { status: 3, level: 'severe' }
+    if (location.search === '?break') window.__minuteThermal = { status: 3, level: 'severe' }
     // Android's embedded WebView can have storage denied or unavailable.
     if (location.search) Object.defineProperty(window,'localStorage',{
       get() { throw new DOMException('Disabled', 'SecurityError') },
@@ -153,11 +153,6 @@ try {
     await el('menu').waitFor({state:'hidden'})
     assert.deepEqual(errors, [])
   }
-  await visit('?film')
-  await p.evaluate(() => window.dispatchEvent(new Event('minute-pause')))
-  await back()
-  await el('playMatch').waitFor()
-  assert.deepEqual(errors, [])
   console.log('Offline production assets, CSP, cutouts, touch layout, gamepad, Back and suspend passed.')
 } finally {
   await browser.close()

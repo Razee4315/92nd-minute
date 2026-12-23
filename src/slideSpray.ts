@@ -1,6 +1,8 @@
 import { Color, InstancedMesh, MeshBasicMaterial, Object3D, TetrahedronGeometry } from 'three'
 import type { Frame } from './matchView'
-import { mobileGpu, scene, soil } from './stage'
+import { burst, stirGround } from './powder'
+import { mobileGpu, scene, soil, weather } from './stage'
+import { rollTrail } from './weatherView'
 import { clamp, slideDuration } from './play'
 
 export type TurfBurstKind = 'kick' | 'cut' | 'net'
@@ -48,6 +50,15 @@ const netDewColors = [
   new Color(0xf6fbff),
   new Color(0x90cbff),
 ]
+
+const snowColors = [0xf6f9fc, 0xdfe8f0, 0xffffff, 0xc4d2e0].map(hex => new Color(hex))
+// Mud or grass with every other fleck a drop of water.
+const wetGrass = [0x9fb4bf, 0x4f6d29, 0xc7d6de, 0x5b4a30].map(hex => new Color(hex))
+const wetClay = [0x9a9c98, 0x6d4d36, 0xb9c0c2, 0x57402f].map(hex => new Color(hex))
+const groundColors = (dry: Color[]) =>
+  weather.value === 'snow' ? snowColors
+    : weather.value === 'rain' ? (soil.value ? wetClay : wetGrass)
+    : soil.value ? clayColors : dry
 
 // Deterministic pre-computed particle dispersion table (zero runtime allocations or RNG calls).
 let seed = 41927
@@ -113,6 +124,7 @@ export function emitTurfBurst(
   const nx = len > 1e-4 ? dirX / len : 1
   const nz = len > 1e-4 ? dirZ / len : 0
   const power = Math.max(0.25, Math.min(1.65, intensity))
+  if (kind !== 'net') burst(x, y, z, nx, nz, power * (kind === 'kick' ? 0.9 : 0.6), time ?? lastFrameTime)
 
   const b = burstPool[nextBurstSlot]
   nextBurstSlot = (nextBurstSlot + 1) % MAX_BURSTS
@@ -158,7 +170,12 @@ export function slideSpray(frame?: Frame) {
   }
   const now = frame.time
   lastFrameTime = now
+  if (weather.value !== 'sunny') {
+    stirGround(frame)
+    rollTrail(frame.ball, frame.velocity.x, frame.velocity.z, now)
+  }
   let n = 0
+  const slidePalette = groundColors(slideColors)
 
   for (const p of frame.runners) {
     if (!p.slide || p.sentOff || n >= MAX_SLIDE_SHARDS) continue
@@ -174,7 +191,7 @@ export function slideSpray(frame?: Frame) {
       shard.rotation.set(j + t * 22, j * 2, -t * 19)
       shard.scale.set(0.023, 0.012, 0.035 + 0.022 * Math.cos(j))
       shard.updateMatrix()
-      flecks.setColorAt(n, (soil.value ? clayColors : slideColors)[j % 4])
+      flecks.setColorAt(n, slidePalette[j % 4])
       flecks.setMatrixAt(n++, shard.matrix)
     }
   }
@@ -197,7 +214,7 @@ export function slideSpray(frame?: Frame) {
     const dragK = isNet ? 3.2 : isCut ? 2.9 : 2.3
     const drag = (1 - Math.exp(-dragK * age)) / dragK
     const fade = clamp(1 - (age - b.duration * 0.56) / (b.duration * 0.44))
-    const palette = soil.value ? clayColors : isNet ? netDewColors : isCut ? cutColors : kickColors
+    const palette = isNet && !soil.value ? netDewColors : groundColors(isCut ? cutColors : kickColors)
     const grav = isNet ? 4.2 : 4.905
     const speedScale = (isNet ? 1.15 : isCut ? 0.72 : 1.05) * b.intensity
     const upScale = (isNet ? 0.62 : isCut ? 0.56 : 0.96) * b.intensity

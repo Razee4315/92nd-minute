@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from 'three'
 import { R } from './play'
 import { groundLaunchSpeed, PASS_ROLL, stepBallPhysics, type SpinState } from './matchPhysics'
+import type { Surface } from './weather'
 
 export type RestartAim = {
   x: number
@@ -36,7 +37,7 @@ const before = new Vector3()
 const STEP = 1 / 60
 
 /** Flies the aimed kick to its first bounce, or to the plane `goalX`. Leaves the point in `end`. */
-function fly(aim: RestartAim, from: Vector3, surface: 'grass' | 'soil', goalX: number | null, end: Vector3) {
+function fly(aim: RestartAim, from: Vector3, surface: Surface, goalX: number | null, end: Vector3) {
   body.p.copy(from)
   restartVelocity(aim, body.v)
   spin.side = aim.curve ?? 0
@@ -67,7 +68,7 @@ function fly(aim: RestartAim, from: Vector3, surface: 'grass' | 'soil', goalX: n
 const hit = new Vector3()
 
 /** Height and sideways place of the ball where it passes `range` metres from the kick. */
-export function passing(aim: RestartAim, from: Vector3, range: number, surface: 'grass' | 'soil', out: Vector3) {
+export function passing(aim: RestartAim, from: Vector3, range: number, surface: Surface, out: Vector3) {
   return fly(aim, from, surface, from.x + range * aim.x, out)
 }
 
@@ -78,7 +79,7 @@ export function passing(aim: RestartAim, from: Vector3, range: number, surface: 
  */
 export function aimAt(
   aim: RestartAim, from: Vector3, target: Vector3, onGoal: boolean,
-  surface: 'grass' | 'soil', maxSpeed: number, arrive = 6.5,
+  surface: Surface, maxSpeed: number, arrive = 6.5,
 ) {
   const range = Math.max(1.5, Math.hypot(target.x - from.x, target.z - from.z))
   const bearing = Math.atan2(target.z - from.z, target.x - from.x)

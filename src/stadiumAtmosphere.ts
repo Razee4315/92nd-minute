@@ -47,6 +47,8 @@ export const stadiumUniforms = {
   ledScroll: { value: 0 },
   ledGoal: { value: 0 },
   windDir: { value: new T.Vector2(0.86, 0.51) },
+  /** Where the crowd is looking: the ball, a moment late. */
+  ballSpot: { value: new T.Vector2(52.5, 0) },
   windStrength: { value: 0.72 },
   aerialFade: { value: 1 },
   homePrimary: { value: clubLinearColor(teams[0].primary, 0.24) },
@@ -414,6 +416,10 @@ export function stepAtmosphere(
   m.focusAngle = wrapAngleLerp(m.focusAngle, targetAngle, 1 - Math.exp(-dt * 4.5))
   m.ledScroll =
     (m.ledScroll + dt * motion * (0.045 + 0.028 * m.lateDrama + 0.095 * m.ledGoal)) % 1000
+
+  const chase = 1 - Math.exp(-dt * 2.1)
+  u.ballSpot.value.x += (m.ballX - u.ballSpot.value.x) * chase
+  u.ballSpot.value.y += (m.ballZ - u.ballSpot.value.y) * chase
 
   // Sync uniforms in-place.
   u.roar.value = m.roar

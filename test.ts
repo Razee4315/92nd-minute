@@ -55,21 +55,10 @@ for (let frame = 899; frame >= 0; frame--) {
   assert.deepEqual(sample, again)
 }
 
-import { duration, impact, sample, screenFor } from './src/cut'
 import { crush } from './src/strike'
-assert.equal(sample(impact).t, 0)
-assert.equal(sample(impact).rate, 0.05)
-assert.equal(sample(duration).t, 1.8)
-for (let frame = 0; frame < duration * 60; frame++) {
-  const c = sample(frame / 60),
-    next = sample((frame + 1) / 60)
-  assert.ok(next.t > c.t)
-  assert.ok(Math.abs(screenFor(c.t) - c.s) < 1e-8)
-  assert.ok(Math.abs(next.rate - c.rate) < 0.061)
-}
 assert.equal(crush(0), 0.067)
 assert.equal(crush(0.009), 0)
-console.log('Verified film clock, 1575 distinct samples and compression timing')
+console.log('Verified ball compression timing')
 
 import { finishPose } from './src/finish'
 import { keeperPose } from './src/keeper'

@@ -54,6 +54,15 @@ def find(label, seconds=90):
                     shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
                     time.sleep(1)
                     continue
+            # The emulator's own launcher can stall on a slow runner and cover the game.
+            # Only that one is told to wait. If the game stops responding, this test fails.
+            if any(n.get("text") == "Quickstep isn't responding" for n in nodes):
+                button = next((n for n in nodes if n.get("text") == "Wait"), None)
+                if button is not None:
+                    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", button.get("bounds")))
+                    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                    time.sleep(1)
+                    continue
             for node in nodes:
                 labels = [node.get(attr, "").strip().lower() for attr in ("text", "content-desc")]
                 if not any(value == label or value.startswith(label + " ") for value in labels):
@@ -93,13 +102,13 @@ try:
     find("play match")
     screenshot("01-home")
     tap("play match")
-    find("set formation")
+    find("formation")
     screenshot("01-teams")
     shell("input", "keyevent", "BACK")
     find("play match")
     screenshot("01-return")
     tap("play match")
-    tap("set formation")
+    tap("formation")
     find("kick off")
     screenshot("01-lineup")
     tap("kick off")

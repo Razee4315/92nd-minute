@@ -1,0 +1,239 @@
+// The captured actions in the match: gloves, boots and heads meet the ball when the match says so,
+// and penalty saves are judged by the pose that is drawn.
+//   node --import tsx captured-test.ts
+//   MOTION_BIN=<file> node --import tsx captured-test.ts   with another motion file
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import * as T from 'three'
+import { Quaternion as Q, Vector3 as V } from 'three'
+import { decodeMotion } from './src/motionLibrary'
+import { animateLive, createLiveState, type LivePose, type LiveRig } from './src/liveMotion'
+import { players, smooth } from './src/play'
+import { glovesAt } from './src/penaltyDuel'
+
+const packed = fs.readFileSync(process.env.MOTION_BIN ?? 'public/players/motion.bin')
+const motion = decodeMotion(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength) as ArrayBuffer)
+const has = (name: string) => motion.live[name] !== undefined
+
+function buildRig(id: number) {
+  const player = players.find((p) => p.id === id) ?? { ...players[0], id }
+  const root = new T.Group()
+  const bones = motion.rig.map(([name, , x, y, z, ...q]) => {
+    const b = new T.Bone()
+    b.name = name
+    b.position.set(x, y, z)
+    b.quaternion.fromArray(q).normalize()
+    return b
+  })
+  motion.rig.forEach(([, parent], i) => parent >= 0 && bones[parent].add(bones[i]))
+  root.add(bones[0])
+  root.updateMatrixWorld(true)
+  const lookup: Record<string, T.Bone> = Object.fromEntries(bones.map((b) => [b.name, b]))
+  const flat = () => new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial())
+  const feet = ['_L_', '_R_'].map((s) => {
+    const foot = lookup[s + 'Foot']
+    const q = foot.getWorldQuaternion(new Q())
+    const back = q.clone().invert()
+    // A plain boot: heel, ball and toe tip on the ground in the bind pose.
+    const y = -foot.getWorldPosition(new V()).y
+    const support = [[0.04, -0.06], [-0.04, -0.06], [0.05, 0.12], [-0.05, 0.12], [0, 0.19]]
+      .map(([x, z]) => new V(x, y, z).applyQuaternion(back))
+    return { s, foot, q, level: y, support, occlusion: flat(), thigh: lookup[s + 'Thigh'], calf: lookup[s + 'Calf'], toe: lookup[s + 'Toe0'] }
+  })
+  const scale = player.height / 1.821
+  root.scale.setScalar(scale)
+  const rig: LiveRig = {
+    player, root, bones, lookup, rest: bones.map((b) => b.quaternion.clone()), feet,
+    headRestQ: lookup._Head.getWorldQuaternion(new Q()), shade: flat(), scale, impactX: -0.264, clip: () => {}, phaseAt: () => 0,
+  }
+  const state = createLiveState()
+  return {
+    rig, state,
+    step(live: LivePose) {
+      animateLive(rig, state, -1.3, live)
+      root.updateMatrixWorld(true)
+    },
+    pos: (name: string) => lookup['_' + name].getWorldPosition(new V()),
+    gloves() {
+      return this.pos('L_Hand').add(this.pos('R_Hand')).multiplyScalar(0.5)
+    },
+  }
+}
+const still = { idle: 1, pace: 0, cycle: 0 }
+
+// --- What glovesAt says is where the gloves are, for every side, height, end and size of dive. ---
+{
+  let worst = 0
+  let where = ''
+  for (const id of [1, -1]) for (const d of [1, -1]) for (const side of [1, -1]) for (const height of [0.3, 0.6, 1, 1.4, 1.8, 2.1]) {
+    const keeper = buildRig(id)
+    const pos = new V(52, 0, 0)
+    const plane = pos.x + d * 0.3
+    const spot = glovesAt({ pos, dive: side, height }, d)
+    const flight = 0.44
+    for (let i = 0; i <= 60; i++) {
+      const t = i / 120
+      const u = smooth(t / (flight * 0.94))
+      const dive = side * u
+      const goalkeeping = { dive, height: T.MathUtils.lerp(1, height, u), recovery: -1 }
+      const watch = new V(plane + d * 24 * (flight - t), spot.y, spot.z)
+      keeper.step({ at: pos, heading: (d * Math.PI) / 2, clock: 1 + t, ...still, goalkeeping, watch })
+      if (Math.abs(t - flight) > 0.005) continue
+      const g = keeper.gloves()
+      const want = glovesAt({ pos, dive, height: goalkeeping.height }, d)
+      const miss = Math.hypot(g.z - want.z, g.y - want.y)
+      if (miss > worst) {
+        worst = miss
+        where = `#${id} d ${d} side ${side} height ${height}: drawn ${g.z.toFixed(2)}, ${g.y.toFixed(2)}, judged ${want.z.toFixed(2)}, ${want.y.toFixed(2)}`
+      }
+    }
+  }
+  console.log(`Gloves within ${(worst * 100).toFixed(1)} cm of the judged spot (${where})`)
+  // The save allows 33 cm round the gloves. The picture must stay well inside that.
+  assert.ok(worst < (has('save_mid') ? 0.12 : 0.24), `Gloves are not where the save is judged: ${where}`)
+}
+
+// --- Contacts ---
+const dt = 1 / 60
+const meets: string[] = []
+if (has('tackle_stand')) for (const id of [9, 10]) for (const heading of [0, 1.1]) {
+  const tackler = buildRig(id)
+  const at = new V(30, 0, 5)
+  const ball = at.clone().add(new V(Math.sin(heading), 0, Math.cos(heading)).multiplyScalar(0.85)).setY(0.11)
+  let near = 9
+  for (let left = 0.78; left > 0; left -= dt) {
+    tackler.step({ at, heading, clock: 2 - left, ...still, load: left * 0.7, watch: ball })
+    if (Math.abs(left - 0.57) < dt) for (const s of ['L_', 'R_']) near = Math.min(near, tackler.pos(s + 'Toe0').distanceTo(ball), tackler.pos(s + 'Foot').distanceTo(ball))
+  }
+  assert.ok(near < 0.3, `Tackle by #${id} stops ${near.toFixed(2)} m short of the ball`)
+  meets.push(`tackle ${near.toFixed(2)}`)
+}
+if (has('header_jump')) for (const height of [1.62, 1.95, 2.2]) {
+  const jumper = buildRig(9)
+  const at = new V(30, 0, 5)
+  const ball = new V()
+  let gap = 9
+  let feet = 0
+  for (let i = -20; i <= 30; i++) {
+    const h = i / 60
+    ball.set(30, height - 2 * h - 4.9 * h * h, 5.3 - 9 * h)
+    jumper.step({ at, heading: 0, clock: 2 + h, ...still, header: h, watch: ball })
+    if (i === 0) {
+      const head = jumper.pos('Head')
+      gap = Math.abs(head.y + 0.1 - ball.y)
+      feet = Math.min(jumper.pos('L_Foot').y, jumper.pos('R_Foot').y)
+    }
+  }
+  assert.ok(gap < 0.2, `Header at ${height} m misses by ${gap.toFixed(2)} m`)
+  if (height > 1.9) assert.ok(feet > 0.14, `No jump for a ball at ${height} m: boots at ${feet.toFixed(2)}`)
+  meets.push(`header ${height} ${gap.toFixed(2)}`)
+}
+if (has('catch_chest')) for (const height of [0.2, 1.2, 2.1]) {
+  const keeper = buildRig(1)
+  const at = new V(3, 0, 0)
+  const ball = new V()
+  let gap = 9
+  for (let i = -30; i <= 60; i++) {
+    const t = i / 60
+    if (t < 0) ball.set(3.3 - 16 * t, height, 0)
+    else ball.lerp(new V(3.36, T.MathUtils.lerp(height, 1.14, smooth(t / 0.35)), 0), 0.35)
+    keeper.step({ at, heading: Math.PI / 2, clock: 2 + t, ...still, holding: t >= 0, ballTarget: t >= 0 ? ball : undefined, watch: ball, goalkeeping: { dive: 0, height: t < -0.3 ? 1 : height, recovery: -1 } })
+    if (i === 0) gap = keeper.gloves().distanceTo(ball)
+  }
+  assert.ok(gap < 0.34, `Catch at ${height} m: gloves ${gap.toFixed(2)} m from the ball`)
+  assert.ok(keeper.gloves().distanceTo(ball) < 0.26, `Ball at ${height} m not held`)
+  meets.push(`catch ${height} ${gap.toFixed(2)}`)
+}
+if (meets.length) console.log('Metres from the ball at contact:', meets.join(', '))
+
+// --- Every action, at every frame rate: no pops, nothing under the grass, back to normal after. ---
+{
+  type Play = [string, number, (t: number) => Partial<LivePose>]
+  const ramp = (t: number, s: number) => Math.min(1, 0.09 * Math.exp(10 * Math.max(0, t - s)))
+  const save = (side: number, height: number): Play => [`save ${side} ${height}`, 2.6, (t) => {
+    const r = t > 0.8 ? Math.min(1, (t - 0.8) / 0.9) : -1
+    const rise = smooth((r - 0.23) / 0.77)
+    const live = r < 1
+    return { goalkeeping: { dive: !live || t < 0.4 ? 0 : side * ramp(t, 0.4) * (r < 0 ? 1 : 1 - rise), height: r < 0 ? height : T.MathUtils.lerp(0.3, 1, rise), recovery: live ? r : -1 } }
+  }]
+  const plays: Play[] = [
+    ...[1, -1].flatMap((s) => [0.3, 1, 2].map((h) => save(s, h))),
+    ['throw', 1.8, (t) => ({ goalkeeping: { dive: 0, height: 1 }, holding: t < 0.8, distribute: t - 0.8, kickStyle: 2, ballTarget: new V(0.36, 1.14, 0) })],
+    ['roll', 1.8, (t) => ({ goalkeeping: { dive: 0, height: 1 }, holding: t < 0.8, distribute: t - 0.8, kickStyle: 0, ballTarget: new V(0.36, 1.14, 0) })],
+    ['punt', 2, (t) => ({ goalkeeping: { dive: 0, height: 1 }, holding: t < 0.4, kicking: t - 0.86, kickStyle: 2, ballTarget: new V(0.36, 1.14, 0) })],
+    ['tackle', 1.4, (t) => ({ watch: new V(0.8, 0.11, 0), load: t < 0.2 ? 0 : Math.max(0, 0.98 - t) * 0.7 })],
+    // With the ball at his feet, as always before a slide: he is on his toes, not standing at ease.
+    ['slide', 1.6, (t) => ({ watch: new V(0.8, 0.11, 0), slide: t < 0.2 ? 0 : Math.max(0, 0.78 - t) })],
+    ['fall', 2.8, (t) => ({ fall: t < 0.2 ? 0 : t > 2.45 ? 0 : (t - 0.2) / 2.25 })],
+    ['stagger', 1.4, (t) => ({ stagger: t < 0.2 ? 0 : Math.max(0, 0.67 - t) })],
+    ['trap', 1, (t) => ({ trap: t < 0.2 ? 0 : Math.max(0, 1 - (t - 0.2) / 0.26), trapHeight: 0.2, watch: new V(0.4, 0.2, 0.1) })],
+    ['chest', 1, (t) => ({ trap: t < 0.2 ? 0 : Math.max(0, 1 - (t - 0.2) / 0.26), trapHeight: 1.4, watch: new V(0.3, 1.4, 0) })],
+    ['header', 1.4, (t) => ({ header: t < 0.1 ? undefined : t - 0.5, watch: new V(0.3, 2, 0) })],
+    ['throw-in', 1.6, (t) => ({ throwing: Math.max(-0.3, t - 0.9) })],
+    ['defeat', 3, (t) => ({ defeat: smooth((t - 0.2) / 0.6) })],
+    ['protest', 2.4, (t) => ({ reaction: 'protest', reactionTime: t - 0.2 })],
+    ['cheer', 3, (t) => ({ celebrate: t, celebrationStyle: 4, lead: true })],
+  ]
+  let fastest = 0
+  let fast = ''
+  let deepest = 1
+  let deep = ''
+  for (const rate of [30, 60, 120]) for (const [name, seconds, pose] of plays) for (const id of name.startsWith('save') || name === 'throw' || name === 'roll' || name === 'punt' ? [1] : [2, 7, 9, 10, 17]) {
+    const actor = buildRig(id)
+    const calm = buildRig(id)
+    const last = actor.rig.bones.map(() => new Q())
+    const at = new V()
+    for (let i = 0; i <= (seconds + 1) * rate; i++) {
+      const t = i / rate
+      const live: LivePose = { at, heading: Math.PI / 2, clock: 5 + t, ...still, ...(t <= seconds ? pose(t) : name.startsWith('save') || name === 'throw' || name === 'roll' || name === 'punt' ? { goalkeeping: { dive: 0, height: 1 } } : {}) }
+      actor.step(live)
+      actor.rig.bones.forEach((b, k) => {
+        assert.ok(Number.isFinite(b.quaternion.x) && Number.isFinite(b.position.y), `${name}: broken pose at ${t}`)
+        // Knees are left out: the leg solver locks them straight in one frame, captured or not.
+        // So does a slide out of a standstill, which the match never asks for.
+        if (i && /Spine|Pelvis|Thigh|UpperArm/.test(b.name) && !(name === 'slide' && /Thigh/.test(b.name))) {
+          const speed = b.quaternion.angleTo(last[k]) * rate
+          if (speed > fastest) {
+            fastest = speed
+            fast = `${name} #${id} ${b.name} at ${t.toFixed(2)} s, ${rate} a second`
+          }
+        }
+        last[k].copy(b.quaternion)
+      })
+      for (const part of ['L_Hand', 'R_Hand', 'L_Toe0', 'R_Toe0', 'Head']) {
+        const y = actor.pos(part).y
+        if (y < deepest) {
+          deepest = y
+          deep = `${name} #${id} ${part} at ${t.toFixed(2)} s`
+        }
+      }
+      if (t > seconds) calm.step(live)
+    }
+    if (rate === 60) for (const part of ['Pelvis', 'Head', 'L_Foot', 'R_Foot', 'L_Hand', 'R_Hand']) {
+      const gap = actor.pos(part).distanceTo(calm.pos(part))
+      assert.ok(gap < 0.35, `${name} #${id} never settles: ${part} is ${gap.toFixed(2)} m from standing`)
+    }
+  }
+  console.log(`Fastest joint ${fastest.toFixed(1)} rad/s (${fast}); lowest joint ${(deepest * 100).toFixed(1)} cm (${deep})`)
+  if (has('save_mid')) assert.ok(fastest < 48, `Pose pops: ${fastest.toFixed(1)} rad/s, ${fast}`)
+  // motion-test.ts holds the skin itself to the turf.
+  assert.ok(deepest > -0.01, `Under the grass: ${(deepest * 100).toFixed(1)} cm, ${deep}`)
+}
+
+// --- The same moment looks the same however it is reached, so a replay shows what was played. ---
+{
+  const run = (rate: number) => {
+    const keeper = buildRig(1)
+    for (let i = 0; i <= 0.9 * rate; i++) {
+      const t = i / rate
+      const r = t > 0.7 ? (t - 0.7) / 0.9 : -1
+      const size = t < 0.35 ? 0 : Math.min(1, 0.09 * Math.exp(10 * (t - 0.35)))
+      keeper.step({ at: new V(), heading: 0, clock: t, ...still, goalkeeping: { dive: size * (r < 0 ? 1 : 1 - smooth((r - 0.23) / 0.77)), height: 1.1, recovery: r } })
+    }
+    return ['Pelvis', 'Head', 'L_Hand', 'R_Hand', 'L_Foot', 'R_Foot'].map((n) => keeper.pos(n))
+  }
+  const a = run(60), b = run(120)
+  const gap = Math.max(...a.map((p, i) => p.distanceTo(b[i])))
+  assert.ok(gap < 0.12, `A save drawn at another frame rate is ${gap.toFixed(2)} m apart`)
+}
+console.log(`Captured actions passed${has('save_mid') ? '' : ' with the coded poses; this motion file has no captured saves'}`)

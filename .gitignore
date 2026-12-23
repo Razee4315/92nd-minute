@@ -9,3 +9,13 @@ artifacts/
 *.jks
 keystore.properties
 __pycache__/
+
+# Local work, not part of the game
+.claude/
+tools/gpu/**/result*/
+tools/gpu/**/bundle/
+tools/gpu/**/ready/
+tools/gpu/**/review/
+tools/gpu/**/*.zip
+tools/gpu/**/*.ipynb
+*.tmp

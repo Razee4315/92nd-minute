@@ -9,9 +9,6 @@ export const lead: Record<string, readonly Line[]> = {
   'walkout.night': [
     ["walkout.night-1", 7.42, "Floodlights on, stands full, nerves everywhere. Good evening, and welcome to the big one."],
   ],
-  'walkout.valley': [
-    ["walkout.valley-1", 5.9, "Fresh grass, clean air, and ninety-two minutes to settle it. Welcome along."],
-  ],
   'kickoff': [
     ["kickoff-1", 1.69, "And we are under way!"],
     ["kickoff-2", 0.92, "Here we go, then!"],
@@ -419,10 +416,6 @@ export const co: Record<string, readonly Line[]> = {
     ["chat.night-2", 3.31, "Cold night. That bench is mostly blankets."],
     ["chat.night-3", 2.99, "Big stadium. Still only one good tea stall."],
     ["chat.night-4", 1.94, "Nobody blinks under the floodlights."],
-  ],
-  'chat.valley': [
-    ["chat.valley-1", 2.87, "Grass! Real grass! I may cry."],
-    ["chat.valley-2", 3.33, "Lovely pitch. The sheep did an excellent job."],
   ],
   'chat': [
     ["chat-1", 3.64, "Good time to top up the tea. Or a terrible time."],

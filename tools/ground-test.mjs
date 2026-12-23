@@ -42,7 +42,7 @@ try {
   await page.click('#start')
   await page.locator('#skip').waitFor({ timeout: 60000 })
   await page.waitForTimeout(650)
-  await snap('valley-walkout')
+  await snap('skardu-walkout')
   await page.click('#skip')
   await page.waitForTimeout(500)
   await snap('soil-start')
@@ -168,12 +168,12 @@ try {
     const { nightStands, daylight, soil, scene } = await import('/src/stage.ts')
     window.checkVenue = (id) => {
       setGround(id)
-      const valleys = scene.children.filter((x) => x.name === 'Skardu valley')
-      return [nightStands.visible, daylight.value, soil.value, valleys.length, valleys[0].visible]
+      const towns = scene.children.filter((x) => x.name === 'Skardu')
+      return [nightStands.visible, daylight.value, soil.value, towns.length, towns[0].visible]
     }
     // What the scenery of one ground costs: one draw per mesh, whether in view or not.
     window.venueCost = (id) => {
-      const root = id === 'night' ? nightStands : scene.getObjectByName('Skardu valley').getObjectByName(id)
+      const root = id === 'night' ? nightStands : scene.getObjectByName('Skardu')
       const cost = { draws: 1, triangles: 0, ranges: scene.children.filter((x) => x.name === 'Karakoram').length }
       root.traverse((x) => {
         if (!x.isMesh && !x.isLine && !x.isPoints) return
@@ -182,12 +182,12 @@ try {
         const corners = g.index ? g.index.count : g.attributes.position.count
         if (x.isMesh) cost.triangles += (corners / 3) * (g.isInstancedBufferGeometry ? g.instanceCount : 1)
       })
-      const shown = scene.getObjectByName('Skardu valley').children.filter((x) => x.visible).map((x) => x.name)
-      return { ...cost, shown }
+      return cost
     }
   })
   for (const [id, expected] of [
-    ['valley', [false, true, false, 1, true]],
+    // An old save may still name Valley Park. It is played in Skardu.
+    ['valley', [false, true, true, 1, true]],
     ['night', [true, false, false, 1, false]],
     ['skardu', [false, true, true, 1, true]],
   ]) {
@@ -197,12 +197,11 @@ try {
     // The budget that keeps a phone cool: 20 draws and 60 000 triangles.
     assert.ok(cost.draws <= 20 && cost.triangles <= 60000, id + ' is over budget')
     assert.equal(cost.ranges, 1)
-    if (id !== 'night') assert.deepEqual(cost.shown, [id])
     await page.waitForTimeout(300)
     await snap(id + '-free-kick')
   }
   assert.deepEqual(errors, [])
-  console.log('Three venues, five deliveries and camera-relative input passed')
+  console.log('Both venues, an old save, five deliveries and camera-relative input passed')
 } finally {
   await browser.close()
 }

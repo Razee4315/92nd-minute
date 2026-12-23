@@ -217,31 +217,18 @@ export function evaluateKick(
     // Volley: height-matched striking-leg scissor lift with extended forward-outward arc
     // (keeping knee flexion athletic and free of hip-socket folding) plus torso counter-lean.
     const rawH = strikeHeight !== undefined && Number.isFinite(strikeHeight) ? strikeHeight : 0.45
-    const volleyH = T.MathUtils.clamp(rawH, 0.38, 1.15)
+    const volleyH = T.MathUtils.clamp(rawH, 0.36, 1.35)
     const highRatio = clamp((volleyH - 0.38) / (1.15 - 0.38))
-    const contactY = Math.min(volleyH, 1.08 * scale)
     const backYDelta = T.MathUtils.lerp(0.14, -0.18, highRatio)
     const followYDelta = T.MathUtils.lerp(0.24, 0.04, highRatio)
-    const contactFwdOffset = 0.25 * highRatio
     const backFwd = T.MathUtils.lerp(-0.62, -0.22, highRatio)
     const fwdFollow = T.MathUtils.lerp(0.46, 0.16, highRatio)
-    swingFwd = scale * (contactFwdOffset + (k < 0 ? backFwd * backPhase : fwdFollow * fwdPhase))
-    // Outward side-volley scissor arc keeps the striking leg extended at waist/chest heights.
-    const scissorBulge = (1 - 0.35 * fwdPhase) * (0.37 * highRatio)
-    swingLat =
-      scale *
-      kickSign *
-      (0.045 + scissorBulge + (0.2 + 0.1 * highRatio) * backPhase - (0.24 - 0.06 * highRatio) * fwdPhase)
-    swingY = T.MathUtils.clamp(
-      contactY + scale * (backYDelta * backLift + followYDelta * followLift),
-      0.16 * scale,
-      1.12 * scale,
-    )
-    swingPitch =
-      T.MathUtils.lerp(-0.24, -0.32, highRatio) +
-      T.MathUtils.lerp(0.92, 0.56, highRatio) * backPhase -
-      0.2 * fwdPhase
-    swingYaw = kickSign * (0.28 + 0.18 * highRatio - 0.32 * fwdPhase + 0.14 * backPhase)
+    swingFwd = scale * (k < 0 ? backFwd * backPhase : fwdFollow * fwdPhase)
+    // Open the leg on the way back, then return the instep to the ball.
+    swingLat = scale * kickSign * (0.115 + (0.2 + 0.24 * highRatio) * backPhase - 0.16 * fwdPhase)
+    swingY = Math.max(0.16 * scale, volleyH + scale * (-0.07 + backYDelta * backLift + followYDelta * followLift))
+    swingPitch = -0.68 + T.MathUtils.lerp(0.92, 0.56, highRatio) * backPhase - 0.2 * fwdPhase
+    swingYaw = kickSign * (-0.27 - 0.16 * fwdPhase + 0.4 * backPhase)
     plantFwd = scale * T.MathUtils.lerp(0.02, 0.12, plantStep)
     plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.23 + 0.025 * highRatio, plantStep)
     dipScale = T.MathUtils.lerp(0.75, 0.58, highRatio)
@@ -325,53 +312,25 @@ export function createHeaderKinematics(): HeaderKinematics {
 }
 
 /**
- * Aerial header leap (-0.24..+0.36s, contact at 0): zero-jump entry at -0.24,
- * counter-movement crouch-to-takeoff bend (-0.24..-0.14), smooth parabolic jump
- * peaking at h = 0, arched spine winding back (-0.16..0), snapping forward
- * (0..+0.14), and soft landing knee-absorb through +0.36.
+ * A header on its clock, contact at 0: knees load (-0.42..-0.26), he leaves the ground, the trunk
+ * bends back like a bow while he rises, whips forward through the ball, and the knees take the
+ * landing (+0.28..+0.5). `jumpArc` runs from 0 to 1 and back; how high that is depends on the ball.
  */
 export function evaluateHeader(h: number | undefined, out: HeaderKinematics) {
-  if (h === undefined || !Number.isFinite(h) || h <= -0.24 || h >= 0.36) {
-    out.env = 0
-    out.jumpArc = 0
-    out.crouch = 0
-    out.landAbsorb = 0
-    out.windBack = 0
-    out.snap = 0
-    out.tuck = 0
+  if (h === undefined || !Number.isFinite(h) || h <= -0.42 || h >= 0.52) {
+    out.env = out.jumpArc = out.crouch = out.landAbsorb = out.windBack = out.snap = out.tuck = 0
     return
   }
-  const entry = smooth((h + 0.24) / 0.06)
-  const exit = 1 - smooth((h - 0.26) / 0.1)
-  const env = entry * exit
-  if (env <= 1e-4) {
-    out.env = 0
-    out.jumpArc = 0
-    out.crouch = 0
-    out.landAbsorb = 0
-    out.windBack = 0
-    out.snap = 0
-    out.tuck = 0
-    return
-  }
-  // Counter-movement crouch-to-takeoff bend (-0.24..-0.13) before liftoff.
-  const crouch = smooth((h + 0.24) / 0.045) * (1 - smooth((h + 0.19) / 0.06))
-  // Asymmetric ballistic parabola peaking cleanly at h = 0 (jumpArc = 1.0 -> +0.46m),
-  // with softened liftoff (-0.175) and touchdown (+0.255) edges.
-  const norm = h < 0 ? clamp(1 + h / 0.175) : clamp(1 - h / 0.255)
-  const softEdge = smooth((h + 0.175) / 0.045) * smooth((0.255 - h) / 0.055)
+  const env = smooth((h + 0.42) / 0.09) * (1 - smooth((h - 0.38) / 0.14))
+  const norm = h < 0 ? clamp(1 + h / 0.27) : clamp(1 - h / 0.31)
+  const softEdge = smooth((h + 0.27) / 0.05) * smooth((0.31 - h) / 0.05)
   const jumpArc = norm * (2 - norm) * softEdge
-  // Soft landing knee-absorption dip (+0.215..+0.36) as boots settle onto turf.
-  const landAbsorb = smooth((h - 0.215) / 0.05) * (1 - smooth((h - 0.275) / 0.085))
-  const windBack = smooth((h + 0.165) / 0.065) * (1 - smooth((h + 0.025) / 0.05)) * env
-  const snap = smooth((h + 0.02) / 0.048) * (1 - smooth((h - 0.115) / 0.125)) * env
-
   out.env = env
   out.jumpArc = jumpArc
-  out.crouch = crouch * env
-  out.landAbsorb = landAbsorb * env
-  out.windBack = windBack
-  out.snap = snap
+  out.crouch = smooth((h + 0.42) / 0.1) * (1 - smooth((h + 0.29) / 0.09)) * env
+  out.landAbsorb = smooth((h - 0.27) / 0.06) * (1 - smooth((h - 0.35) / 0.15)) * env
+  out.windBack = smooth((h + 0.27) / 0.12) * (1 - smooth((h + 0.055) / 0.055)) * env
+  out.snap = smooth((h + 0.05) / 0.055) * (1 - smooth((h - 0.1) / 0.16)) * env
   out.tuck = jumpArc * env
 }
 

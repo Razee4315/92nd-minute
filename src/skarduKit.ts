@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { flat as pixel, has, planes, readBytes, readImage, readJson } from './looks'
 import { mobileGpu, renderer } from './stage'
 import { stadiumUniforms } from './stadiumAtmosphere'
 
@@ -18,6 +19,10 @@ export const air = {
   bounce: { value: new T.Color() },
   haze: { value: new T.Color() },
   density: { value: 0.0026 },
+  /** Snow lying on everything that faces the sky, 0 to 1. */
+  snow: { value: 0 },
+  /** Rain or snow in the air, which makes lamps bloom. 0 or 1. */
+  mist: { value: 0 },
 }
 
 export const airGlsl = `
@@ -39,12 +44,20 @@ export const Layer = {
   tin: 6,
   earth: 7,
   grass: 8,
+  /** Pages of four pictures each, and stains that lie over whole walls. Only in the larger set. */
+  window: 9,
+  door: 10,
+  stain: 11,
+  seats: 12,
   /** Glows by itself, whatever the time of day. */
   lamp: 14,
 } as const
-const layers = 9
+/** True when the set with real windows, doors and seats was shipped. */
+export const facades = () => has('world/surfaces4.webp')
+/** A painted panel shows its picture as it is under this paint, because the shader doubles. */
+const neutral = 0xbababa
 // Metres covered by one repeat of each surface.
-const tile = [1, 2, 1.9, 2.2, 3, 3.4, 2.4, 3.4, 2.6]
+const tile = [1, 2, 1.9, 2.2, 3, 3.4, 2.4, 3.4, 2.6, 1, 1, 1, 1]
 const clothLayer = 15
 
 /** Deterministic, so both teams of a replayed match see the same people. */
@@ -79,7 +92,8 @@ export function lateTexture(
   first: [number, number, number, number],
   set?: (texture: T.Texture) => void,
 ) {
-  const uniform = { value: flat(...first) as T.Texture }
+  const stand = flat(...first)
+  const uniform = { value: stand as T.Texture }
   bitmaps.load(
     name,
     (image) => {
@@ -90,8 +104,9 @@ export function lateTexture(
       set?.(texture)
       texture.needsUpdate = true
       renderer.initTexture(texture)
-      uniform.value.dispose()
-      uniform.value = texture
+      stand.dispose()
+      // Winter or a larger page may already have taken its place.
+      if (uniform.value === stand) uniform.value = texture
     },
     undefined,
     () => console.warn('World art missing: ' + name),
@@ -102,12 +117,13 @@ export function lateTexture(
 // The slices are stacked top to bottom in one image, which is exactly the byte
 // order of a texture array.
 function surfaceArray() {
+  const layers = facades() ? 13 : 9
   const grey = new Uint8Array(layers * 4).fill(188)
   const first = new T.DataArrayTexture(grey, 1, 1, layers)
   first.colorSpace = T.SRGBColorSpace
   first.needsUpdate = true
   const uniform = { value: first }
-  bitmaps.load(worldFile('surfaces'), (image) => {
+  const use = (image: ImageBitmap) => {
     const size = image.width
     const page = document.createElement('canvas')
     page.width = size
@@ -128,21 +144,56 @@ function surfaceArray() {
     array.needsUpdate = true
     uniform.value.dispose()
     uniform.value = array
-  })
+  }
+  const load = () => {
+    if (facades()) readImage('world/surfaces4.webp').then(use, () => console.warn('World art missing: surfaces4'))
+    else bitmaps.load(worldFile('surfaces'), use)
+  }
+  load()
+  // The pixels were let go after the first upload, so a lost graphics context needs them again.
+  renderer.domElement.addEventListener('webglcontextrestored', load)
   return uniform
 }
 
 // --------------------------------------------------------------- materials
 
-let solid: T.ShaderMaterial | undefined
-export function solidMaterial() {
-  return (solid ??= new T.ShaderMaterial({
-    uniforms: { ...air, surfaces: surfaceArray() },
+export type Place = 'skardu' | 'night'
+/** Whether this build carries light maps at all. Without them today's shader is compiled. */
+const anyBaked = () => (['skardu', 'night'] as const).some((p) => has(`light/${p}.webp`, 'light/light.json', `uv-${p}.bin`))
+let surfaces: ReturnType<typeof surfaceArray> | undefined
+const solids = new Map<string, T.ShaderMaterial>()
+
+/**
+ * The one material of everything solid. Each ground brings its own light map; pieces
+ * built without a place, such as Skardu's end fence, keep the light of their corners.
+ */
+export function solidMaterial(place?: Place) {
+  const known = solids.get(place ?? '')
+  if (known) return known
+  const uniforms = {
+    ...air,
+    surfaces: (surfaces ??= surfaceArray()),
+    baked: { value: pixel(0, 0, 0) as T.Texture },
+    bakedTop: { value: new T.Vector3(1, 1, 1) },
+    bakedOn: { value: 0 },
+    // Under a roof at night the lit pitch throws light back up, and the lamps are strong.
+    glow: { value: place === 'night' ? 0.45 : 0 },
+    lamps: { value: place === 'night' ? 2.6 : 1 },
+  }
+  const solid = new T.ShaderMaterial({
+    // Stains cost one more look per pixel, which phones keep for the pitch.
+    defines: { ...(anyBaked() && { BAKED: 1 }), ...(facades() && !mobileGpu && { STAINS: 1 }) },
+    uniforms,
     vertexShader: `
+#ifdef BAKED
+      attribute vec2 bake;
+      uniform float bakedOn;
+      varying vec2 vBake; varying vec3 vAt; flat varying float vUp, vBaked;
+#endif
       attribute vec4 paint;
       attribute vec4 face;
       uniform vec3 sunDir, sun, sky, bounce;
-      uniform float time;
+      uniform float time, snow;
       varying vec3 vPaint; varying vec2 vUv; varying float vAway;
       flat varying float vLayer;
       void main() {
@@ -164,7 +215,15 @@ export function solidMaterial() {
         vec3 light = mix(bounce, sky, n.y * .5 + .5) * occlusion
           + sun * max(0., dot(n, sunDir)) * lit;
         if (layer > 13.5) { light = vec3(2.6); layer = 0.; }
-        vPaint = pow(paint.rgb, vec3(2.2)) * light;
+#ifdef BAKED
+        // Lamps and flags are not in the bake.
+        vBaked = code < 224. ? bakedOn : 0.;
+        vBake = bake; vAt = p; vUp = n.y;
+        light = mix(light, vec3(1.), vBaked);
+        vPaint = mix(pow(paint.rgb, vec3(2.2)), vec3(.68, .72, .78), (1. - vBaked) * snow * smoothstep(.45, .9, n.y) * smoothstep(.45, .8, occlusion)) * light;
+#else
+        vPaint = mix(pow(paint.rgb, vec3(2.2)), vec3(.68, .72, .78), snow * smoothstep(.45, .9, n.y) * smoothstep(.45, .8, occlusion)) * light;
+#endif
         vLayer = layer;
         vec4 view = viewMatrix * vec4(p, 1.);
         vAway = length(view.xyz);
@@ -172,17 +231,83 @@ export function solidMaterial() {
       }`,
     fragmentShader: `
       uniform sampler2DArray surfaces;
+#ifdef BAKED
+      uniform sampler2D baked;
+      uniform vec3 bakedTop, sun, sky; uniform float snow, glow, lamps;
+      varying vec2 vBake; varying vec3 vAt; flat varying float vUp, vBaked;
+#endif
       varying vec3 vPaint; varying vec2 vUv; varying float vAway;
       flat varying float vLayer;
       ${airGlsl}
       void main() {
         vec3 color = vPaint * texture(surfaces, vec3(vUv, vLayer)).rgb * 2.;
+#if defined(BAKED) && defined(STAINS)
+        // Rain, dust and old paint over whole walls, so no two of them are alike.
+        if (abs(vUp) < .5 && vLayer > .5 && vLayer < 6.5) {
+          vec3 worn = texture(surfaces, vec3((vAt.x + vAt.z) * .13, -vAt.y * .11, 11.)).rgb;
+          color *= mix(vec3(1.), worn * 4.6, .3);
+        }
+#endif
+#ifdef BAKED
+        if (vBaked > .5) {
+          vec3 l = texture2D(baked, vBake).rgb;
+          l = l * l * bakedTop;
+          // Snow settles on what faces up and sees the sky, thin in places.
+          if (snow > 0. && vUp > .35) {
+            float broken = (texture(surfaces, vec3(vAt.xz * .031, 7.)).g - .5) * 1.4 + texture(surfaces, vec3(vAt.zx * .13, 4.)).g - .5;
+            color = mix(color, vec3(.70, .74, .80), .92 * snow * smoothstep(.35, .7, vUp) * smoothstep(.35, .7, l.g) * smoothstep(-.12, .10, broken + .11));
+          }
+          color *= sun * lamps * (l.r + l.b * vec3(1.05, 1., .9)) + sky * mix(l.g, 1., glow);
+        }
+#endif
         gl_FragColor = vec4(throughAir(color, vAway), 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
-  }))
+  })
+  solids.set(place ?? '', solid)
+  return solid
 }
+
+function fingerprint(bytes: Uint8Array) {
+  let h = 0x811c9dc5
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193)
+  return h >>> 0
+}
+
+const places: Partial<Record<Place, T.Mesh>> = {}
+let wanted: Place | undefined
+export const lightFiles = (place: Place) => [`light/${place}.webp`, `uv-${place}.bin`, 'light/light.json']
+/** Swaps the light of the corners for the baked light once it has arrived. */
+export async function bakeLight(place: Place) {
+  const mesh = places[place]
+  wanted = place
+  if (!mesh || !has(...lightFiles(place))) return
+  const u = (mesh.material as T.ShaderMaterial).uniforms
+  const g = mesh.geometry
+  if (!g.getAttribute('bake')) {
+    const [file, tops] = await Promise.all([readBytes(`uv-${place}.bin`), readJson<Record<string, number[]>>('light/light.json')])
+    const head = new DataView(file), corners = g.getAttribute('position')
+    const at = corners.array as Float32Array
+    if (head.getUint32(4, true) !== corners.count || head.getUint32(8, true) !== fingerprint(new Uint8Array(at.buffer, at.byteOffset, at.byteLength)))
+      throw new Error(`the scenery of ${place} has changed since its light was baked`)
+    g.setAttribute('bake', new T.BufferAttribute(new Uint16Array(file, 12), 2, true))
+    u.bakedTop.value.fromArray(tops[place])
+  }
+  const art = await planes(`light/${place}.webp`, false)
+  if (wanted !== place) return
+  u.bakedOn.value = art ? 1 : 0
+  if (art) u.baked.value = art.texture
+}
+/** The map of a ground that is put away may be freed, so it must no longer be read. */
+export function dropLight(place: Place) {
+  const mesh = places[place]
+  if (!mesh) return
+  const u = (mesh.material as T.ShaderMaterial).uniforms
+  u.bakedOn.value = 0
+  u.baked.value = blank
+}
+const blank = pixel(0, 0, 0)
 
 let wire: T.ShaderMaterial | undefined
 /** Chain-link and railings, drawn as a pattern that melts into a tint far away. */
@@ -242,6 +367,8 @@ const e1 = new T.Vector3(), e2 = new T.Vector3(), normal = new T.Vector3()
 const at = new T.Vector3()
 const byte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255)
 
+/** The slope of the diagonal across the green of Pakistan's flag. */
+export const flagLean = Math.atan2(80, 90)
 export class Kit {
   private pos: number[] = []
   private uv: number[] = []
@@ -298,6 +425,27 @@ export class Kit {
     this.vertex(c, n, u + across, v - up, hex, layer, ao[1], lit[1])
     this.vertex(d, n, u, v - up, hex, layer, ao[1], lit[1])
     this.index.push(i, i + 1, i + 2, i, i + 2, i + 3)
+  }
+
+  /**
+   * A quad that shows one of the four pictures of a page, or a part of it given in fractions
+   * from the bottom left. It has the same corners as a plain quad, so baked light still fits.
+   */
+  panel(a: P, b: P, c: P, d: P, layer: number, picture: number, part: readonly [x0: number, y0: number, x1: number, y1: number] = [0, 0, 1, 1], finish: Finish = {}, hex = neutral) {
+    const first = this.pos.length / 3
+    this.quad(a, b, c, d, hex, { ...finish, layer })
+    // Keep half a texel away from the neighbours.
+    const inset = 0.004, left = (picture % 2) * 0.5, top = Math.floor(picture / 2) * 0.5
+    const u = (x: number) => left + inset + x * (0.5 - 2 * inset), v = (y: number) => top + inset + (1 - y) * (0.5 - 2 * inset)
+    const [x0, y0, x1, y1] = part
+    ;[u(x0), v(y0), u(x1), v(y0), u(x1), v(y1), u(x0), v(y1)].forEach((value, i) => { this.uv[first * 2 + i] = value })
+  }
+
+  /** Turns the quad that was just added into a row of seats, four to a picture. */
+  seatRow(a: number, b: number) {
+    const n = this.pos.length / 3 - 4
+    ;[a / 2.08, 1, b / 2.08, 1, b / 2.08, 0, a / 2.08, 0].forEach((value, i) => { this.uv[n * 2 + i] = value })
+    for (let i = 0; i < 4; i++) this.paint[(n + i) * 4 + 3] = Layer.seats * 16 + (this.paint[(n + i) * 4 + 3] % 16)
   }
 
   triangle(a: P, b: P, c: P, hex: number, finish: Finish = {}, uvs?: readonly number[]) {
@@ -402,18 +550,23 @@ export class Kit {
         this.vertex([o[0] + right[0] * x * width, o[1] + y * height, o[2] + right[2] * x * width + side * 0.03], normal, x, y, emblem, clothLayer, 1, 0.9)
       const wind = (a: number, b: number, c: number) => (side > 0 ? this.index.push(a, b, c) : this.index.push(a, c, b))
       const k = height / width
+      // The flag as laid down in law, in heights: a disc of 3/10 on the middle of the green, cut
+      // by one of 11/40 further along the diagonal, with the star out beyond it on the same line.
+      const lean = flagLean, along = (r: number) => put(0.625 + Math.cos(lean) * r * k, 0.5 + Math.sin(lean) * r)
       let last = [0, 0]
       for (let i = 0; i <= 10; i++) {
-        const a = -2.3 + (i / 10) * 4.6 + 2.45
-        const thin = 0.115 * Math.sin((i / 10) * Math.PI)
-        const pair = [put(0.62 + Math.cos(a) * 0.3 * k, 0.5 + Math.sin(a) * 0.3), put(0.62 + Math.cos(a) * (0.3 - thin) * k, 0.5 + Math.sin(a) * (0.3 - thin))]
+        const t = i / 5 - 1
+        const a = lean + Math.PI + t * 1.988, b = lean + Math.PI + t * 1.639
+        const cut = [0.625 + Math.cos(lean) * 0.1026 * k, 0.5 + Math.sin(lean) * 0.1026]
+        const pair = [put(0.625 + Math.cos(a) * 0.3 * k, 0.5 + Math.sin(a) * 0.3), put(cut[0] + Math.cos(b) * 0.275 * k, cut[1] + Math.sin(b) * 0.275)]
         if (i) { wind(last[0], pair[0], pair[1]); wind(last[0], pair[1], last[1]) }
         last = pair
       }
-      const s = put(0.72, 0.62)
+      const s = along(0.2)
       const ring = Array.from({ length: 10 }, (_, i) => {
-        const r = i % 2 ? 0.045 : 0.115, a = 0.6 + (i / 10) * Math.PI * 2
-        return put(0.72 + Math.cos(a) * r * k, 0.62 + Math.sin(a) * r)
+        // One point of the star lies on the diagonal.
+        const r = i % 2 ? 0.0382 : 0.1, a = lean + (i / 10) * Math.PI * 2
+        return put(0.625 + (Math.cos(lean) * 0.2 + Math.cos(a) * r) * k, 0.5 + Math.sin(lean) * 0.2 + Math.sin(a) * r)
       })
       ring.forEach((p, i) => wind(s, p, ring[(i + 1) % 10]))
     }
@@ -472,15 +625,16 @@ export class Kit {
     }
   }
 
-  build(parent: T.Object3D, name: string) {
+  build(parent: T.Object3D, name: string, place?: Place) {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.pos, 3))
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2))
     g.setAttribute('paint', new T.BufferAttribute(new Uint8Array(this.paint), 4, true))
     g.setAttribute('face', new T.BufferAttribute(new Int8Array(this.face), 4, true))
     g.setIndex(this.index)
-    const mesh = still(new T.Mesh(g, solidMaterial()), parent)
+    const mesh = still(new T.Mesh(g, solidMaterial(place)), parent)
     mesh.name = name
+    if (place) places[place] = mesh
     if (this.wireIndex.length) {
       const w = new T.BufferGeometry()
       w.setAttribute('position', new T.Float32BufferAttribute(this.wirePos, 3))

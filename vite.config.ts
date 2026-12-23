@@ -1,9 +1,11 @@
 import { defineConfig } from 'vite'
+import { looksArt } from './tools/looks-plugin.mjs'
 
 const host = process.env.TAURI_DEV_HOST
 
 export default defineConfig({
   clearScreen: false,
+  plugins: [looksArt()],
   server: {
     host: host || undefined,
     hmr: host ? { protocol: 'ws', host, port: 4340 } : undefined,

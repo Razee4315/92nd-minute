@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
 import { Match, neutral } from './src/match'
+import { foulCues } from './src/foulScene'
 import { R, playerHeight, throwCenter } from './src/play'
 
 function advance(m: Match, seconds: number, hz = 90) {
@@ -45,11 +46,11 @@ for (const hz of [30, 60, 90, 120]) {
   assert.ok(late.holder.fall > 0 && late.holder.fall < 1)
   assert.ok(late.tickSounds.includes('impact'))
   const clock = late.clock
-  advance(late, 1.45, hz)
+  advance(late, foulCues('yellow').card + 0.2, hz)
   assert.equal(late.clock, clock)
   assert.equal(late.tickSounds.filter((s) => s === 'card').length, 1)
   assert.ok(late.referee.pos.distanceTo(start) > 1)
-  advance(late, 2, hz)
+  advance(late, foulCues('yellow').end - foulCues('yellow').card, hz)
   assert.equal(Boolean(late.incident), false)
   assert.equal(late.phase, 'restart')
   assert.equal(late.holder.team, 1)
@@ -68,7 +69,7 @@ const depleted = duel(true, 8, 10)
 for (const i of [1, 2, 3, 4]) depleted.players[i].sentOff = true
 depleted.stats[0].reds = 4
 depleted.press('lob')
-advance(depleted, 4.2)
+advance(depleted, foulCues('red').end + 0.6)
 assert.equal(depleted.forfeitedBy, 0)
 assert.equal(depleted.phase, 'full')
 assert.equal(depleted.incident, null)
@@ -88,12 +89,14 @@ for (const card of ['red', 'second'] as const) {
   assert.ok(defender.sentOff)
   assert.notEqual(m.control, defender.i)
   assert.equal(m.restart, 'Penalty')
-  advance(m, 3.5)
+  advance(m, foulCues(card).end)
   assert.equal(m.tickSounds.filter((s) => s === 'card').length, card === 'second' ? 2 : 1)
   assert.equal(m.ball.p.x, 11)
   assert.equal(m.ball.p.z, 0)
   assert.ok(m.bench.some((sub) => sub.number === 14))
-  advance(m, 0.95)
+  // The player gets time to pick a dive before the run-up.
+  assert.ok(m.duel)
+  advance(m, 3.9)
   assert.equal(m.stats[1].shots, 1)
   m.resetKick(0)
   assert.notEqual(m.owner, 9)
@@ -128,14 +131,13 @@ for (const y of [0.2, 1.82, 2.12]) {
   advance(m, 0.02)
   assert.equal(m.owner, 0)
   assert.equal(keeper.holding, true)
-  assert.notEqual(m.control, 0)
+  assert.equal(m.control, 0, 'your keeper answers to you after a catch')
   assert.ok(Math.abs(keeper.height - y) < 0.05)
-  m.press('pass')
-  assert.equal(m.pending, null)
   advance(m, 1)
-  assert.ok(keeper.pos.x > 3)
   assert.ok(Math.abs(m.ball.p.y - 1.14) < 0.05)
-  advance(m, 1.1)
+  m.press('pass')
+  assert.equal(m.pending?.action, 'pass')
+  advance(m, 0.5)
   assert.equal(keeper.holding, false)
   assert.equal(m.lastTouch, 0)
   assert.ok(m.ball.v.x > 0)
@@ -168,7 +170,9 @@ for (const x of [65, 93]) {
   opponent.face.set(1, 0, 0)
   advance(m, 0.4)
   assert.equal(m.incident?.offender, opponent.i)
-  advance(m, 3.4)
+  // Skipping the scene leaves the same restart, card and places as watching it.
+  m.skipIncident()
+  assert.equal(m.incident, null)
   assert.equal(m.phase, 'restart')
   assert.equal(m.restart, x > 90 ? 'Penalty' : 'Free kick')
   assert.equal(m.control, m.owner)
@@ -203,7 +207,9 @@ assert.equal(away.holder.team, 0)
 
 const direct = duel(true, 0, 19.5)
 direct.press('lob')
-advance(direct, 3.7)
+advance(direct, 0.4)
+direct.skipIncident()
+advance(direct, 0.05)
 const wall = direct.players.filter((p) => p.wall)
 assert.equal(wall.length, 4)
 assert.ok(wall.every((p) => p.team === 0 && p.pos.distanceTo(direct.ball.p) >= 9.15))

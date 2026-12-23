@@ -317,7 +317,8 @@ for (const hz of [90, 120]) {
 
 // 8. Glancing edge-of-reach deflection on a fierce pass creates a loose ball
 {
-  const m = new Match()
+  // On Pro, where nobody's reach is helped or held back.
+  const m = new Match(4, 2)
   m.phase = 'play'
   m.time = 2
   for (const p of m.players) p.pos.set(20, 0, p.i - 10)

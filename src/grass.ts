@@ -2,6 +2,7 @@ import * as T from 'three'
 import { scene, mesh, camera, detail, pitchMarkings, matchNight, mobileGpu, soil } from './stage'
 import { football } from './equipment'
 import { clamp } from './play'
+import { air } from './skarduKit'
 import { stadiumUniforms } from './stadiumAtmosphere'
 import type { Shot } from './freekick'
 export { emitTurfBurst, clearTurfBursts, type TurfBurstKind } from './slideSpray'
@@ -34,11 +35,12 @@ export function cutGrass() {
         windStrength: stadiumUniforms.windStrength,
         matchNight,
         heightFade,
+        snow: air.snow,
       },
       vertexShader: `
         uniform vec3 center, ball;
         uniform sampler2D markings;
-        uniform float time, motion, windStrength, heightFade;
+        uniform float time, motion, windStrength, heightFade, snow;
         uniform vec2 windDir;
         uniform bool matchNight;
         attribute vec4 seed;
@@ -98,6 +100,8 @@ export function cutGrass() {
           tip += vec3(0.36, 0.5, 0.68) * dewGlint;
           tint = mix(vec3(0.006, 0.023, 0.003), tip, position.y);
           tint = mix(tint, vec3(0.28 + 0.49 * position.y), smoothstep(0.16, 0.69, chalk));
+          // Frosted blades, a few of them still green.
+          tint = mix(tint, vec3(0.4, 0.43, 0.48), snow * (0.45 + 0.5 * step(0.12, sun)));
           tint *= 0.21 + 0.79 * shade;
           gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
         }`,

@@ -36,8 +36,10 @@ export type RunnerFrame = {
   trap: number
   trapHeight: number
   kickStyle: number
+  kickFoot?: 0 | 1
   strikeHeight: number
   header: number
+  stagger: number
 }
 
 export type Frame = {
@@ -107,6 +109,7 @@ export function createEmptyRunnerFrame(): RunnerFrame {
     kickStyle: 0,
     strikeHeight: 0.11,
     header: -5,
+    stagger: 0,
   }
 }
 
@@ -136,8 +139,10 @@ function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
   dst.trap = src.trap
   dst.trapHeight = src.trapHeight
   dst.kickStyle = src.kickStyle
+  dst.kickFoot = src.kickFoot
   dst.strikeHeight = src.strikeHeight
   dst.header = src.header
+  dst.stagger = src.stagger
 }
 
 export function createEmptyFrame(count: number): Frame {
@@ -285,6 +290,20 @@ function interpRecovery(aRec: number, bRec: number, dt: number, u: number) {
 }
 
 function interpBall(a: Frame, b: Frame, dt: number, u: number, outPos: V, outVel: V) {
+  // Split the release frame at contact. A chord across the change of speed
+  // makes the ball leave the boot early in slow motion.
+  const from = a.runners[a.owner], to = b.runners[a.owner]
+  if (b.owner < 0 && from && to && from.number === to.number &&
+      from.kicking < 0 && to.kicking >= 0 && to.kicking < dt &&
+      Math.abs(to.kicking - from.kicking - dt) < 0.001) {
+    const at = 1 - to.kicking / dt
+    outPos.copy(b.ball).addScaledVector(b.velocity, -to.kicking)
+    if (u < at) outPos.lerp(a.ball, 1 - u / at)
+    else if (at < 1) outPos.lerp(b.ball, (u - at) / (1 - at))
+    outPos.y = Math.max(R, outPos.y)
+    outVel.copy(u < at ? a.velocity : b.velocity)
+    return
+  }
   const dx = b.ball.x - a.ball.x
   const dy = b.ball.y - a.ball.y
   const dz = b.ball.z - a.ball.z
@@ -633,12 +652,14 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     r.shieldSide = T.MathUtils.lerp(p.shieldSide, q.shieldSide, u)
     r.trap = T.MathUtils.lerp(p.trap, q.trap, u)
     r.trapHeight = T.MathUtils.lerp(p.trapHeight, q.trapHeight, u)
-    r.kickStyle = p.kickStyle === q.kickStyle ? p.kickStyle : pickB ? q.kickStyle : p.kickStyle
-    r.strikeHeight =
-      (p.kicking > 0.35 || p.kicking < -0.65) && q.kicking >= -0.5 && q.kicking <= 0.35
-        ? q.strikeHeight
-        : T.MathUtils.lerp(p.strikeHeight, q.strikeHeight, u)
-    r.header = interpActionClock(p.header, q.header, dt, u, -0.35, 0.55)
+    // interpActionClock projects a new wind-up back through this interval.
+    const starting = (p.kicking > 0.35 || p.kicking < -0.65) && q.kicking >= -0.5 && q.kicking <= 0.35
+    const strike = starting || pickB ? q : p
+    r.kickFoot = strike.kickFoot
+    r.kickStyle = strike.kickStyle
+    r.strikeHeight = starting ? q.strikeHeight : T.MathUtils.lerp(p.strikeHeight, q.strikeHeight, u)
+    r.header = interpActionClock(p.header, q.header, dt, u, -0.45, 0.6)
+    r.stagger = T.MathUtils.lerp(p.stagger, q.stagger, u)
   }
 
   return dst

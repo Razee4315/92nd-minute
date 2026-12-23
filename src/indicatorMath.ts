@@ -1,6 +1,7 @@
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
 import { clamp, R, smooth } from './play'
 import { clearSpin, stepBallPhysics, type SpinState } from './matchPhysics'
+import type { Surface } from './weather'
 
 const cap = MathUtils.clamp
 const TWO_PI = Math.PI * 2
@@ -54,7 +55,7 @@ export function traceFlightPath(
   path: ReturnType<typeof createFlightPath>,
   origin: V,
   velocity: V,
-  surface: 'grass' | 'soil',
+  surface: Surface,
   curve = 0,
   roll?: number,
   dip = 0,

@@ -1,6 +1,6 @@
 # The commentary script. One spoken line per row; the tool cuts one clip per row.
 # @<voice> <event> <energy>   voice: lead | co   energy: calm | bright | hot | roar
-# An event may end in .skardu, .night, .valley, .grass or .home/.rival when the line only fits there.
+# An event may end in .skardu, .night, .grass or .home/.rival when the line only fits there.
 # Clip ids are <voice>-<event>-<n>, so add new rows at the end of a block.
 
 @lead walkout.skardu calm
@@ -8,8 +8,6 @@ Welcome to Skardu. Bare mountains, a dirt pitch, and a full terrace. Football do
 The teams are out, the tea is poured, and the mountains have the best seats.
 @lead walkout.night calm
 Floodlights on, stands full, nerves everywhere. Good evening, and welcome to the big one.
-@lead walkout.valley calm
-Fresh grass, clean air, and ninety-two minutes to settle it. Welcome along.
 @co walkout.skardu calm
 Over two thousand metres up. The ball flies, and the lungs complain.
 That horse statue has watched every match here. Never once applauded.
@@ -279,9 +277,6 @@ Under these lights, even my shadow looks fit.
 Cold night. That bench is mostly blankets.
 Big stadium. Still only one good tea stall.
 Nobody blinks under the floodlights.
-@co chat.valley bright
-Grass! Real grass! I may cry.
-Lovely pitch. The sheep did an excellent job.
 @co chat bright
 Good time to top up the tea. Or a terrible time.
 I've seen goats defend a corner better than this.

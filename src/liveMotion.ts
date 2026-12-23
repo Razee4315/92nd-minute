@@ -1,16 +1,17 @@
 import * as T from 'three'
 import { Vector3 as V, Quaternion as Q } from 'three'
-import { clamp, smooth, velocity, slideDuration, throwCenter, type Player } from './play'
-import { type finishPose } from './finish'
+import { clamp, R, smooth, velocity, slideDuration, throwCenter, throwLoad, type Player } from './play'
+import { contact as bootContact, finishCrush, type finishPose } from './finish'
 import {
   applyDribbleTouch, createHeaderKinematics, createKickKinematics, defaultStrideRate, dominantFoot,
-  evaluateHeader, evaluateKick, evaluateStandingTackle, wrapAngle,
+  evaluateHeader, evaluateKick, evaluateStandingTackle, loop01, wrapAngle,
 } from './motionHelpers'
+import { Captured, diveStretch, diveThrown, gloveAhead, gloveHeight, measure } from './captured'
 import { blendPose, motionLibrary, rowSize, samplePose, type MotionClip } from './motionLibrary'
 import { ease, Gait, hash, sole } from './gait'
 import { arm, Body, Head, Inertia, leg, Neck, Pelvis, put, Spine, Spine1, Spine2 } from './skeleton'
 import {
-  cheerArms, cheerTorso, onHead, onHips, onKnees, performArms, performTorso, reactArms, reactTorso, Stage,
+  cheerArms, cheerTorso, onHead, onHips, onKnees, lightGestures, performArms, performClips, performTorso, reactArms, reactTorso, Stage,
   type Cheer, type Performance,
 } from './gestures'
 
@@ -58,13 +59,23 @@ export type LivePose = {
   trap?: number
   trapHeight?: number
   kickStyle?: number
+  /** 0 left, 1 right. His better foot when it is not given. */
+  kickFoot?: 0 | 1
   strikeHeight?: number
   header?: number
+  /** Seconds he is still off balance after losing a challenge. */
+  stagger?: number
   frustrated?: number
   relief?: number
   /** A standing performance for the walkout and full-time scenes, and seconds since it began. */
   perform?: Performance
   performTime?: number
+  /** Where a hand goes: a shoulder to pat, or a hand to pull up by. */
+  touch?: V
+  /** No ball to mind: whoever he looks at does not put him on his toes. */
+  relaxed?: boolean
+  /** Size of his gestures, 1 for ordinary. */
+  zeal?: number
 }
 
 export type LiveFoot = {
@@ -73,6 +84,7 @@ export type LiveFoot = {
   q: Q
   level: number
   support: V[]
+  points?: V[]
   occlusion: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>
   thigh: T.Bone
   calf: T.Bone
@@ -106,6 +118,7 @@ export type LiveState = {
   cycle: number
   speed: number
   kickFrom: number
+  kickAt?: number
   kickOn: boolean
   plant: V
   plantSet: boolean
@@ -130,6 +143,42 @@ export type LiveState = {
   lean: V
   tired: number
   odd: boolean
+  /** The dive being drawn: its side, its full size, and seconds since the gloves got there. */
+  diveSide: number
+  diveSize: number
+  diveHeight: number
+  fell: number
+  /** Seconds since the ball stuck in the keeper's hands, below zero while they are empty. */
+  caught: number
+  catchHeight: number
+  /** Share of a save the hands reach for before the ball arrives. */
+  expect: number
+  punt: boolean
+  stagger: number
+  staggered: number
+  /** Where the ball meets his forehead, seen from his feet, how high he has to go for it, and for how long he has known. */
+  headerAt: V
+  headerUp: number
+  headerFor: number
+  beaten: number
+  seen: V
+  seenVel: V
+  seenAge: number
+  captured: number
+  capturedLegs: number
+  /** How much he is at ease, eased in slowly so that it never fights a tackle. */
+  calm: number
+  /** The gesture he is in, and the one he is still letting go of. */
+  gesture: Performance | undefined
+  gestureTime: number
+  gestureWeight: number
+  letting: Performance | undefined
+  lettingTime: number
+  letGo: number
+  grab: V
+  grabbed: boolean
+  /** Counts the frames between looks at the small things. */
+  turn: number
   actor?: Actor
 }
 
@@ -140,6 +189,10 @@ export function createLiveState(): LiveState {
     shotLoad: 0, approach: 0, headYaw: 0, headPitch: 0, headRoll: 0, grip: 0, keeperHeight: 1, exertion: 0,
     slideCooldown: 0, jockey: 0, shield: 0, shieldSide: 1, trap: 0, trapSide: 0, frustrated: 0, relief: 0,
     alert: 0, drop: 0, lean: new V(), tired: 0, odd: false,
+    diveSide: 1, diveSize: 0, diveHeight: 1, fell: 0, caught: -1, catchHeight: 1, expect: 0, punt: false,
+    stagger: 0, staggered: 9, headerAt: new V(), headerUp: 0, headerFor: 0, beaten: 0, seen: new V(), seenVel: new V(), seenAge: 0,
+    captured: 0, capturedLegs: 0, calm: 0, gesture: undefined, gestureTime: 0, gestureWeight: 0, letting: undefined,
+    lettingTime: 0, letGo: 0, grab: new V(), grabbed: false, turn: 0,
   }
 }
 
@@ -151,6 +204,15 @@ const strikes = [
   { names: ['kick_curl', 'kick_curl'], open: 0.55, reach: 0.92, lift: 0.85, height: 0.143 },
   { names: ['kick_drive', 'kick_drive'], open: 0.3, reach: 1, lift: 1, height: 0.143 },
 ]
+/** How he stands when nothing is asked of him. */
+const habits: Performance[] = ['hips', 'behind', 'arms', 'onehip', 'belt', 'behind', 'arms', 'onehip']
+/** What idle hands do. The first few are for when the ball is about. */
+const fidgets: Performance[] = ['sleeve', 'wipe', 'point', 'sleeve', 'socks', 'clap', 'talk', 'wipe', 'knees']
+/** The leg he stands on this time, -1 to 1, seldom quite in the middle. */
+const leanTo = (id: number, n: number) => {
+  const v = 2 * hash(id * 1.9 + n * 2.7, 70) - 1
+  return Math.sign(v) * (0.35 + 0.65 * Math.abs(v))
+}
 const cheers = ['arms_up', 'crouch_clap', 'shout', 'arm_pump', 'come_on']
 
 /** Per-player working set: bones, stride, offsets and the few numbers that make him himself. */
@@ -169,7 +231,12 @@ class Actor {
   readonly restX: number
   readonly restZ: number
   held = false
+  readonly taken = new Captured()
+  /** Where each boot is in the captured pose. */
+  readonly marks = [0, 1].map(() => ({ at: new V(), q: new Q(), pole: new V() }))
   /** Where each boot and knee was last frame around the player, and what is still being let go. */
+  /** How far each boot has had to give way to the ball. */
+  readonly guard = [new V(), new V()]
   readonly limbs = [0, 1].map(() => ({ last: new V(), off: new V(), pole: new V(), q: new Q() }))
 
   constructor(rig: LiveRig) {
@@ -180,6 +247,7 @@ class Actor {
     this.stage.id = player.id
     this.stage.scale = rig.scale
     this.headRestInv = rig.headRestQ.clone().invert()
+    measure(this.body)
     const { hand, live } = motionLibrary()
     samplePose(this.calm, live.idle_a, 14)
     this.restX = 0
@@ -219,6 +287,7 @@ const goal2 = new V()
 const pole = new V()
 const aux = new V()
 const aux2 = new V()
+const headShift = new V()
 const along = new V()
 const facing = new V()
 const chest = new V()
@@ -238,7 +307,6 @@ const side2 = new Float32Array(rowSize)
 const poles = [new V(), new V()]
 const strikeAt = new V()
 const strikeQ = new Q()
-const strikePole = new V()
 const defaultGk: GoalkeepingPose = { dive: 0, height: 1 }
 const kickOut = createKickKinematics()
 const header = createHeaderKinematics()
@@ -283,41 +351,48 @@ export function animateLive(
   const anthem = smooth(live.anthem ?? 0)
   const signal = smooth(live.signal ?? 0)
   const fall = clamp(live.fall ?? 0)
-  const stumble = smooth(fall / 0.085) * (1 - smooth((fall - 0.09) / 0.11))
-  const impact = smooth((fall - 0.16) / 0.09) * (1 - smooth((fall - 0.25) / 0.14))
+  let stumble = smooth(fall / 0.085) * (1 - smooth((fall - 0.09) / 0.11))
+  let impact = smooth((fall - 0.16) / 0.09) * (1 - smooth((fall - 0.25) / 0.14))
   const collapse = smooth((fall - 0.035) / 0.22)
   const press = smooth((fall - 0.4) / 0.18)
   const kneel = smooth((fall - 0.55) / 0.18)
-  const grounded = collapse * (1 - kneel)
-  const rising = kneel * (1 - smooth((fall - 0.74) / 0.26))
+  let grounded = collapse * (1 - kneel)
+  let rising = kneel * (1 - smooth((fall - 0.74) / 0.26))
   const fallSide = id % 2 ? -1 : 1
   const slideTime = live.slide ?? 0
   const slideAge = slideDuration - slideTime
-  const slide = smooth(slideTime / 0.24) * smooth(slideAge / 0.165)
+  let slide = smooth(slideTime / 0.24) * smooth(slideAge / 0.165)
   const strike = smooth(slideAge / 0.2) * smooth(slideTime / 0.31)
   // Plant the tucked boot before lifting the hips out of the slide.
   const rise = smooth((0.31 - slideTime) / 0.16)
-  const pushUp = slide * rise
+  let pushUp = slide * rise
   // The boot follows the hips up: drawn in any sooner, the knee would have nowhere to go.
   const drawIn = smooth((0.23 - slideTime) / 0.17)
   const down = Math.max(grounded + rising, slide)
-  const diveRaw = gk ? cap(Number.isFinite(gk.dive) ? gk.dive : 0, -1, 1) : 0
+  let diveRaw = gk ? cap(Number.isFinite(gk.dive) ? gk.dive : 0, -1, 1) : 0
+  if (gk && live.watch && !live.holding && (gk.recovery ?? -1) < 0 && s.initialized) {
+    // The match throws him early. He still pushes off, flies and stretches with the ball, so that he
+    // is longest as it arrives instead of hanging in the air and waiting for it.
+    const sin = Math.sin(live.heading), cos = Math.cos(live.heading)
+    const closing = -(s.seenVel.x * sin + s.seenVel.z * cos)
+    const due = closing > 7 ? ((live.watch.x - live.at.x) * sin + (live.watch.z - live.at.z) * cos - gloveAhead) / closing : 0
+    if (due > 0.02 && due < 1.2) diveRaw = Math.sign(diveRaw) * Math.min(Math.abs(diveRaw), 0.1 + 0.9 * smooth(1 - (due - 0.02) / 0.34))
+  }
   const diveMag = Math.abs(diveRaw)
-  const diveSign = diveRaw >= 0 ? 1 : -1
   const rawKeeperHeight = gk ? cap(Number.isFinite(gk.height) ? gk.height : 1, 0.12, 2.65) : 1
-  const gkReach = diveMag * (1.25 - 0.25 * diveMag)
   const throwing = live.throwing ?? 2
   const throwWeight = 1 - smooth((throwing - 0.13) / 0.2)
   const release = smooth((throwing + 0.16) / 0.31)
   const send = live.distribute ?? 2
-  const tossing = smooth((send + 0.28) / 0.16) * (1 - smooth((send - 0.11) / 0.22))
+  let tossing = smooth((send + 0.28) / 0.16) * (1 - smooth((send - 0.11) / 0.22))
   const tossArc = smooth((send + 0.18) / 0.27)
   const acting = live.reaction
   const elapsed = Math.max(0, live.reactionTime ?? clock)
-  const expression = acting ? smooth(elapsed / 0.24) * (1 - down) * (1 - anthem) : 0
+  let expression = acting ? smooth(elapsed / 0.24) * (1 - down) * (1 - anthem) : 0
   const perform = live.perform
   const performAge = live.performTime ?? 0
-  const performing = perform ? smooth(performAge / 0.42) : 0
+  let performing = perform ? smooth(performAge / 0.42) : 0
+  const seated = perform === 'sit' || perform === 'leg'
 
   // --- Speed, facing and momentum ---------------------------------------------------------
   const idleRaw = clamp(live.idle)
@@ -331,7 +406,7 @@ export function animateLive(
   const quiet = light && !gk && !wall && !finish && !fall && !slideTime && !acting && !stop && !perform &&
     live.celebrate === undefined && anthem < 0.01 && !(live.trap ?? 0) && !(live.load ?? 0) &&
     (live.kicking === undefined || Math.abs(live.kicking) > 0.8) && throwing > 0.4 &&
-    (live.header === undefined || Math.abs(live.header) > 0.4)
+    (live.header === undefined || Math.abs(live.header) > 0.53) && !((live.stagger ?? 0) > 0.27)
   if (quiet && !jumped && a.held && dt < 0.026) {
     a.held = false
     root.rotation.set(0, s.visualHeading, 0, 'YXZ')
@@ -343,15 +418,16 @@ export function animateLive(
   }
 
   const k = live.kicking ?? 9
-  const kickFoot = dominantFoot(id)
+  const kickFoot = (k >= -0.6 && k <= 0.75 ? live.kickFoot : undefined) ?? dominantFoot(id)
   const kickSign = kickFoot === 0 ? 1 : -1
   if (k > 1.2 || k < -0.6) s.kickOn = false
-  else if (!s.kickOn) {
+  else if (!s.kickOn || jumped || (k < 0 && clock - k > (s.kickAt ?? 0) + 0.1)) {
+    s.kickAt = clock - k
     s.kickOn = true
     s.plantSet = false
     s.kickFrom = jumped || k >= 0 ? -0.2 : k
   }
-  const runThrough = gk || live.kickStyle === 4 ? 0 : smooth((pace - 1.5) / 3.3)
+  const runThrough = gk ? 0 : smooth((pace - 1.5) / 3.3)
   const kickStart = Math.max(live.kickStyle === 4 ? -0.32 : -0.2, s.kickFrom)
   const kickExit = 1 - smooth((k - mix(0.34, 0.12, runThrough)) / mix(0.4, 0.24, runThrough))
   const drive = s.kickOn
@@ -366,10 +442,26 @@ export function animateLive(
   const rawJockey = clamp(live.jockey ?? 0)
   const rawShield = clamp(live.shield ?? 0)
   const rawSide = live.shieldSide && Number.isFinite(live.shieldSide) ? Math.sign(live.shieldSide) : -kickSign
-  const rawTrap = clamp(live.trap ?? 0)
+  let rawTrap = clamp(live.trap ?? 0)
+  let trapY = live.trapHeight ?? 0.3
+  if (!rawTrap && live.approach && live.watch && !gk && s.initialized && !((live.header ?? -9) > -0.5)) {
+    // A pass on its way to him: he gets ready for it before it is there, at the height it will have.
+    const x = live.watch.x - live.at.x, z = live.watch.z - live.at.z
+    const far = Math.hypot(x, z)
+    const closing = far > 0.1 ? -(x * (s.seenVel.x - s.smoothVel.x) + z * (s.seenVel.z - s.smoothVel.z)) / far : 0
+    const due = closing > 2.5 ? (far - 0.8) / closing : 9
+    if (due < 0.26 && far < 6) {
+      const t2 = Math.max(0, due)
+      const y = live.watch.y + s.seenVel.y * t2 - 4.9 * t2 * t2
+      if (y < 1.56) {
+        rawTrap = smooth(1 - t2 / 0.26)
+        trapY = Math.max(0.11, y)
+      }
+    }
+  }
   const holding = live.holding ? 1 : 0
   if (jumped || s.trap < 0.001) s.trapSide = 0
-  if (!s.trapSide && live.trap && live.watch) {
+  if (!s.trapSide && rawTrap && live.watch) {
     // Remember the incoming side until the cushion ends. Central balls favour the strong foot.
     const across = (live.watch.x - live.at.x) * Math.cos(rawHeading) - (live.watch.z - live.at.z) * Math.sin(rawHeading)
     s.trapSide = Math.abs(across) > 0.115 ? Math.sign(across) : kickSign
@@ -398,6 +490,19 @@ export function animateLive(
     s.keeperHeight = rawKeeperHeight
     s.drop = 0
     s.tired = 0
+    s.fell = 0
+    s.expect = 0
+    s.caught = live.holding ? 9 : -1
+    s.punt = false
+    s.stagger = live.stagger ?? 0
+    s.staggered = 9
+    s.beaten = stop > 0.9 ? 9 : 0
+    s.seenAge = 0
+    s.captured = s.capturedLegs = 1
+    s.gesture = s.letting = undefined
+    s.calm = 1
+    s.letGo = 0
+    s.grabbed = false
     a.held = false
     const start = live.cycle ?? (gameplay ? id * 0.381966 : phaseAt(t))
     s.cycle = start
@@ -449,6 +554,122 @@ export function animateLive(
   left.set(dir.z, 0, -dir.x)
   stage.dir.copy(dir)
   stage.left.copy(left)
+  // A gesture is let go of, not switched off: the last one sinks away under the next.
+  if (perform !== s.gesture) {
+    if (s.gesture && lightGestures.has(s.gesture) && s.gestureWeight > 0.05) {
+      s.letting = s.gesture
+      s.lettingTime = s.gestureTime
+      s.letGo = s.gestureWeight
+    }
+    s.gesture = perform
+  }
+  s.gestureTime = performAge
+  s.letGo = Math.max(0, s.letGo - dt / 0.5)
+  s.lettingTime += dt
+  if (live.touch) s.grab.copy(live.touch)
+  s.grabbed = live.touch !== undefined || (s.grabbed && s.letGo > 0)
+  stage.zeal = live.zeal ?? 1
+  const { taken: act, marks } = a
+  act.clear()
+  // Captured actions take the place of the coded ones, as far as the motion file has them.
+  const staged = (1 - anthem) * (1 - filming) * (wall ? 0 : 1)
+  const quietly = 1 - smooth((s.speed - 0.5) / 1)
+  let diveShift = 0
+  let nod = 0
+  if (gk) {
+    if (staged > 0.01) diveShift = keep(act, s, live, gk, rawKeeperHeight, dt, scale, jumped, staged * (1 - throwWeight))
+  } else if (staged > 0.01) {
+    const right = kickSign < 0
+    const load = live.load ?? 0
+    if (slideTime > 0) {
+      act.lay('tackle_slide', slideAge - 0.2, smooth(slideAge / 0.12) * (1 - smooth((slideAge - 0.26) / 0.12)) * staged, fallSide === 1)
+      act.boot = fallSide === 1 ? 0 : 1
+      act.meet = act.body * smooth((slideAge - 0.06) / 0.1)
+    } else if (fall > 0) {
+      act.lay('fall', (fall - 0.2) * 2.25, smooth(fall / 0.04) * (1 - smooth((fall - 0.3) / 0.16)) * staged, fallSide === 1, undefined, 1)
+    } else if (load > 0.01 && s.slideCooldown <= 0.01) {
+      // The match sets the same mark on this clock whenever a boot gets to the ball.
+      const since = 0.57 - load / 0.7
+      act.lay('tackle_stand', since, smooth((since + 0.23) / 0.07) * (1 - smooth((since - 0.26) / 0.28)) * staged * (1 - drive), !right)
+      act.boot = right ? 1 : 0
+      act.meet = act.body * Math.exp(-((since / 0.09) ** 2))
+    }
+    const off = live.stagger ?? 0
+    if (off > 0.27 && off > s.stagger + 0.1) s.staggered = 0
+    else if (s.staggered < 9) s.staggered += dt
+    s.stagger = off
+    if (s.staggered < 0.7 && !down && load < 0.05)
+      act.lay('stumble', s.staggered, 0.8 * (1 - smooth((s.staggered - 0.3) / 0.36)) * staged * (1 - drive), id % 2 === 0, 0, 0.4)
+    if (s.trap > 0.002 && !down) {
+      const w = s.trap * (1 - smooth((s.speed - 1.5) / 2.5)) * staged * (1 - drive)
+      const high = live.trapHeight ?? 0.3
+      if (high > 1) act.lay('chest_control', (1 - rawTrap) * 0.26, w, false, w * quietly)
+      else if (high < 0.62 && act.lay('trap', (1 - rawTrap) * 0.26, w, receiveSide > 0, w * quietly)) {
+        act.boot = receiveSide > 0 ? 0 : 1
+        act.meet = w * smooth((rawTrap - 0.4) / 0.4)
+      }
+    }
+    const h = live.header
+    if (h !== undefined && h > -0.24 && h < 0.6 && !down && act.has('header_jump')) {
+      const low = s.headerAt.y
+      const name = low > 0.3 && low < 1.74 * scale && act.has('header_stand') ? 'header_stand' : 'header_jump'
+      const w = act.lay(name, h, smooth((h + 0.24) / 0.07) * (1 - smooth((h - 0.3) / 0.28)) * staged)
+      // Rise a little more or less, so that the forehead arrives where the ball does.
+      if (w && low > 0.3) nod = cap(low / scale - act.headAt(name) - 0.12, -0.25, 0.2) * Math.exp(-((h / 0.17) ** 2))
+    }
+    if (throwWeight > 0.002) act.lay('throw_in', throwing, throwWeight * staged, false, throwWeight * staged * 0.9)
+    s.beaten = stop > 0.01 ? s.beaten + dt : 0
+    if (stop > 0.01 && !down) {
+      const mood = Math.floor(hash(id, 15) * 4)
+      const rock = 0.25 * Math.sin(clock * 1.3 + id)
+      if (mood === 3) act.lay('miss_hands', Math.min(s.beaten, 1.5) - 0.8 + rock * smooth(s.beaten - 1.2), stop * quietly * staged, false, undefined, 0.8)
+      else if (mood === 2) act.lay('miss_knees', Math.min(s.beaten, 2.2) - 1.1 + rock * 0.6 * smooth(s.beaten - 2), stop * quietly * staged, false, undefined, 0.8)
+    } else if (perform && performClips[perform] && act.has(performClips[perform]!)) {
+      // Once through, then back and forth over the part after its high point.
+      const name = performClips[perform]!
+      const first = performAge * (0.92 + 0.16 * hash(id, 27)) - act.lead(name)
+      const after = act.tail(name)
+      const seconds = first < after ? first : after * (0.5 + 0.5 * Math.cos((first - after) * (1.4 / Math.max(0.6, after))))
+      act.lay(name, seconds, performing * (perform === 'leg' ? 1 : quietly) * staged, id % 2 === 0, undefined, perform === 'leg' ? 0.7 : 0.35)
+    } else if (acting === 'protest' && !down) {
+      act.lay('card_protest', elapsed < 1.7 ? elapsed - 0.9 : 0.4 + 0.4 * Math.cos((elapsed - 1.7) * 1.7), expression * quietly, id % 2 === 0)
+    } else if (star && live.celebrate !== undefined && live.celebrationStyle === 4) {
+      const since = live.celebrate - 0.81
+      act.lay('goal_jump', since, smooth((since + 0.8) / 0.42) * (1 - smooth((since - 0.45) / 0.5)) * staged, id % 2 === 1)
+    }
+  }
+  // Follow the ball by eye: how fast it comes says when it will be here.
+  if (live.watch) {
+    if (jumped || s.seenAge > 0.2) s.seenVel.set(0, 0, 0)
+    else if (dt > 1e-5) s.seenVel.lerp(aux.subVectors(live.watch, s.seen).divideScalar(dt), 0.6)
+    s.seen.copy(live.watch)
+    s.seenAge = 0
+  } else s.seenAge = 1
+  if (!jumped) act.ease(s.captured + dt / 0.06, s.capturedLegs + dt / 0.08)
+  s.captured = act.body
+  s.capturedLegs = act.legs
+  const own = 1 - act.body
+  const bracing = slide
+  // The ball leaves the hands on the same clock whichever pose throws it.
+  const letGo = tossing
+  const dived = act.diving
+  stumble *= own
+  impact *= own
+  grounded *= own
+  rising *= own
+  slide *= own
+  pushUp *= own
+  expression *= own
+  // Sitting up to hold a leg takes over from lying there.
+  const seat = perform === 'leg' ? 1 - performing : 1
+  grounded *= seat
+  rising *= seat
+  s.gestureWeight = performing
+  performing *= own
+  tossing *= own
+  const diveSign = dived > 0 ? s.diveSide : diveRaw >= 0 ? 1 : -1
+  const fullReach = diveMag * (1.25 - 0.25 * diveMag)
+  const gkReach = fullReach * (1 - dived)
   stage.fist[0] = stage.fist[1] = stage.spread[0] = stage.spread[1] = 0
   const speed = s.speed
   const ground = Math.hypot(s.smoothVel.x, s.smoothVel.z)
@@ -458,10 +679,34 @@ export function animateLive(
   const across0 = travel.dot(left)
   const angle = ground > 0.25 ? Math.atan2(across0, along0) : 0
 
+  const reel = gk || act.has('stumble') ? 0
+    : smooth(s.staggered / 0.07) * (1 - smooth((s.staggered - 0.24) / 0.4)) * (1 - down) * (1 - drive) * staged * own
+
   // --- Envelopes --------------------------------------------------------------------------
   evaluateHeader(live.header, header)
-  const headed = header.env * (1 - down) * (1 - anthem) * (1 - filming) * (wall || gk ? 0 : 1)
-  const headerLift = headed > 0.001 ? Math.max(0, 0.46 * header.jumpArc - Math.max(0, live.at.y)) * headed : 0
+  if (header.env > 0 && live.header !== undefined) {
+    const soon = Math.max(0, -live.header)
+    if (live.watch && (live.header < 0.001 || !s.headerFor)) {
+      // Read the flight: where ball and man will be when they meet.
+      s.headerAt.copy(live.watch).addScaledVector(s.seenVel, soon).sub(live.at).addScaledVector(s.smoothVel, -soon)
+      s.headerAt.y -= 4.905 * soon * soon
+      const want = cap(s.headerAt.y - 1.6 * scale, 0, 0.5)
+      // Too low to jump for: he meets it with both feet on the ground.
+      const go = want < 0.09 ? 0 : want
+      s.headerUp = !s.headerFor || jumped ? go : damp(s.headerUp, go, 0.05)
+    }
+    s.headerFor += dt
+    // Called late, he gets there quickly but still gets there.
+    const known = jumped ? 1 : smooth((s.headerFor + dt) / 0.09)
+    header.env *= known
+    header.jumpArc *= known
+    header.tuck *= known * smooth(s.headerUp / 0.3)
+  } else {
+    s.headerFor = 0
+    s.headerUp = 0
+  }
+  const headed = header.env * (1 - down) * (1 - anthem) * (1 - filming) * (wall || gk ? 0 : 1) * own
+  const headerLift = headed > 0.001 ? Math.max(0, s.headerUp * header.jumpArc - Math.max(0, live.at.y)) * headed : 0
   const celebrating = live.celebrate !== undefined ? smooth(live.celebrate / 0.28) * (gk && !star ? 0.4 : 1) : 0
   const cTime = live.celebrate ?? 0
   const style = live.celebrationStyle ?? Math.abs(id) % 5
@@ -473,22 +718,22 @@ export function animateLive(
       const u = clamp((cTime - from) / span)
       return 4 * u * (1 - u)
     }
-    leap = (arc(0.5, 0.62) + 0.55 * arc(1.62, 0.5) + 0.4 * arc(2.3, 0.46)) * celebrating
+    leap = (arc(0.5, 0.62) + 0.55 * arc(1.62, 0.5) + 0.4 * arc(2.3, 0.46)) * celebrating * own
   }
   const hop = perform === 'jump' || perform === 'circle'
     ? Math.abs(Math.sin(performAge * (perform === 'jump' ? 6.1 : 5.4) + (perform === 'jump' ? hash(id, 41) * 2 : 0))) ** 0.8 *
       (perform === 'jump' ? 0.24 : 0.13) * performing : 0
-  const nonSpecial = (1 - down) * (1 - anthem) * (1 - drive) * (1 - filming) * (1 - smooth(diveMag / 0.18))
+  const nonSpecial = (1 - down) * (1 - anthem) * (1 - drive) * (1 - filming) * (1 - smooth(diveMag / 0.18)) * own
   const busy = nonSpecial * (1 - celebrating) * (1 - stop) * (1 - headed) * (wall || gk ? 0 : 1)
   const jockey = s.jockey * busy
   const shield = s.shield * busy
   const trap = s.trap * busy
-  const trapHeight = cap(live.trapHeight ?? 0.3, 0, 2)
+  const trapHeight = cap(trapY, 0, 2)
   const cushion = smooth((1 - rawTrap) / 0.78)
   const footTrap = trap * (1 - smooth((trapHeight - 0.55) / 0.35))
   const thighTrap = trap * smooth((trapHeight - 0.35) / 0.3) * (1 - smooth((trapHeight - 1.05) / 0.35))
   const chestTrap = trap * smooth((trapHeight - 0.95) / 0.35)
-  const lunge = evaluateStandingTackle(live.load ?? 0, wall, Boolean(gk), down, drive, s.slideCooldown)
+  const lunge = evaluateStandingTackle(live.load ?? 0, wall, Boolean(gk), down, drive, s.slideCooldown) * own
   const frustrated = s.frustrated * busy
   const relief = s.relief * nonSpecial * (1 - celebrating) * (1 - gkReach)
 
@@ -510,7 +755,7 @@ export function animateLive(
   const burst = smooth((forward - 0.14) / 0.68) * smooth(speed / 0.8)
   const brake = smooth((-forward - 0.12) / 0.7) * smooth(speed / 1.35)
   const pursuit = (chase - meet) * smooth((along0 + 0.2) / 0.6)
-  const wantAlert = live.watch && !gk && !stop && !celebrating && !perform && !acting && !anthem
+  const wantAlert = live.watch && !live.relaxed && !gk && !stop && !celebrating && !perform && !acting && !anthem
     ? (1 - smooth((ballAway - 6) / 14)) * (1 - down) : 0
   s.alert = jumped ? wantAlert : damp(s.alert, wantAlert, 0.4)
   const alert = Math.max(s.alert, jockey)
@@ -521,7 +766,8 @@ export function animateLive(
   const kicks = strikes[gk ? 1 : (live.kickStyle ?? 0)] ?? strikes[0]
   if (drive > 0.02 && !gk) {
     // The kicking leg swings through while the other is mid-stance; it lands into the next stride.
-    const phase = 0.46 + k * (k < 0 ? 1.4 : live.kickStyle ? 0.95 : 1.25) - 0.5 * kickFoot
+    // On the run the swung leg lands in his stride, not after a long float.
+    const phase = 0.46 + k * (k < 0 ? 1.4 : mix(live.kickStyle ? 0.95 : 1.25, 2.05, runThrough)) - 0.5 * kickFoot
     gait.guide(phase + 10, k < 0.36 ? smooth(drive / 0.7) : 0)
   }
   const still = wall || anthem > 0.5 || filming > 0.5 || diveMag > 0.12 || Boolean(perform && speed < 0.6)
@@ -532,18 +778,28 @@ export function animateLive(
   root.position.copy(live.at)
   if (finish) root.position.lerp(finish.root, filming)
   body.place(root.position, heading, scale)
+  if (act.body > 0.001) {
+    act.row[0] += diveShift
+    act.row[1] += nod - Math.max(0, live.at.y) / scale
+    body.load(act.row)
+    for (let j = 0; j < 2; j++) {
+      marks[j].at.copy(body.pos(leg[j] + 2))
+      marks[j].q.copy(body.rot(leg[j] + 2))
+      body.hinge(leg[j], marks[j].pole)
+    }
+  }
   if (gait.stand < 1) body.load(gait.row)
 
   // Lean into the push: the feet stay behind an accelerating body and ahead of a braking one.
   const leaning = nonSpecial * (1 - celebrating * 0.5) * (gk ? 0.4 : 1) * (1 - 0.6 * lunge)
-  push.copy(s.accel).multiplyScalar(0.022).clampLength(0, 0.25)
+  push.copy(s.accel).multiplyScalar(0.025).clampLength(0, 0.3)
   const backwards = push.dot(dir)
   if (backwards < 0) push.addScaledVector(dir, -backwards * 0.42)
   if (jumped) s.lean.copy(push)
   else s.lean.lerp(push, ease(dt, 0.05))
   shift.copy(s.lean).multiplyScalar(-0.42 * leaning * scale)
   const spread = 0.05 * brake + 0.055 * jockey + 0.03 * shield + 0.02 * Math.min(1, Math.abs(s.yawRate) / 5) +
-    (gk ? 0.075 * (1 - gkReach) * (1 - s.grip) : 0) + (wall ? 0.01 : 0) + (perform === 'crouch' || perform === 'knees' ? 0.05 * performing : 0)
+    (gk ? 0.075 * (1 - gkReach) * (1 - s.grip) : 0.075 * hash(id, 78) * busy * gait.stand * (1 - s.alert)) + (wall ? 0.01 : 0) + (perform === 'crouch' || perform === 'knees' || perform === 'socks' ? 0.05 * performing : 0)
   const levels = feet[0].level
   gait.feet(
     body, dt, speed, live.at, dir, left, heading, travel, scale, restBoots(rig), a.toes, levels, studs(rig),
@@ -568,7 +824,7 @@ export function animateLive(
   const near = live.watch && !star ? ballAway : 9
   if (celebrating > 0.001 && !gk) {
     const w = celebrating * (1 - running) * (star ? (style === 1 || style === 2 ? 0 : smooth((cTime - (style === 3 ? 2.2 : 3)) / 0.5)) : smooth((near - 1.05) / 0.75))
-    if (w > 0.002) play(library[cheers[Math.floor(hash(id, 25) * 4.99)]], cTime - 0.9 + hash(id, 26), w)
+    if (w > 0.002) play(library[library.goal_fists && hash(id, 29) < 0.3 ? 'goal_fists' : cheers[Math.floor(hash(id, 25) * 4.99)]], cTime - 0.9 + hash(id, 26), w)
   }
   if (performing > 0.001) {
     const name = perform === 'clap' ? 'applaud' : perform === 'wave' ? 'wave' : perform === 'raise' ? 'arms_up'
@@ -578,7 +834,7 @@ export function animateLive(
 
   // Strike: the captured swing, carried by the body he already has.
   if (drive > 0.001) {
-    const clip = library[kicks.names[!gk && hash(id, 17) > 0.6 ? 1 : 0]]
+    const clip = (s.punt && library.punt) || library[kicks.names[!gk && hash(id, 17) > 0.6 ? 1 : 0]]
     const tc = k < 0 ? k * 1.22 : k
     const mirror = kickSign > 0
     samplePose(kickRow, clip, clip.contact, mirror)
@@ -589,11 +845,11 @@ export function animateLive(
     body.load(kickRow)
     strikeAt.copy(body.pos(foot)).sub(root.position)
     strikeQ.copy(body.rot(foot))
-    body.hinge(leg[kickFoot], strikePole)
     const upper = drive * mix(1, gk ? 1 : live.kickStyle ? 0.86 : 0.66, runThrough)
     blendPose(row, kickRow, drive * (live.kickStyle ? 0.92 : 0.85), 0, 1)
     blendPose(row, kickRow, upper, 1, 14)
   }
+  if (act.body > 0.001) blendPose(row, act.row, act.body)
   body.load(row)
   const hips = body.hips
   // Relaxed legs are nearly straight.
@@ -601,26 +857,34 @@ export function animateLive(
   hips.x *= 1 - gkReach
   hips.x += gait.stand * (1 - anthem) * (wall ? 0 : 1) * (1 - down) * 0.018 * Math.sin(clock * 0.62 + id * 2.6)
   if (down > 0) {
-    hips.x = mix(hips.x, a.restX, Math.min(1, down))
-    hips.z = mix(hips.z, a.restZ, Math.min(1, down))
+    hips.x = mix(hips.x, a.restX, Math.min(1, down) * own)
+    hips.z = mix(hips.z, a.restZ, Math.min(1, down) * own)
   }
   let kickPitch = 0
   if (drive > 0.001) {
     // Step the hips over beside the ball so the kicking leg has room to swing.
-    hips.x -= kickSign * 0.15 * drive
-    hips.z += 0.13 * drive * (1 - smooth((k - 0.1) / 0.3))
+    hips.x -= kickSign * 0.11 * drive
+    // The weight comes over the standing leg and goes on through the ball.
+    const over = 1 - smooth((speed - 0.8) / 2)
+    const through = smooth((k + 0.03) / 0.2)
+    hips.z += (live.kickStyle === 4 ? 0 : 0.13 + (gk ? 0.04 : 0.2) * through * over) * drive * (1 - smooth((k - 0.2) / 0.3))
+    if (!gk && live.kickStyle !== 4) {
+      // The captured kickers sit deep. A standing leg gives a little and pushes back.
+      hips.y += (0.085 * (1 - through) + 0.05 * through) * drive
+      kickPitch = (live.kickStyle === 1 || live.kickStyle === undefined ? 0.2 : 0.12) * drive * (1 - 0.6 * runThrough)
+    }
     if (live.kickStyle === 4) {
       evaluateKick(Math.max(k, -0.14), false, scale, kickSign, kickOut, 4, live.strikeHeight)
       body.turn(Spine, dir, kickSign * kickOut.trunkLean * 0.55 * drive)
       body.turn(Spine1, left, (kickOut.trunkPitch - 0.1) * drive)
       hips.y += 0.05 * drive
-    } else if (live.kickStyle === 2) kickPitch = -0.12 * drive
+    } else if (live.kickStyle === 2) kickPitch -= 0.12 * drive
   }
 
   // --- Hips, spine and balance ------------------------------------------------------------
   const lean = s.lean.length() * leaning
   hips.y -= (0.075 * jockey + 0.045 * shield + (0.044 + 0.024 * chestTrap) * trap + 0.032 * coil + 0.023 * pursuit +
-    0.041 * meet + 0.055 * brake + 0.12 * lean + 0.11 * lunge + 0.02 * relief + 0.05 * spent * (id % 3 === 1 ? 1 : 0))
+    0.041 * meet + 0.055 * brake + 0.19 * lean + 0.11 * lunge + 0.02 * relief + 0.05 * spent * (id % 3 === 1 ? 1 : 0))
   if (acting === 'hurt') hips.y -= 0.1 * expression
   if (wall && live.load) hips.y -= live.load * 0.093
   if (lean > 0.004) {
@@ -643,8 +907,11 @@ export function animateLive(
     body.turn(Spine1, up, lead * 0.4)
     body.turn(Spine2, up, lead * 0.6)
   }
+  // Far away, hands and eyes get their turn six times a second: never stiff, and nearly free.
+  s.turn = jumped ? 0 : (s.turn + 1) % 10
+  const small = s.turn === 0
   const breath = Math.sin(clock * (1.7 + 2.4 * s.exertion) + id)
-  if (!light) body.turn(Spine2, left, -(0.008 + 0.04 * s.exertion) * breath * (1 - down) * (gk ? 0.6 : 1))
+  body.turn(Spine2, left, -(0.008 + 0.04 * s.exertion) * breath * (1 - down) * (gk ? 0.6 : 1))
   if (kickPitch) body.turn(Spine1, left, kickPitch)
 
   const jockeyLead = jockey > 0.001 ? cap(s.smoothVel.dot(left) / 2.6, -1, 1) : 0
@@ -665,7 +932,7 @@ export function animateLive(
   if (trap > 0.001) {
     const low = footTrap + thighTrap
     body.turn(Pelvis, up, receiveSide * 0.17 * low)
-    body.turn(Spine1, left, (0.08 + 0.12 * cushion) * low + (-0.4 + 0.42 * cushion) * chestTrap)
+    body.turn(Spine1, left, (0.08 + 0.12 * cushion) * low + (-0.62 + 0.5 * cushion) * chestTrap)
   }
   if (lunge > 0.001) {
     body.turn(Pelvis, up, -kickSign * 0.3 * lunge)
@@ -690,7 +957,7 @@ export function animateLive(
     body.turn(Spine2, up, kickSign * (-0.16 * header.windBack + 0.2 * header.snap))
   }
   cheer.time = cTime
-  cheer.weight = celebrating
+  cheer.weight = celebrating * own
   cheer.style = style
   cheer.star = star
   cheer.near = near
@@ -704,23 +971,92 @@ export function animateLive(
   if (kneeSlide > 0.001) hips.y = mix(hips.y, 0.106 / scale + 0.368, kneeSlide)
   if (perform && performing > 0.001) {
     if (perform === 'crouch') hips.y = mix(hips.y, 0.46 + 0.008 * Math.sin(performAge * 1.7 + id), performing)
-    else if (perform === 'sit') hips.y = mix(hips.y, 0.13, performing)
+    else if (seated) hips.y = mix(hips.y, 0.13, performing)
+    else if (perform === 'socks') hips.y -= 0.2 * performing
+    else if (perform === 'helped') hips.y = mix(hips.y, mix(0.2, hips.y, smooth(performAge / 0.95)), 1 - smooth(performAge / 1.2))
+    else if (perform === 'help') hips.y -= 0.07 * performing * (1 - smooth((performAge - 0.8) / 0.6))
     else if (perform === 'kneel') hips.y = mix(hips.y, 0.46, performing)
     else if (perform === 'knees') hips.y -= 0.075 * performing
-    if (perform === 'sit') hips.z -= 0.12 * performing
+    if (seated) hips.z -= 0.12 * performing
   }
   body.moved()
   if (perform) performTorso(stage, perform, performAge, performing)
+  const sinking = s.letting ? smooth(s.letGo) * own : 0
+  if (sinking > 0.002) performTorso(stage, s.letting!, s.lettingTime, sinking)
+
+  // --- Nobody stands like a statue --------------------------------------------------------
+  // Weight goes from one leg to the other, and every so often hands find something to do.
+  const resting = (gk ? nonSpecial * (1 - s.grip) * smooth((ballAway - 28) / 14) : busy) * gait.stand * (1 - 0.8 * s.alert) * (1 - spent) * (1 - expression)
+  s.calm = Math.min(resting * (1 - lunge) * (1 - drive), s.calm + dt * 1.3)
+  const calm = s.calm
+  let fidget: Performance | undefined
+  let fidgetTime = 0
+  let fidgeting = 0
+  if (calm > 0.01) {
+    const shiftFor = 3.2 + 3.4 * hash(id, 71)
+    const turnAt = clock / shiftFor + 7 * hash(id, 72)
+    const nth = Math.floor(turnAt)
+    const settled2 = smooth(((turnAt - nth) * shiftFor) / 0.9)
+    const side = mix(leanTo(id, nth - 1), leanTo(id, nth), settled2)
+    // He dips a little as the weight goes across.
+    const across = calm * (perform ? 0.6 : 1)
+    hips.x += 0.062 * side * across
+    hips.y -= 0.02 * Math.abs(side) * across + 0.018 * Math.sin(Math.PI * settled2) * across
+    body.moved()
+    body.turn(Pelvis, dir, 0.085 * side * across)
+    body.turn(Spine1, dir, -0.11 * side * across)
+    body.turn(Pelvis, up, 0.13 * side * across)
+    body.turn(Spine1, up, -0.05 * side * across)
+    body.turn(Spine1, left, 0.035 * Math.sin(clock * 0.37 + id * 2.2) * across)
+    if (!perform && !live.wall) {
+      const every = 4.6 + 3.6 * hash(id, 73)
+      const slotAt = clock / every + 11 * hash(id, 74)
+      const slot = Math.floor(slotAt)
+      const luck = hash(id * 3.7 + slot * 1.31, 75)
+      if (luck >= 0.72) {
+        // Or he just stands the way he likes to stand.
+        const habit = loop01(hash(id, 79) + slot * 0.375)
+        fidget = habits[Math.floor(habit * habits.length)]
+        fidgetTime = (slotAt - slot) * every
+        fidgeting = fidget ? calm * smooth(fidgetTime / 0.7) * (1 - smooth((fidgetTime - every + 0.75) / 0.7)) : 0
+        if (fidget) performTorso(stage, fidget, fidgetTime, fidgeting)
+      } else {
+        const long = 2 + 1.6 * hash(id + slot * 2.3, 76)
+        fidgetTime = (slotAt - slot) * every - (every - long) * hash(id + slot * 5.1, 77)
+        if (fidgetTime > 0 && fidgetTime < long) {
+          const far = s.alert < 0.25
+          fidget = fidgets[Math.floor((luck / 0.72) * (far ? fidgets.length : 4))]
+          fidgeting = calm * smooth(fidgetTime / 0.55) * (1 - smooth((fidgetTime - long + 0.6) / 0.6))
+          if (fidget === 'socks') {
+            hips.y -= 0.2 * fidgeting
+            body.moved()
+          }
+          performTorso(stage, fidget, fidgetTime, fidgeting)
+        } else {
+          // In between, his hands have somewhere to be as well.
+          fidget = habits[Math.floor(loop01(hash(id, 79) + slot * 0.375) * habits.length)]
+          const wait = (every - long) * hash(id + slot * 5.1, 77)
+          const into = (slotAt - slot) * every
+          const left2 = into < wait ? wait - into : every - into
+          const been = into < wait ? into : into - wait - long
+          fidgetTime = Math.max(0, been)
+          fidgeting = calm * smooth(been / 0.6) * smooth(left2 / 0.5)
+          performTorso(stage, fidget, fidgetTime, fidgeting)
+        }
+      }
+    }
+  }
   const despair = gk ? 0 : Math.floor(hash(id, 15) * 4)
-  if (stop > 0.001) {
+  const grief = stop * own
+  if (grief > 0.001) {
     const heave = 0.02 * Math.sin(clock * 3.2 + id)
     if (despair === 1) {
-      hips.y -= 0.075 * stop
+      hips.y -= 0.075 * grief
       body.moved()
     }
     const fold = [0.3, 0.68, 0.42, 0.12][despair]
-    body.turn(Spine, left, (fold * 0.55 + heave) * stop)
-    body.turn(Spine1, left, (fold * 0.45 + heave) * stop)
+    body.turn(Spine, left, (fold * 0.55 + heave) * grief)
+    body.turn(Spine1, left, (fold * 0.45 + heave) * grief)
   }
   if (spent > 0.01 && id % 3 === 1) {
     body.turn(Spine, left, (0.42 + 0.03 * breath) * spent)
@@ -730,25 +1066,42 @@ export function animateLive(
   if (relief > 0.001) body.turn(Spine1, left, (0.06 + 0.04 * Math.sin(clock * 2.5 + id)) * relief)
   if (expression > 0.001) reactTorso(stage, acting!, elapsed, expression)
   if (stumble > 0.001) body.turn(Spine2, left, 0.32 * stumble)
+  if (reel > 0.001) {
+    // Robbed of the ball or bumped: the shoulders go one way, the hips sink, and he catches himself.
+    const beat = Math.exp(-s.staggered * 4) * Math.cos(s.staggered * 13)
+    hips.y -= 0.085 * reel
+    hips.x += fallSide * 0.07 * reel
+    body.moved()
+    body.turn(Pelvis, dir, -fallSide * 0.13 * reel)
+    body.turn(Pelvis, up, fallSide * 0.22 * reel)
+    body.turn(Spine, left, (0.26 + 0.1 * beat) * reel)
+    body.turn(Spine1, dir, fallSide * (0.2 + 0.12 * beat) * reel)
+    body.turn(Spine2, up, -fallSide * 0.34 * reel)
+  }
   if (throwWeight > 0.001) {
     // Load both knees and arch, then snap forward through the release.
-    hips.y -= throwWeight * (0.045 * (1 - release) + 0.055 * smooth(throwing / 0.16))
+    hips.y -= throwWeight * own * (0.045 * (1 - release) + 0.055 * smooth(throwing / 0.16))
     body.moved()
-    const pitch = (release * 0.64 - 0.24) * throwWeight
-    body.turn(Spine, left, pitch * 0.65)
+    // Hips forward and the back bent like a bow, then the whole trunk comes through.
+    const pitch = (release * 1.02 - 0.5) * throwWeight * own
+    hips.z += 0.11 * (1 - release) * throwWeight * own
+    body.moved()
+    body.turn(Pelvis, left, 0.12 * (release - 0.4) * throwWeight * own)
+    body.turn(Spine, left, pitch * 0.4)
     body.turn(Spine1, left, pitch * 0.35)
+    body.turn(Spine2, left, pitch * 0.25)
   }
 
   // --- Goalkeeper -------------------------------------------------------------------------
-  const grip = s.grip * (1 - drive) * (1 - tossing * smooth((send + 0.28) / 0.15))
+  const grip = s.grip * (1 - drive) * (1 - letGo * smooth((send + 0.28) / 0.15))
   const recovery = gk?.recovery ?? -1
-  const brace = smooth((recovery - 0.18) / 0.22) * (1 - smooth((recovery - 0.49) / 0.34))
+  const brace = smooth((recovery - 0.18) / 0.22) * (1 - smooth((recovery - 0.49) / 0.34)) * (1 - dived)
   const gkRel = cap((gk ? s.keeperHeight : 1) - live.at.y, 0.1, 2.55)
   const gkLow = 1 - smooth((gkRel - 0.35) / 0.55)
   const gkHigh = smooth((gkRel - 1.25) / 0.85)
   const gkReady = gk
     ? Math.max(smooth(diveMag / 0.12), (1 - grip) * (1 - smooth((speed - 1.8) / 2.2))) *
-      (1 - anthem) * (1 - drive) * (1 - tossing) : 0
+      (1 - anthem) * (1 - drive) * (1 - tossing) * own : 0
   const sway = Math.sin(2.55 * clock + id * 1.61) * Math.cos(1.74 * clock + id)
   const gkAlert = gk && live.watch && !anthem && !stop
     ? (1 - smooth((ballAway - 10) / 22)) * (1 - gkReach) * (1 - grip) : 0
@@ -777,12 +1130,20 @@ export function animateLive(
     body.turn(Spine2, up, diveSign * 0.2 * brace)
   }
   if (tossing > 0.001) {
+    if (live.kickStyle !== 2) {
+      // Down on a bent front leg to roll it.
+      hips.y -= 0.26 * tossing
+      hips.z += 0.08 * tossing
+      body.moved()
+      body.turn(Spine, left, 0.5 * tossing)
+      body.turn(Spine1, left, 0.3 * tossing)
+    }
     body.turn(Spine1, left, (0.08 + 0.18 * tossArc) * tossing)
     body.turn(Spine1, up, tossing * (0.34 * (1 - tossArc) - 0.28 * tossArc))
   }
 
   // Out of a slide he comes up through a crouch, gathering his balance before he stands tall.
-  const gather = (1 - slide) * smooth(s.slideCooldown / 0.42)
+  const gather = (1 - slide) * smooth(s.slideCooldown / 0.42) * own
   if (gather > 0.001 && !fall) {
     hips.y -= 0.15 * gather
     body.moved()
@@ -814,6 +1175,36 @@ export function animateLive(
     body.turn(Spine1, left, filming * finish.bend * 0.44)
   }
 
+  headShift.set(0, 0, 0)
+  if (chestTrap + thighTrap > 0.01 && live.watch && headed < 0.05) {
+    // Get the chest or the thigh behind the ball, and give a little as it lands.
+    const w = Math.min(1, chestTrap + thighTrap) * (1 - 0.7 * cushion)
+    aux.copy(live.watch).sub(live.at)
+    const want = aux.dot(dir) - (chestTrap > thighTrap ? 0.27 : 0.4) * scale
+    headShift.copy(left).multiplyScalar(aux.dot(left) * 0.8).addScaledVector(dir, want).clampLength(0, 0.15 * scale).multiplyScalar(w)
+    hips.x += headShift.dot(left) / scale
+    hips.z += headShift.dot(dir) / scale
+    body.moved()
+    headShift.set(0, 0, 0)
+  }
+  if (headed > 0.001 && live.header !== undefined) {
+    // Bring the forehead to the ball: he leans, steps or glides those last few centimetres.
+    const h = live.header
+    const near2 = headed * smooth((h + 0.2) / 0.17) * (1 - smooth((h - 0.03) / 0.27))
+    if (near2 > 0.001) {
+      aux.copy(body.pos(Head)).addScaledVector(up, 0.1 * scale).addScaledVector(dir, 0.09 * scale)
+      aux2.copy(live.at).add(s.headerAt).sub(aux)
+      const far = aux2.length()
+      aux2.multiplyScalar(Math.max(0, far - 0.125) / Math.max(far, 1e-4))
+      const y = cap(aux2.y, -0.24, 0.1)
+      headShift.copy(aux2).setY(0).clampLength(0, 0.2 + 0.4 * smooth(s.headerUp / 0.25)).multiplyScalar(near2)
+      hips.x += headShift.dot(left) / scale
+      hips.z += headShift.dot(dir) / scale
+      hips.y += (y * near2) / scale
+      body.moved()
+    }
+  }
+
   // --- Legs: where each boot must be ------------------------------------------------------
   const steps = gait.steps
   let need = 0
@@ -835,7 +1226,23 @@ export function animateLive(
       qBoot.slerp(turned(airborne * 0.41, heading + side * 0.13, q), 1)
       boot.y += (0.037 * smooth((live.at.y - 0.16) / 0.15) - 0.034 * airborne) * scale
     }
-    if (star && live.watch && !gk && celebrating < 0.01 && drive < 0.01 && down < 0.01 && lunge < 0.01 && trap < 0.01 && headed < 0.01 && !perform && gait.gear > 0) {
+    if (act.legs > 0.001) {
+      boot.lerp(marks[j].at, act.legs)
+      qBoot.slerp(marks[j].q, act.legs)
+      pole.lerp(marks[j].pole, act.legs)
+      take(act.legs)
+      if (act.boot === j && act.meet > 0.01 && live.watch) {
+        // The capture knows roughly where the ball is; the last few centimetres are for the real one.
+        aux.copy(live.watch).sub(live.at)
+        const ahead = aux.dot(dir), aside = aux.dot(left)
+        if (ahead > 0.1 && ahead < 1.5 && Math.abs(aside) < 0.7 && aux.y < 0.75) {
+          goal.copy(live.at).addScaledVector(dir, cap(ahead - 0.17, 0.12, 0.86 * scale)).addScaledVector(left, cap(aside, -0.42, 0.42))
+          goal.y = Math.max(flatY, live.at.y + aux.y - 0.03)
+          boot.lerp(goal, act.meet * act.legs * 0.85)
+        }
+      }
+    }
+    if (star && live.watch && !gk && act.legs < 0.01 && celebrating < 0.01 && drive < 0.01 && down < 0.01 && lunge < 0.01 && trap < 0.01 && headed < 0.01 && !perform && gait.gear > 0) {
       // Meet the ball in stride with the inside of whichever boot is swinging through.
       const touch = applyDribbleTouch(boot, live.at, live.watch, dir, left, side, o.age, flatY, scale, speed, aux, aux2) * (1 - o.down)
       if (touch > 0.01) qBoot.slerp(turned(-0.05, heading + side * 0.3, q), touch * 0.6)
@@ -850,18 +1257,26 @@ export function animateLive(
     if (drive > 0.001) {
       if (kicking) {
         const legWeight = smooth((k - kickStart) / Math.max(0.04, -kickStart * 0.5)) *
-          (1 - smooth((k - mix(0.34, 0.14, runThrough)) / mix(0.4, 0.28, runThrough))) * (1 - down)
-        if (live.kickStyle === 4) {
-          goal.copy(live.at).addScaledVector(dir, 0.56 + impactX + kickOut.swingFwd).addScaledVector(left, kickOut.swingLat)
+          (1 - smooth((k - mix(0.34, 0.02, runThrough)) / mix(0.4, 0.1, runThrough))) * (1 - down)
+        const volley = live.kickStyle === 4
+        const yaw = volley ? -0.27 : kicks.open - 0.23
+        const pitch = volley ? -0.68 : -0.09
+        const lateral = volley ? 0.115 : -0.025
+        const points = feet[j].points
+        // Project the boot that will actually arrive, allowing 2.5 mm for skin deformation.
+        const offset = points ? bootContact(points, scale, side, yaw, pitch,
+          volley ? R - 0.07 * scale : kicks.height, lateral * scale, finishCrush, heading) + 0.0025 : impactX
+        if (volley) {
+          goal.copy(live.at).addScaledVector(dir, 0.56 + offset + kickOut.swingFwd).addScaledVector(left, kickOut.swingLat)
           goal.y = kickOut.swingY
           qBoot.slerp(turned(kickOut.swingPitch, heading + kickOut.swingYaw, q), legWeight)
-          aux.copy(up).multiplyScalar(1.2).addScaledVector(left, side * 0.3).addScaledVector(dir, 0.65)
+          aux.copy(up).multiplyScalar(1.2).addScaledVector(left, side * 0.25).addScaledVector(dir, -0.38)
           pole.lerp(aux, legWeight * kickOut.volleyLift)
         } else {
           // Fit the captured arc through the ball: exact at contact, itself away from it.
           const bell = Math.exp(-((k / 0.13) ** 2))
-          aux.copy(dir).multiplyScalar(0.56 + impactX).addScaledVector(left, -0.045 * kickSign * scale).setY(kicks.height)
-          aux2.copy(contact).multiplyScalar(1).addScaledVector(left, -kickSign * 0.15 * scale).addScaledVector(dir, 0.13 * scale)
+          aux.copy(dir).multiplyScalar(0.56 + offset).addScaledVector(left, lateral * kickSign * scale).setY(kicks.height)
+          aux2.copy(contact).multiplyScalar(1).addScaledVector(left, -kickSign * 0.11 * scale).addScaledVector(dir, 0.13 * scale)
           goal.copy(strikeAt).sub(contact)
           goal.x *= kicks.reach
           goal.z *= kicks.reach
@@ -876,22 +1291,27 @@ export function animateLive(
           goal.z += live.at.z
           const open = kickSign * (1.35 - kicks.open) * bell
           qAux.setFromAxisAngle(up, -open).multiply(strikeQ)
-          qBoot.slerp(qAux, legWeight)
-          aux.copy(strikePole).applyAxisAngle(up, -open * 0.85)
+          // Keep the knee on its own side as the shin folds. The foot opens independently.
+          qHead.copy(qAux).slerp(turned(pitch, heading + side * yaw, q), bell)
+          qBoot.slerp(qHead, legWeight)
+          aux.copy(dir).addScaledVector(left, side * 0.32)
           pole.lerp(aux, legWeight)
+          const across = (goal.x - live.at.x) * left.x + (goal.z - live.at.z) * left.z
+          const limit = (lateral + 0.09 * (1 - bell)) * scale
+          goal.addScaledVector(left, side * Math.max(0, limit - side * across))
         }
         boot.lerp(goal, legWeight)
         take(legWeight)
       } else {
         // Plant beside the ball and hold that spot while the hips travel over it.
-        if (!s.plantSet || k < -0.05) {
+        if (!s.plantSet || k < -0.033) {
           s.plantSet = true
           s.plant.copy(live.at).addScaledVector(s.vel, -Math.min(0, k))
-            .addScaledVector(dir, mix(0.22, 0.09, runThrough) * scale)
-            .addScaledVector(left, side * 0.2 * scale)
+            .addScaledVector(dir, mix(0.33, 0.13, runThrough) * scale)
+            .addScaledVector(left, side * (0.23 * scale + cap(-side * s.vel.dot(left) * 0.023, 0, 0.09)))
         }
         const legWeight = smooth((k - kickStart) / Math.max(0.03, -kickStart * 0.42)) * (1 - smooth((k - mix(0.42, 0.1, runThrough)) / mix(0.3, 0.12, runThrough)))
-        const lift = runThrough * smooth((k - 0.033) / 0.108)
+        const lift = runThrough * smooth((k - 0.06) / 0.12)
         goal.copy(s.plant).sub(live.at).setY(0)
         const gap = goal.length()
         const most = 0.47 * scale
@@ -910,6 +1330,15 @@ export function animateLive(
       if (footTrap > 0.001) {
         goal.copy(live.at).addScaledVector(dir, (0.4 - 0.2 * cushion) * scale).addScaledVector(left, side * 0.13 * scale)
         goal.y = flatY + cap(trapHeight * 0.62, 0.055, 0.42) * (1 - 0.6 * cushion) * scale
+        if (live.watch) {
+          // The inside of the boot goes out to the ball and gives with it.
+          aux.copy(live.watch).sub(live.at)
+          const ahead = aux.dot(dir), across = aux.dot(left)
+          if (ahead > 0.12 && ahead < 2 && Math.abs(across) < 0.75 && aux.y < 0.9) {
+            goal.copy(live.at).addScaledVector(dir, cap(ahead - 0.17, 0.14, 0.57 * scale)).addScaledVector(left, cap(across, -0.4, 0.4))
+            goal.y = flatY + cap(aux.y - 0.07, 0.03, 0.5)
+          }
+        }
         boot.lerp(goal, footTrap)
         qBoot.slerp(turned(-0.16, heading + side * 0.72, q), footTrap)
         take(footTrap)
@@ -944,7 +1373,8 @@ export function animateLive(
       const load = Math.max(header.crouch, header.landAbsorb) * headed
       const w = header.tuck
       if (w > 0.001) {
-        goal.copy(live.at).addScaledVector(dir, (kicking ? 0.1 : -0.26) * scale).addScaledVector(left, side * 0.13 * scale)
+        // One knee driven up, the other leg trailing.
+        goal.copy(live.at).add(headShift).addScaledVector(dir, (kicking ? 0.14 : -0.3) * scale).addScaledVector(left, side * 0.14 * scale)
         goal.y = flatY + headerLift + (kicking ? 0.2 : 0.13) * w * scale
         boot.lerp(goal, w)
         qBoot.slerp(turned(0.5 * w, heading + side * 0.08, q), w)
@@ -970,14 +1400,16 @@ export function animateLive(
       qBoot.slerp(turned(0.5 * w, heading + side * 0.1, q), w)
       take(leap > 0.001 ? w : w * 0.29)
     }
-    if (perform && performing > 0.001 && (perform === 'sit' || perform === 'kneel')) {
-      const support2 = perform === 'sit' || kicking
-      goal.copy(live.at).addScaledVector(left, side * (perform === 'sit' ? 0.17 : 0.12) * scale)
-        .addScaledVector(dir, (perform === 'sit' ? 0.44 + 0.07 * side * fallSide : kicking ? 0.36 : -0.3) * scale)
+    if (perform && performing > 0.001 && (seated || perform === 'kneel')) {
+      const support2 = seated || kicking
+      // One leg drawn up to be held, the other left lying.
+      const drawn = perform === 'leg' ? (j === (id % 2 ? 0 : 1) ? 0.36 + 0.03 * Math.sin(performAge * 1.7) : 0.74) : 0.44 + 0.07 * side * fallSide
+      goal.copy(live.at).addScaledVector(left, side * (seated ? 0.17 : 0.12) * scale)
+        .addScaledVector(dir, (seated ? drawn : kicking ? 0.36 : -0.3) * scale)
       goal.y = support2 ? flatY : 0.16 * scale
       boot.lerp(goal, performing)
       qBoot.slerp(turned(support2 ? 0 : 1.05, heading + side * 0.18, q), performing)
-      pole.lerp(aux.copy(dir).addScaledVector(up, perform === 'sit' ? 1 : 0.1).addScaledVector(left, side * 0.25), performing)
+      pole.lerp(aux.copy(dir).addScaledVector(up, seated ? 1 : 0.1).addScaledVector(left, side * 0.25), performing)
       take(performing)
     }
     if (finish && filming > 0) {
@@ -999,7 +1431,7 @@ export function animateLive(
       goal.y = (0.224 + (holds ? 0.08 : 0) * (1 - press)) * scale
       goal2.copy(live.at).addScaledVector(left, side * 0.18 * scale).addScaledVector(dir, (holds ? 0.31 : -0.45) * scale)
       goal2.y = flatY + (holds ? 0 : 0.122 * scale)
-      kneeling = smooth((fall - 0.13) / 0.09) * (holds ? 1 - kneel : 1 - smooth((fall - 0.7) / 0.14))
+      kneeling = smooth((fall - 0.13) / 0.09) * (holds ? 1 - kneel : 1 - smooth((fall - 0.7) / 0.14)) * own
       boot.lerp(goal.lerp(goal2, kneel), grounded + rising)
       if (holds) boot.y += 0.084 * scale * Math.sin(Math.PI * kneel)
       pole.lerp(dir, Math.min(1, (grounded + rising) * 2))
@@ -1015,6 +1447,17 @@ export function animateLive(
         .addScaledVector(left, side * (reaching ? 0.155 : 0.34 - 0.18 * drawIn) * scale)
       // Drawn back under him flat to the ground: he stands up over it rather than behind it.
       goal.y = (reaching ? 0.12 + 0.047 * strike - 0.02 * drawIn : 0.121) * scale
+      if (reaching && live.watch && live.watch.y < 0.6) {
+        // The leading boot goes for the ball itself when that is in reach.
+        aux.copy(live.watch).sub(live.at)
+        const ahead = aux.dot(dir), across = aux.dot(left)
+        const near = strike * (1 - rise) * smooth((ahead - 0.45) / 0.2) * (1 - smooth((ahead - 1.15) / 0.3)) * (1 - smooth((Math.abs(across) - 0.45) / 0.25))
+        if (near > 0.01) {
+          aux2.copy(live.at).addScaledVector(dir, Math.min(ahead - 0.16, 0.98 * scale)).addScaledVector(left, cap(across, -0.5, 0.5))
+          aux2.y = goal.y
+          goal.lerp(aux2, near * 0.9)
+        }
+      }
       boot.lerp(goal, slide)
       pole.lerp(up, slide).addScaledVector(left, side * (reaching ? 0.25 : 1.65) * slide)
       qBoot.slerp(turned((reaching ? -1.12 : -0.44) * (1 - rise), heading + side * 0.2, q), slide)
@@ -1031,11 +1474,11 @@ export function animateLive(
     else if (dt > 0) {
       aux2.subVectors(aux, limb.last)
       const step = aux2.length()
-      const most = (drive > 0.05 && kicking && k > -0.07 && k < 0.12 ? 26 : 6.5 + speed * 0.68) * dt
+      const most = (drive > 0.05 && k > -0.07 && k < 0.12 ? 26 : 6.5 + speed * 0.68 + 7 * act.legs) * dt
       if (step > most) limb.off.addScaledVector(aux2, most / step - 1)
       limb.off.multiplyScalar(1 - ease(dt, 0.065))
       // The strike itself is exact.
-      if (drive > 0.05 && k > -0.07 && k < 0.05) limb.off.multiplyScalar(clamp(-k / 0.07))
+      if (drive > 0.05 && k > -0.07 && k < 0.05) limb.off.multiplyScalar(clamp(kicking ? -k / 0.07 : (-k - 0.034) / 0.036))
     }
     limb.last.copy(aux)
     if (jumped) limb.pole.copy(pole)
@@ -1063,7 +1506,7 @@ export function animateLive(
     o.toeBend = kneeling
     o.pole.y = kneeFloor
     // Sink the hips rather than lock a knee when a planted boot is far away.
-    if (!down && gkReach < 0.1 && kneeSlide < 0.1 && (o.down > 0.3 || taken > 0.5) && !(perform === 'sit')) {
+    if (!down && act.legs < 0.5 && gkReach < 0.1 && kneeSlide < 0.1 && (o.down > 0.3 || taken > 0.5) && !seated) {
       const hip = body.pos(leg[j])
       const long = (body.thigh + body.calf) * scale * 0.985
       const flatGap = (hip.x - boot.x) ** 2 + (hip.z - boot.z) ** 2
@@ -1082,15 +1525,26 @@ export function animateLive(
       if (over > need) need = over
     }
   }
+  if (s.kickOn && !gk && k > 0.03 && k < 0.62 && act.legs < 0.1 && !down) {
+    // After a strike on the run one boot or the other is on the ground. He does not hover.
+    let low = 9
+    for (let j = 0; j < 2; j++) low = Math.min(low, steps[j].ankle.y - sole(steps[j].q, feet[j].support, scale))
+    const w = smooth((k - 0.03) / 0.05) * (1 - smooth((k - 0.42) / 0.2))
+    if (low > 0.004) {
+      for (const o of steps) o.ankle.y -= low * w
+      hips.y -= (0.55 * low * w) / scale
+    }
+  }
   need = Math.min(need, 0.2)
   s.drop = jumped ? need : damp(s.drop, need, need > s.drop ? 0.03 : 0.09)
   hips.y -= s.drop / scale
-  if (!jumped && down < 0.01 && diveMag < 0.02) hips.y = inertia.height(hips.y, dt, 1.15)
+  if (!jumped && down < 0.01 && diveMag < 0.02) hips.y = inertia.height(hips.y, dt, act.body > 0.02 ? 4.5 : 1.15)
   else inertia.height(hips.y, 0, 9)
   body.moved()
 
   shade.position.copy(root.position).y = 0.005
-  shade.material.opacity = cap(1 - Math.max(0, live.at.y + headerLift + air) * 1.7, 0.15, 1)
+  // The body only dims the ground a little. The dark belongs under the boots.
+  shade.material.opacity = 0.34 * cap(1 - Math.max(0, live.at.y + headerLift + air) * 1.7, 0.15, 1)
 
   // --- Head and eyes ----------------------------------------------------------------------
   inertia.apply(body, Pelvis, Neck, dt, 9, 0.065)
@@ -1098,6 +1552,7 @@ export function animateLive(
   let pitch = 0.03
   let roll = 0
   let eye = 0
+  let ballPitch = 0
   const drift = Math.sin(clock * 0.53 + id * 1.9) + 0.6 * Math.sin(clock * 1.13 + id * 0.7)
   if (live.watch) {
     look.copy(live.watch).sub(body.pos(Head))
@@ -1107,6 +1562,7 @@ export function animateLive(
     // Let go of a ball passing behind instead of snapping the neck round.
     const visible = 1 - smooth((Math.abs(rawYaw) - 1.5) / 1.1)
     const watchYaw = cap(rawYaw * 0.9, -1.05, 1.05) * visible
+    ballPitch = rawPitch
     const watchPitch = cap(rawPitch, -0.44, 0.4) * (0.35 + 0.65 * visible)
     eye = cap(rawYaw - watchYaw, -0.25, 0.25) * visible
     if (star && !gk) {
@@ -1140,7 +1596,8 @@ export function animateLive(
   }
   if (trap > 0.001) pitch = mix(pitch, 0.32 * (footTrap + thighTrap) - 0.1 * chestTrap, trap * 0.65)
   if (headed > 0.001) {
-    pitch = mix(pitch, -0.3 * header.windBack + 0.42 * header.snap, headed)
+    // Eyes on the ball all the way, chin tucked as the forehead goes through it.
+    pitch = mix(pitch, mix(cap(ballPitch, -0.8, 0.4) - 0.08 * header.windBack, 0.3, header.snap), headed)
     yaw *= 1 - 0.72 * headed
   }
   if (celebrating > 0.001) {
@@ -1153,8 +1610,24 @@ export function animateLive(
   }
   if (perform) {
     const down2 = perform === 'crouch' || perform === 'sit' || perform === 'knees' ? 0.4 + 0.12 * drift
+      : perform === 'leg' ? 0.42 + 0.14 * Math.sin(performAge * 1.3) : perform === 'write' ? 0.5 : perform === 'socks' ? 0.5
+      : perform === 'sleeve' ? 0.34 : perform === 'toss' ? 0.25 : perform === 'wipe' ? 0.12
       : perform === 'kneel' ? 0.5 : perform === 'lift' || perform === 'raise' ? -0.3 : perform === 'head' ? -0.12 : perform === 'circle' ? 0.22 : pitch
     pitch = mix(pitch, down2, performing)
+    // Words come with small movements of the head; a no comes with a big one.
+    const talk = lightGestures.has(perform) ? performing : 0
+    const word = Math.sin(performAge * 5.3 + id) * 0.5 + Math.sin(performAge * 8.7 + id * 1.7) * 0.5
+    yaw += talk * (perform === 'no' ? 0.3 * Math.sin(performAge * 7.4) * Math.exp(-performAge * 0.5) : 0.045 * word)
+    pitch += talk * 0.05 * Math.sin(performAge * 6.7 + id * 2.2)
+    roll += talk * (perform === 'plead' ? 0.13 * Math.sin(id * 2.4 + performAge * 0.8) : perform === 'innocent' ? 0.1 * fallSide : 0.03 * word)
+  }
+  if (calm > 0.01 && !gk) {
+    // Eyes rest on one thing for a while, then on the next.
+    const look2 = Math.floor(clock / (0.9 + 1.3 * hash(id, 81)) + 5 * hash(id, 82))
+    const wide = hash(id * 2.9 + look2 * 1.7, 83) > 0.8 ? 0.55 : 0.14
+    yaw += calm * wide * (2 * hash(id + look2 * 3.3, 84) - 1)
+    pitch += calm * (0.13 * hash(id + look2 * 2.1, 85) - 0.04)
+    if (fidget) pitch = mix(pitch, fidget === 'socks' ? 0.5 : fidget === 'sleeve' ? 0.36 : 0.1, fidgeting)
   }
   if (stop > 0.001) {
     yaw = mix(yaw, 0.2 * drift, stop)
@@ -1193,12 +1666,12 @@ export function animateLive(
     body.turn(Neck, up, s.headYaw * 0.25 * nonSpecial)
   }
   qHead.setFromEuler(euler.set(s.headPitch, heading + s.headYaw, s.headRoll, 'YXZ')).multiply(headRestQ)
-  body.setWorld(Head, qHead, (1 - filming) * 0.86)
+  body.setWorld(Head, qHead, (1 - filming) * 0.86 * (1 - act.head * act.body))
   if (finish && filming > 0) {
     body.turn(Head, up, filming * (-finish.chest + 0.27 * (1 - finish.release)))
     body.turn(Head, left, filming * (0.24 + 0.21 * finish.spread - 0.52 * finish.release))
   }
-  if (!light) {
+  if (!light || small) {
     // Eyes jump ahead of the head and settle back as it arrives.
     const glance = cap(eye * 0.6 + (yaw - s.headYaw) * 0.5 + 0.045 * Math.sin(Math.floor(clock * 1.3 + id) * 4.1), -0.4, 0.4)
     for (let i = 0; i < 2; i++) {
@@ -1213,6 +1686,14 @@ export function animateLive(
     const thigh = leg[j]
     const exact = Boolean(fall || slideTime || wall) || filming > 0.01 || o.toeBend > 0
     body.reach(thigh, o.ankle, poles[j], 1, !exact, o.toeBend, o.pole.y)
+    if (act.legs > 0.01 && gkReach <= 0.01) {
+      const low = sole(o.q, support, scale) + 0.016 * act.legs
+      const short = low - body.pos(thigh + 2).y
+      if (short > 0.001) {
+        o.ankle.copy(body.pos(thigh + 2)).y += short
+        body.reach(thigh, o.ankle, poles[j])
+      }
+    }
     if (gkReach > 0.01) {
       // An outstretched foot follows the shin; then clear the toe again.
       qAux.copy(body.rot(thigh + 1)).multiply(body.rest[thigh + 2])
@@ -1237,18 +1718,22 @@ export function animateLive(
     const level2 = Math.max(gait.stand, gait.free[j], down, kneeSlide, smooth(diveMag / 0.06))
     // Toes stay flat on the turf as the heel peels away.
     qAux.copy(body.rest[thigh + 3])
-    const bend = o.down * (1 - level2) * cap(bootPitch(o.q), 0, 0.75)
+    // A boot flexes at the ball of the foot, it does not curl up into a hook.
+    const peel = cap(bootPitch(o.q), 0, 0.9)
+    const bend = o.down * (1 - level2) * Math.min(peel, 0.22 + 0.3 * peel)
     if (level2 > 0.001 || o.down > 0.001) {
       qAux.multiply(qHead.set(0, 0, Math.sin(bend / 2), Math.cos(bend / 2)))
       body.q[thigh + 3].slerp(qAux, Math.max(level2, o.down))
       body.touch(thigh + 3)
     }
-    if (light) occlusion.visible = false
-    else {
+    {
+      // Every boot darkens the ground it stands on. Without this players seem to float.
       const ankle = body.pos(thigh + 2)
-      occlusion.position.copy(ankle).addScaledVector(dir, 0.065).y = 0.008
-      occlusion.rotation.z = heading
-      occlusion.material.opacity = 1 - smooth((ankle.y - 0.115) / 0.26)
+      aux.subVectors(body.pos(thigh + 3), ankle).setY(0)
+      if (aux.lengthSq() < 0.0001) aux.copy(dir)
+      occlusion.position.copy(ankle).addScaledVector(aux.normalize(), 0.065 * scale).y = 0.008
+      occlusion.rotation.z = Math.atan2(aux.x, aux.z) - Math.PI / 2
+      occlusion.material.opacity = 1 - smooth((ankle.y - 0.115) / 0.2)
       occlusion.visible = occlusion.material.opacity > 0.01
     }
   }
@@ -1256,6 +1741,50 @@ export function animateLive(
   const flex = down || kneeSlide > 0.01 ? 40 : 11
   inertia.apply(body, 17, 18, dt, flex, 0.045)
   inertia.apply(body, 21, 22, dt, flex, 0.045)
+
+  // The ball is solid. A boot or shin that would pass through it goes round it instead.
+  // The strike itself is measured to the boot already.
+  const solid = live.watch && drive < 0.02 && !live.holding && !wall && filming < 0.01 && !gk && live.watch.y < 0.75 &&
+    (star || s.seenVel.lengthSq() < 110) && live.watch.distanceToSquared(live.at) < 1.7
+  for (let j = 0; j < 2; j++) {
+    const away = a.guard[j]
+    if (jumped) away.set(0, 0, 0)
+    else away.multiplyScalar(Math.exp(-dt / (drive > 0.02 ? 0.022 : 0.07)))
+    if (!solid && away.lengthSq() < 1e-5) continue
+    const thigh = leg[j]
+    goal.copy(body.pos(thigh + 2)).add(away)
+    let moved2 = away.lengthSq() > 1e-6
+    if (solid) {
+      // Heel to toe cap, then up the shin.
+      aux.copy(body.pos(thigh + 3)).sub(body.pos(thigh + 2)).multiplyScalar(1.5)
+      aux2.copy(live.watch!).sub(goal)
+      aux2.y += 0.035
+      const u = clamp(aux2.dot(aux) / Math.max(1e-6, aux.lengthSq()))
+      let deep = R + 0.045 * scale - aux2.addScaledVector(aux, -u).length()
+      let share = 1
+      if (deep <= 0) {
+        aux.copy(body.pos(thigh + 1)).sub(goal)
+        aux2.copy(live.watch!).sub(goal)
+        const v = clamp(aux2.dot(aux) / Math.max(1e-6, aux.lengthSq()))
+        deep = R + 0.052 * scale - aux2.addScaledVector(aux, -v).length()
+        share = 1 - 0.7 * v
+      }
+      if (deep > 0.004) {
+        // Back and out to his own side, along the ground. Never up on top of the ball.
+        aux2.y = 0
+        if (aux2.lengthSq() < 1e-4) aux2.copy(dir)
+        aux2.normalize().negate().addScaledVector(left, (j ? -1 : 1) * 0.25).normalize()
+        away.addScaledVector(aux2, Math.min(0.15, deep * 1.05) / share).clampLength(0, 0.2)
+        goal.copy(body.pos(thigh + 2)).add(away)
+        moved2 = true
+      }
+    }
+    if (!moved2) continue
+    qAux.copy(body.rot(thigh + 2))
+    goal.y = Math.max(goal.y, sole(qAux, feet[j].support, scale))
+    body.reach(thigh, goal, poles[j])
+    body.setWorld(thigh + 2, qAux)
+  }
 
   // --- Arms and hands ---------------------------------------------------------------------
   chest.copy(body.pos(Spine2))
@@ -1284,6 +1813,12 @@ export function animateLive(
       const flare = Math.max(cut * 0.75, brake * 0.7, Math.abs(Math.sin(gait.slant)) * 0.5, lunge * 0.85) *
         (1 - drive) * (1 - celebrating) * (1 - stop) * (1 - down) * (perform ? 0 : 1)
       if (flare > 0.02) stage.arm(side, 0.62 + (kickSign === side ? 0.1 : -0.05), -0.62 + 0.15 * brake, 0.12 - 0.4 * lunge * side * kickSign, 0.42, -0.1, 0.75, flare * 0.55)
+      if (reel > 0.01) {
+        // One arm thrown out for balance, the other across and low.
+        const wide = side === fallSide
+        stage.arm(side, wide ? 0.86 : 0.5, wide ? 0.08 : -0.62, wide ? -0.22 : 0.3, wide ? 0.62 : 0.24, wide ? 0.34 : -0.1, 0.62, reel * 0.85)
+        open[j] = Math.max(open[j], 0.55 * reel)
+      }
       if (jockey > 0.01) {
         stage.arm(side, 0.68 + 0.12 * side * jockeyLead, -0.58 + 0.13 * side * jockeyLead, 0.26 - 0.18 * side * jockeyLead,
           0.34, -0.14, 0.86, jockey * 0.72)
@@ -1319,18 +1854,27 @@ export function animateLive(
     if (headed > 0.001) {
       const load = header.crouch * headed
       const high = header.tuck
-      stage.arm(side, 0.52 + 0.4 * high, -0.55 * load + (0.06 + 0.14 * header.windBack - 0.16 * header.snap) * high,
-        -0.34 * load - 0.26 * header.windBack + 0.34 * header.snap,
-        0.32 + 0.32 * high, -0.26 * load + (-0.14 + 0.1 * header.windBack) * high, 0.42 + 0.32 * header.snap,
-        headed * (0.42 + 0.45 * high))
-      open[j] = Math.max(open[j], high * 0.72)
+      // Elbows come up and ahead as he bends back, and are pulled down and behind as he strikes.
+      const lead2 = side === kickSign ? 0.08 : -0.04
+      stage.arm(side, 0.6 + 0.1 * high, -0.5 - 0.2 * load + (0.34 + lead2) * header.windBack - 0.1 * header.snap,
+        -0.4 * load + 0.42 * header.windBack - 0.42 * header.snap,
+        0.16 + 0.12 * high, 0.05 - 0.4 * load + (0.42 + lead2) * header.windBack - 0.12 * header.snap, 0.82,
+        headed * (0.4 + 0.42 * Math.max(high, header.windBack, header.snap)))
+      fist[j] = Math.max(fist[j], 0.4 * headed)
+      open[j] = Math.max(open[j], high * 0.25)
     }
     if (celebrating > 0.001 && !gk) cheerArms(stage, cheer, side, a.headRestInv)
+    if (sinking > 0.002) {
+      stage.touch = s.grabbed ? s.grab : undefined
+      performArms(stage, s.letting!, s.lettingTime, sinking, side, a.headRestInv)
+    }
+    stage.touch = live.touch
     if (perform) performArms(stage, perform, performAge, performing, side, a.headRestInv)
-    if (stop > 0.001) {
-      if (despair === 0) onHips(stage, side, stop)
-      else if (despair === 1) onKnees(stage, side, stop)
-      else if (despair === 3) onHead(stage, side, stop, a.headRestInv)
+    if (fidget && fidgeting > 0.002) performArms(stage, fidget, fidgetTime, fidgeting, side, a.headRestInv)
+    if (grief > 0.001) {
+      if (despair === 0) onHips(stage, side, grief)
+      else if (despair === 1) onKnees(stage, side, grief)
+      else if (despair === 3) onHead(stage, side, grief, a.headRestInv)
     }
     if (spent > 0.01) {
       if (id % 3 === 0) onHips(stage, side, spent)
@@ -1377,6 +1921,40 @@ export function animateLive(
       open[j] = gkReady
       fist[j] = 0
     }
+    if (gk && live.watch && !live.holding && recovery < 0 && dived < 0.5 && tossing < 0.01 && drive < 0.01) {
+      // The last of the reach is for the ball itself, wherever it really is.
+      aux.copy(live.watch).sub(live.at)
+      const ahead = aux.dot(dir) - gloveAhead
+      const closing = -s.seenVel.dot(dir)
+      const due = closing > 3 ? ahead / closing : 9
+      const w = Math.exp(-((due / 0.055) ** 2)) * (1 - grip)
+      if (w > 0.02) {
+        goal.copy(live.watch).addScaledVector(dir, -ahead).addScaledVector(s.seenVel, Math.max(0, due))
+        goal.addScaledVector(dir, gloveAhead - (goal.x - live.at.x) * dir.x - (goal.z - live.at.z) * dir.z)
+        shoulder.copy(body.pos(upper))
+        if (goal.distanceTo(shoulder) < 0.95 * scale) {
+          // One glove behind it, the other beside, never both on one line.
+          goal.addScaledVector(bodyLeft, side * 0.075).addScaledVector(dir, -0.1)
+          goal.y = Math.max(0.1, goal.y)
+          body.hinge(upper, pole)
+          body.reach(upper, goal, pole, w)
+        }
+      }
+    }
+    if (dived > 0.001) {
+      // Both gloves go to the ball, on the line the save itself is judged by.
+      const w = dived * (1 - grip) * (recovery < 0 ? smooth((diveMag - 0.5) / 0.4) * (1 - smooth((s.fell - 0.06) / 0.2)) : 1 - smooth(recovery / 0.2))
+      if (w > 0.002) {
+        goal.copy(live.at)
+          .addScaledVector(left, diveSign * diveStretch(s.diveHeight) * diveThrown(diveRaw))
+          .addScaledVector(dir, gloveAhead)
+        goal.y = Math.max(0.1, gloveHeight(s.diveHeight, diveRaw) + (side === diveSign ? -0.075 : 0.075))
+        body.hinge(upper, pole)
+        body.reach(upper, goal, pole, w)
+      }
+      open[j] = Math.max(open[j], dived)
+      fist[j] = 0
+    }
     if (gk && grip > 0.001 && !anthem) {
       // Wrap the gloves round the lower sides of the ball, on the rolled shoulders of a dive.
       if (live.ballTarget) aux.copy(live.ballTarget)
@@ -1401,6 +1979,18 @@ export function animateLive(
           .addScaledVector(left, side * (mix(0.32, -0.02, tossArc) + 0.12 * arc) * scale)
         pole.copy(left).multiplyScalar(side * (0.72 - 0.34 * tossArc)).addScaledVector(up, -0.35 + 0.42 * arc)
           .addScaledVector(dir, -0.45 + 0.35 * tossArc)
+        if (live.kickStyle !== 2) {
+          // Bowled out: the arm swings through low, past the knee, and lets go at the grass.
+          const swing = mix(-1.25, 0.75, tossArc)
+          goal.copy(shoulder).addScaledVector(dir, 0.52 * Math.sin(swing) * scale)
+            .addScaledVector(up, -0.52 * Math.cos(swing) * scale).addScaledVector(left, side * 0.1 * scale)
+          pole.copy(left).multiplyScalar(side * 0.6).addScaledVector(dir, -0.8)
+        }
+        if (live.watch && send < 0.05) {
+          // Where the match lets go of the ball is where the hand is at that moment.
+          aux.copy(live.watch).addScaledVector(dir, -0.14).addScaledVector(up, 0.02)
+          if (aux.distanceTo(shoulder) < 0.75 * scale) goal.lerp(aux, smooth((send + 0.08) / 0.07) * (1 - smooth(send / 0.05)))
+        }
         body.reach(upper, goal, pole, tossing)
         along.copy(dir).multiplyScalar(mix(-0.35, 0.92, tossArc)).addScaledVector(up, mix(0.68, 0.14, tossArc) + 0.2 * arc)
           .addScaledVector(left, side * 0.36 * (1 - tossArc))
@@ -1426,7 +2016,7 @@ export function animateLive(
     if (throwWeight > 0.001) {
       // Palms peel away after release and the elbows drop ahead of recovery.
       const peel = smooth(throwing / 0.17)
-      throwCenter(aux, live.at, dir, scale, throwing)
+      throwLoad(throwCenter(aux, live.at, dir, scale, throwing), dir, scale, throwing)
       goal.copy(aux).addScaledVector(left, side * (0.136 + 0.18 * peel))
         .addScaledVector(up, -0.112 + 0.03 * release - 0.29 * peel).addScaledVector(dir, -0.07 * release)
       stage.hand(side, goal, 1, 0.42 - 0.76 * release, 0, throwWeight)
@@ -1461,17 +2051,20 @@ export function animateLive(
       goal.copy(body.pos(leg[j])).lerp(body.pos(leg[j] + 1), 0.73).addScaledVector(up, 0.096 * scale)
       stage.hand(side, goal, 1, 0, -0.6, prop)
       body.aim(hand, aux2.copy(dir).addScaledVector(up, -0.56), prop)
-    } else if (slide > 0.001) {
-      if (side !== fallSide) {
+    } else if (bracing > 0.001) {
+      // In the capture he leans on the side of the tucked leg.
+      if (side !== (act.has('tackle_slide') ? -fallSide : fallSide)) {
         stage.arm(side, 0.91, 0.05 + 0.32 * strike, 0.24, 0.61, 0.46, 0.59, slide)
         open[j] = slide
       } else {
         goal.copy(live.at).addScaledVector(left, side * 0.38 * scale).addScaledVector(dir, -0.34 * scale)
-        goal.y = (0.034 + 0.12 * pushUp + 0.5 * (1 - slide)) * scale
-        stage.hand(side, goal, 1, 0.36, -0.64, slide)
-        body.setWorld(hand, qAux.setFromEuler(euler.set(Math.PI, heading - Math.PI / 2 + side * 1.25, 0, 'YXZ')), slide)
-        open[j] = slide
-        flat[j] = slide
+        // Captured or not, the hand under him takes his weight on the turf.
+        goal.y = (0.034 + 0.02 * act.body + 0.12 * bracing * rise + 0.5 * (1 - bracing)) * scale
+        if (act.body > 0.01) goal.lerp(aux2.copy(body.pos(hand)).lerp(body.pos(upper), 0.2).setY(goal.y), act.body)
+        stage.hand(side, goal, 1, 0.36, -0.64, bracing)
+        body.setWorld(hand, qAux.setFromEuler(euler.set(Math.PI, heading - Math.PI / 2 + side * 1.25, 0, 'YXZ')), bracing)
+        open[j] = bracing
+        flat[j] = bracing
       }
     }
     if (side === -1 && anthem > 0.001) {
@@ -1490,9 +2083,9 @@ export function animateLive(
     }
   }
   const pinned = touchingTurf(fall, slideTime)
-  inertia.apply(body, 6, 14, dt, pinned || throwWeight > 0.6 || filming > 0.5 ? 60 : 17, pinned ? 0.02 : 0.07)
+  inertia.apply(body, 6, 14, dt, (pinned && !slideTime) || throwWeight > 0.6 || filming > 0.5 ? 60 : slideTime > 0 ? 36 : dived > 0.5 ? 30 : 17, pinned ? 0.02 : 0.07)
   // Whatever was asked of them, hands meet the turf and stop there.
-  if (!pinned) for (let j = 0; j < 2; j++) {
+  if (!pinned || (slideTime > 0 && act.has('tackle_slide'))) for (let j = 0; j < 2; j++) {
     const upper = arm[j] + 1
     const hand = arm[j] + 3
     const wrist = body.pos(hand)
@@ -1509,14 +2102,15 @@ export function animateLive(
     } else aux.setScalar(0)
     if (lift > wrist.y) {
       goal.copy(wrist).y = lift
-      pole.copy(body.pos(upper + 1)).sub(shoulder.copy(body.pos(upper)).add(goal).multiplyScalar(0.5))
+      if (act.body > 0) body.hinge(upper, pole)
+      else pole.copy(body.pos(upper + 1)).sub(shoulder.copy(body.pos(upper)).add(goal).multiplyScalar(0.5))
       body.reach(upper, goal, pole)
     }
     if (aux.y || aux.x) body.aim(hand, aux)
   }
   inertia.done()
 
-  if (!light) curl(a, stage.fist, stage.spread, flat, gkReach, acting === 'warn' || acting === 'dismiss')
+  if (!light || small) curl(a, stage.fist, stage.spread, flat, Math.max(gkReach, dived), acting === 'warn' || acting === 'dismiss')
 
   if (quiet && !jumped) {
     for (let i = 0, o = 3; i < 22; i++, o += 4) {
@@ -1542,6 +2136,92 @@ export function animateLive(
     a.held = false
   }
   body.write()
+}
+
+/**
+ * Captured goalkeeping. The match gives a dive as a size that grows until the ball arrives and a
+ * recovery that runs from 0 to 1, so the clips are read by those, never by a clock of their own:
+ * full size is the frame where the gloves meet the ball. Returns how far to move the hips sideways
+ * for the gloves to end up where the save was judged.
+ */
+function keep(
+  act: Captured, s: LiveState, live: LivePose, gk: GoalkeepingPose, height: number, dt: number, scale: number, jumped: boolean, share: number,
+) {
+  const recovery = gk.recovery ?? -1
+  const size = Math.min(1, Math.abs(Number.isFinite(gk.dive) ? gk.dive : 0))
+  const rise = recovery >= 0 ? smooth((recovery - 0.23) / 0.77) : 0
+  if (size > 0.02) s.diveSide = gk.dive < 0 ? -1 : 1
+  const fading = recovery < 0 && size < s.diveSize - 1e-4
+  let ahead = -1
+  if (live.watch) ahead = aux.subVectors(live.watch, live.at).dot(dir)
+  if (jumped) {
+    s.diveSize = recovery < 0 ? size : rise < 0.9 ? Math.min(1, size / (1 - rise)) : 0
+    s.diveHeight = height
+  } else if (recovery < 0 && !fading) {
+    s.diveSize = size
+    s.diveHeight = s.keeperHeight
+    // Stay stretched while the ball is still on its way, then come down.
+    s.fell = size < 0.97 ? 0 : s.fell + dt * (!live.holding && ahead > gloveAhead && ahead < 14 ? 0.12 : 1)
+  } else if (fading) {
+    s.fell += dt
+    if (size < 0.02) s.diveSize = s.fell = 0
+  }
+  let shift = 0
+  const full = smooth((s.diveSize - 0.2) / 0.55)
+  if (full > 0.002 && act.dives) {
+    const left2 = s.diveSide > 0
+    // A dive grows tenfold in about a quarter of a second; read back from that.
+    const before = Math.log(Math.max(0.02, size)) * 0.115
+    const seconds = recovery >= 0 ? Math.max(s.fell, 0.5 * Math.min(1, recovery / 0.42)) : s.diveSize < 0.97 ? before : s.fell
+    const out = recovery >= 0 ? 1 - smooth((recovery - 0.84) / 0.16) : fading ? smooth(size / 0.3) : 1
+    const reach = act.dive(seconds, (gloveHeight(s.diveHeight, s.diveSize) - Math.max(0, live.at.y)) / scale, full * out * share, !left2)
+    const up2 = recovery >= 0 ? smooth((recovery - 0.42) / 0.2) : fading ? 1 - smooth((size / s.diveSize - 0.12) / 0.4) : 0
+    act.into('save_rise', recovery >= 0 ? -1.1 * (1 - clamp((recovery - 0.42) / 0.5)) : -1.1 * (size / Math.max(0.01, s.diveSize)), up2, !left2)
+    shift = s.diveSide * (diveStretch(s.diveHeight) / scale - Math.abs(reach)) * diveThrown(size)
+  }
+
+  const calm = 1 - smooth((s.speed - 1.2) / 1.6)
+  const legs = 1 - smooth((s.speed - 0.5) / 1)
+  if (live.holding) {
+    if (s.caught < 0) {
+      s.caught = 0
+      s.catchHeight = height
+    } else s.caught += dt
+  } else s.caught = -1
+  // --- Catches: read the flight, meet it, then bring the ball in.
+  let due = 1
+  if (!live.holding && live.watch && recovery < 0 && size < 0.12) {
+    const closing = -s.seenVel.dot(dir)
+    const in2 = closing > 4 ? (ahead - gloveAhead) / closing : 1
+    if (in2 > 0 && in2 < 0.32) {
+      const aside = aux.dot(left) + s.seenVel.dot(left) * in2
+      const y = live.watch.y + s.seenVel.y * in2 - 4.9 * in2 * in2
+      if (Math.abs(aside) < 0.6 && y < 2.45) {
+        due = in2
+        s.catchHeight = Math.max(0.11, y)
+      }
+    }
+  }
+  s.expect = jumped ? 0 : s.expect + ((due < 0.32 ? 1 - smooth(due / 0.32) : 0) - s.expect) * ease(dt, 0.04)
+  const held = s.caught >= 0 && s.diveSize < 0.3 ? 1 - smooth((s.caught - 1.05) / 0.35) : 0
+  const w = Math.max(held, s.caught < 0 ? s.expect : 0) * calm * share * (1 - full)
+  if (w > 0.002) {
+    const at = s.catchHeight / scale
+    act.lay(at < 0.62 ? 'gather_low' : at > 1.78 ? 'catch_high' : 'catch_chest', s.caught >= 0 ? s.caught : -Math.min(due, 0.32), w, false, w * legs)
+  }
+  if (recovery >= 0 && !live.holding && full < 0.3 && s.diveHeight > 0.85) {
+    const v = (1 - smooth((recovery - 0.45) / 0.35)) * (1 - full) * share
+    act.lay('parry', recovery * (0.39 + 0.51 * s.diveSize), v, s.diveSide < 0, v * legs)
+  }
+
+  // --- Throws and the drop kick out of the hands.
+  const send = live.distribute ?? 2
+  if (send > -0.3 && send < 0.7)
+    act.lay(live.kickStyle === 2 ? 'throw_over' : 'throw_under', send, smooth((send + 0.29) / 0.13) * (1 - smooth((send - 0.32) / 0.34)) * share)
+  const k = live.kicking ?? 9
+  if (live.holding && k > -0.6 && k < 0) s.punt = true
+  else if (k > 1.2 || k < -0.6) s.punt = false
+  return shift
 }
 
 const touchingTurf = (fall: number, slideTime: number) => (fall > 0.1 && fall < 0.6) || slideTime > 0

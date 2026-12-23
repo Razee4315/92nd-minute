@@ -11,6 +11,7 @@ const u = new V()
 const f = new V()
 const goal = new V()
 const pole = new V()
+const pole2 = new V()
 const fingers = new V()
 const normal = new V()
 const headQ = new Q()
@@ -18,6 +19,19 @@ const headQ = new Q()
 export type Performance =
   | 'raise' | 'pump' | 'clap' | 'wave' | 'hips' | 'head' | 'knees' | 'crouch' | 'sit'
   | 'jump' | 'lift' | 'hug' | 'circle' | 'shake' | 'point' | 'kneel' | 'beckon'
+  // Around a foul, and what people do while they wait.
+  | 'plead' | 'innocent' | 'gotball' | 'demand' | 'spot' | 'no' | 'arms' | 'wipe' | 'talk' | 'socks' | 'sleeve'
+  | 'behind' | 'onehip' | 'belt' | 'help' | 'helped' | 'pat' | 'pull' | 'leg' | 'call' | 'waveback' | 'reach' | 'write' | 'toss'
+
+/** Captured clips that take over a gesture once the motion file has them. */
+export const performClips: Partial<Record<Performance, string>> = {
+  innocent: 'card_protest', leg: 'injury', head: 'miss_hands',
+}
+/** Gestures that keep the hands busy but leave the rest of him free. */
+export const lightGestures = new Set<Performance>([
+  'behind', 'onehip', 'belt', 'plead', 'innocent', 'gotball', 'demand', 'spot', 'no', 'arms', 'wipe', 'talk', 'sleeve', 'pat', 'pull', 'call', 'waveback',
+  'reach', 'write', 'hips', 'head', 'clap', 'wave', 'raise', 'pump', 'point', 'beckon', 'toss', 'help', 'shake',
+])
 
 /** Everything a gesture needs to know about the player for this frame. */
 export class Stage {
@@ -28,6 +42,10 @@ export class Stage {
   /** 0 open hand, 1 fist, per side. */
   fist: [number, number] = [0, 0]
   spread: [number, number] = [0, 0]
+  /** What a hand reaches for: a shoulder, or another hand. */
+  touch: V | undefined
+  /** How big his gestures are. */
+  zeal = 1
   constructor(readonly body: Body) {}
 
   /** Directions are given as outward, up and forward shares. */
@@ -212,7 +230,8 @@ export function cheerArms(s: Stage, c: Cheer, side: number, restInverse: Q) {
   }
   // Team-mates run in with their own signals and wrap their arms round the pile when they arrive.
   const close = 1 - smooth((c.near - 1.05) / 0.75)
-  const kind = Math.floor(hash(id, 21) * 5)
+  // Dealt out in turn, so that the men beside each other never do the same.
+  const kind = (Math.abs(Math.round(id)) * 2) % 5
   const beat = 0.5 + 0.5 * Math.sin(t * (6 + hash(id, 22)) + id)
   // Once he pulls up, the captured cheers take over from these running signals.
   const free = w * (1 - close) * c.running
@@ -239,12 +258,130 @@ function embrace(s: Stage, side: number, w: number, beat: number) {
   s.arm(side, 0.62, high ? 0.25 + 0.08 * beat : -0.32, 0.75, -0.42, high ? 0.12 : 0.05, 0.9, w)
 }
 
+/** The gesture out of a list that player `i` is on: he moves on every few seconds, in his own order. */
+export function passing(list: readonly (Performance | undefined)[], i: number, time: number, every = 2.6) {
+  const long = every * (0.8 + 0.5 * hash(i, 91))
+  const at = time / long + 3 * hash(i, 92)
+  const n = Math.floor(at)
+  mood.perform = list[Math.floor(hash(i * 1.7 + n * 2.3, 93) * list.length) % list.length]
+  mood.time = Math.min(time, (at - n) * long)
+  return mood
+}
+const mood: { perform: Performance | undefined; time: number } = { perform: undefined, time: 0 }
+/** Somewhere to look for a second or two: most often `to`, now and then a mate, the crowd or the ground. */
+export function glance(out: V, i: number, time: number, x: number, z: number, to: V) {
+  const n = Math.floor(time / (1.1 + 1.3 * hash(i, 94)) + 5 * hash(i, 95))
+  const luck = hash(i * 2.1 + n * 1.3, 96)
+  if (luck < 0.5) return out.copy(to)
+  const turn = 2 * hash(i + n * 3.7, 97) - 1
+  if (luck < 0.7) return out.set(x + 3 * turn, 1.65, z + 1.5)
+  if (luck < 0.86) return out.set(x + 14 * turn, 5.5, z + (to.z > z ? 22 : -22))
+  return out.set(x + 0.5 * turn, 0.1, z + Math.sign(to.z - z || 1) * 1.2)
+}
+
 /** Seconds into 'lift' when the cup goes up. */
 export const liftCue = 2.4
 
-/** Standing performances shared by the opening and full-time scenes. */
+/** Uneven rhythm of a talking body, different for everyone, about -1 to 1. */
+const talking = (s: Stage, t: number) =>
+  0.55 * Math.sin(t * (4.1 + 1.3 * hash(s.id, 61)) + s.id) + 0.3 * Math.sin(t * 7.3 + s.id * 2.1) + 0.25 * Math.sin(t * 2.3 + s.id * 0.7)
+
+/** Standing performances shared by the opening, the fouls and the full-time scenes. */
 export function performTorso(s: Stage, kind: Performance, time: number, w: number) {
   const beat = Math.sin(time * 5.4 + s.id)
+  const life = talking(s, time)
+  if (lightGestures.has(kind)) {
+    // A breath in before it, and a little give after it.
+    const wind = Math.exp(-(((time - 0.13) / 0.1) ** 2)), give = Math.exp(-time * 3.4) * Math.sin(time * 9)
+    s.pitch(Spine1, (-0.055 * wind + 0.05 * give) * s.zeal * w)
+    s.pitch(Spine2, (-0.04 * wind + 0.03 * give) * s.zeal * w)
+  }
+  const lead = s.id % 2 ? 1 : -1
+  switch (kind) {
+    case 'plead':
+      s.pitch(Spine, 0.06 * w)
+      s.pitch(Spine1, (0.13 + 0.05 * life) * s.zeal * w)
+      s.roll(Spine2, 0.07 * Math.sin(time * 1.7 + s.id) * w)
+      break
+    case 'innocent':
+      s.pitch(Spine1, (-0.05 + 0.05 * life) * w)
+      s.yaw(Spine1, 0.16 * Math.sin(time * 1.9 + s.id) * s.zeal * w)
+      s.roll(Spine2, 0.08 * lead * w)
+      break
+    case 'gotball':
+      s.pitch(Spine1, (0.1 + 0.12 * smooth((time % 2.6 - 1.2) / 0.4)) * w)
+      s.yaw(Spine1, 0.1 * lead * w)
+      break
+    case 'demand':
+      s.pitch(Spine1, (-0.03 + 0.06 * life) * w)
+      s.yaw(Spine1, -0.2 * lead * w)
+      break
+    case 'spot':
+      s.pitch(Spine1, (0.12 + 0.05 * life) * w)
+      s.yaw(Spine1, -0.18 * lead * w)
+      break
+    case 'behind':
+      s.pitch(Spine1, -0.05 * w)
+      s.roll(Pelvis, -0.04 * lead * w)
+      break
+    case 'onehip':
+      s.roll(Pelvis, 0.06 * lead * w)
+      s.roll(Spine1, -0.06 * lead * w)
+      break
+    case 'arms':
+      s.pitch(Spine1, -0.03 * w)
+      s.roll(Pelvis, 0.045 * lead * w)
+      break
+    case 'talk':
+      s.yaw(Spine1, 0.12 * life * w)
+      s.pitch(Spine1, 0.06 * w)
+      break
+    case 'socks':
+      s.pitch(Pelvis, 0.42 * w)
+      s.pitch(Spine, 0.52 * w)
+      s.pitch(Spine1, 0.36 * w)
+      s.roll(Spine1, -0.16 * lead * w)
+      break
+    case 'help':
+      s.pitch(Pelvis, 0.16 * w)
+      s.pitch(Spine, (0.34 - 0.3 * smooth((time - 0.8) / 0.6)) * w)
+      s.pitch(Spine1, (0.2 - 0.26 * smooth((time - 0.8) / 0.6)) * w)
+      break
+    case 'helped':
+      s.pitch(Spine, 0.42 * (1 - smooth(time / 0.9)) * w)
+      s.pitch(Spine1, 0.3 * (1 - smooth(time / 1)) * w)
+      break
+    case 'pull':
+      s.yaw(Spine1, 0.16 * lead * w)
+      s.pitch(Spine1, 0.07 * w)
+      break
+    case 'pat':
+      s.pitch(Spine1, 0.08 * w)
+      break
+    case 'leg':
+      s.pitch(Spine, (0.28 + 0.06 * Math.sin(time * 2.3)) * w)
+      s.pitch(Spine1, (0.3 + 0.07 * Math.sin(time * 2.3 + 0.5)) * w)
+      s.roll(Spine1, 0.13 * Math.sin(time * 1.15 + 0.4) * w)
+      break
+    case 'call':
+      s.pitch(Spine1, 0.05 * w)
+      s.yaw(Spine1, 0.12 * w)
+      break
+    case 'waveback':
+      s.pitch(Spine1, (0.02 + 0.05 * life) * w)
+      s.yaw(Spine1, 0.2 * Math.sin(time * 1.6) * w)
+      break
+    case 'write':
+      s.pitch(Spine1, 0.1 * w)
+      break
+    case 'wipe':
+      s.pitch(Spine1, 0.05 * Math.sin(time * 1.4) * w)
+      break
+    case 'sleeve':
+      s.yaw(Spine1, 0.1 * lead * w)
+      s.pitch(Spine1, 0.06 * w)
+      break
+  }
   if (kind === 'knees') {
     s.pitch(Spine, 0.42 * w)
     s.pitch(Spine1, (0.24 + 0.02 * Math.sin(time * 3.4)) * w)
@@ -274,7 +411,204 @@ export function performArms(s: Stage, kind: Performance, time: number, w: number
   const j = side > 0 ? 0 : 1
   const beat = 0.5 + 0.5 * Math.sin(time * (5.6 + hash(s.id, 31)) + s.id)
   const strong = side === (s.id % 2 ? 1 : -1)
+  const life = talking(s, time + (strong ? 0 : 0.35))
+  const z = s.zeal
+  const { body, dir, left } = s
+  // One arm is always a little later and lower than the other.
+  const both = w * (strong ? 1 : smooth((time - 0.12) / 0.4) * 0.93)
+  const fore = () => fingers.subVectors(body.pos(arm[j] + 3), body.pos(arm[j] + 2))
   switch (kind) {
+    case 'plead': {
+      // Palms together, shaken at him; now and then they fly apart.
+      const apart = smooth(Math.sin(time * 1.35 + s.id * 1.3) * 3 - 1.9)
+      s.near(goal, Spine2, side, 0.035 + 0.2 * apart, -0.02 + 0.05 * life * z, 0.35 + 0.05 * z)
+      s.hand(side, goal, 0.62, -0.78, 0, both)
+      fingers.copy(up).addScaledVector(dir, 0.5 + 0.6 * apart)
+      normal.copy(left).multiplyScalar(-side).addScaledVector(up, apart)
+      s.palm(side, fingers, normal, both)
+      s.spread[j] = both * apart
+      break
+    }
+    case 'innocent':
+      s.arm(side, 0.62 + 0.12 * z, -0.62 + 0.14 * z + 0.1 * life, 0.28 + (strong ? 0.1 : 0),
+        0.6 + 0.12 * z, 0.08 + 0.22 * life * z, 0.66, both)
+      s.palm(side, fore(), up, both)
+      s.spread[j] = both
+      break
+    case 'gotball': {
+      // Draws the ball in the air with both hands, then shows where he won it.
+      const turn = time % 2.6
+      const show = smooth((turn - 1.25) / 0.3) * (1 - smooth((turn - 2.35) / 0.25))
+      const round = Math.PI * (0.1 + 0.8 * smooth((turn - 0.15) / 0.9))
+      s.near(goal, Spine2, side, 0.05 + 0.17 * Math.sin(round), 0.02 + 0.17 * Math.cos(round), 0.4)
+      s.hand(side, goal, 0.75, -0.6, 0, both * (1 - show))
+      if (strong) s.arm(side, 0.22, -0.72 + 0.1 * life, 0.6, 0.06, -0.5 + 0.12 * beat, 0.85, w * show)
+      else s.arm(side, 0.6, -0.72, 0.2, 0.5, 0.05, 0.7, both * show * 0.9)
+      s.spread[j] = both * (1 - show)
+      s.fist[j] = strong ? 0.45 * show * w : 0
+      break
+    }
+    case 'demand':
+      if (strong) {
+        // Waves a card that is not there.
+        s.arm(side, 0.34, 0.48 + 0.2 * z, 0.32, 0.1 + 0.24 * life * z, 1, 0.12 + 0.14 * beat, w)
+        s.fist[j] = Math.max(s.fist[j], 0.62 * w)
+      } else s.arm(side, 0.5, -0.7, 0.25, 0.42, 0.02 + 0.2 * life, 0.7, both * 0.85)
+      break
+    case 'spot':
+      if (strong) {
+        s.arm(side, 0.3, -0.34 - 0.08 * life, 0.78, 0.14, -0.36 + 0.16 * beat * z, 0.92, w)
+        s.fist[j] = Math.max(s.fist[j], 0.55 * w)
+      } else s.arm(side, 0.46, -0.84, 0.05, 0.3, -0.4, 0.5, both * 0.6)
+      break
+    case 'no':
+      if (!strong) s.arm(side, 0.42, -0.72, 0.36, 0.25, 0.18, 0.78, both * 0.5)
+      else {
+        s.arm(side, 0.36, -0.6, 0.46, -0.1 + 0.42 * Math.sin(time * 6.2 + s.id), 0.26, 0.86, w * 0.85)
+        s.spread[j] = w
+      }
+      break
+    case 'behind':
+      // Hands clasped behind the back, shoulders open.
+      s.near(goal, Pelvis, side, -0.075 + (strong ? 0.03 : 0), 0.05 + 0.01 * Math.sin(time * 1.3), -0.175)
+      s.hand(side, goal, 0.7, -0.35, -0.55, both)
+      s.fist[j] = Math.max(s.fist[j], 0.4 * both)
+      break
+    case 'onehip':
+      if (strong) onHips(s, side, w)
+      else {
+        s.arm(side, 0.2, -0.95, 0.04 + 0.04 * Math.sin(time * 0.9), 0.08, -0.86, 0.38, both * 0.6)
+        s.fist[j] = Math.max(s.fist[j], 0.3 * both)
+      }
+      break
+    case 'belt':
+      // Thumbs in the waistband.
+      s.near(goal, Pelvis, side, 0.125, 0.07, 0.115)
+      s.hand(side, goal, 0.8, -0.35, -0.3, both)
+      s.fist[j] = Math.max(s.fist[j], 0.55 * both)
+      break
+    case 'arms':
+      s.near(goal, Spine2, side, -0.13, -0.13 + (strong ? 0.035 : -0.02) + 0.008 * Math.sin(time * 1.9), 0.2)
+      s.hand(side, goal, 0.92, -0.5, 0.1, both)
+      fingers.copy(left).multiplyScalar(-side).addScaledVector(up, strong ? 0.25 : -0.1)
+      normal.copy(dir).negate()
+      s.palm(side, fingers, normal, both)
+      break
+    case 'wipe': {
+      if (!strong) break
+      // Forearm across the brow, then the hand down the shirt.
+      const down = smooth((time - 1.1) / 0.5)
+      const across = 0.09 * Math.cos(Math.min(time, 1.1) * 3.4)
+      const q = s.headFrame(restInverse)
+      goal.set(side * across, 0.1, 0.15).applyQuaternion(q).multiplyScalar(s.scale).add(body.pos(Head))
+      s.near(pole2, Pelvis, side, 0.16, 0.12 - 0.06 * beat, 0.13)
+      goal.lerp(pole2, down)
+      s.hand(side, goal, 0.8, 0.2 * (1 - down), 0.45, w * (1 - smooth((time - 2) / 0.5)))
+      break
+    }
+    case 'talk':
+      if (strong) {
+        // A hand over the mouth, so that nobody reads his lips.
+        const q = s.headFrame(restInverse)
+        goal.set(side * 0.02, -0.045, 0.145).applyQuaternion(q).multiplyScalar(s.scale).add(body.pos(Head))
+        const hide = smooth(Math.sin(time * 0.9 + s.id) * 2.5 + 1.1)
+        s.hand(side, goal, 0.55, -0.8, 0.25, w * hide)
+        s.arm(side, 0.4, -0.72, 0.35, 0.2, 0.15 + 0.2 * life, 0.75, w * (1 - hide) * 0.8)
+      } else s.arm(side, 0.42, -0.82, 0.16, 0.32, -0.12 + 0.28 * life, 0.72, both * 0.75)
+      break
+    case 'socks': {
+      const shin = leg[strong ? j : 1 - j]
+      goal.copy(body.pos(shin + 1)).lerp(body.pos(shin + 2), 0.35 + 0.18 * Math.sin(time * 4.4))
+        .addScaledVector(left, side * 0.055 * s.scale).addScaledVector(dir, 0.045 * s.scale)
+      s.hand(side, goal, 0.75, 0.2, 0.2, both)
+      break
+    }
+    case 'sleeve': {
+      // Tugs a cuff or rolls a sleeve with the other hand.
+      if (strong) s.arm(side, 0.36, -0.74, 0.5, -0.24, 0.2, 0.85, w)
+      else {
+        const other = arm[1 - j]
+        goal.copy(body.pos(other + 2)).lerp(body.pos(other + 3), 0.45 + 0.4 * Math.sin(time * 3.1)).addScaledVector(up, 0.045)
+        s.hand(side, goal, 0.7, -0.6, 0.1, both)
+      }
+      break
+    }
+    case 'help':
+      if (strong && s.touch) {
+        s.hand(side, s.touch, 0.5, -0.5, -0.3, w)
+        s.fist[j] = Math.max(s.fist[j], 0.6 * smooth((time - 0.5) / 0.3) * w)
+      } else if (strong) s.arm(side, 0.2, -0.62, 0.7, 0.05, -0.5, 0.9, w)
+      else s.arm(side, 0.6, -0.55, -0.2, 0.5, -0.4, 0.45, both * 0.8)
+      break
+    case 'helped':
+      if (strong && s.touch) {
+        s.hand(side, s.touch, 0.4, -0.7, -0.2, w)
+        s.fist[j] = Math.max(s.fist[j], 0.6 * w)
+      } else s.arm(side, 0.5, -0.8, -0.2, 0.4, -0.5, 0.4, both * 0.8)
+      break
+    case 'pat':
+      if (strong && s.touch) {
+        goal.copy(s.touch).addScaledVector(up, 0.035 * beat)
+        s.hand(side, goal, 0.55, -0.6, -0.2, w)
+      } else if (!strong) s.arm(side, 0.4, -0.85, 0.15, 0.3, -0.2, 0.6, both * 0.5)
+      break
+    case 'pull':
+      if (s.touch) {
+        goal.copy(s.touch).addScaledVector(up, strong ? 0.02 : -0.2).addScaledVector(dir, strong ? 0 : 0.06)
+        s.hand(side, goal, 0.6, -0.5, -0.2, strong ? w : both * 0.85)
+      } else s.arm(side, 0.5, -0.2, 0.7, 0.2, 0.1, 0.95, both)
+      break
+    case 'leg': {
+      const shin = leg[s.id % 2 ? 0 : 1]
+      goal.copy(body.pos(shin + 1)).lerp(body.pos(shin + 2), 0.3 + (strong ? 0.1 : 0) + 0.05 * Math.sin(time * 1.7))
+        .addScaledVector(left, side * 0.05 * s.scale).addScaledVector(up, 0.055 * s.scale)
+      s.hand(side, goal, 0.7, -0.3, -0.35, both)
+      break
+    }
+    case 'call':
+      if (side < 0) {
+        // Come here: the fingers do it twice, then once more.
+        const curl = smooth(Math.sin(time * 6.4) * 1.4)
+        s.arm(side, 0.3, -0.42, 0.72, 0.02, 0.2 + 0.62 * curl, 0.85 - 0.55 * curl, w)
+        s.spread[j] = w * (1 - curl)
+      } else s.arm(side, 0.34, -0.9, 0.05, 0.12, -0.7, 0.5, both * 0.5)
+      break
+    case 'waveback':
+      s.arm(side, 0.42 + 0.06 * life, -0.42, 0.62, 0.16, 0.24, 0.72 + 0.22 * beat, both)
+      fingers.copy(up).addScaledVector(dir, 0.35).addScaledVector(left, side * 0.2)
+      s.palm(side, fingers, normal.copy(dir), both)
+      s.spread[j] = both
+      break
+    case 'reach':
+      if (side < 0) {
+        s.near(goal, Spine2, side, -0.045, 0.0, 0.135)
+        s.hand(side, goal, 0.75, -0.6, 0.2, w)
+      } else s.arm(side, 0.36, -0.9, 0.08, 0.14, -0.6, 0.5, both * 0.5)
+      break
+    case 'write':
+      if (side > 0) {
+        s.near(goal, Spine2, side, 0.02, -0.16, 0.29)
+        s.hand(side, goal, 0.72, -0.72, 0, both)
+        s.palm(side, fingers.copy(dir).addScaledVector(left, -side * 0.7), up, both)
+      } else {
+        s.near(goal, Spine2, side, -0.01 + 0.03 * Math.sin(time * 9), -0.105 + 0.012 * Math.sin(time * 23), 0.3)
+        s.hand(side, goal, 0.8, -0.5, 0, w)
+        s.fist[j] = Math.max(s.fist[j], 0.55 * w)
+      }
+      break
+    case 'toss':
+      if (side < 0) {
+        // The coin goes up off the thumb and is caught on the back of the hand.
+        const flick = Math.exp(-(((time - 0.75) / 0.12) ** 2))
+        s.near(goal, Spine2, side, 0.02, -0.12 + 0.16 * flick, 0.36)
+        s.hand(side, goal, 0.6, -0.75, 0, w)
+        s.fist[j] = 0.5 * w
+      } else {
+        const cover = smooth((time - 1.35) / 0.2)
+        s.near(goal, Spine2, side, -0.02 + 0.2 * (1 - cover), -0.08 - 0.12 * (1 - cover), 0.35)
+        s.hand(side, goal, 0.6, -0.75, 0, w * (0.35 + 0.65 * cover))
+      }
+      break
     case 'raise':
       s.arm(side, 0.5, 0.95 + 0.08 * beat, 0.12, 0.24, 1, 0.02, w)
       s.spread[j] = w
@@ -331,7 +665,10 @@ export function performArms(s: Stage, kind: Performance, time: number, w: number
       break
     case 'shake':
       if (side < 0) {
-        s.arm(side, 0.2, -0.75, 0.55, -0.12, 0.02 + 0.06 * Math.sin(time * 11), 1, w)
+        const pump = Math.sin(time * 11) * Math.exp(-(((time - 0.7) / 0.5) ** 2))
+        if (s.touch) s.hand(side, goal.copy(s.touch).addScaledVector(up, 0.035 * pump), 0.4, -0.85, -0.2, w)
+        else s.arm(side, 0.2, -0.75, 0.55, -0.12, 0.02 + 0.06 * pump, 1, w)
+        s.fist[j] = Math.max(s.fist[j], 0.55 * w)
       }
       break
     case 'clap':

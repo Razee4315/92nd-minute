@@ -30,14 +30,20 @@ function catchSetup(hz: number, variation = 0) {
   return m
 }
 
+/** Hands the match, and the ball the keeper just caught, to the computer. */
+function unattended(m: Match) {
+  m.auto = true
+  ;(m as unknown as { manualKeeper: number }).manualKeeper = -1
+  return m
+}
+
 for (const hz of [60, 90, 120]) {
   // 1. Auto keeper handling vs legal manual backpass
   {
-    // Auto keeper catch: AI owns distribution, user inputs cannot hijack it.
-    const auto = catchSetup(hz)
+    // A match without a human leaves distribution to the keeper, and no button can hijack it.
+    const auto = unattended(catchSetup(hz))
     const keeper = auto.players[0]
     assert.equal(auto.keeperAI, true)
-    assert.notEqual(auto.control, 0)
     auto.press('pass')
     auto.press('lob')
     auto.press('shot')
@@ -97,6 +103,7 @@ for (const hz of [60, 90, 120]) {
     lowCatch.ball.p.set(86.5, R, 0)
     const gk = lowCatch.players[11]
     gk.pos.set(103.4, 0, 0)
+    // One firm shot in eight slips out of the gloves; this moment is one of the other seven.
     lowCatch.time = 2
     lowCatch.press('shot')
     lowCatch.aim = 1.6
@@ -173,7 +180,7 @@ for (const hz of [60, 90, 120]) {
     let puntMatch: Match | null = null
     let throwMatch: Match | null = null
     for (const variation of [0, 0.6, 1.2, 1.8, 2.4, 3.0, 3.6, 4.2, 4.8, 5.4]) {
-      const m = catchSetup(hz, variation)
+      const m = unattended(catchSetup(hz, variation))
       assert.ok(stepUntil(m, 3.5, () => m.pending !== null, hz))
       if (m.pending!.punt && !puntMatch) puntMatch = m
       if (!m.pending!.punt && m.pending!.action === 'pass' && !throwMatch) throwMatch = m

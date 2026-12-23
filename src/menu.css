@@ -1,0 +1,517 @@
+/* Home, teams and formation. One picture of our own game, one thing to do on each screen. */
+.match:is([data-page='landing'], [data-page='teams'], [data-page='tactics']) {
+  --photo: linear-gradient(90deg, #0b1512f2 0%, #0b1512c7 34%, #0b151233 66%, #0b15121a), url('/ui/hero.webp');
+  --at: center, 72% 56%;
+}
+.match:is([data-page='teams'], [data-page='tactics']) {
+  --photo: linear-gradient(#0b1512db 0 0), url('/ui/hero.webp');
+}
+
+/* Home */
+#landing {
+  width: min(100%, 400px, 40vw);
+  min-width: 230px;
+}
+#matchTitle {
+  width: clamp(170px, min(20vw, 34dvh), 330px);
+  margin-bottom: clamp(18px, 6dvh, 60px);
+}
+#menuList {
+  display: grid;
+  justify-items: start;
+  gap: clamp(2px, 0.8dvh, 8px);
+}
+#menuList > * {
+  display: grid;
+  justify-items: start;
+  justify-content: start;
+  align-content: center;
+  gap: 3px;
+  width: 100%;
+  min-height: clamp(44px, 8.4dvh, 68px);
+  padding: 4px 18px;
+  border-radius: var(--radius);
+  color: var(--limewash);
+  background: none;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#menuList b {
+  font-size: clamp(19px, min(1.9vw, 3.8dvh), 28px);
+  font-weight: 750;
+  font-stretch: 112%;
+  line-height: 1.1;
+}
+#menuList small {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  opacity: 0.78;
+}
+#menuList > :is(:hover, :focus-visible) {
+  background: #f4efe424;
+}
+#menuList > #playMatch {
+  min-height: clamp(62px, 13dvh, 104px);
+  margin-bottom: clamp(4px, 1.4dvh, 14px);
+  color: var(--ink);
+  background: var(--turquoise);
+}
+#playMatch b {
+  font-size: clamp(25px, min(2.8vw, 5.6dvh), 42px);
+  font-weight: 870;
+  font-stretch: 122%;
+}
+#playMatch small {
+  opacity: 1;
+}
+#menuList > #playMatch:is(:hover, :focus-visible) {
+  background: #7cd3ec;
+}
+
+/* Teams: yours, theirs, and go. */
+#teams {
+  display: grid;
+  justify-items: center;
+  gap: clamp(12px, 4dvh, 44px);
+}
+#choicesMatch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(8px, 3vw, 56px);
+  width: min(100%, 1040px);
+}
+#versus {
+  font-size: clamp(20px, 2.4vw, 34px);
+  font-weight: 700;
+  opacity: 0.6;
+}
+.club {
+  display: grid;
+  justify-items: center;
+  gap: clamp(4px, 1.4dvh, 14px);
+  min-width: 0;
+}
+.clubRole {
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+.emblem {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(8px, 2.4vw, 40px);
+}
+.emblem button {
+  width: 52px;
+  min-height: 52px;
+  padding: 0;
+  color: var(--limewash);
+  background: #f4efe41f;
+}
+.emblem button:hover {
+  background: #f4efe43d;
+}
+.emblem .badge {
+  width: clamp(84px, min(13vw, 30dvh), 220px);
+  height: auto;
+}
+.clubPicker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+.clubPicker strong {
+  font-size: clamp(24px, min(3.6vw, 7.4dvh), 56px);
+  font-weight: 870;
+  font-stretch: 122%;
+  line-height: 1.05;
+}
+.clubStar svg {
+  width: 20px;
+  height: 20px;
+  fill: var(--saffron);
+}
+.club select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.clubPicker:focus-within {
+  outline: 3px solid var(--turquoise);
+  outline-offset: 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .club[data-cycle='a'] .crest {
+    animation: turnA 0.26s var(--ease);
+  }
+  .club[data-cycle='b'] .crest {
+    animation: turnB 0.26s var(--ease);
+  }
+  @keyframes turnA {
+    from { transform: scale(0.82); opacity: 0.2; }
+  }
+  @keyframes turnB {
+    from { transform: scale(0.82); opacity: 0.2; }
+  }
+}
+/* The settings are one quiet line. What is there already is right for a first match. */
+#matchSettings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.chip {
+  position: relative;
+  display: block;
+  border: 1px solid #f4efe438;
+  border-radius: 99px;
+  background: #f4efe41f;
+}
+/* A small arrow says that it opens. */
+.chip::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 16px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--limewash);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  opacity: 0.8;
+  pointer-events: none;
+}
+.chip span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.chip select {
+  min-height: 44px;
+  padding: 0 34px 0 18px;
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 99px;
+  color: var(--limewash);
+  background: none;
+  font-size: 16px;
+  font-weight: 650;
+  text-align: center;
+  text-align-last: center;
+  cursor: pointer;
+}
+.chip option {
+  color: var(--ink);
+  background: var(--limewash);
+}
+.chip:hover {
+  background: #f4efe43d;
+}
+.chip:focus-within {
+  outline: 3px solid var(--turquoise);
+  outline-offset: 2px;
+}
+.go {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: min(100%, 380px);
+}
+#lobby :is(#kickNow, #start) {
+  width: 100%;
+  min-height: clamp(56px, 11dvh, 78px);
+  font-size: clamp(20px, 1.9vw, 28px);
+}
+#lobby :is(#next, #resetXI) {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid #f4efe43d;
+  color: var(--limewash);
+  background: #f4efe414;
+  font-weight: 650;
+}
+#lobby :is(#next, #resetXI):hover {
+  background: #f4efe424;
+}
+
+/* Formation */
+#tactics {
+  display: grid;
+  grid-template-columns: minmax(230px, 340px) minmax(0, 1fr);
+  gap: clamp(18px, 5vw, 90px);
+  align-items: center;
+  width: min(100%, 1120px);
+  margin: auto;
+}
+#tacticalMenu {
+  display: grid;
+  gap: clamp(8px, 2dvh, 18px);
+}
+#formations {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+#formations button {
+  min-height: 52px;
+  padding: 0 4px;
+  color: var(--limewash);
+  background: #f4efe41f;
+  font-size: 18px;
+  font-weight: 750;
+}
+#formations button:hover {
+  background: #f4efe43d;
+}
+#formations [aria-pressed='true'],
+#formations [aria-pressed='true']:hover {
+  color: var(--ink);
+  background: var(--limewash);
+}
+#tacticsHint {
+  margin: 0;
+  font-size: 15px;
+  opacity: 0.8;
+}
+#tacticalBoard {
+  min-width: 0;
+}
+#plan {
+  --turf: #a88d67;
+  --turf-dark: #a1865f;
+  position: relative;
+  width: min(100%, 92dvh);
+  height: min(76dvh, 760px);
+  margin: auto;
+  border: 8px solid var(--turf);
+  border-radius: var(--radius);
+  background: repeating-linear-gradient(var(--turf) 0 10%, var(--turf-dark) 10% 20%);
+}
+[data-ground='night'] #plan {
+  --turf: #347c45;
+  --turf-dark: #2f7540;
+}
+#plan > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke: #f4efe499;
+  stroke-width: 1.6;
+}
+#plan .spot {
+  fill: #f4efe4;
+}
+#plan button {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  width: clamp(52px, 10dvh, 90px);
+  min-height: 0;
+  padding: 0;
+  color: var(--ink);
+  background: none;
+  opacity: 1;
+  transform: translate(-50%, -50%);
+  transition: top 0.28s var(--ease), left 0.28s var(--ease);
+}
+#plan .shirtWrap svg {
+  width: clamp(32px, 6.4dvh, 58px);
+  height: auto;
+}
+#plan button b {
+  position: absolute;
+  top: clamp(8px, 1.8dvh, 16px);
+  min-width: 1.75em;
+  padding: 0.12em 0.2em;
+  border-radius: 3px;
+  font-size: clamp(11px, 2.1dvh, 18px);
+  font-weight: 850;
+  line-height: 1;
+  color: var(--number);
+  /* A plain patch keeps the number clear of stripes and hoops. */
+  background: var(--patch);
+}
+#plan button span {
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--limewash);
+  font-size: clamp(11px, 1.8dvh, 15px);
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+#plan .roleTag {
+  display: none;
+}
+#plan button[aria-pressed='true'] span,
+#plan button:not(:disabled):hover span {
+  background: var(--turquoise);
+}
+#plan button[aria-pressed='true'] .shirtWrap {
+  transform: translateY(-4px) scale(1.12);
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .match[data-page='landing'] {
+    /* The photo fills the upper part, so the ball at his feet stays clear of the menu. */
+    --photo: linear-gradient(#0b1512b3, #0b151200 24%, #0b151200 50%, #0b1512 61%), url('/ui/hero.webp') no-repeat #0b1512;
+    --at: center, 80% 0;
+    --zoom: cover, auto 62dvh;
+    align-items: safe end;
+  }
+  #landing {
+    width: 100%;
+  }
+  #matchTitle {
+    position: fixed;
+    top: calc(24px + env(safe-area-inset-top));
+    left: calc(16px + env(safe-area-inset-left));
+    width: min(33vw, 220px);
+    margin: 0;
+  }
+  #menuList > * {
+    min-height: clamp(44px, 6.4dvh, 64px);
+  }
+  #menuList > #playMatch {
+    min-height: clamp(62px, 10dvh, 96px);
+  }
+  #matchSettings {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: min(100%, 420px);
+  }
+  .chip select {
+    width: 100%;
+  }
+  .emblem {
+    gap: 4px;
+  }
+  #choicesMatch {
+    gap: 8px;
+  }
+  .emblem button {
+    width: 40px;
+    min-height: 48px;
+  }
+  .emblem .badge {
+    width: min(16vw, 116px);
+  }
+  .clubPicker strong {
+    font-size: min(7vw, 40px);
+  }
+  #tactics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  #tacticalMenu {
+    display: contents;
+  }
+  #shapeTitle {
+    order: 0;
+  }
+  #formations {
+    order: 1;
+  }
+  #tacticalBoard {
+    order: 2;
+  }
+  #tacticsHint {
+    order: 3;
+    text-align: center;
+  }
+  #start {
+    order: 4;
+  }
+  #resetXI {
+    order: 5;
+    justify-self: center;
+  }
+  #plan {
+    width: 100%;
+    /* Whatever the phone's height, Kick off stays on the screen. */
+    height: clamp(180px, calc(100dvh - 432px), 560px);
+  }
+  /* Shirts follow the width of the phone, so that no name covers the next man. */
+  #plan .shirtWrap svg {
+    width: clamp(24px, min(8vw, 5.2dvh), 38px);
+  }
+  #plan button {
+    width: clamp(48px, 15.5vw, 66px);
+  }
+  #plan button b {
+    top: 5px;
+    font-size: 11px;
+  }
+  #plan button span {
+    padding: 1px 5px;
+    font-size: 11px;
+  }
+}
+@media (max-height: 480px) and (min-aspect-ratio: 1/1) {
+  .match[data-scene='menu']:is([data-page='landing'], [data-page='teams'], [data-page='tactics']) {
+    padding-top: calc(var(--top) + 6px);
+    padding-bottom: calc(var(--inset-bottom) + 8px);
+  }
+  #matchTitle {
+    width: 132px;
+    margin-bottom: 8px;
+  }
+  #menuList {
+    gap: 0;
+  }
+  #menuList > :not(#playMatch) small {
+    display: none;
+  }
+  #teams {
+    gap: 10px;
+    padding-top: 34px;
+  }
+  .clubRole {
+    display: none;
+  }
+  .emblem .badge {
+    width: min(13vw, 27dvh);
+  }
+  .go {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    width: min(100%, 440px);
+  }
+  #tactics {
+    padding-top: 46px;
+    grid-template-columns: minmax(210px, 290px) minmax(0, 1fr);
+  }
+  #shapeTitle {
+    display: none;
+  }
+  #plan {
+    /* Clear of the buttons in the corner. */
+    height: calc(100dvh - 72px);
+    width: min(100%, 118dvh);
+  }
+  #plan button {
+    width: 56px;
+  }
+  #plan button b {
+    top: 6px;
+    font-size: 11px;
+  }
+  #plan .shirtWrap svg {
+    width: 28px;
+  }
+}

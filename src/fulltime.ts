@@ -8,7 +8,7 @@ import { smooth, R } from './play'
 import { indicators } from './indicators'
 import { resetPitchEffects } from './matchView'
 import type { Performance } from './liveMotion'
-import { liftCue } from './gestures'
+import { glance, liftCue, passing } from './gestures'
 
 // What happens after the last whistle. Every pose is a function of time, so the scene can be
 // skipped, replayed or scrubbed. Call `fullTime(m, seconds, champions)` once per frame.
@@ -27,6 +27,11 @@ const ball = new V()
 const visible = new T.Frustum(), projection = new T.Matrix4(), bounds = new T.Sphere(new V(), 2)
 
 const joy: Performance[] = ['raise', 'jump', 'pump', 'raise', 'beckon']
+/** Later they get up, or go round thanking people. */
+const after: (Performance | undefined)[] = ['hips', 'wipe', undefined, 'clap', 'arms', 'head', 'sleeve']
+const drawn: (Performance | undefined)[] = ['hips', 'knees', 'wipe', 'hips', undefined, 'socks']
+const thanks: (Performance | undefined)[] = ['clap', 'wave', 'clap', undefined, 'talk']
+const way = new V()
 const despair: Performance[] = ['head', 'crouch', 'hips', 'sit', 'knees', 'hips', 'kneel']
 
 let cup: T.Group | undefined
@@ -182,21 +187,28 @@ export function fullTime(m: Match, time: number, champions = false) {
     } else if (winner >= 0) {
       perform = despair[(i * 3) % despair.length]
       since = Math.max(0, time - 0.25 - late * 1.6)
-      gaze.set(at.x + Math.sin(heading) * 3, 0.1, at.z + Math.cos(heading) * 3)
+      way.set(at.x + Math.sin(heading) * 3, 0.1, at.z + Math.cos(heading) * 3)
+      gaze.copy(way)
       if (p === loser) perform = 'crouch'
+      const rise = 5 + 0.42 * ((i * 5) % 9)
+      if (time > rise && p !== loser) {
+        // Nobody holds his grief like a statue. They look over at the others, too.
+        ;({ perform, time: since } = passing(after, i, time - rise))
+        glance(gaze, i, time, at.x, at.z, way.set(ring.x, 1.4, ring.z))
+      }
     } else {
       // A draw: tired hands on hips, then applause for the crowd.
-      perform = time < 3.2 + late ? (i % 3 ? 'hips' : 'knees') : 'clap'
-      since = time < 3.2 + late ? Math.max(0, time - late) : time - 3.2 - late
-      if (time > 3.2 + late) heading = Math.PI + 0.5 * Math.sin(i)
-      gaze.set(at.x, 6, at.z + (time > 3.2 + late ? -40 : 8))
+      const turned = 3.2 + 2 * late
+      ;({ perform, time: since } = time < turned ? passing(drawn, i, Math.max(0, time - late)) : passing(thanks, i, time - turned, 3.2))
+      if (time > turned) heading = Math.PI + 0.5 * Math.sin(i)
+      glance(gaze, i, time, at.x, at.z, way.set(at.x, 6, at.z + (time > turned ? -40 : 8)))
     }
     bounds.center.copy(at)
     if (!visible.intersectsSphere(bounds)) continue
     actor.group.visible = true
     actor(-1.3, {
       at, clock: time, heading, idle: speed > 0.3 ? 0 : 1, pace: speed, watch: gaze,
-      perform, performTime: since,
+      perform, performTime: since, relaxed: true,
       light: quality === 0 && eye.distanceToSquared(at) > 140,
     })
     if (podium && p === star) {

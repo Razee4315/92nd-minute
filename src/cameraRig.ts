@@ -1,8 +1,10 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { clamp, smooth } from './play'
-import { booking, type Phase } from './match'
+import type { Phase } from './match'
+import { cardUp, foulCues, foulShot, foulShotKind, foulShotStart, type Card } from './foulScene'
 import type { Frame } from './replayMotion'
+import { penaltyShot } from './penaltyDuel'
 
 export type Angle = 'Broadcast' | 'Close' | 'Wide'
 export type ReplayAngle = 'Director' | 'GoalNet' | 'BehindGoal' | 'StrikerLow' | 'TacticalHigh'
@@ -20,6 +22,10 @@ export type CameraIncident = {
   victim: number
   card: 'yellow' | 'second' | 'red' | null
   age: number
+  version?: number
+  up?: number
+  /** Where people are about to walk, so that nobody steps in front of the lens. */
+  parts?: { marks: { t: number; x: number; z: number }[] }[]
 }
 
 export type CameraInput = {
@@ -41,6 +47,8 @@ export type CameraInput = {
   ownerTeamDir: number
   celebrationRun: V
   incident: CameraIncident | null
+  /** A penalty the player faces or takes gets its own view, held until the kick is decided. */
+  penalty?: 'save' | 'score'
   saveReach?: number
   replayAngle?: ReplayAngle
   replayScorer?: number
@@ -245,8 +253,12 @@ export type CameraRigState = {
   restartFocus: V
   restartSpot: V
   restartFov: number
+  /** The penalty view stays until this time, or -Infinity when there is none. */
+  penaltyUntil: number
   foulPhase: number
   foulSide: number
+  /** Where the lens stands from its subject in this shot, chosen once at the cut. */
+  foulFrom: V
   saveSide: number
   replaySide: number
   // Live gantry state (springs)
@@ -283,8 +295,10 @@ export function createCameraRig(): CameraRigState {
     restartFocus: new V(),
     restartSpot: new V(),
     restartFov: 0,
+    penaltyUntil: -Infinity,
     foulPhase: -1,
     foulSide: 1,
+    foulFrom: new V(),
     saveSide: 1,
     replaySide: -1,
     pitch: { x: 52.5, y: 0, z: 0, vx: 0, vy: 0, vz: 0 },
@@ -320,6 +334,7 @@ export function resetCameraRig(rig: CameraRigState) {
   rig.lastTime = -Infinity
   rig.restartAt = -Infinity
   rig.releaseAt = -Infinity
+  rig.penaltyUntil = -Infinity
   rig.inputYaw = 0
   rig.foulPhase = -1
   rig.foulSide = 1
@@ -464,91 +479,135 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
 
   rig.inputYaw = 0
   if (timeReset || reduced || !isLiveAngle(mode)) rig.releaseAt = -Infinity
+  if (timeReset || !isLiveAngle(mode)) rig.penaltyUntil = -Infinity
 
   if (mode === 'foul' && foul) {
+    const card = (foul.card ?? null) as Card
+    const version = foul.version ?? 0
     const a = s.runners[foul.offender].at
     const b = s.runners[foul.victim].at
     const ref = s.official.at
-    const bookingPhase = foul.card && foul.age >= booking.approach ? 1 : 0
-    const cut = rig.priorMode !== 'foul' || rig.foulPhase !== bookingPhase || timeReset
-
-    let desiredFov: number
-    if (bookingPhase === 1) {
-      tmpA.copy(a).sub(ref).setY(0)
-      const distance = tmpA.length()
-      if (distance > 1e-4) tmpA.divideScalar(distance)
-      else tmpA.set(1, 0, 0)
-
-      const close = smooth((foul.age - booking.approach) / 0.76)
-      tmpB.lerpVectors(ref, a, 0.48).setY(1.03 + close * 0.18)
-      desiredFov = 32 + portrait * 14
-      const halfWidth = Math.tan((desiredFov * Math.PI) / 360) * aspect
-      const reach = Math.min(12.5, Math.max(6.2 - close * 1.65, (distance / 2 + 0.78) / halfWidth))
-      const offset = reach * (0.55 + close * 0.1)
-
-      if (cut) {
-        const naturalSide = (b.x - a.x) * tmpA.z - (b.z - a.z) * tmpA.x > 0 ? -1 : 1
-        // Prefer natural side unless it pushes outside the stadium perimeter.
-        const nx = tmpB.x + naturalSide * tmpA.z * reach + tmpA.x * offset
-        const nz = tmpB.z - naturalSide * tmpA.x * reach + tmpA.z * offset
-        const ox = tmpB.x - naturalSide * tmpA.z * reach + tmpA.x * offset
-        const oz = tmpB.z + naturalSide * tmpA.x * reach + tmpA.z * offset
-        rig.foulSide =
-          insidePerimeterMargin(nx, nz) < 0 && insidePerimeterMargin(ox, oz) > insidePerimeterMargin(nx, nz)
-            ? -naturalSide
-            : naturalSide
-      }
-
-      eye.set(
-        tmpB.x + rig.foulSide * tmpA.z * reach + tmpA.x * offset,
-        1.58,
-        tmpB.z - rig.foulSide * tmpA.x * reach + tmpA.z * offset,
-      )
-      clampInsideStadiumPerimeter(eye)
-      focus.copy(tmpB)
+    const shot = foulShot(card, foul.age, version)
+    const kind = foulShotKind(card, shot, version)
+    const cut = rig.priorMode !== 'foul' || rig.foulPhase !== shot || timeReset
+    const since = foul.age - foulShotStart(card, shot, version)
+    // Subject, distance, height of the lens and its angle of view, for each kind of picture.
+    let reach = 5
+    let high = 1.6
+    let desiredFov = 32
+    if (kind === 'impact') {
+      focus.lerpVectors(a, b, 0.63).setY(0.84 - 0.22 * smooth(since / 1.4))
+      reach = 5.2
+      high = 1.5
+    } else if (kind === 'wide') {
+      // The referee arriving at one end, the man on the ground at the other.
+      focus.lerpVectors(ref, b, 0.5).setY(0.85)
+      high = 2.5
+      desiredFov = 34
+      reach = cap((Math.hypot(ref.x - b.x, ref.z - b.z) * 0.5 + 1.7) / (Math.tan((desiredFov * Math.PI) / 360) * Math.max(0.9, aspect)), 8.4, 13)
+    } else if (kind === 'group' || kind === 'pleading') {
+      focus.lerpVectors(ref, a, kind === 'group' ? 0.5 : 0.2).setY(1.2)
+      reach = kind === 'group' ? 6 : 5.4
+      high = 1.75
+      desiredFov = kind === 'group' ? 32 : 30
+    } else if (kind === 'card') {
+      focus.lerpVectors(ref, a, 0.2).setY(1.6)
+      reach = 5.1
+      high = 1.42
+      desiredFov = 31
+    } else if (kind === 'offender') {
+      focus.copy(a).setY(1.42)
+      reach = 4
+      high = 1.55
+      desiredFov = 27
+    } else if (kind === 'victim') {
+      focus.copy(b).setY(foul.age > (foul.up ?? 99) ? 1.15 : 0.8)
+      reach = 4.9
+      high = 1.35
     } else {
-      const facing = s.runners[foul.victim].heading
-      const x = Math.sin(facing)
-      const z = Math.cos(facing)
-      const push = smooth(foul.age / booking.approach)
-      const reach = 5.15 - 1.05 * push + portrait * 2.65
-      focus.lerpVectors(a, b, 0.63).setY(0.84 - 0.24 * push)
-
-      if (cut) {
-        const px = focus.x + z * reach + x * 0.94
-        const pz = focus.z - x * reach + z * 0.94
-        const qx = focus.x - z * reach + x * 0.94
-        const qz = focus.z + x * reach + z * 0.94
-        rig.foulSide =
-          insidePerimeterMargin(px, pz) < 0 && insidePerimeterMargin(qx, qz) > insidePerimeterMargin(px, pz)
-            ? -1
-            : 1
-      }
-
-      eye.set(
-        focus.x + rig.foulSide * z * reach + x * 0.94,
-        1.64 - 0.34 * push,
-        focus.z - rig.foulSide * x * reach + z * 0.94,
-      )
-      clampInsideStadiumPerimeter(eye)
-      desiredFov = 31 + portrait * 18
+      // Ahead of him on the long walk.
+      focus.copy(a).setY(1.25)
+      reach = 6
+      high = 1.5
+      desiredFov = 29
     }
+    reach *= 1 + portrait * 0.32
+    desiredFov += portrait * 13
+    if (cut) {
+      // The side the scene is best seen from, then the clearest view near it.
+      if (kind === 'impact') {
+        const facing = s.runners[foul.victim].heading
+        tmpA.set(Math.cos(facing), 0, -Math.sin(facing)).addScaledVector(tmpB.set(Math.sin(facing), 0, Math.cos(facing)), 0.2)
+      } else if (kind === 'walk') tmpA.set(52.5 - a.x, 0, -33.5 - a.z)
+      else if (kind === 'offender') tmpA.copy(ref).sub(a)
+      else if (kind === 'victim') tmpA.copy(ref).sub(b)
+      else tmpA.copy(a).sub(ref)
+      tmpA.setY(0)
+      if (tmpA.lengthSq() < 0.01) tmpA.set(0, 0, 1)
+      const base = Math.atan2(tmpA.x, tmpA.z)
+      const wanted = kind === 'impact' ? 0 : kind === 'walk' ? 0.4 : kind === 'card' ? 0.75 : kind === 'offender' ? 0.55 : kind === 'wide' ? 1.45 : 0.95
+      let best = Infinity
+      for (let i = 0; i < 24; i++) {
+        const angle = base + (i / 24) * Math.PI * 2
+        const off = Math.abs(Math.atan2(Math.sin(angle - base), Math.cos(angle - base)))
+        const x = Math.sin(angle), z = Math.cos(angle)
+        let cost = kind === 'impact' ? 0.5 * Math.min(off, Math.PI - off) : 1.5 * Math.abs(off - wanted)
+        // Stay in the ground, and out of the low sun where there is a choice.
+        const edge = insidePerimeterMargin(focus.x + x * reach, focus.z + z * reach)
+        if (edge < 0.04) cost += 5 + 20 * (0.04 - edge)
+        for (let k = -1; k < s.runners.length; k++) {
+          if (k === foul.offender || (kind === 'impact' || kind === 'victim' ? k === foul.victim : k < 0)) continue
+          const at = k < 0 ? ref : s.runners[k].at
+          if (k >= 0 && s.runners[k].sentOff) continue
+          const along = (at.x - focus.x) * x + (at.z - focus.z) * z
+          const aside = Math.abs((at.x - focus.x) * z - (at.z - focus.z) * x)
+          if (along > 0.7 && along < reach + 0.6 && aside < 0.75) cost += (0.75 - aside) * (along > reach * 0.55 ? 9 : 7)
+          const marks = k < 0 ? undefined : foul.parts?.[k]?.marks
+          if (!marks) continue
+          for (const mark of marks) {
+            if (mark.t < foul.age - 2 || mark.t > foul.age + 2.6) continue
+            const ahead = (mark.x - focus.x) * x + (mark.z - focus.z) * z
+            const beside = Math.abs((mark.x - focus.x) * z - (mark.z - focus.z) * x)
+            if (ahead > 0.7 && ahead < reach + 0.6 && beside < 0.85) cost += (0.85 - beside) * (ahead > reach * 0.55 ? 6 : 4.5)
+          }
+        }
+        if (cost < best) {
+          best = cost
+          rig.foulFrom.set(x, 0, z)
+        }
+      }
+    }
+    // A slow push in, never a swing.
+    const near = reach * (1 - 0.075 * smooth(since / 3.4))
+    eye.copy(focus).addScaledVector(rig.foulFrom, near).setY(high)
+    // Somebody walking by must not fill the lens: lean out of his way.
+    for (let k = -1; k < s.runners.length; k++) {
+      const at = k < 0 ? ref : s.runners[k].at
+      if (k >= 0 && s.runners[k].sentOff) continue
+      const dx = eye.x - at.x, dz = eye.z - at.z
+      const d = Math.hypot(dx, dz)
+      if (d > 1.7 || d < 1e-3) continue
+      const side = dx * rig.foulFrom.z - dz * rig.foulFrom.x < 0 ? -1 : 1
+      eye.x += side * rig.foulFrom.z * (1.7 - d)
+      eye.z -= side * rig.foulFrom.x * (1.7 - d)
+    }
+    clampInsideStadiumPerimeter(eye)
 
-    rig.foulPhase = bookingPhase
+    rig.foulPhase = shot
     if (cut) {
       snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
       snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
       snapSpring1D(rig.cutFov, desiredFov)
     } else {
-      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 11, step)
-      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 13, step)
-      stepSpring1D(rig.cutFov, desiredFov, 9, step)
+      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 4.5, step)
+      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 5.5, step)
+      stepSpring1D(rig.cutFov, desiredFov, 5, step)
     }
     eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
     focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
     out.fov = rig.cutFov.x
     out.near = 0.2
-    out.aperture = bookingPhase === 1 ? 1.85 : 0.85
+    out.aperture = kind === 'impact' || kind === 'wide' ? 0.85 : cardUp(card, foul.age) ? 2.1 : 1.7
   } else if (mode === 'goal') {
     const cut = rig.priorMode !== 'goal' || timeReset
     const run = input.celebrationRun
@@ -855,7 +914,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.aperture = aperture
   } else {
     // Live broadcast gantry camera ('Broadcast' | 'Close' | 'Wide')
-    const baseScale = input.angle === 'Close' ? 0.8 : input.angle === 'Wide' ? 1.36 : 1.04
+    const baseScale = input.angle === 'Close' ? 0.68 : input.angle === 'Wide' ? 1.12 : 0.86
     const inRestart = input.phase === 'restart'
     const enteringLive = !isLiveAngle(rig.priorMode) || timeReset
     const enteringRestart = inRestart && !rig.wasRestart
@@ -926,8 +985,15 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       rawLeadZ = 0
       contextZoom *= 1 - (reduced ? 0 : 0.06)
     } else {
+      // Your keeper is choosing a delivery: open the view upfield to the players it could go to.
+      const choosing = Boolean(ownerRunner?.holding) && !input.keeperAI && input.ownerTeamDir === input.attackDir0
+      if (choosing) {
+        const open = smooth((input.held - 0.3) / 0.9)
+        rawLeadX += input.ownerTeamDir * (12 - portrait * 5) * open
+        contextZoom *= 1 + 0.45 * open
+      }
       // Subtle attacking-box pull toward the goalmouth so striker, keeper, and posts frame together.
-      if (boxDepth > 0.01 && Math.abs(anchorZ) < 24) {
+      if (!choosing && boxDepth > 0.01 && Math.abs(anchorZ) < 24) {
         const goalDir = anchorX > 52.5 ? 1 : -1
         rawLeadX += goalDir * boxDepth * (1.25 - portrait * 0.45)
         contextZoom *= 1 - (reduced ? 0 : 0.035 * boxDepth)
@@ -959,7 +1025,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       }
     }
 
-    let desiredZoom = baseScale * contextZoom * (1 + 0.55 * portrait) * (1 - 0.15 * ultraWide)
+    let desiredZoom = baseScale * contextZoom * (1 + 0.86 * portrait) * (1 - 0.15 * ultraWide)
     const desiredFocusY = 0.75 + aerial * 1.6
     const desiredFov =
       32.5 + portrait * 16 + ultraWide * 0.4 - (reduced ? 0 : (s.shot ? 1.4 : 0.8 * boxDepth))
@@ -1036,8 +1102,26 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
 
     // Keep the live springs tracking underneath the shot, then ease back to the selected angle.
     if (inRestart) {
-      rig.releaseAt = -Infinity
-      if (!reduced) frameRestart(rig, input, aspect, portrait)
+      rig.releaseAt = rig.penaltyUntil = -Infinity
+      if (input.penalty) {
+        const goalX = ball.x > 52.5 ? 105 : 0
+        penaltyShot(input.penalty, goalX, goalX ? -1 : 1, aspect, out)
+        rig.restartEye.copy(eye)
+        rig.restartFocus.copy(focus)
+        rig.restartFov = out.fov
+        rig.penaltyUntil = time
+      } else if (!reduced) frameRestart(rig, input, aspect, portrait)
+    }
+    if (rig.penaltyUntil > -Infinity) {
+      // Hold still through the kick and the save, then cut. A sweep would turn the controls
+      // under the player's thumb while the rebound is loose.
+      if (s.shot || goal >= 0 || inRestart) rig.penaltyUntil = time + 0.75
+      if (time < rig.penaltyUntil) {
+        eye.copy(rig.restartEye)
+        focus.copy(rig.restartFocus)
+        out.fov = rig.restartFov
+        rig.inputYaw = Math.atan2(focus.x - eye.x, eye.z - focus.z)
+      } else rig.penaltyUntil = -Infinity
     }
     const mix = smooth((time - rig.releaseAt) / 1.35)
     if (mix < 1) {
@@ -1068,7 +1152,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
   out.fade = reduced
     ? 1
     : foul
-      ? smooth(((foul.card ? booking.end : 2.32) - foul.age) / 0.16)
+      ? smooth((foulCues((foul.card ?? null) as Card).end - foul.age) / 0.3)
       : smooth((time - rig.restartAt) / 0.18)
 
   return out

@@ -1,7 +1,9 @@
 export type Scene = 'menu' | 'walkout' | 'lineup' | 'match' | 'goal' | 'replay' | 'foul' | 'summary'
-type Bed = 'menu' | 'entrance' | 'halftime' | 'stands' | 'pressure'
-/** Where the match is played: a dirt pitch under open sky, the enclosed night stadium, or the valley park. */
-export type Ground = 'skardu' | 'night' | 'valley'
+import type { Weather } from './weather'
+
+type Bed = 'menu' | 'entrance' | 'halftime' | 'stands' | 'pressure' | 'rain' | 'wind'
+/** Where the match is played: a dirt pitch under open sky or the enclosed night stadium. */
+export type Ground = 'skardu' | 'night'
 const effects = [
   'kick',
   'pass',
@@ -25,7 +27,7 @@ const effects = [
 const soilEffects = ['dirtslide', 'dirtbounce', 'soil1', 'soil2', 'soil3'] as const
 const cues = ['sting', 'victory', 'defeat', 'trophy'] as const
 export type Cue = (typeof cues)[number]
-type SynthEffect = 'net'
+type SynthEffect = 'net' | 'crunch1' | 'crunch2' | 'crunch3' | 'thunderNear' | 'thunderFar'
 type Effect = (typeof effects)[number] | (typeof soilEffects)[number] | Cue | SynthEffect
 type CooldownKey = Effect | 'header' | 'save'
 type Clip = Bed | Effect
@@ -48,9 +50,10 @@ const RETRY_COOLDOWN_MS = 2500
 const LOOP_PAD = 0.25
 // Skardu has its own crowd: open air, whistles and claps, with drums on the terrace.
 let place: Ground = 'night'
+let raining = false
+let sky: Weather = 'sunny'
 const openAir: Partial<Record<Ground, Partial<Record<Clip, string>>>> = {
   skardu: { stands: 'terrace', pressure: 'dhol', goal: 'terrace-goal', groan: 'terrace-ooh', surge: 'terrace-rise' },
-  valley: { stands: 'terrace', goal: 'terrace-goal', groan: 'terrace-ooh', surge: 'terrace-rise' },
 }
 const padded = new Set(['menu', 'halftime', 'terrace', 'dhol'])
 const musicFiles = new Set<string>(['menu', 'entrance', 'halftime', ...cues])
@@ -164,7 +167,7 @@ let riseArmed = true
 let riseAt = -Infinity
 let lastStep = -Infinity
 let stepTurn = 0
-const tracks: readonly Bed[] = ['menu', 'entrance', 'halftime', 'stands', 'pressure']
+const tracks: readonly Bed[] = ['menu', 'entrance', 'halftime', 'stands', 'pressure', 'rain', 'wind']
 
 const isHidden = () => typeof document !== 'undefined' && !!document.hidden
 const shouldRun = () => sound && volume > 0.001 && !paused && !bgPaused && !isHidden()
@@ -357,6 +360,122 @@ function createNetBuffer(context: AudioContext): AudioBuffer {
       const data = buf.getChannelData(ch)
       for (let i = 0; i < length; i++) data[i] *= scale
     }
+  }
+  return buf
+}
+
+// Three seconds of steady rain, made here so it costs no download: a soft wash of
+// noise with single drops tapping over it. The last stretch fades into the first, so it loops cleanly.
+function createRainBuffer(context: AudioContext): AudioBuffer {
+  const sr = context.sampleRate
+  const length = Math.floor(sr * 3)
+  const seam = Math.floor(sr * 0.25)
+  const buf = context.createBuffer(2, length, sr)
+  const hiCut = 1 - Math.exp((-2 * Math.PI * 5200) / sr)
+  const loCut = 1 - Math.exp((-2 * Math.PI * 420) / sr)
+  const swell = (2 * Math.PI) / length
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch)
+    let seed = ch === 0 ? 0x2545f491 : 0x6c078965
+    const nextNoise = () => {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+      return seed / 2147483648 - 1
+    }
+    let lp = 0
+    let hp = 0
+    let drop = 0
+    let tone = 0
+    let phase = 0
+    for (let i = 0; i < length + seam; i++) {
+      const n = nextNoise()
+      lp += hiCut * (n - lp)
+      hp += loCut * (lp - hp)
+      // About ninety drops a second land close enough to hear by themselves.
+      if (nextNoise() > 1 - 180 / sr) {
+        drop = 0.12 + 0.3 * Math.abs(nextNoise())
+        tone = (2 * Math.PI * (1500 + 1700 * Math.abs(nextNoise()))) / sr
+        phase = 0
+      }
+      phase += tone
+      drop *= 0.9955
+      const wash = (lp - hp) * (0.62 + 0.07 * Math.sin(i * swell * 2 + ch * 1.3))
+      const sample = wash + drop * (0.6 * Math.sin(phase) + 0.4 * n) * 0.42
+      if (i < length) data[i] = sample
+      else {
+        const k = (i - length) / seam
+        data[i - length] = data[i - length] * Math.sqrt(k) + sample * Math.sqrt(1 - k)
+      }
+    }
+  }
+  return buf
+}
+
+const roll = (seed: number) => () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2147483648 - 1
+
+// Six seconds of light wind: low noise whose tone rises and falls, looped like the rain.
+function createWindBuffer(context: AudioContext): AudioBuffer {
+  const sr = 22050, length = sr * 6, seam = sr
+  const buf = context.createBuffer(2, length, sr)
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch), next = roll(ch ? 0x51ed270b : 0x1f123bb5)
+    let a = 0, b = 0, low = 0
+    for (let i = 0; i < length + seam; i++) {
+      const turn = (2 * Math.PI * i) / length
+      const gust = 0.5 + 0.3 * Math.sin(turn + ch * 0.6) + 0.2 * Math.sin(turn * 3 + 1.3 + ch)
+      const cut = 0.018 + 0.055 * gust
+      a += cut * (next() - a)
+      b += cut * (a - b)
+      low += 0.004 * (b - low)
+      const sample = (b - low) * (2.2 + 3.4 * gust)
+      if (i < length) data[i] = sample
+      else {
+        const k = (i - length) / seam
+        data[i - length] = data[i - length] * Math.sqrt(k) + sample * Math.sqrt(1 - k)
+      }
+    }
+  }
+  return buf
+}
+
+// A boot in fresh snow: many tiny grains giving way, squeezed into a tenth of a second.
+function createCrunchBuffer(context: AudioContext, seed: number): AudioBuffer {
+  const sr = context.sampleRate, length = Math.floor(sr * 0.19)
+  const buf = context.createBuffer(1, length, sr), data = buf.getChannelData(0), next = roll(seed)
+  let low = 0, high = 0, grain = 0
+  for (let i = 0; i < length; i++) {
+    const t = i / sr
+    if (next() > 1 - 1500 / sr) grain = 0.35 + 0.65 * Math.abs(next())
+    grain *= 0.993
+    const n = next()
+    low += 0.34 * (n * grain - low)
+    high += 0.06 * (low - high)
+    data[i] = (low - high) * 1.5 * Math.min(1, t / 0.012) * Math.exp(-t / 0.055)
+  }
+  return buf
+}
+
+// Thunder. A near strike cracks, tears and then rolls; a far one is only the roll,
+// arriving in slow waves with the top worn off by the distance.
+function createThunderBuffer(context: AudioContext, near: boolean): AudioBuffer {
+  const sr = 22050, length = Math.floor(sr * (near ? 5 : 7.5))
+  const buf = context.createBuffer(1, length, sr), data = buf.getChannelData(0), next = roll(near ? 0x3c6ef372 : 0x7f4a7c15)
+  let a = 0, b = 0, c = 0, top = 0
+  for (let i = 0; i < length; i++) {
+    const t = i / sr, n = next()
+    // The roll gets duller as its echoes come from further away.
+    const cut = (near ? 0.055 : 0.026) * Math.exp(-t * 0.28) + 0.010
+    a += cut * (n - a)
+    b += cut * (a - b)
+    c += 0.0022 * (b - c)
+    const waves = 0.55 + 0.3 * Math.sin(t * 3.1 + 0.6) * Math.sin(t * 1.27) + 0.25 * Math.sin(t * 7.3) * Math.exp(-t * 0.5)
+    const body = Math.min(1, t / (near ? 0.05 : 0.9)) * Math.exp(-t / (near ? 1.35 : 2.3))
+    let sample = (b - c) * (near ? 9 : 15) * waves * body
+    if (near) {
+      top += 0.5 * (n - top)
+      const tear = Math.exp(-t / 0.05) + 0.5 * Math.exp(-Math.abs(t - 0.13) / 0.03) + 0.35 * Math.exp(-Math.abs(t - 0.27) / 0.05)
+      sample += top * tear * 0.55
+    }
+    data[i] = Math.tanh(sample * 1.2) * Math.min(1, (length - i) / (sr * 0.4))
   }
   return buf
 }
@@ -635,7 +754,7 @@ function findOnset(buffer: AudioBuffer): number {
 }
 
 function load(name: Clip) {
-  if (name === 'net') return
+  if (name === 'net' || name === 'rain') return
   if (!ac || ac.state === 'closed' || samples.has(name) || loading.has(name)) return
   const failed = failedAt.get(name)
   if (failed !== undefined && nowMs() - failed < RETRY_COOLDOWN_MS) return
@@ -819,6 +938,15 @@ function duckBeds(target: number, hold: number, release: number) {
 }
 
 function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefined {
+  if (name === 'rain') {
+    if (!raining || sceneMode === 'menu' || sceneMode === 'summary') return undefined
+    // It drums on the stadium roofs and falls softer on open ground.
+    return (place === 'night' ? 0.34 : 0.28) * (sceneMode === 'goal' || sceneMode === 'replay' ? 0.7 : 1)
+  }
+  if (name === 'wind') {
+    if (sky !== 'snow' || sceneMode === 'menu' || sceneMode === 'summary') return undefined
+    return (place === 'night' ? 0.2 : 0.3) * (sceneMode === 'goal' ? 0.5 : 1)
+  }
   if (name === 'pressure' && place === 'skardu') {
     // The drummers rest in midfield, join in as the attack builds and let go after a goal.
     if (sceneMode === 'goal') return 0.62
@@ -826,7 +954,6 @@ function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefin
     if (sceneMode === 'replay') return 0.12
     return sceneMode === 'foul' ? 0 : undefined
   }
-  if (name === 'pressure' && place === 'valley' && sceneMode !== 'menu') energy *= 0.5
   switch (sceneMode) {
     case 'menu':
       if (name === 'menu') return 0.62
@@ -881,9 +1008,11 @@ function updateAcoustics(energy: number) {
               : mode === 'foul'
                 ? 12500
                 : Math.min(18000, 10500 + energy * 6000 + lateDrama * 1500)
-  if (crowdTone && Math.abs(crowdCutoff - lastCrowdCutoff) >= 120) {
-    lastCrowdCutoff = crowdCutoff
-    fade(crowdTone.frequency, crowdCutoff, mode === 'replay' ? 0.18 : 0.26)
+  // Fresh snow swallows the top of every sound.
+  const heard = sky === 'snow' && mode !== 'menu' ? crowdCutoff * 0.42 : crowdCutoff
+  if (crowdTone && Math.abs(heard - lastCrowdCutoff) >= 120) {
+    lastCrowdCutoff = heard
+    fade(crowdTone.frequency, heard, mode === 'replay' ? 0.18 : 0.26)
   }
 
   const pitchCutoff = mode === 'replay' ? 6200 : 14500
@@ -1226,6 +1355,15 @@ export function prepareMatch(ceremony: boolean) {
   load('stands')
   load('whistle')
   load('pressure')
+  if (raining && !samples.has('rain')) {
+    samples.set('rain', createRainBuffer(ac))
+    samples.set('thunderNear', createThunderBuffer(ac, true))
+    samples.set('thunderFar', createThunderBuffer(ac, false))
+  }
+  if (sky === 'snow' && !samples.has('wind')) {
+    samples.set('wind', createWindBuffer(ac))
+    ;[1, 2, 3].forEach((n) => samples.set(`crunch${n}` as Effect, createCrunchBuffer(ac!, 0x9e3779b1 * n)))
+  }
   for (const name of effects) load(name)
   if (place === 'skardu') for (const name of soilEffects) load(name)
   load('sting')
@@ -1288,6 +1426,22 @@ export function ground(next: Ground) {
 }
 export const currentGround = () => place
 
+/** The weather over the whole match. Call after ground(). */
+export function setWeather(next: Weather) {
+  sky = next
+  raining = next === 'rain'
+  if (wantMatch) prepareMatch(wantCeremony)
+  if (ac) mix()
+}
+
+/** Thunder after a flash: `delay` seconds later, from `far` kilometres away. */
+export function thunder(delay: number, far: number, side = 0) {
+  const near = clamp(1 - (far - 0.35) / 1.1)
+  // It goes through the crowd's channel, so commentary is heard over it.
+  if (near > 0.45) play('thunderNear', 0.42 + 0.4 * near, variedRate('impact', 1, 0.08), clampPan(side * 0.5), delay, undefined, 'reaction', 4, true)
+  play('thunderFar', 0.36 + 0.24 * near, variedRate('impact', 0.94, 0.1), clampPan(side * 0.7), delay + (near > 0.45 ? 0.5 : 0), undefined, 'reaction', 4, true)
+}
+
 /** One running stride of the player on the ball. */
 export function step(speed: number, side = pan) {
   if (!ac || ac.state !== 'running' || mode !== 'match') return
@@ -1295,6 +1449,11 @@ export function step(speed: number, side = pan) {
   if (speed < 2.2 || now - lastStep < 0.13) return
   lastStep = now
   stepTurn = (stepTurn + 1 + Number(Math.random() < 0.4)) % 3
+  if (sky === 'snow' && samples.has('crunch1')) {
+    const crunch = `crunch${stepTurn + 1}` as Effect
+    play(crunch, 0.15 + clamp((speed - 2) / 7) * 0.16, variedRate(crunch, 0.96, 0.14), clampPan(side), 0, undefined, 'turf', 0, true)
+    return
+  }
   const soil = place === 'skardu'
   const name = ((soil ? 'soil' : 'turf') + (stepTurn + 1)) as Effect
   const effort = clamp((speed - 2) / 7)
@@ -1719,10 +1878,11 @@ export function bounce(impactSpeed = 5, side = pan) {
 export function scuff(side = pan) {
   if (!ac || ac.state !== 'running' || !shouldRun()) return
   const now = ac.currentTime
-  if (now - lastScuff < 0.35) return
+  if (now - lastScuff < 0.6) return
   lastScuff = now
-  const soil = place === 'skardu' && samples.has('dirtslide')
-  play(soil ? 'dirtslide' : 'slide', soil ? 0.2 : 0.11, variedRate('slide', 1.38, 0.05), clampPan(side), 0, 0.12, 'turf', 1, true)
+  // A sharp turn is one firmer footstep, never a skid.
+  const step = place === 'skardu' ? 'soil2' : 'turf2'
+  play(step, 0.17, variedRate(step, 0.86, 0.08), clampPan(side), 0, undefined, 'turf', 1, true)
 }
 
 export function nearMiss(closeness = 0.7, side = pan) {
@@ -1776,7 +1936,7 @@ export function touch(side = pan) {
 export function slide(side = pan) {
   const p = clampPan(side)
   const soil = place === 'skardu' && samples.has('dirtslide')
-  const played = play(soil ? 'dirtslide' : 'slide', soil ? 0.72 : 0.52, variedRate('slide', soil ? 0.98 : 0.85, 0.1), p, 0, undefined, 'turf', 2)
+  const played = play(soil ? 'dirtslide' : 'slide', soil ? 0.4 : 0.36, variedRate('slide', 0.98, 0.14), p, 0, undefined, 'turf', 2)
   if (!played) return
   play('touch', 0.16, variedRate('touch', 0.82, 0.08), p, 0, undefined, 'turf', 1, true)
   if (mode === 'match') boostMomentum(0.09, 0.75)

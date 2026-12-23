@@ -262,7 +262,7 @@ void main(){
 varying vec2 vAt; varying float vFade;
 void main(){
   float r=length(vAt); if(r>=1.)discard;
-  float a=r<.45?mix(.867,.333,r/.45):mix(.333,0.,(r-.45)/.55);
+  float a=.84*(1.-smoothstep(.22,1.,r));
   gl_FragColor=vec4(0.,0.,0.,a*vFade);
 }`,
   }),

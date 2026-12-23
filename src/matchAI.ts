@@ -113,6 +113,20 @@ const REGULAR_PROFILE: DifficultyProfile = Object.freeze({
   slideGate: 0.91,
 })
 
+/** The computer side on Regular: the same football, played a touch slower and less ruthlessly. */
+const REGULAR_RIVAL: DifficultyProfile = Object.freeze({
+  ...REGULAR_PROFILE,
+  paceScale: 0.965,
+  thinkInterval: 0.43,
+  tackleReach: 0.86,
+  tackleGate: -0.42,
+  keeperWindowDelta: -0.02,
+  shotScatter: 1.65,
+  shotRangeBonus: -1.8,
+  pressTightness: 0.52,
+  maxCarryTime: 3.3,
+})
+
 const PRO_PROFILE: DifficultyProfile = Object.freeze({
   paceScale: 1.025,
   thinkInterval: 0.28,
@@ -148,6 +162,7 @@ export function difficultyProfile(
   const level = team === 1 || auto ? cap(difficulty, 0, 2) : 1
   if (level <= 0) return ROOKIE_PROFILE
   if (level >= 2) return PRO_PROFILE
+  if (team === 1 && !auto) return REGULAR_RIVAL
   return REGULAR_PROFILE
 }
 
@@ -1052,7 +1067,7 @@ export function selectReceiver(
     if (!cpu) {
       // Subtle human assist: favor open lanes & smart runners without hijacking user aim.
       const { laneBlock, receiverPressure } = laneDanger(p.pos, r.pos, p.team, players)
-      score -= Math.min(4.5, laneBlock * 0.22 + receiverPressure * 0.18)
+      score -= Math.min(6.5, laneBlock * 0.3 + receiverPressure * 0.22)
       if ((r.passRun ?? 0) > 0 && align > 0.25 && forward > 0.5) {
         score += 3.2
       }
@@ -1272,7 +1287,10 @@ export function chooseAIDecision(
   }
 
   if (set === 'Corner') {
-    return { type: 'kick', action: 'lob', dir: goalDir, power: 0.65 }
+    // Near post, penalty spot or far post, never the same one every time.
+    const run = [10, 9, 8, 9, 10, 8][Math.min(5, Math.floor((chance + 1) * 3))]
+    const runner = players[p.team * 11 + run]
+    return { type: 'kick', action: 'lob', dir: goalDir, power: 0.65, targetId: runner.sentOff || runner === p ? -1 : runner.i }
   }
 
   if (set === 'Goal kick') {

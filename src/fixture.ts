@@ -1,3 +1,4 @@
+import { dominantFoot } from './motionHelpers'
 import { teams } from './clubs'
 import { crest, shirtSvg } from './crests'
 import { honoursKey, levels, readHonours } from './league'
@@ -42,7 +43,6 @@ const squads = teams.map((_, i) => clubStarterNames(i))
 
 export function fixture(root: HTMLElement) {
   const selects = Array.from(root.querySelectorAll<HTMLSelectElement>('.club select'))
-  const sides = Array.from(root.querySelectorAll<HTMLButtonElement>('.club > button'))
   const codes = root.querySelectorAll<HTMLElement>('#scorebug span')
   const picked: [number, number] = readSavedClub()
   let side = 0
@@ -82,13 +82,7 @@ export function fixture(root: HTMLElement) {
       }
       const badgeHost = box.querySelector('.emblem .crest') ?? box.querySelector('.emblem span')!
       badgeHost.innerHTML = crest(id)
-      const kitHost = box.querySelector('.clubKit')
-      if (kitHost) kitHost.innerHTML = shirtSvg(id)
-      const metaHost = box.querySelector('.clubMeta')
-      if (metaHost) metaHost.textContent = team.tagline + ', ' + team.ground
-      sides[i].querySelector('span')!.textContent =
-        side === i ? 'Your team' : 'Play as ' + team.name
-      sides[i].setAttribute('aria-pressed', String(side === i))
+      box.querySelector('.clubRole')!.textContent = side === i ? 'Your team' : 'Opponent'
       codes[i].textContent = team.code
       codes[i].style.setProperty('--club-primary', team.primary)
       codes[i].style.setProperty('--club-secondary', team.secondary)
@@ -118,11 +112,6 @@ export function fixture(root: HTMLElement) {
       saveClub()
       refresh()
     }
-    sides[i].onclick = () => {
-      side = i
-      saveClub()
-      refresh()
-    }
   })
   refresh()
   return {
@@ -134,6 +123,12 @@ export function fixture(root: HTMLElement) {
       refresh()
     },
     sync() {
+      // A league game may have left you away from home. Here your team is always on the left.
+      if (side) {
+        picked.reverse()
+        side = 0
+        selects.forEach((select, i) => (select.value = String(picked[i])))
+      }
       refresh()
     },
     onChange(fn: () => void) {
@@ -172,6 +167,7 @@ export function fixture(root: HTMLElement) {
       for (const p of m.players) {
         const role = p.team ? p.role : order[p.role]
         p.number = numbers[p.team][role]
+        p.kickFoot = dominantFoot(p.number)
         p.name = squads[p.team === 0 ? userClub : rivalClub][role]
       }
       m.bench = clubReserves(userClub).map((r) => ({ number: r.number, name: r.name }))

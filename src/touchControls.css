@@ -54,7 +54,7 @@
     border: 2px solid #f4efe4d9;
     border-radius: 50%;
     color: var(--limewash);
-    background: #14201cc7;
+    background: #14201cad;
     font-size: max(11px, calc(var(--key) * 0.215));
     font-weight: 750;
     font-stretch: 94%;
@@ -96,6 +96,11 @@
     font-size: calc(var(--key) * 0.25);
     font-weight: 800;
   }
+  #touch #pass span {
+    max-width: 3.6em;
+    white-space: normal;
+    text-align: center;
+  }
   #touch #dash {
     --x: 0.04;
     --y: 1.58;
@@ -103,6 +108,7 @@
   #touch #through {
     --x: 1.84;
     --y: 1.33;
+    font-size: max(10.5px, calc(var(--key) * 0.198));
     font-stretch: 78%;
   }
   #touch #lob {

@@ -40,14 +40,22 @@ export function contact(
   height: number,
   lateral: number,
   compression = 0,
+  heading = Math.PI / 2,
 ) {
   const q = new Q().setFromEuler(new Euler(pitch, yaw * side, 0, 'YXZ'))
+  // matchBall squashes world X and expands world Z. Intersect a line in
+  // the strike direction with that ellipsoid, in the player's local frame.
+  const ix = 1 / (1 - compression) ** 2, iz = 1 / (1 + compression * 0.58) ** 2
+  const sin = Math.sin(heading), cos = Math.cos(heading)
+  const a = ix * sin * sin + iz * cos * cos
+  const cross = (ix - iz) * sin * cos
+  const v = new V()
   let reach = 0
   for (const point of points) {
-    const v = point.clone().multiplyScalar(scale).applyQuaternion(q)
-    const r2 =
-      R * R - ((v.x + side * lateral) / (1 + compression * 0.58)) ** 2 - (v.y + height - R) ** 2
-    if (r2 >= 0) reach = Math.max(reach, v.z + Math.sqrt(r2) * (1 - compression))
+    v.copy(point).multiplyScalar(scale).applyQuaternion(q)
+    const x = v.x + side * lateral
+    const d = a * (R * R - (v.y + height - R) ** 2) - ix * iz * x * x
+    if (d >= 0) reach = Math.max(reach, v.z + (cross * x + Math.sqrt(d)) / a)
   }
   return -reach
 }

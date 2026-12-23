@@ -13,7 +13,6 @@ const suites = {
   pose: 'tools/pose-test.mjs',
   attack: 'tools/attack-test.mjs',
   kick: 'tools/play-test.mjs',
-  film: 'verify.mjs',
 }
 const selected = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(suites)
 suites.frames = 'tools/frame-test.mjs'

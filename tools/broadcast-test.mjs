@@ -70,8 +70,7 @@ try {
     await checkVisible([
       'club0',
       'club1',
-      'side0',
-      'side1',
+      'kickNow',
       'next',
       'back',
       'duration',
@@ -87,10 +86,10 @@ try {
     await el('back').tap()
   }
   await el('playMatch').tap()
-  await el('club0').selectOption('2')
+  // Your club is always on the left. Picking the opponent's club swaps the two.
   await el('club1').selectOption('2')
-  assert.equal(await el('club0').inputValue(), '1')
-  await el('side1').tap()
+  await el('club0').selectOption('2')
+  assert.equal(await el('club1').inputValue(), '0')
   await el('next').tap()
   const shirts = page.locator('#plan button')
   await shirts.nth(1).tap()
@@ -102,7 +101,7 @@ try {
   assert.equal(await page.evaluate(() => fixture().players[1].name), 'Yaqoob')
   assert.equal(await page.evaluate(() => fixture().players[1].number), 4)
   await snap('entry-phone')
-  assert.equal(await page.evaluate(() => fixture().dir(0)), -1)
+  assert.equal(await page.evaluate(() => fixture().dir(0)), 1)
   await page.evaluate(() => seekIntro(4))
   await page.waitForTimeout(380)
   await snap('tunnel')
@@ -116,15 +115,16 @@ try {
   assert.equal(await el('formationBoard').locator('span').count(), 11)
   await el('skip').tap()
   await page.waitForFunction(() => fixture().phase === 'play')
-  assert.equal(await el('scorebug').locator('span').last().textContent(), 'KPL')
+  assert.equal(await el('scorebug').locator('span').first().textContent(), 'KPL')
   await checkVisible(['pass', 'shoot', 'dash', 'lob', 'stick', 'pause'])
   await el('pause').tap()
   await el('quit').tap()
   await el('playMatch').tap()
-  await el('side0').tap()
   await el('next').tap()
-  assert.equal(await shirts.nth(1).locator('span').innerText(), 'Yousuf')
+  // The same club comes back with the changes you made, until you reset them.
+  assert.equal(await shirts.nth(1).locator('span').innerText(), 'Yaqoob')
   await el('resetXI').tap()
+  assert.notEqual(await shirts.nth(1).locator('span').innerText(), 'Yaqoob')
   await page.locator('[data-shape="4-3-3"]').tap()
   await el('start').tap()
   await el('skip').tap()
@@ -153,7 +153,7 @@ try {
   })
   await page.waitForFunction(() => fixture().incident?.age > 0.65)
   await snap('fall')
-  await page.waitForFunction(() => fixture().incident?.age > 1.8)
+  await page.waitForFunction(() => fixture().incident?.age > 5.2)
   assert.equal(await el('highlight').getAttribute('data-card'), 'yellow')
   await snap('caution')
   await page.waitForFunction(
@@ -188,7 +188,8 @@ try {
     m.ball.v.set(-12, 0, 0)
   })
   await page.waitForFunction(() => fixture().holder?.holding)
-  assert.notEqual(await page.evaluate(() => fixture().control), 0)
+  // After a catch the keeper is yours to walk, throw and kick.
+  assert.equal(await page.evaluate(() => fixture().control), 0)
   await page.waitForFunction(() => fixture().held > 0.65)
   const distances = await page.evaluate(() => {
     const ball = fixture().ball.p

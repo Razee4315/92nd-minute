@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { expression } from './expressions'
 import { Vector3 as V, Quaternion as Q } from 'three'
+import { playerFile } from './looks'
 import { mobileGpu, scene } from './stage'
 import { BONES, PARAM_TEXELS, addActor, pack, printCell, useBody, useHead } from './playerBatch'
 import { HEAD_CALIBRATION, type HeadId, type PlayerIdentity } from './rosterIdentities'
@@ -59,7 +60,7 @@ function texture(name: string) {
   if (!texCache.has(name))
     texCache.set(
       name,
-      new T.TextureLoader().loadAsync(url + name + '.webp').then((tex) => {
+      new T.TextureLoader().loadAsync(playerFile(name + '.webp')).catch(() => new T.TextureLoader().loadAsync(url + name + '.webp')).then((tex) => {
         tex.colorSpace = name.includes('normal') ? T.NoColorSpace : T.SRGBColorSpace
         tex.anisotropy = mobileGpu ? 1 : 4
         return tex
@@ -67,8 +68,49 @@ function texture(name: string) {
     )
   return texCache.get(name)!
 }
+/**
+ * The model hangs its boot collar and tongue on the foot and the sock beside them on the shin, so
+ * they part as soon as the ankle bends. Here both follow one curve, from the foot up to the shin.
+ */
+function joinAnkles(g: T.BufferGeometry) {
+  const at = g.getAttribute('position'), uv = g.getAttribute('uv'), joints = g.getAttribute('skinIndex'), weights = g.getAttribute('skinWeight')
+  const foot = [-1, -1], calf = [-1, -1], thigh = [-1, -1]
+  const strongest = (i: number) => [0, 1, 2, 3].reduce((a, b) => (weights.getComponent(i, b) > weights.getComponent(i, a) ? b : a))
+  for (let i = 0; i < at.count; i++) {
+    const side = at.getX(i) > 0 ? 1 : 0
+    if (at.getY(i) > 0.03 && at.getY(i) < 0.06 && at.getZ(i) < -0.04) foot[side] = joints.getComponent(i, strongest(i))
+    if (at.getY(i) > 0.6 && at.getY(i) < 0.66) thigh[side] = joints.getComponent(i, strongest(i))
+    if (at.getY(i) > 0.2 && at.getY(i) < 0.3) calf[side] = joints.getComponent(i, strongest(i))
+  }
+  for (let i = 0; i < at.count; i++) {
+    const h = at.getY(i), side = at.getX(i) > 0 ? 1 : 0
+    // Spread the centre seam's thigh weights across the shorts instead of
+    // switching to a single thigh one edge away from the centre line.
+    const x = at.getX(i)
+    if (h > 0.69 && h < 0.86 && Math.abs(x) < 0.08 &&
+        (joints.getY(i) === thigh[0] || joints.getY(i) === thigh[1])) {
+      const share = T.MathUtils.smoothstep(h, 0.69, 0.753) * (1 - T.MathUtils.smoothstep(h, 0.8, 0.86))
+      const left = T.MathUtils.clamp(0.5 + x / 0.16, 0, 1)
+      const total = 1 - weights.getX(i)
+      const priorLeft = joints.getY(i) === thigh[1] ? weights.getY(i) : weights.getZ(i)
+      const w = T.MathUtils.lerp(priorLeft, total * left, 0.7 * share)
+      joints.setXYZ(i, joints.getX(i), thigh[1], thigh[0])
+      weights.setXYZ(i, weights.getX(i), w, total - w)
+    }
+    if (h < 0.08 || h > 0.17) continue
+    // The tongue stood four centimetres proud of the laces. Cut it down and lay it against the sock.
+    if ((1 - uv.getY(i)) * 1024 > 860 && h > 0.112) {
+      at.setY(i, 0.112 + (h - 0.112) * 0.5)
+      at.setZ(i, at.getZ(i) - 0.012 * T.MathUtils.smoothstep(h, 0.112, 0.15))
+    }
+    const t = T.MathUtils.smoothstep(at.getY(i), 0.085, 0.16)
+    joints.setXYZW(i, calf[side], foot[side], 0, 0)
+    weights.setXYZW(i, t, 1 - t, 0, 0)
+  }
+  return g
+}
 const bodyAssets = Promise.all([
-  geometry('m301_body'),
+  geometry('m301_body').then(joinAnkles),
   texture('fabric'),
   texture('body_normal'),
   texture('head_normal'),
@@ -192,7 +234,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       foot,
       q: rot(foot),
       ...sole(i, foot, bodyGeo),
-      occlusion: blob(0.54),
+      occlusion: blob(0.66),
       thigh: lookup[s + 'Thigh'],
       calf: lookup[s + 'Calf'],
       toe: lookup[s + 'Toe0'],

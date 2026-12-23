@@ -4,6 +4,7 @@ import { shirtSvg } from './crests'
 import { leagueMenu, leaguePanel } from './leagueMenu'
 import { formations, numbers, type Shape } from './match'
 import { loadingWall, paintTerrace } from './terrace'
+import { weathers } from './weather'
 
 const path = (d: string) =>
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>'
@@ -16,7 +17,6 @@ const pad = path(
 const full = path('M4 9V4h5M15 4h5v5m0 6v5h-5m-6 0H4v-5')
 const star = path('M12 3l2.7 5.8 6.3.8-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.6l6.3-.8z')
 const shapes = Object.keys(formations) as Shape[]
-const styles = ['Three forwards, wide attack', 'Two strikers, flat midfield', 'Crowded midfield, wing backs']
 const roleLabels: Record<Shape, string[]> = {
   '4-3-3': ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'DM', 'CM', 'LW', 'ST', 'RW'],
   '4-4-2': ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'RM', 'ST', 'ST'],
@@ -26,29 +26,16 @@ const roleLabels: Record<Shape, string[]> = {
 export const grounds = [
   { id: 'skardu', name: 'Skardu', note: 'Dirt pitch, stone terraces' },
   { id: 'night', name: 'City stadium', note: 'Grass under floodlights' },
-  { id: 'valley', name: 'Valley park', note: 'Grass above the river' },
 ]
-/** League games are played at the home club: Skardu's dirt, or grass elsewhere. */
-// Skardu host on the dirt, Olding under the floodlights, everyone else by the river.
-export const leagueGround = (homeClub: number) => (homeClub === 0 ? 'skardu' : homeClub === 4 ? 'night' : 'valley')
-function diagram(shape: Shape) {
-  return (
-    '<svg class="shapeDots" aria-hidden="true" viewBox="0 0 60 44">' +
-    formations[shape]
-      .map(([x, z]) => `<circle cx="${4 + x}" cy="${22 + 0.69 * z}" r="2.6"/>`)
-      .join('') +
-    '</svg>'
-  )
-}
-const photo = (name: string) =>
-  `<img src="./ui/${name}.webp" alt="" width="720" height="480" decoding="async">`
-const mode = (tag: string, image: string, name: string, note: string) =>
-  `<${tag} class="mode">${photo(image)}<span class="modeCopy"><b>${name}</b>${note}</span></${tag.split(' ')[0]}>`
-
+/** The western clubs share Skardu's dirt. The rest play at the City stadium. */
+export const leagueGround = (homeClub: number) => (homeClub < 3 ? 'skardu' : 'night')
 /** A setting that steps left and right, like a console menu. The select keeps
     keyboard, controller and screen reader support. */
 export const stepper = (label: string, id: string, options: string) =>
   `<label class="stepper"><span>${label}</span><i data-step="-1" aria-hidden="true">${prev}</i><select id="${id}">${options}</select><i data-step="1" aria-hidden="true">${next}</i></label>`
+
+const chip = (label: string, id: string, options: string) =>
+  `<label class="chip"><span>${label}</span><select id="${id}">${options}</select></label>`
 
 export const menuTools = `<button id="help" aria-label="Controls and settings">${pad}<span>Controls</span></button>
 <button id="expand" aria-label="Full screen">${full}</button>`
@@ -56,44 +43,39 @@ export const lobby = `
 <section id="lobby">
   <section id="landing" aria-labelledby="matchTitle">
     <h1 id="matchTitle">${wordmarkStack}</h1>
-    <div id="matchModes">
-      <button id="playMatch" class="primary"><span class="modeCopy"><b>Play match</b><small id="nextFixture"></small></span>${arrow}</button>
-      ${mode('button id="playLeague"', 'mode-league', 'League', '<small id="leagueTag"></small>')}
-      ${mode('a href="?kick"', 'mode-freekick', 'Free kicks', '<small>Beat the wall</small>')}
-      ${mode('a href="?break"', 'mode-break', 'Counterattack', '<small>Three against two</small>')}
-      ${mode('a href="?film"', 'mode-film', 'Match film', '<small>Madrid, April 2017</small>')}
+    <div id="menuList">
+      <button id="playMatch"><b>Play match</b><small id="nextFixture"></small></button>
+      <button id="playLeague"><b>League</b><small id="leagueTag"></small></button>
+      <a href="?kick"><b>Free kicks</b></a>
+      <a href="?break"><b>Counterattack</b></a>
     </div>
   </section>
   ${leaguePanel}
-  <section id="teams" hidden aria-labelledby="teamsTitle">
-    <h1 id="teamsTitle">Choose teams</h1>
-    <div id="choicesMatch">${['Home', 'Away']
+  <section id="teams" hidden aria-label="Choose teams">
+    <div id="choicesMatch">${['Your team', 'Opponent']
       .map(
         (name, i) => `<div class="club">
       <span class="clubRole">${name}</span>
-      <div class="emblem"><button type="button" aria-label="Previous ${name.toLowerCase()} team">${prev}</button><span class="crest"></span><span class="clubKit" aria-hidden="true"></span><button type="button" aria-label="Next ${name.toLowerCase()} team">${next}</button></div>
-      <label class="clubPicker"><strong></strong><span class="clubStar" hidden>${star}</span><select aria-label="${name} team" id="club${i}">${teams.map((t, j) => `<option value="${j}" ${i === j ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
-      <p class="clubMeta"></p>
-      <button type="button" id="side${i}">${pad}<span></span></button>
+      <div class="emblem"><button type="button" aria-label="Previous team">${prev}</button><span class="crest"></span><button type="button" aria-label="Next team">${next}</button></div>
+      <label class="clubPicker"><strong></strong><span class="clubStar" hidden>${star}</span><select aria-label="${name}" id="club${i}">${teams.map((t, j) => `<option value="${j}" ${i === j ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
     </div>`,
       )
-      .join('')}</div>
+      .join('<span id="versus" aria-hidden="true">v</span>')}</div>
     <div id="matchSettings">
-      <div id="groundPick">
-        <select id="ground" aria-label="Ground">${grounds.map((g) => `<option value="${g.id}">${g.name}</option>`).join('')}</select>
-        ${grounds.map((g) => `<span class="groundCard" data-ground="${g.id}" aria-hidden="true">${photo('ground-' + g.id)}<span class="modeCopy"><b>${g.name}</b><small>${g.note}</small></span></span>`).join('')}
-      </div>
-      ${stepper('Length', 'duration', [2, 4, 6, 10, 90].map((n) => `<option value="${n}" ${n === 4 ? 'selected' : ''}>${n} minutes</option>`).join(''))}
-      ${stepper('Difficulty', 'difficulty', '<option value="0">Rookie</option><option selected value="1">Regular</option><option value="2">Pro</option>')}
-      <button type="button" id="next" class="primary">Set formation ${arrow}</button>
+      ${chip('Ground', 'ground', grounds.map((g) => `<option value="${g.id}">${g.name}</option>`).join(''))}
+      ${chip('Weather', 'weather', weathers.map((w) => `<option value="${w.id}">${w.name}</option>`).join(''))}
+      ${chip('Length', 'duration', [2, 4, 6, 10, 90].map((n) => `<option value="${n}" ${n === 4 ? 'selected' : ''}>${n} minutes</option>`).join(''))}
+      ${chip('Difficulty', 'difficulty', '<option value="0">Rookie</option><option selected value="1">Regular</option><option value="2">Pro</option>')}
     </div>
+    <div class="go"><button type="button" id="kickNow" class="primary">Kick off ${arrow}</button><button type="button" id="next">Formation</button></div>
   </section>
   <section id="tactics" hidden aria-labelledby="shapeTitle">
     <div id="tacticalMenu">
       <h1 id="shapeTitle">Formation</h1>
-      <div id="yourClub"></div>
-      <div id="formations" role="group" aria-label="Formation">${shapes.map((shape, i) => `<button type="button" data-shape="${shape}">${diagram(shape)}<span>${shape}<small>${styles[i]}</small></span></button>`).join('')}</div>
+      <div id="formations" role="group" aria-label="Formation">${shapes.map((shape) => `<button type="button" data-shape="${shape}">${shape}</button>`).join('')}</div>
+      <p id="tacticsHint" role="status"></p>
       <button type="button" id="start" class="primary">Kick off ${arrow}</button>
+      <button type="button" id="resetXI">Reset players</button>
     </div>
     <div id="tacticalBoard">
       <div id="plan"><svg viewBox="0 0 360 400" preserveAspectRatio="none" aria-hidden="true">
@@ -101,7 +83,6 @@ export const lobby = `
         <circle cx="180" cy="200" r="41"/>
         <circle class="spot" cx="180" cy="200" r="2.4"/>
       </svg></div>
-      <div id="tacticsHint"><span role="status"></span><button type="button" id="resetXI">Reset</button></div>
     </div>
   </section>
   <div id="loadPitch" hidden role="status">${loadingWall()}<span>Getting the ground ready</span></div>
@@ -116,10 +97,8 @@ export function lobbyControls(
   paintTerrace(document.documentElement)
   const el = (id: string) => root.querySelector<HTMLElement>('#' + id)!
   const ground = el('ground') as HTMLSelectElement
-  const cards = Array.from(root.querySelectorAll<HTMLElement>('.groundCard'))
   function showGround() {
     root.dataset.ground = ground.value
-    for (const card of cards) card.classList.toggle('chosen', card.dataset.ground === ground.value)
     el('nextFixture').textContent =
       setup.title + (ground.value === 'skardu' ? ' in ' : ' at ') + grounds[ground.selectedIndex].name
   }
@@ -131,11 +110,14 @@ export function lobbyControls(
     showGround()
     try { localStorage.setItem('92.ground', ground.value) } catch { /* Session only. */ }
   }
-  for (const card of cards)
-    card.onclick = () => {
-      ground.value = card.dataset.ground!
-      ground.dispatchEvent(new Event('change', { bubbles: true }))
-    }
+  const weather = el('weather') as HTMLSelectElement
+  try {
+    const saved = localStorage.getItem('92.weather')
+    if (weathers.some((w) => w.id === saved)) weather.value = saved!
+  } catch { /* Dry when storage is unavailable. */ }
+  weather.onchange = () => {
+    try { localStorage.setItem('92.weather', weather.value) } catch { /* Session only. */ }
+  }
   setup.onChange(showGround)
   showGround()
   for (const step of root.querySelectorAll<HTMLElement>('.stepper i'))
@@ -175,7 +157,7 @@ export function lobbyControls(
   const pages = ['landing', 'teams', 'tactics', 'league']
   const league = leagueMenu(root, setup, open)
   const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('#formations button'))
-  const hint = el('tacticsHint').querySelector('span')!
+  const hint = el('tacticsHint')
   const shirts = defaultOrder().map((_, slot) => {
     const b = document.createElement('button')
     b.type = 'button'
@@ -226,7 +208,7 @@ export function lobbyControls(
     }
     hint.textContent =
       pick < 0
-        ? 'Tap two outfield players to swap them.'
+        ? 'Tap two players to swap them.'
         : 'Swap ' + setup.squad[order[pick]] + ' with…'
   }
   buttons.forEach(
@@ -254,8 +236,6 @@ export function lobbyControls(
     if (page === 1 || page === 2) prepare()
     if (page === 2) {
       pick = -1
-      el('yourClub').innerHTML =
-        setup.badge + '<span>' + setup.team.name + ', ' + (setup.away ? 'away' : 'at home') + '</span>'
       update()
     }
     root.dataset.ground = league.current ? leagueGround(setup.pair[0]) : ground.value
@@ -267,6 +247,7 @@ export function lobbyControls(
   const back = () => open(page === 2 ? (league.current ? 3 : 1) : 0)
   el('back').onclick = back
   el('next').onclick = () => open(2)
+  el('kickNow').onclick = () => el('start').click()
   const expand = el('expand')
   expand.hidden = !document.fullscreenEnabled
   expand.onclick = async () => {

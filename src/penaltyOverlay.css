@@ -1,0 +1,62 @@
+/* The goal the player is defending, split into six places to dive. */
+#diveZones {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#diveZones[hidden] {
+  display: none;
+}
+#diveZones polygon {
+  fill: #f4efe414;
+  stroke: #f4efe4b3;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  cursor: pointer;
+  pointer-events: all;
+  touch-action: none;
+}
+#diveZones polygon[aria-checked='true'] {
+  fill: #f2b82e80;
+  stroke: var(--saffron);
+  stroke-width: 4;
+}
+@media (hover: hover) {
+  #diveZones polygon:hover:not([aria-checked='true']) {
+    fill: #f4efe438;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #diveZones polygon {
+    transition: fill 0.12s var(--ease);
+  }
+}
+/* Nothing else to press, and nothing over the kicker. */
+.match.penaltyDuel :is(#touch, #strength),
+.match:is(.penaltyDuel, .penaltyKick) :is(#marker, #carrierName) {
+  display: none;
+}
+.match.setPiece.penaltyDuel #notice {
+  flex-direction: row;
+  left: 50%;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--edge));
+  transform: translateX(-50%);
+}
+/* On a phone held sideways the kicker stands where the line would be. */
+@media (max-height: 540px) and (min-aspect-ratio: 1/1) {
+  .match.setPiece.penaltyDuel #notice {
+    top: auto;
+    bottom: calc(var(--inset-bottom) + 10px);
+  }
+}
+@media (any-pointer: coarse), (max-width: 890px), (max-height: 540px) {
+  .match.setPiece.penaltyDuel #stick::after {
+    content: 'Pick your dive';
+  }
+}

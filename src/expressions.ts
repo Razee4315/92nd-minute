@@ -95,12 +95,19 @@ export function expression(
   const act = live?.perform
   const acted = act ? smooth(live?.performTime ?? 0, 0, 0.5) : 0
   const joyful = act === 'raise' || act === 'pump' || act === 'jump' || act === 'lift' || act === 'circle' || act === 'hug' || act === 'beckon'
+  // What a gesture says, the face says too.
+  const zeal = live?.zeal ?? 1
+  const pleading = act === 'plead' || act === 'innocent' || act === 'help' ? acted : 0
+  const cross = act === 'gotball' || act === 'demand' || act === 'spot' || act === 'no' || act === 'waveback' || act === 'pull' ? acted * zeal : 0
+  const speaking = Math.max(pleading, cross, act === 'talk' || act === 'call' || act === 'pat' || act === 'beckon' ? 0.7 * acted : 0)
+  const kindly = act === 'pat' || act === 'shake' || act === 'clap' ? acted : 0
   const beaten = act === 'head' || act === 'crouch' || act === 'sit' || act === 'kneel' || act === 'knees'
   const cheer = filmCheer || Math.max(smooth(live?.celebrate ?? 0, 0, 0.28), joyful ? acted : 0)
   const heroCheer = live?.lead ? cheer : 0
   const fall = live?.fall ?? 0
   const pain = Math.max(
     r === 'hurt' ? onset : 0,
+    act === 'leg' ? acted * (0.62 + 0.38 * Math.sin(phase * 0.9)) : 0,
     smooth(fall, 0, 0.15) * (1 - smooth(fall, 0.48, 0.86)),
   )
   const flinch = bell((fall - 0.235) / 0.068)
@@ -150,6 +157,8 @@ export function expression(
   const singing = live?.anthem ?? 0
   const temper = Math.sin(id * 3.17)
   const voice = (live?.reactionTime ?? time) + id * 1.73
+  // People talk in bursts, with a breath in between.
+  const burst = smooth(Math.sin(phase * 1.9 + 0.8 * Math.sin(phase * 0.7)), -0.5, 0.2)
   const speech = 0.52 + 0.29 * Math.sin(voice * (11.4 + 1.1 * temper)) + 0.18 * Math.sin(voice * 21.3)
   const anthemBreath = 0.72 + 0.28 * Math.sin(time * 2.1 + id * 2.31)
   const protest = r === 'protest' || r === 'warn' || r === 'dismiss'
@@ -200,6 +209,7 @@ export function expression(
     defeat * (0.14 + 0.12 * breath),
     shock * (0.42 * first + 0.18),
     talk ? onset * (0.05 + phrase * (0.1 + speech * volume)) : 0,
+    speaking * (0.06 + burst * (0.12 + 0.72 * speech)),
   )
   const smileW =
     cheer * (1.02 + 0.13 * heroCheer) +
@@ -211,7 +221,10 @@ export function expression(
     0.16 * gkFocus -
     0.14 * wallBrace -
     0.18 * shock -
-    (protest ? 0.21 * onset : 0)
+    (protest ? 0.21 * onset : 0) +
+    0.2 * kindly -
+    0.2 * pleading -
+    0.26 * cross
   const browW =
     0.14 +
     0.04 * temper +
@@ -223,7 +236,9 @@ export function expression(
     0.22 * cheer -
     0.12 * heroCheer +
     (protest ? 0.51 + 0.25 * phrase : surprise ? -0.54 - 0.44 * first : 0) * onset -
-    0.22 * singing
+    0.22 * singing +
+    0.68 * cross -
+    (0.62 + 0.2 * burst) * pleading
   const blinkW = Math.max(
     blink,
     flinch,
