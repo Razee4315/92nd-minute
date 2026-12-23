@@ -916,7 +916,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     // Live broadcast gantry camera ('Broadcast' | 'Close' | 'Wide')
     // Broadcast shows about 42 m of the 105 m pitch across a wide screen, as football on television
     // and other football games do. Close shows about 30 m and Wide about 50 m.
-    const baseScale = input.angle === 'Close' ? 0.86 : input.angle === 'Wide' ? 1.42 : 1.2
+    const baseScale = input.angle === 'Close' ? 0.92 : input.angle === 'Wide' ? 1.54 : 1.3
     const inRestart = input.phase === 'restart'
     const enteringLive = !isLiveAngle(rig.priorMode) || timeReset
     const enteringRestart = inRestart && !rig.wasRestart

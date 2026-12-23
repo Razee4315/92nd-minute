@@ -82,6 +82,14 @@ try {
   await p.keyboard.press('v')
   await p.keyboard.press('Escape')
   await el('resume').waitFor()
+  // There is no last play to watch while a dead ball is being set up. Play on for a moment then.
+  for (let i = 0; i < 6 && !(await el('recent').isVisible()); i++) {
+    await el('resume').click()
+    await p.waitForFunction(() => getFixture().phase === 'play' && !getFixture().incident)
+    await p.waitForTimeout(500)
+    await p.keyboard.press('Escape')
+    await el('resume').waitFor()
+  }
   const paused = await el('clock').innerText()
   await p.waitForTimeout(300)
   assert.equal(await el('clock').innerText(), paused)
