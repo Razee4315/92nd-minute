@@ -1,0 +1,88 @@
+// How goalkeepers do against thousands of shots, and how many goals a match has.
+//   npx tsx tools/balance.ts shots|matches [folder with match.ts]
+// Point it at another checkout to compare two versions of the game.
+import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
+
+const [what = 'shots', folder = 'src'] = process.argv.slice(2)
+const load = (name: string) => import(pathToFileURL(resolve(folder, name)).href)
+const { Match, neutral } = await load('match.ts')
+const { diveStretch, diveThrown, gloveHeight } = await load('captured.ts')
+const h = 1 / 60
+
+if (what === 'shots') {
+  const table: Record<string, number>[] = []
+  for (const level of [0, 1, 2]) for (const speed of [15, 20, 25, 30]) {
+    let shots = 0, saved = 0, held = 0, gap = 0, high = 0, wide = 0, flat = 0, dives = 0
+    for (const far of [9, 13, 18, 24]) for (const z of [-3.3, -2.6, -1.8, -1, -0.4, 0.4, 1, 1.8, 2.6, 3.3])
+      for (const y of [0.2, 0.7, 1.3, 2.1]) for (const stand of [-0.7, 0, 0.7]) {
+        const m = new Match(4, level, '4-3-3', false, false, z + y)
+        m.phase = 'play'
+        m.auto = true
+        const d = m.dir(0), goal = d > 0 ? 105 : 0
+        m.players.forEach((p: any, i: number) => { p.pos.set(52 + (i % 7), 0, p.team ? -30 : 30); if (p.role) p.stun = 9 })
+        const keeper = m.players[11]
+        keeper.pos.set(goal - d * 1.2, 0, stand)
+        keeper.face.set(-d, 0, 0)
+        const t = far / speed
+        m.owner = m.target = -1
+        m.ball.p.set(goal - d * (1.2 + far), 0.3, 0)
+        m.ball.v.set((d * far) / t, (y - 0.3) / t + 4.905 * t, z / t)
+        m.shot = true
+        m.flight = 0.05
+        m.time = 5 + z
+        m.lastTouch = 9
+        m.kickerTeam = m.possession = 0
+        m.shotOrigin.copy(m.ball.p)
+        shots++
+        let early = 0
+        for (let i = 0; i < 150; i++) {
+          const before = m.ball.v.clone(), at = m.ball.p.clone()
+          m.tick(h, neutral)
+          if (Math.abs(keeper.dive) > 0.92 && keeper.recovery < 0) early++
+          const touched = keeper.holding || (m.lastTouch === 11 && before.distanceTo(m.ball.v) > 3)
+          if (touched) {
+            saved++
+            if (keeper.holding) held++
+            if (Math.abs(keeper.dive) > 0.3) {
+              dives++
+              const glove = keeper.pos.z - d * Math.sign(keeper.dive) * diveStretch(keeper.height) * diveThrown(keeper.dive)
+              const off = Math.abs(glove - at.z)
+              gap += off
+              wide = Math.max(wide, off)
+              high += Math.abs(gloveHeight(keeper.height, keeper.dive) - at.y)
+              flat += early
+            }
+            break
+          }
+          if (m.phase === 'goal' || Math.abs(m.ball.p.x - goal) < 0.05) break
+        }
+      }
+    table.push({ level, speed, shots, 'saved %': Math.round((100 * saved) / shots), 'held %': Math.round((100 * held) / Math.max(1, saved)),
+      dives, 'glove off cm': Math.round((100 * gap) / Math.max(1, dives)), 'worst cm': Math.round(100 * wide),
+      'height off cm': Math.round((100 * high) / Math.max(1, dives)), 'flat too early ms': Math.round((1000 * flat * h) / Math.max(1, dives)) })
+  }
+  console.table(table)
+} else {
+  const table: Record<string, number>[] = []
+  for (const level of [0, 1, 2]) {
+    let goals = 0, shots = 0, target = 0, saves = 0, headers = 0, longest = 0
+    const count = 14
+    for (let k = 0; k < count; k++) {
+      const m = new Match(4, level, '4-3-3', false, false, k * 0.73 + 0.1)
+      m.auto = true
+      let run = 0
+      for (let i = 0; i < 60 * 300 && m.phase !== 'full'; i++) {
+        if (m.phase === 'interval') m.secondHalf()
+        m.tick(h, neutral)
+        if (m.tickSounds.includes('header')) { headers++; longest = Math.max(longest, ++run) }
+        if (m.owner >= 0 || m.phase !== 'play' || m.ball.p.y < 0.2) run = 0
+        m.tickSounds.length = 0
+      }
+      for (const s of m.stats) { goals += s.goals; shots += s.shots; target += s.target; saves += s.saves }
+    }
+    table.push({ level, matches: count, 'goals a match': +(goals / count).toFixed(2), 'shots a match': +(shots / count).toFixed(1),
+      'on target %': Math.round((100 * target) / shots), 'saves a match': +(saves / count).toFixed(1), headers, 'headers in a row': longest })
+  }
+  console.table(table)
+}

@@ -5,6 +5,7 @@ import { advance, R, smooth, slideDuration, playerHeight, throwCenter } from './
 import { jump, sweet } from './freekick'
 import { dominantFoot } from './motionHelpers'
 import { catchBall } from './netShape'
+import { diveStretch } from './captured'
 import { PenaltyDuel, runUpSeconds } from './penaltyDuel'
 import {
   clearSpin,
@@ -428,6 +429,9 @@ export class Match {
   private tapped = false
   /** Last header. The ball has to get clear before anyone else can head it. */
   private headerAt = -9
+  /** Where the last header was made, and how many there have been since the ball was last down. */
+  private readonly headerFrom = new V()
+  private headerRun = 0
   /** A standing tackle asked for early waits until this time for the ball to come within reach. */
   private tackleOrder = -1
   private tackleOrderAt = -9
@@ -1727,6 +1731,7 @@ export class Match {
     }
   }
   private take(p: Footballer, hands = false) {
+    this.headerRun = 0
     const ready = (this.receiving || this.looseApproach) && p.i === this.control
     const action = ready ? this.firstTouch : null
     this.firstTouch = null
@@ -2657,20 +2662,29 @@ export class Match {
           if (dt < diveWindow && dt > -0.08) {
             p.recovery = -1
             const end = b.z + dt * this.ball.v.z + 0.5 * effCurveZ * dt * dt
-            const side = (end - p.pos.z) * -d
-            if (
-              Math.abs(side) > 0.47 &&
-              Math.abs(end) < 4.45 &&
-              (Math.abs(p.dive) < 0.01 || side * p.dive < 0)
-            )
-              p.dive = Math.sign(side) * 0.09
-            p.dive = cap(p.dive * (1 + h * (10 + 3.5 * gkLongRange)), -1, 1)
+            const off = end - p.pos.z
+            const wide = Math.abs(off)
+            const side = off * -d
             p.height = cap(
               b.y + dt * this.ball.v.y - (4.9 + 0.5 * effTop) * dt * dt,
               0.2,
               2.3,
             )
             target.z = cap(end, -3.35, 3.35)
+            if ((wide > 0.47 || Math.abs(p.dive) > 0.01) && Math.abs(end) < 4.45) {
+              // The gloves have to be at the ball when it gets there, not before it and not beyond it.
+              // The feet cover only what the arms cannot, and the dive is as big as what is left.
+              const left = Math.max(0, dt)
+              const arms = diveStretch(p.height) * 0.92
+              const ground = Math.max(0, wide - arms)
+              const run = Math.min(ground, (gkPace + 0.95 * gkLongRange) * left)
+              const size = Math.max(0.2, (2 / Math.PI) * Math.asin(Math.min(1, (wide - run) / arms)))
+              // The captured dive grows by this clock, so it plays at the speed it was recorded.
+              const now = size * Math.exp(-left / 0.115)
+              const thrown = side * p.dive < 0 ? 0 : Math.abs(p.dive)
+              p.dive = Math.sign(side || p.dive) * Math.max(thrown, Math.min(now, thrown + 9 * h))
+              target.z = p.pos.z + (Math.sign(off) * ground) / (3.9 * Math.max(left, 0.06))
+            }
           }
         }
         if (!p.role)
@@ -3326,6 +3340,20 @@ export class Match {
     this.stats[p.team].completed++
     this.playerMetrics[this.prevPasser].passesCompleted++
   }
+  private markHeader() {
+    this.headerRun = this.time - this.headerAt < 2.2 ? this.headerRun + 1 : 1
+    this.headerAt = this.time
+    this.headerFrom.copy(this.ball.p)
+  }
+  /**
+   * A header has to get away from the group before anybody else can head it. Two rivals side by side
+   * would otherwise nod it back and forth on the spot. After three in a row it is allowed to drop.
+   */
+  private get headerBusy() {
+    const since = this.time - this.headerAt
+    if (since < 0 || since > 2.2) return false
+    return this.headerRun >= 3 || (since < 0.9 && gap(this.ball.p, this.headerFrom) < 1.6)
+  }
   /** Head it the way you asked: at goal, to a teammate, or up and away. */
   private headBall(p: Footballer) {
     const order = this.firstTouch
@@ -3359,7 +3387,8 @@ export class Match {
     this.headerOffside(p)
     if (!away) this.stats[p.team].passes++
     this.prevPasser = this.lastTouch = p.i
-    this.lastPassTime = this.headerAt = this.time
+    this.lastPassTime = this.time
+    this.markHeader()
     this.kickerTeam = this.possession = p.team
     this.lastKickSpeed = b.v.length()
     this.firstTouch = null
@@ -3464,7 +3493,7 @@ export class Match {
     this.shotFromSet = null
     this.stats[actor.team].shots++
     this.stats[actor.team].xg += this.computeShotXG(actor, p, 'header', false)
-    this.headerAt = this.time
+    this.markHeader()
     this.cornerUntil = this.marksAt = -1
     this.tickSounds.push('header')
   }
@@ -3506,6 +3535,7 @@ export class Match {
       }
       if (b.p.x < -R || b.p.x > 105 + R) break
     }
+    if (bounced) this.headerRun = 0
     if (bounced && maxBounceImpact > 1.7) {
       this.lastBounceSpeed = maxBounceImpact
       this.lastImpactSpeed = maxBounceImpact
@@ -3527,7 +3557,8 @@ export class Match {
     }
     // See the header coming, so that he crouches, takes off and winds up before it. This only sets
     // the clock the picture runs on; who gets the ball is decided below as before.
-    if (!this.shot && p.y > 1.15)
+    const busy = this.headerBusy
+    if (!this.shot && !busy && p.y > 1.15)
       for (const cand of this.players) {
         if (cand.sentOff || !cand.role || cand.slide || cand.header > -0.5 || cand.stun > 0.01 || this.time - cand.kick < 0.2 ||
           (cand.i === this.lastTouch && this.flight < 0.26)) continue
@@ -3556,8 +3587,7 @@ export class Match {
     }
     // Contested aerial duels (high ball > 1.35m with both attacker and defender within 1.55m):
     // resolve using strength, approach momentum, and positioning rather than pure distance!
-    const leaving = this.time - this.headerAt < 0.34
-    if (!leaving && !this.shot && p.y > 1.35 && p.y < 2.18 && _flyNearby.length >= 2) {
+    if (!busy && !this.shot && p.y > 1.35 && p.y < 2.18 && _flyNearby.length >= 2) {
       let gkInReach = false
       let c0: Footballer | null = null
       let d0 = Infinity
@@ -3646,7 +3676,7 @@ export class Match {
           this.assistTeam = -1
           if (wasOpponent) this.playerMetrics[winner.i].tackles++
           this.lastKickSpeed = vel.length()
-          this.headerAt = this.time
+          this.markHeader()
           this.cornerUntil = this.marksAt = -1
           this.tickSounds.push('header')
           return
@@ -3690,7 +3720,7 @@ export class Match {
         this.target = -1
         this.passSpot = null
         this.lastKickSpeed = vel.length()
-        this.headerAt = this.time
+        this.markHeader()
         this.cornerUntil = this.marksAt = -1
         this.tickSounds.push('header')
         return
@@ -3699,7 +3729,7 @@ export class Match {
     for (let ni = 0; ni < _flyNearby.length; ni++) {
       const actor = _flyNearby[ni]
       if (
-        (leaving && actor.i === this.lastTouch && p.y > 1.2) ||
+        (busy && actor.role > 0 && p.y > 1.2) ||
         actor.stun > 0.01 ||
         this.time - actor.kick < 0.2 ||
         (actor.i === this.lastTouch && this.flight < 0.26)
@@ -3757,7 +3787,7 @@ export class Match {
         const ground = feel[this.surface].weather
         const slips = speed > 11 && wasShot &&
           (wobble(this.time * 2.3, actor.i + speed) + 1) / 2 < (ground === 'rain' ? 0.32 : ground === 'snow' ? 0.22 : 0.12)
-        const isParry = slips || (speed > 16 && (dist > 0.73 || speed > 23 || reaching > 0.44))
+        const isParry = slips || (speed > 16 && (dist > 0.9 || speed > 23 || reaching > 0.44))
         if (wasShot && actor.team !== this.kickerTeam && onTarget) {
           if (isParry || reaching > 0.35 || speed > 18) {
             this.emotePlayer = actor.i
@@ -3905,7 +3935,7 @@ export class Match {
           this.target = -1
           this.passSpot = null
           this.lastKickSpeed = vel.length()
-          this.headerAt = this.time
+          this.markHeader()
           this.cornerUntil = this.marksAt = -1
           this.tickSounds.push('header')
         } else if (

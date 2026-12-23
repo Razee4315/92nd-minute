@@ -119,4 +119,61 @@ assert.ok([0, 1, 2, 3].every((k) => !highBall(null, 45, k).headed), 'nobody head
   }
   assert.ok(seen > 20 && free / seen < 0.52, `${free} of ${seen} attackers near goal are left alone`)
 }
-console.log('Headers on request, contested corners and marking passed')
+// A header leaves the group before anybody else can head it, so the ball never hangs in the air
+// between two players who keep jumping (GitHub issue 1).
+{
+  let longest = 0
+  let headers = 0
+  for (let k = 0; k < 38; k++) {
+    const m = new Match(4, k % 3, '4-3-3', false, false, k * 0.61 + 0.1) as Open
+    m.auto = k % 2 === 0
+    let run = 0
+    for (let i = 0; i < 60 * 200 && m.phase !== 'full'; i++) {
+      const wander = m.auto ? neutral : { ...neutral, x: Math.sin(i / 70 + k), z: Math.cos(i / 90) }
+      if (!m.auto && i % 47 === 0) m.press(i % 3 ? 'lob' : 'pass', wander)
+      if (m.phase === 'interval') m.secondHalf()
+      if (m.phase === 'goal' && m.timer > 1) m.resumeGoal()
+      m.tick(H, wander)
+      if (m.tickSounds.includes('header')) {
+        run++
+        headers++
+        longest = Math.max(longest, run)
+      }
+      if (m.owner >= 0 || m.phase !== 'play' || m.tickSounds.includes('bounce') || m.ball.p.y < 0.2) run = 0
+      m.tickSounds.length = 0
+    }
+  }
+  assert.ok(headers > 40, `only ${headers} headers seen`)
+  assert.ok(longest <= 3, `${longest} headers in a row`)
+}
+
+// And a headed pass can still be cut out by a defender who stands in its way.
+{
+  let cut = 0
+  for (let k = 0; k < 8; k++) {
+    const m = new Match(4, 2, '4-3-3', false, false, k * 0.41) as Open
+    m.time = 3 + k
+    m.phase = 'play'
+    m.auto = true
+    m.players.forEach((p: Open, i: number) => {
+      p.pos.set(20 + i, 0, p.team ? -30 : 30)
+      if (p.role) p.stun = 9
+    })
+    const header = m.players[5], rival = m.players[16]
+    header.pos.set(50, 0, 0)
+    rival.pos.set(54.5, 0, 0)
+    rival.face.set(-1, 0, 0)
+    rival.stun = 0
+    m.owner = m.target = -1
+    m.ball.p.set(50.3, 1.9, 0)
+    m.ball.v.set(9, 1.6, 0)
+    m.kickerTeam = m.possession = 0
+    m.lastTouch = 5
+    m.flight = 0
+    m.markHeader()
+    for (let i = 0; i < 60 && m.lastTouch === 5 && m.owner < 0; i++) m.tick(H, neutral)
+    if (m.players[m.owner >= 0 ? m.owner : m.lastTouch].team === 1) cut++
+  }
+  assert.ok(cut >= 7, `the defender in the way got ${cut} of 8`)
+}
+console.log('Headers on request, contested corners, headers in a row and marking passed')
