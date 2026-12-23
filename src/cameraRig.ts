@@ -914,7 +914,9 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.aperture = aperture
   } else {
     // Live broadcast gantry camera ('Broadcast' | 'Close' | 'Wide')
-    const baseScale = input.angle === 'Close' ? 0.68 : input.angle === 'Wide' ? 1.12 : 0.86
+    // Broadcast shows about 42 m of the 105 m pitch across a wide screen, as football on television
+    // and other football games do. Close shows about 30 m and Wide about 50 m.
+    const baseScale = input.angle === 'Close' ? 0.86 : input.angle === 'Wide' ? 1.42 : 1.2
     const inRestart = input.phase === 'restart'
     const enteringLive = !isLiveAngle(rig.priorMode) || timeReset
     const enteringRestart = inRestart && !rig.wasRestart
@@ -1025,10 +1027,10 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       }
     }
 
-    let desiredZoom = baseScale * contextZoom * (1 + 0.86 * portrait) * (1 - 0.15 * ultraWide)
+    let desiredZoom = baseScale * contextZoom * (1 + 0.72 * portrait) * (1 - 0.15 * ultraWide)
     const desiredFocusY = 0.75 + aerial * 1.6
     const desiredFov =
-      32.5 + portrait * 16 + ultraWide * 0.4 - (reduced ? 0 : (s.shot ? 1.4 : 0.8 * boxDepth))
+      35.5 + portrait * 14.5 + ultraWide * 0.4 - (reduced ? 0 : (s.shot ? 1.4 : 0.8 * boxDepth))
 
     if (aiming > 0) {
       // The place being aimed at has to be on screen: slide toward the goal, and only then pull back.
@@ -1091,12 +1093,16 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     const gantryParallax = 0.088 - 0.02 * portrait
     // A low gantry: players read as people, and the far terrace and mountains stay in shot.
     eye.set(px + (52.5 - px) * gantryParallax + rig.swing.x, 12.4 * zScale + 5.2 * portrait, pz * 0.9 + (25.4 - 4 * portrait) * zScale)
+    const wanted = Math.hypot(eye.y, eye.z - pz)
     clampGantryInBowl(eye)
+    // The stand stops the gantry when play comes to the near side. Open the lens by as much as the
+    // camera could not move back, so the pitch does not seem to shrink there.
+    const lost = cap(wanted / Math.max(1, Math.hypot(eye.y, eye.z - pz)), 1, 1.45)
 
     // Keep the action comfortably centered in the unobstructed viewport band on portrait phones.
     const focusZBias = -3.1 + portrait * 2.3 + ultraWide * 1.5
     focus.set(px, rig.focusY.x, pz + focusZBias)
-    out.fov = rig.fov.x
+    out.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(rig.fov.x) / 2) * lost))
     out.near = 0.35
     out.aperture = 0.64
 

@@ -83,7 +83,7 @@ export const lights = lightOffsets.map(([x, z], i) => {
   light.visible = i < 2 || !mobileGpu
   const initialShadowSize = mobileGpu ? 1280 : 1536
   light.shadow.mapSize.set(initialShadowSize, initialShadowSize)
-  Object.assign(light.shadow.camera, { left: -27, right: 27, top: 27, bottom: -27, near: 30, far: 140 })
+  Object.assign(light.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, near: 30, far: 140 })
   light.shadow.camera.updateProjectionMatrix()
   light.shadow.bias = -0.00036
   light.shadow.normalBias = 0.006

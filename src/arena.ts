@@ -216,7 +216,8 @@ export function gameBall(p: V, q: T.Quaternion, t: number, held = false) {
   updateBallTelemetry(p, t, held)
   const scale = held
     ? 1
-    : 1 + (fullMatch ? 0.46 : 0.23) * smooth((camera.position.distanceTo(p) - 6) / 12)
+    : 1 + (fullMatch ? 0.46 : 0.23) * smooth((camera.position.distanceTo(p) - 6) / 12) +
+      (fullMatch ? 0.24 * smooth((camera.position.distanceTo(p) - 24) / 16) : 0)
   football.scale.multiplyScalar(scale)
   football.position.y += 0.11 * (scale - 1)
   const height = Math.max(0, p.y - 0.11)

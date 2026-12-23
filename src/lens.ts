@@ -121,7 +121,7 @@ export function level(q: number) {
   if (q === quality) return
   quality = detail.value = q
   resurface()
-  const size = mobileGpu ? [768, 1024, 1280][q] : [768, 1024, 1536][q]
+  const size = mobileGpu ? [768, 1024, 1280][q] : [1024, 1280, 2048][q]
   lights[0].shadow.mapSize.set(size, size)
   lights[0].shadow.map?.dispose()
   lights[0].shadow.map = null
