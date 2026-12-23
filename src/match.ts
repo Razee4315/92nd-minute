@@ -2679,7 +2679,7 @@ export class Match {
               // A slow shot leaves time to step across and only reach for the last of it. A firm one is dived for.
               const step = 0.75 * smooth((21 - speed) / 5) * smooth((left - 0.2) / 0.24)
               // Running feet carry on for a moment, so they have to stop early to leave room for the dive.
-              const carry = Math.max(0, p.vel.z * Math.sign(off)) * 0.14
+              const carry = Math.max(0, p.vel.z * Math.sign(off)) * Math.min(0.14, left * 0.5)
               const ground = Math.max(0, wide - carry - arms * (1 - step))
               const run = Math.min(ground, (gkPace + 0.95 * gkLongRange) * left)
               const size = Math.max(0.2, (2 / Math.PI) * Math.asin(Math.min(1, (wide - run) / arms)))
