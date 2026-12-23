@@ -487,6 +487,19 @@
   .emblem .badge {
     width: min(13vw, 27dvh);
   }
+  /* One row of settings, however small the phone. */
+  #matchSettings {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .chip select {
+    max-width: 27vw;
+    padding: 0 26px 0 12px;
+    font-size: 14px;
+  }
+  .chip::after {
+    right: 11px;
+  }
   .go {
     grid-template-columns: 1fr auto;
     align-items: center;
@@ -513,5 +526,26 @@
   }
   #plan .shirtWrap svg {
     width: 28px;
+  }
+}
+/* The smallest phones held sideways: more pitch, less column. */
+@media (max-height: 340px) and (max-width: 640px) and (min-aspect-ratio: 1/1) {
+  #tactics {
+    grid-template-columns: 196px minmax(0, 1fr);
+    gap: 12px;
+  }
+  #formations button {
+    font-size: 15px;
+  }
+  #plan .shirtWrap svg {
+    width: 22px;
+  }
+  #plan button b {
+    top: 4px;
+    font-size: 9px;
+  }
+  #plan button span {
+    padding: 1px 4px;
+    font-size: 10px;
   }
 }

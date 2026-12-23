@@ -173,7 +173,7 @@ try {
   await page.waitForFunction(() => !reviewing())
   assert.equal(await page.evaluate(() => fixture().restart), 'Corner')
   await el('flightControls').waitFor()
-  assert.equal(await el('shoot').textContent(), 'Cross')
+  await page.waitForFunction(() => document.querySelector('#shoot').textContent === 'Cross')
   await checkVisible(['shoot', 'pass', 'stick', 'lift', 'pace'])
   await el('shoot').tap()
   await page.waitForFunction(() => fixture().owner === -1)

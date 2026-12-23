@@ -12,7 +12,7 @@ try {
   await page.goto(new URL('pose-check', process.env.MATCH_URL ?? 'http://localhost:4339/').href)
   const report = await page.evaluate(async () => {
     const { athlete } = await import('/src/athlete.ts')
-    const { players, throwCenter } = await import('/src/play.ts')
+    const { players, throwCenter, throwLoad } = await import('/src/play.ts')
     const { Vector3: V } = await import('/node_modules/three/build/three.module.js')
     const result = {
       frames: 0,
@@ -124,13 +124,9 @@ try {
             if (pos(side + 'Forearm').y > pos(side + 'Hand').y) throw Error('Inverted elbow at ear')
           }
           if (pose.throwing !== undefined) {
-            const center = throwCenter(
-              new V(),
-              at,
-              forward,
-              players.find((p) => p.id === id).height / 1.821,
-              pose.throwing,
-            )
+            // Loading up, the ball waits behind his head.
+            const scale = players.find((p) => p.id === id).height / 1.821
+            const center = throwLoad(throwCenter(new V(), at, forward, scale, pose.throwing), forward, scale, pose.throwing)
             if (wrists.some((h) => h.distanceTo(center) > 0.215))
               throw Error('Throw-in out of reach')
           }
