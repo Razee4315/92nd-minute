@@ -2675,7 +2675,7 @@ export class Match {
               // The gloves have to be at the ball when it gets there, not before it and not beyond it.
               // The feet cover only what the arms cannot, and the dive is as big as what is left.
               const left = Math.max(0, dt)
-              const arms = diveStretch(p.height) * 0.88
+              const arms = diveStretch(p.height) * 0.83
               // With time to spare he steps across first and only reaches for the last of it.
               const ground = Math.max(0, wide - arms * (1 - 0.75 * smooth((left - 0.27) / 0.24)))
               const run = Math.min(ground, (gkPace + 0.95 * gkLongRange) * left)
@@ -2684,8 +2684,8 @@ export class Match {
               const now = size * Math.exp(-left / 0.115)
               const thrown = side * p.dive < 0 ? 0 : Math.abs(p.dive)
               p.dive = Math.sign(side || p.dive) * Math.max(thrown, Math.min(now, thrown + 9 * h))
-              // He needs a moment to get up to speed, so he sets off a little faster than the sum says.
-              target.z = p.pos.z + (Math.sign(off) * ground * 1.6) / (3.9 * Math.max(left, 0.06))
+              // He needs a moment to get up to speed, so he sets off faster than the sum says.
+              target.z = p.pos.z + (Math.sign(off) * ground * 2) / (3.9 * Math.max(left, 0.06))
             }
           }
         }
