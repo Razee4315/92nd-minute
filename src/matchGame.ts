@@ -1036,6 +1036,13 @@ function closeMenu() {
   menu.close()
 }
 $('resume').onclick = $('close').onclick = closeMenu
+menu.onkeydown = (e) => {
+  // P pauses, so P also plays on.
+  if (e.code !== 'KeyP' || home || e.repeat || e.target instanceof HTMLSelectElement) return
+  e.preventDefault()
+  e.stopPropagation()
+  closeMenu()
+}
 menu.oncancel = (e) => {
   // Escape goes back one screen, as Back does everywhere else.
   e.preventDefault()

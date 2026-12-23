@@ -106,9 +106,20 @@ export function guide(root: HTMLElement) {
     for (const tab of tabs) {
       const on = tab.dataset.device === device
       tab.setAttribute('aria-selected', String(on))
+      tab.tabIndex = on ? 0 : -1
       root.querySelector<HTMLElement>('#page-' + tab.dataset.device)!.hidden = !on
     }
   }
-  for (const tab of tabs) tab.onclick = () => show(tab.dataset.device as Device)
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => show(tab.dataset.device as Device)
+    tab.onkeydown = (e) => {
+      const step = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')
+      if (!step) return
+      e.preventDefault()
+      const next = tabs[(i + step + tabs.length) % tabs.length]
+      next.click()
+      next.focus()
+    }
+  })
   return { show, open: () => show(deviceNow()) }
 }
