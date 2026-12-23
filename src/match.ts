@@ -2677,7 +2677,7 @@ export class Match {
               const left = Math.max(0, dt)
               const arms = diveStretch(p.height) * 0.88
               // With time to spare he steps across first and only reaches for the last of it.
-              const ground = Math.max(0, wide - arms * (1 - 0.75 * smooth((left - 0.17) / 0.26)))
+              const ground = Math.max(0, wide - arms * (1 - 0.75 * smooth((left - 0.27) / 0.24)))
               const run = Math.min(ground, (gkPace + 0.95 * gkLongRange) * left)
               const size = Math.max(0.2, (2 / Math.PI) * Math.asin(Math.min(1, (wide - run) / arms)))
               // The captured dive grows by this clock, so it plays at the speed it was recorded.

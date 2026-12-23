@@ -286,7 +286,7 @@ export function lobbyControls(
       return page
     },
     advance() {
-      el(['playMatch', 'next', 'start', 'leagueAction'][page]).click()
+      el(['playMatch', 'kickNow', 'start', 'leagueAction'][page]).click()
     },
     navigate(dir: number) {
       const items = Array.from(

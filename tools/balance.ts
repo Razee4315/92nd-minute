@@ -12,6 +12,7 @@ const h = 1 / 60
 
 if (what === 'shots') {
   const table: Record<string, number>[] = []
+  const odd: string[] = []
   for (const level of [0, 1, 2]) for (const speed of [15, 20, 25, 30]) {
     let shots = 0, saved = 0, held = 0, gap = 0, high = 0, wide = 0, flat = 0, dives = 0
     for (const far of [9, 13, 18, 24]) for (const z of [-3.3, -2.6, -1.8, -1, -0.4, 0.4, 1, 1.8, 2.6, 3.3])
@@ -36,9 +37,11 @@ if (what === 'shots') {
         m.shotOrigin.copy(m.ball.p)
         shots++
         let early = 0
+        const path: string[] = []
         for (let i = 0; i < 150; i++) {
           const before = m.ball.v.clone(), at = m.ball.p.clone()
           m.tick(h, neutral)
+          path.push(`${m.ball.p.x.toFixed(1)},${m.ball.p.y.toFixed(1)},${m.ball.p.z.toFixed(2)} keeper ${keeper.pos.z.toFixed(2)} dive ${keeper.dive.toFixed(2)}`)
           if (Math.abs(keeper.dive) > 0.92 && keeper.recovery < 0) early++
           const touched = keeper.holding || (m.lastTouch === 11 && before.distanceTo(m.ball.v) > 3)
           if (touched) {
@@ -50,6 +53,7 @@ if (what === 'shots') {
               const off = Math.abs(glove - at.z)
               gap += off
               wide = Math.max(wide, off)
+              if (off > 0.7 && odd.length < 6) odd.push(`level ${level} speed ${speed} far ${far} z ${z} y ${y} stand ${stand}\n  ` + path.slice(-16).join('\n  '))
               high += Math.abs(gloveHeight(keeper.height, keeper.dive) - at.y)
               flat += early
             }
@@ -63,6 +67,7 @@ if (what === 'shots') {
       'height off cm': Math.round((100 * high) / Math.max(1, dives)), 'flat too early ms': Math.round((1000 * flat * h) / Math.max(1, dives)) })
   }
   console.table(table)
+  if (odd.length) console.log('Gloves far from the ball:\n' + odd.join('\n'))
 } else {
   const table: Record<string, number>[] = []
   for (const level of [0, 1, 2]) {
