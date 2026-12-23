@@ -3789,7 +3789,7 @@ export class Match {
         const ground = feel[this.surface].weather
         const slips = speed > 11 && wasShot &&
           (wobble(this.time * 2.3, actor.i + speed) + 1) / 2 < (ground === 'rain' ? 0.32 : ground === 'snow' ? 0.22 : 0.12)
-        const isParry = slips || (speed > 16 && (dist > 0.9 || speed > 23 || reaching > 0.44))
+        const isParry = slips || (speed > 16 && (dist > 0.73 || speed > 23 || reaching > 0.44))
         if (wasShot && actor.team !== this.kickerTeam && onTarget) {
           if (isParry || reaching > 0.35 || speed > 18) {
             this.emotePlayer = actor.i

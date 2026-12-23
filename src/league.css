@@ -466,6 +466,10 @@
     top: 6px;
     height: 30dvh;
   }
+  /* The cup stands beside the results, not on them. */
+  .champions #rounds {
+    padding-right: 25dvh;
+  }
 }
 @media (max-height: 340px) and (min-aspect-ratio: 1/1) {
   #leagueStatus {

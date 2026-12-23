@@ -992,7 +992,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       if (choosing) {
         const open = smooth((input.held - 0.3) / 0.9)
         rawLeadX += input.ownerTeamDir * (12 - portrait * 5) * open
-        contextZoom *= 1 + 0.45 * open
+        contextZoom *= 1 + 0.2 * open
       }
       // Subtle attacking-box pull toward the goalmouth so striker, keeper, and posts frame together.
       if (!choosing && boxDepth > 0.01 && Math.abs(anchorZ) < 24) {
