@@ -1,6 +1,7 @@
 name: Check a polish branch
 
-# Runs the tests and plays the real game on every pushed polish branch. It publishes nothing:
+# Runs the tests on every pushed polish branch, and plays and photographs the real game when the last
+# commit message has [pictures] in it. It publishes nothing:
 # the pictures and the web build are only attached to the run.
 on:
   push:
@@ -10,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: polish-${{ github.ref }}
+  # A push that only runs tests must not cancel the pictures of an earlier one.
+  group: polish-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[pictures]') }}
   cancel-in-progress: true
 
 jobs:
@@ -72,6 +74,7 @@ jobs:
 
   pictures:
     name: Play through the game
+    if: contains(github.event.head_commit.message, '[pictures]')
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:

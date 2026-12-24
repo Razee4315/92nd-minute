@@ -1,4 +1,7 @@
 import { castFoul, fallOf, foulCues, stepFoul, type FoulScene } from './foulScene'
+import type { DeadBall } from './deadBall'
+import type { Assistant } from './officials'
+import type { Performance } from './gestures'
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
 import { restartRoll, restartVelocity, type RestartAim } from './restartStrike'
 import { advance, R, smooth, slideDuration, playerHeight, throwCenter } from './play'
@@ -290,6 +293,13 @@ function runner(i: number) {
     destAt: -9,
     settled: false,
     lunge: 0,
+    /** What he lets everyone see, from match time moodAt on, for moodFor seconds. */
+    mood: '' as Performance | '',
+    moodAt: -9,
+    moodFor: 0,
+    /** Seconds until his gloves meet the ball, 9 when no dive is planned, and the signed size it will have. */
+    diveDue: 9,
+    diveFull: 0,
   }
 }
 /** Repeatable noise in -1..1 for touches, kicks and scans. */
@@ -475,6 +485,22 @@ export class Match {
   private hasWall = false
   /** A penalty against the player, from the whistle until the kick is decided. */
   duel: PenaltyDuel | null = null
+  /** Living pauses: the wait when the ball goes dead, runs at restarts, added time. Off for bare simulations. */
+  scenes = false
+  /** The ball is dead and people react. Play stands still until it ends: see deadBall.ts. */
+  dead: DeadBall | null = null
+  /** The last shot: who, when, and how it ended. */
+  lastShot: { by: number; at: number; end: '' | 'post' | 'save' | 'block'; other: number } = { by: -1, at: -99, end: '', other: -1 }
+  /** The last offside given: who, how far beyond the line, and where the line was when the ball was played. */
+  offsideCall: { i: number; name: string; line: number; x: number; z: number; by: number; at: number } | null = null
+  /** Assistant referees. Number 0 has the far touchline, number 1 the near one. */
+  readonly assistants: Assistant[] = [-35.1, 35.1].map((z, k) => ({ pos: v(k ? 30 : 75, z), vel: new V(), face: v(0, k ? -1 : 1), cycle: 0, flag: 'down', flagAt: -9, flagSide: 1 }))
+  /** Seconds a goalkeeper has had the ball in his hands on his feet; the law gives him eight. */
+  handsFor = 0
+  /** How the last save was made. */
+  saveKind: '' | 'catch' | 'tip' | 'palm' | 'spill' | 'block' | 'punch' = ''
+  /** Minutes the referee adds to this half, 0 until he has shown them. */
+  addedMinutes = 0
   private tacticalCtx: TacticalContext | null = null
   private tacticalCtxTime = -1
   private tacticalCtxOwner = -2
@@ -662,7 +688,7 @@ export class Match {
     return out
   }
   get live() {
-    return !this.incident && (this.phase === 'play' || this.phase === 'restart')
+    return !this.incident && !this.dead && (this.phase === 'play' || this.phase === 'restart')
   }
   dir(team: number) {
     return (team === Number(this.away) ? 1 : -1) * (this.half === 1 ? 1 : -1)

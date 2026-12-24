@@ -5,6 +5,7 @@ import type { Phase } from './match'
 import { cardUp, foulCues, foulShot, foulShotKind, foulShotStart, type Card } from './foulScene'
 import type { Frame } from './replayMotion'
 import { penaltyShot } from './penaltyDuel'
+import type { DeadBall } from './deadBall'
 
 export type Angle = 'Broadcast' | 'Close' | 'Wide'
 export type ReplayAngle = 'Director' | 'GoalNet' | 'BehindGoal' | 'StrikerLow' | 'TacticalHigh'
@@ -47,6 +48,8 @@ export type CameraInput = {
   ownerTeamDir: number
   celebrationRun: V
   incident: CameraIncident | null
+  /** The moments after the ball went dead: see deadShot. */
+  dead?: DeadBall | null
   /** A penalty the player faces or takes gets its own view, held until the kick is decided. */
   penalty?: 'save' | 'score'
   saveReach?: number

@@ -22,15 +22,21 @@ export type Performance =
   // Around a foul, and what people do while they wait.
   | 'plead' | 'innocent' | 'gotball' | 'demand' | 'spot' | 'no' | 'arms' | 'wipe' | 'talk' | 'socks' | 'sleeve'
   | 'behind' | 'onehip' | 'belt' | 'help' | 'helped' | 'pat' | 'pull' | 'leg' | 'call' | 'waveback' | 'reach' | 'write' | 'toss'
+  // One arm for an indirect kick or a claim, one along the line, and the assistant's flag.
+  | 'armup' | 'armout' | 'flagup' | 'flagout' | 'flagdown'
+  // Captured only: after a save, off the post, thanks for the pass, turning away, watching it go, temper.
+  | 'headsave' | 'doubled' | 'clapfor' | 'turnaway' | 'watchshot' | 'rage'
 
 /** Captured clips that take over a gesture once the motion file has them. */
 export const performClips: Partial<Record<Performance, string>> = {
   innocent: 'card_protest', leg: 'injury', head: 'miss_hands',
+  headsave: 'save_hands_head', doubled: 'post_double_over', clapfor: 'clap_passer', turnaway: 'miss_turn_away', watchshot: 'shot_watch', rage: 'rage_swing',
 }
 /** Gestures that keep the hands busy but leave the rest of him free. */
 export const lightGestures = new Set<Performance>([
   'behind', 'onehip', 'belt', 'plead', 'innocent', 'gotball', 'demand', 'spot', 'no', 'arms', 'wipe', 'talk', 'sleeve', 'pat', 'pull', 'call', 'waveback',
   'reach', 'write', 'hips', 'head', 'clap', 'wave', 'raise', 'pump', 'point', 'beckon', 'toss', 'help', 'shake',
+  'armup', 'armout', 'flagup', 'flagout', 'flagdown', 'headsave', 'doubled', 'clapfor', 'turnaway', 'watchshot', 'rage',
 ])
 
 /** Everything a gesture needs to know about the player for this frame. */
@@ -42,6 +48,9 @@ export class Stage {
   /** 0 open hand, 1 fist, per side. */
   fist: [number, number] = [0, 0]
   spread: [number, number] = [0, 0]
+  /** Fingers wrapped round a ball, and one finger pointing. */
+  grip: [number, number] = [0, 0]
+  point: [number, number] = [0, 0]
   /** What a hand reaches for: a shoulder, or another hand. */
   touch: V | undefined
   /** How big his gestures are. */

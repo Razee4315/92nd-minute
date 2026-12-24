@@ -16,6 +16,7 @@ import { playerHeight, smooth, throwCenter, throwLoad } from './play'
 import { sweet } from './freekick'
 import type { Match, Input } from './match'
 import { cardArm, cardUp, gazeOf } from './foulScene'
+import { drawAssistants } from './officials'
 import type { Performance, Reaction } from './gestures'
 import type { LivePose, GoalkeepingPose } from './liveMotion'
 import { clearTurfBursts, emitTurfBurst, slideSpray } from './slideSpray'
@@ -97,6 +98,11 @@ const gaze = new V()
 const frustum = new T.Frustum()
 const projection = new T.Matrix4()
 const boxTest = new T.Sphere(new V(), 2.85)
+/** Is somebody standing here on screen? */
+const inView = (at: V) => {
+  boxTest.center.set(at.x, 1, at.z)
+  return frustum.intersectsSphere(boxTest)
+}
 const zero = new V()
 const idleDir = new V(1, 0, 0)
 const aimDir = new V()
@@ -305,6 +311,12 @@ export function capture(m: Match, frame = createEmptyFrame(m.players.length)): F
     const cr = r as Cycle2RunnerFrame
     cr.shieldSide = cp.shieldSide ?? 0
     cr.strikeHeight = cp.strikeHeight ?? 0
+    const felt = now - p.moodAt
+    r.mood = p.mood
+    r.moodFor = p.moodFor
+    r.moodAge = p.mood && felt >= 0 && felt < p.moodFor ? felt : -1
+    r.diveDue = p.diveDue
+    r.diveFull = p.diveFull
   }
   return frame
 }
@@ -410,6 +422,9 @@ export function drawMatch(
 ) {
   const { ball, time, goal } = s
   const foul = !replay ? m.incident : null
+  const dead = !replay ? m.dead : null
+  // A foul and a dead ball are staged alike: everyone has a part.
+  const scenery = foul ?? dead
 
   camInput.frame = s
   camInput.angle = angle
@@ -434,6 +449,7 @@ export function drawMatch(
   camInput.ownerTeamDir = s.owner >= 0 ? m.dir(m.players[s.owner].team) : 0
   camInput.celebrationRun = m.celebrationRun
   camInput.incident = foul
+  camInput.dead = dead
 
   const ownerFrame = s.owner >= 0 ? s.runners[s.owner] : undefined
   if (
@@ -511,7 +527,8 @@ export function drawMatch(
     if (!visible) continue
 
     const p = m.players[i]
-    const keeper = !foul && p.role === 0 && (i !== s.owner || r.holding)
+    // Once he is back on his feet a dead ball finds the keeper as free to react as anyone.
+    const keeper = !foul && p.role === 0 && (i !== s.owner || r.holding) && (!dead || r.recovery >= 0 || Math.abs(r.dive) > 0.02)
     const lost = goal > 0 && p.team !== scoreboardTeam && !keeper
     const cheer = goal > 0.25 && p.team === scoreboardTeam && (p.role !== 0 || i === s.scorer)
 
@@ -521,7 +538,7 @@ export function drawMatch(
     let performTime = 0
     livePose.touch = undefined
     livePose.zeal = 1
-    const part = foul?.parts[i]
+    const part = scenery?.parts[i]
     if (part) {
       const { act, since } = part.now
       livePose.zeal = part.zeal
@@ -539,12 +556,18 @@ export function drawMatch(
           // Hand in hand on the way up, otherwise on his shoulder.
           const joined = perform === 'help' || perform === 'helped'
           livePose.touch = joined
-            ? touchAt.lerpVectors(r.at, other, 0.5).setY(0.62 + 0.42 * smooth((foul.age - foul.up) / 0.9))
+            ? touchAt.lerpVectors(r.at, other, 0.5).setY(0.62 + 0.42 * smooth((scenery!.age - scenery!.up) / 0.9))
             : touchAt.lerpVectors(other, r.at, 0.16).setY(1.45)
         }
       }
     }
 
+    if (!reaction && !perform && r.moodAge >= 0 && r.mood && !cheer && !r.holding && !r.slide && !r.fall && i !== s.owner &&
+        r.pace < 5.5 && absKick > 0.5 && Math.abs(r.header) > 0.55) {
+      perform = r.mood
+      performTime = r.moodAge
+      livePose.zeal = 0.85 + 0.3 * Math.abs(Math.sin(i * 7.3 + r.moodFor * 9.1))
+    }
     const emoteOn =
       s.emotePlayer === i && s.emoteAge >= 0 && s.emoteAge < 1.35
         ? 1 - smooth((s.emoteAge - 0.85) / 0.5)
@@ -609,10 +632,11 @@ export function drawMatch(
     livePose.reactionTime = reactionTime
     livePose.clock = time
     livePose.perform = perform
-    livePose.relaxed = Boolean(foul)
+    livePose.relaxed = Boolean(scenery)
+    livePose.seed = m.scoreLog.length * 3.1 + m.half
     livePose.performTime = performTime
-    livePose.watch = foul && part
-      ? gazeOf(foul, part.now.look, runners, s.official.at, r.at, gaze)
+    livePose.watch = scenery && part
+      ? gazeOf(scenery, part.now.look, runners, s.official.at, r.at, gaze)
       : cheer
         ? i === s.scorer
           ? undefined
@@ -633,6 +657,8 @@ export function drawMatch(
       gkPose.dive = r.dive
       gkPose.height = r.height
       gkPose.recovery = r.recovery
+      gkPose.due = r.diveDue
+      gkPose.full = r.diveFull
       livePose.goalkeeping = gkPose
     } else {
       livePose.goalkeeping = undefined
@@ -652,7 +678,7 @@ export function drawMatch(
   if (referee.group.visible) {
     const signal = foul ? cardArm(foul.card, foul.age) : 0
     showCard(foul && signal > 0.4 ? cardUp(foul.card, foul.age + 0.3) : null)
-    const doing = foul?.official.now
+    const doing = scenery?.official.now
 
     refPose.at = official.at
     refPose.heading = official.heading
@@ -661,16 +687,17 @@ export function drawMatch(
     refPose.signal = signal
     refPose.reaction = doing && isReaction(doing.act) ? doing.act : undefined
     refPose.reactionTime = doing?.since ?? 0
-    refPose.relaxed = Boolean(foul)
-    refPose.zeal = foul?.official.zeal
+    refPose.relaxed = Boolean(scenery)
+    refPose.zeal = scenery?.official.zeal
     refPose.perform = doing && doing.act && !isReaction(doing.act) ? doing.act : undefined
     refPose.performTime = doing?.since ?? 0
     refPose.clock = time
     refPose.idle = 1 - smooth(official.pace / 3)
-    refPose.watch = foul && doing ? gazeOf(foul, doing.look, runners, official.at, official.at, gaze) : ball
-    refPose.light = quality === 0 && !foul
+    refPose.watch = scenery && doing ? gazeOf(scenery, doing.look, runners, official.at, official.at, gaze) : ball
+    refPose.light = quality === 0 && !scenery
     referee(-1.3, refPose)
   }
+  if (!replay) drawAssistants(m.assistants, time, ball, inView, quality === 0)
 
   const ownerRunner = s.owner >= 0 ? s.runners[s.owner] : undefined
   const ballSpeed = s.velocity.length()

@@ -9,6 +9,7 @@ import {
 import { Captured, diveStretch, diveThrown, gloveAhead, gloveHeight, measure } from './captured'
 import { blendPose, motionLibrary, rowSize, samplePose, type MotionClip } from './motionLibrary'
 import { ease, Gait, hash, sole } from './gait'
+import { shapeHands, type HandShape } from './hands'
 import { arm, Body, Head, Inertia, leg, Neck, Pelvis, put, Spine, Spine1, Spine2 } from './skeleton'
 import {
   cheerArms, cheerTorso, onHead, onHips, onKnees, lightGestures, performArms, performClips, performTorso, reactArms, reactTorso, Stage,
@@ -20,6 +21,9 @@ export type GoalkeepingPose = {
   dive: number
   height: number
   recovery?: number
+  /** Seconds until the gloves meet the ball and the signed size the dive will have. Absent or 9: not known. */
+  due?: number
+  full?: number
 }
 
 export type LivePose = {
@@ -78,6 +82,8 @@ export type LivePose = {
   relaxed?: boolean
   /** Size of his gestures, 1 for ordinary. */
   zeal?: number
+  /** Changes from goal to goal and match to match, so nobody always reacts alike. */
+  seed?: number
 }
 
 export type LiveFoot = {
@@ -309,6 +315,7 @@ const side2 = new Float32Array(rowSize)
 const poles = [new V(), new V()]
 const strikeAt = new V()
 const strikeQ = new Q()
+const hands: HandShape = { fist: [], spread: [], grip: [], point: [], flat: [], dive: 0, speed: 0, clock: 0, id: 0, dt: 0, keeper: false }
 const defaultGk: GoalkeepingPose = { dive: 0, height: 1 }
 const kickOut = createKickKinematics()
 const header = createHeaderKinematics()
@@ -672,7 +679,7 @@ export function animateLive(
   const diveSign = dived > 0 ? s.diveSide : diveRaw >= 0 ? 1 : -1
   const fullReach = diveMag * (1.25 - 0.25 * diveMag)
   const gkReach = fullReach * (1 - dived)
-  stage.fist[0] = stage.fist[1] = stage.spread[0] = stage.spread[1] = 0
+  stage.fist[0] = stage.fist[1] = stage.spread[0] = stage.spread[1] = stage.grip[0] = stage.grip[1] = stage.point[0] = stage.point[1] = 0
   const speed = s.speed
   const ground = Math.hypot(s.smoothVel.x, s.smoothVel.z)
   if (ground > 0.25) travel.copy(s.smoothVel).divideScalar(ground)
@@ -2112,7 +2119,21 @@ export function animateLive(
   }
   inertia.done()
 
-  if (!light || small) curl(a, stage.fist, stage.spread, flat, Math.max(gkReach, dived), acting === 'warn' || acting === 'dismiss')
+  if (!light || small) {
+    if (acting === 'warn' || acting === 'dismiss') stage.point[0] = 1
+    hands.fist = stage.fist
+    hands.spread = stage.spread
+    hands.grip = stage.grip
+    hands.point = stage.point
+    hands.flat = flat
+    hands.dive = Math.max(gkReach, dived)
+    hands.speed = speed
+    hands.clock = clock
+    hands.id = id
+    hands.dt = light ? dt * 10 : dt
+    hands.keeper = Boolean(gk)
+    shapeHands(a.fingers, hands)
+  }
 
   if (quiet && !jumped) {
     for (let i = 0, o = 3; i < 22; i++, o += 4) {
@@ -2263,29 +2284,3 @@ function boots(rig: LiveRig) {
 }
 const restBoots = (rig: LiveRig) => boots(rig).rest
 const studs = (rig: LiveRig) => boots(rig).studs
-
-const qFinger = new Q()
-const qCurl = new Q()
-/** Loose fingers that open wide for balance, close into a fist, or lie flat on the turf. */
-function curl(a: Actor, fist: number[], spread: number[], flat: number[], dive: number, pointing: boolean) {
-  for (let j = 0; j < 2; j++) {
-    const f = a.fingers[j]
-    const side = j ? -1 : 1
-    const open = Math.max(spread[j] * 0.75, dive, flat[j])
-    for (let i = 0; i < f.bones.length; i++) {
-      qFinger.copy(f.loose[i])
-      if (open > 0.01) qFinger.slerp(f.rest[i], open)
-      if (fist[j] > 0.01 && !(pointing && j === 0 && !f.thumb[i] && i < 6)) {
-        const bend = (f.thumb[i] ? 0.4 : [0.76, 0.95, 0.6][f.joint[i]]) * fist[j]
-        qFinger.multiply(qCurl.set(0, 0, Math.sin(bend / 2), Math.cos(bend / 2)))
-      }
-      if (flat[j] > 0.001 && i === 2) qFinger.multiply(qCurl.set(0, 0, 0.42 * flat[j], 1).normalize())
-      if (flat[j] > 0.001 && !f.thumb[i]) {
-        if (f.joint[i]) qCurl.set(0, 0, 0, 1)
-        else qCurl.setFromEuler(euler.set(0, -side * (Math.floor(i / 3) - 2) * 0.055, 0.095, 'YXZ'))
-        qFinger.slerp(qCurl, flat[j])
-      }
-      put(f.bones[i], qFinger)
-    }
-  }
-}

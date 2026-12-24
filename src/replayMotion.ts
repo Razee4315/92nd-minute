@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { clamp, R, slideDuration, smooth } from './play'
+import type { Performance } from './gestures'
 
 export type OfficialFrame = {
   at: V
@@ -40,6 +41,13 @@ export type RunnerFrame = {
   strikeHeight: number
   header: number
   stagger: number
+  /** What he is letting everyone know, seconds since it began (below 0: nothing) and how long it lasts. */
+  mood: Performance | ''
+  moodAge: number
+  moodFor: number
+  /** Seconds until the gloves meet the ball, 9 when no dive is planned, and the size it will have. */
+  diveDue: number
+  diveFull: number
 }
 
 export type Frame = {
@@ -110,6 +118,11 @@ export function createEmptyRunnerFrame(): RunnerFrame {
     strikeHeight: 0.11,
     header: -5,
     stagger: 0,
+    mood: '',
+    moodAge: -1,
+    moodFor: 0,
+    diveDue: 9,
+    diveFull: 0,
   }
 }
 
@@ -143,6 +156,11 @@ function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
   dst.strikeHeight = src.strikeHeight
   dst.header = src.header
   dst.stagger = src.stagger
+  dst.mood = src.mood
+  dst.moodAge = src.moodAge
+  dst.moodFor = src.moodFor
+  dst.diveDue = src.diveDue
+  dst.diveFull = src.diveFull
 }
 
 export function createEmptyFrame(count: number): Frame {
@@ -660,6 +678,15 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     r.strikeHeight = starting ? q.strikeHeight : T.MathUtils.lerp(p.strikeHeight, q.strikeHeight, u)
     r.header = interpActionClock(p.header, q.header, dt, u, -0.45, 0.6)
     r.stagger = T.MathUtils.lerp(p.stagger, q.stagger, u)
+    const same = p.mood === q.mood && p.moodAge >= 0 && q.moodAge >= p.moodAge
+    const felt = same || pickB ? q : p
+    r.mood = felt.mood
+    r.moodFor = felt.moodFor
+    r.moodAge = same ? T.MathUtils.lerp(p.moodAge, q.moodAge, u) : felt.moodAge
+    const planned = p.diveDue < 9 && q.diveDue < 9
+    const plan = planned || pickB ? q : p
+    r.diveDue = planned ? T.MathUtils.lerp(p.diveDue, q.diveDue, u) : plan.diveDue
+    r.diveFull = planned ? T.MathUtils.lerp(p.diveFull, q.diveFull, u) : plan.diveFull
   }
 
   return dst
