@@ -82,6 +82,11 @@ jobs:
           - { name: phone, run: node tools/tour.mjs shots/phone 844 390 touch }
           - { name: tall, run: node tools/tour.mjs shots/tall 390 844 touch }
           - { name: keeper, run: 'node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12' }
+          - { name: keeper2, run: 'node tools/action-strips.mjs shots/keeper2 dive,divelow,divehigh 22' }
+          - { name: heads, run: 'node tools/action-strips.mjs shots/heads header,headerrun,headerlow,chest,thigh,receive 12' }
+          - { name: duels, run: 'node tools/action-strips.mjs shots/duels tackle,slide,throwin,sprintturn,run 12' }
+          - { name: kicks, run: 'node tools/action-strips.mjs shots/kicks pass,cross,shot,finesse,driven,volley 12' }
+          - { name: scenes, run: 'node tools/scene-strips.mjs shots/scenes' }
           - { name: suite, run: npm run test:browser -- menu match broadcast league }
           - { name: suite2, run: npm run test:browser -- ground pose attack kick }
           - { name: speed, run: 'MATCH_GROUND=skardu node tools/frame-test.mjs' }
