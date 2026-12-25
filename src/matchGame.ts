@@ -416,7 +416,8 @@ function autoQuality() {
   const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
   const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  return limited ? 0 : phone || pitch?.modestGpu ? 1 : 2
+  // Before the pitch has loaded nobody knows the graphics chip yet.
+  return pitch ? pitch.autoQuality() : limited ? 0 : phone ? 1 : 2
 }
 function applyThermal(level: string) {
   thermalLevel = level
@@ -429,10 +430,7 @@ function applyThermal(level: string) {
     }
   } else if (level === 'moderate') {
     targetFps = 45
-    const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
-    const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-    const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-    const modQ = limited ? 0 : phone ? 0 : 1
+    const modQ = Math.max(0, autoQuality() - 1)
     if (mode < 0 && pitch && pitch.quality > modQ) {
       pitch.graphics(modQ, conserve)
       changed = true

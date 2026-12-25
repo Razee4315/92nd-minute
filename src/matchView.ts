@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { squad, byNumber, gameBall, screen, referee, showCard } from './arena'
-import { scene, moveLights, camera, mesh, box } from './stage'
+import { mobileGpu, scene, moveLights, camera, mesh, box } from './stage'
 import {
   setLateDrama,
   setScoringClub,
@@ -565,9 +565,7 @@ export function drawMatch(
   // Scale LOD distance by FOV so light animation tracks screen-space player height consistently on phones.
   const fovScale = Math.tan((camera.fov * Math.PI) / 360) / REF_TAN_HALF_FOV
   const fovScaleSq = fovScale * fovScale
-  const isMobile =
-    coarsePointer.matches || (typeof innerWidth === 'number' && innerWidth < 760)
-  const baseLightDistSq = quality === 0 ? 150 : quality === 1 ? (isMobile ? 340 : 540) : 2200
+  const baseLightDistSq = quality === 0 ? 150 : quality === 1 ? (mobileGpu ? 340 : 540) : 2200
   const lightEnterSq = baseLightDistSq * 1.14
   const lightExitSq = baseLightDistSq * 0.86
 

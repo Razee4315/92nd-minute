@@ -70,7 +70,7 @@ try {
         const m = window.getFixture()
         m.phase = 'play'
         m.stats[0].goals = 2
-        m.elapsed = m.minutes * 30
+        m.elapsed = m.minutes * 34 + 4
       })
       await el('summary').waitFor()
       assert.equal((await storage()).results.length, i + Number(half === 2))

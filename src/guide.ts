@@ -65,7 +65,7 @@ const more: Record<Device, [string, string][]> = {
     ['Aiming a pass', 'Hold Pass or Lob and slide your thumb the way you want the ball to go. The white ring shows who it is for. Amber means offside.'],
     ['Corners, free kicks and throw-ins', 'Tap the spot you want, or drag the pitch. Pass plays it short, and the big button crosses, clears or shoots. Slide sideways off the button to bend it. The sliders set the exact height and speed.'],
     ['Saving a penalty', 'Tap one of the six zones in your goal. You can change your mind until the kick. The kicker usually runs towards the side he is aiming for.'],
-    ['Your goalkeeper', 'Saves are automatic. With the ball in his hands you can walk him around, then throw, roll or kick it. After eight seconds he clears it himself.'],
+    ['Your goalkeeper', 'Saves are automatic. With the ball in his hands you can walk him around, then throw, roll or kick it. Hold it for more than eight seconds and the other side gets a corner.'],
   ],
   keys: [
     ['Other shots', 'Hold Q for a finesse shot, C for a low driven one or Z for a chip while you shoot. Aim with up and down.'],
@@ -73,8 +73,8 @@ const more: Record<Device, [string, string][]> = {
     ['Shielding and containing', 'Hold C with the ball to shield it. Hold C without it to stay in front of the attacker.'],
     ['Corners, free kicks and throw-ins', 'The arrow keys move the target. S plays it short, A lobs it and D goes long or shoots. J and L bend it, and + and − change the speed.'],
     ['Saving a penalty', 'Choose one of six zones with the arrow keys. You can change your mind until the kick. The kicker usually runs towards the side he is aiming for.'],
-    ['Your goalkeeper', 'Saves are automatic. With the ball in his hands, move him with the arrows, then S throws, E rolls, A kicks and D kicks long. After eight seconds he clears it himself.'],
-    ['Camera, tactics and replays', 'V changes the camera, T the tactics, and R replays the last goal.'],
+    ['Your goalkeeper', 'Saves are automatic. With the ball in his hands, move him with the arrows, then S throws, E rolls, A kicks and D kicks long. Hold it for more than eight seconds and the other side gets a corner.'],
+    ['Camera, tactics and replays', 'V changes the camera, T the tactics, and R replays the last play.'],
   ],
   pad: [
     ['Other shots', 'Hold LB for a finesse shot or RB for a low driven one while you shoot. LB with a pass plays a one-two.'],

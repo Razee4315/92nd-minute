@@ -2,6 +2,8 @@ import { castFoul, fallOf, foulCues, stepFoul, type FoulScene } from './foulScen
 import { castDead, type DeadBall, type DeadCause, type DeadKind } from './deadBall'
 import type { Assistant } from './officials'
 import type { Performance } from './gestures'
+import { cornerRoutes, holdFor, playLike, readGame, restartWait, traitsOf, type Character } from './character'
+import type { ClubStyle } from './clubs'
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
 import { restartRoll, restartVelocity, type RestartAim } from './restartStrike'
 import { advance, R, smooth, slideDuration, playerHeight, throwCenter } from './play'
@@ -33,7 +35,9 @@ import {
   chooseAIDecision,
   chooseSwitchTarget,
   classifyLoft,
+  dribbleMove,
   standOff,
+  tackleCall,
   computeAIDribbleWish,
   computeOffBallTarget,
   difficultyProfile,
@@ -50,6 +54,7 @@ import {
   fullLengthPassScatter,
   fullLengthTackleCheck,
   fullLengthThinkDelay,
+  passScatter,
 } from './fullLength'
 import { feel, type Surface } from './weather'
 
@@ -306,6 +311,8 @@ function runner(i: number) {
     /** Seconds until his gloves meet the ball, 9 when no dive is planned, and the signed size it will have. */
     diveDue: 9,
     diveFull: 0,
+    /** What sets him apart from the next man in his position. Given out with the squad. */
+    skill: undefined as Character | undefined,
   }
 }
 /** Repeatable noise in -1..1 for touches, kicks and scans. */
@@ -512,7 +519,9 @@ export class Match {
     saves: 0,
     shotsOnTarget: 0,
   }))
-  private readonly cpuShape: Shape
+  private cpuShape: Shape
+  private restartWait = 1.55
+  private judgedAt = -99
   private hasWall = false
   /** A penalty against the player, from the whistle until the kick is decided. */
   duel: PenaltyDuel | null = null
@@ -772,7 +781,28 @@ export class Match {
     return formations[this.shapeOf(p.team)][p.role]
   }
   private traits(p: Footballer) {
-    return roleTraits(p.role, this.shapeOf(p.team))
+    return p.skill ? traitsOf(p.role, this.shapeOf(p.team), p.skill) : roleTraits(p.role, this.shapeOf(p.team))
+  }
+  /** Gives a side the football its club is known for. Before kick-off only. */
+  dress(team: number, style: ClubStyle) {
+    if (!this.dice) return
+    playLike(team, style, this.dice)
+    if (team && this.roll() < 0.65) this.cpuShape = style.shape
+    this.resetKick(Number(this.away))
+    this.tickSounds.length = 0
+  }
+  /** The computer's bench looks at the score and the clock. */
+  private coach() {
+    if (!this.dice) return
+    this.judgedAt = this.elapsed
+    const men = (team: number) => this.players.filter((p) => p.team === team && !p.sentOff).length
+    for (const team of this.auto ? [0, 1] : [1]) {
+      const next = readGame(team, {
+        mine: this.stats[team].goals, theirs: this.stats[1 - team].goals, clock: this.clock,
+        men: men(team), rivals: men(1 - team), difficulty: this.difficulty, now: this.mentality[team],
+      }, this.dice)
+      if (next !== this.mentality[team]) this.setMentality(team, next)
+    }
   }
   private contextHelpers(): ContextHelpers {
     this._helpers.exempt = this.exempt
@@ -960,11 +990,14 @@ export class Match {
       const defence = outfield.filter(p => p.team !== team)
       // Near-post dart, penalty-spot check, far post, second ball and short option.
       // Markers start goal side and react a fraction later than their runners.
-      const routes = [
+      const routine = this.dice && (team === 1 || this.auto)
+      const routes: number[][] = routine ? cornerRoutes(this.dice) : [
         [10.2, 6.4, 6.1, 4.3], [12.6, -1.4, 10.1, .5], [9.3, -8.4, 7.1, -5.8],
         [18, 4.5, 16.4, 2.9], [7.3, 24.8, 4.9, 26.4],
       ]
-      routes.forEach(([depth, width, toDepth, toWidth], i) => {
+      // The best heads go where the ball is meant to go.
+      if (routine) attack.splice(0, 3, ...attack.slice(0, 3).sort((a, b) => (b.skill?.heading ?? 1) - (a.skill?.heading ?? 1)))
+      routes.forEach(([depth, width, toDepth, toWidth, wait], i) => {
         if (attack[i] && defence[i]) this.marks[defence[i].i] = attack[i].i
         for (const marking of [false, true]) {
           const p = (marking ? defence : attack)[i]
@@ -975,7 +1008,7 @@ export class Match {
           p.face.copy(spot).sub(p.pos).setY(0).normalize()
           this.cornerRuns.push({
             p, target: v(x - d * (toDepth - offset), side * (toWidth + lane)),
-            delay: .13 + (i % 3) * .19 + (marking ? .22 : 0),
+            delay: (wait ?? .13 + (i % 3) * .19) + (marking ? .22 : 0),
           })
         }
       })
@@ -1048,6 +1081,8 @@ export class Match {
       this.referee.vel.setScalar(0)
     }
     this.referee.face.copy(spot).sub(this.referee.pos).setY(0).normalize()
+    this.restartWait = restartWait(kind, team, this.hasWall, this.dice)
+    this.coach()
     if (whistled) return
     if (
       kind === 'Kick-off' ||
@@ -1091,6 +1126,7 @@ export class Match {
       this.prevPasser,
       this.time - this.lastPassTime,
       power,
+      cpu ? this.dice : undefined,
     )
   }
   private get exempt() {
@@ -1533,7 +1569,7 @@ export class Match {
           knuckle = cap((power - 0.72) / 0.28, 0, 1) * 0.92
         }
       }
-      const placed = (!cpu || !!this.duel) && this.aimY >= 0
+      const placed = this.aimY >= 0
       if (placed) height = this.aimY + Math.max(0, power - 0.86) * 5
       if (!cpu && !this.auto && !set) {
         const error = this.shotError(p, shotStyle, power) * gap(aim, p.pos)
@@ -1577,7 +1613,7 @@ export class Match {
       const fieldLob = action === 'lob' && !throwIn
       const manualDelivery = !cpu && !p.holding && set !== 'Kick-off' &&
         (action === 'pass' || fieldLob || throwIn)
-      const kickoff = set === 'Kick-off' && action === 'pass' ? this.kickoffTarget(p) : -1
+      const kickoff = set === 'Kick-off' && action === 'pass' ? (cpu && forcedTarget >= 0 ? forcedTarget : this.kickoffTarget(p)) : -1
       this.target =
         kickoff >= 0
           ? kickoff
@@ -1679,7 +1715,8 @@ export class Match {
       }
       if (this.fullLength && cpu && !set && !p.holding) {
         fullLengthPassScatter(p, r, to, action, this.players, this.time, this.variation)
-      }
+      } else if (this.dice && cpu && !set && !p.holding)
+        passScatter(p, r, to, action, this.players, this.time, this.variation, [1.5, 1.1, 0.7][this.difficulty] / this.traits(p).technique)
       if (gap(spot, to) < 0.1) to.copy(r.pos)
       if (distribute) {
         const forward = to.clone().sub(p.pos).setY(0).normalize()
@@ -2741,10 +2778,12 @@ export class Match {
         // Near post, penalty spot or far post, never the same one every time.
         const runs = this.cornerRuns.filter((c) => c.p.team === p.team && !c.p.sentOff)
         const pick = wobble(this.time * 3.1, this.variation + p.pos.z)
-        decision.targetId = runs[Math.min(2, Math.floor((pick + 1) * 1.5))]?.p.i ?? -1
+        const n = decision.run ?? Math.min(2, Math.floor((pick + 1) * 1.5))
+        decision.targetId = runs[n]?.p.i ?? -1
       }
       if (decision.aim !== undefined) this.aim = decision.aim
       if (decision.spin !== undefined) this.spin = decision.spin
+      this.aimY = decision.height ?? -1
       this.kick(
         decision.action,
         decision.dir,
@@ -2827,6 +2866,7 @@ export class Match {
         this.target,
         loose,
         helpers,
+        this.dice,
       )
       this.tacticalCtxTime = this.time
       this.tacticalCtxOwner = this.owner
@@ -3067,8 +3107,9 @@ export class Match {
           this.time,
           this.clock,
           this.variation,
+          this.dice,
         )
-        closeControl = wish.length() < 5.0
+        closeControl = wish.length() < 5.0 || dribbleMove(p, this.time, this.dice) !== ''
       } else if (!own && (!manual || input.press || !p.role || (this.time < this.cornerUntil && !this.holder))) {
         // With the stick left alone at a corner, your own man attacks the ball like everyone else.
         let target: V
@@ -3115,6 +3156,7 @@ export class Match {
             this.clock,
             this.variation,
             this.mentality[p.team],
+            this.dice,
           )
           target = offBall.dest
           urgency = offBall.urgency
@@ -3209,7 +3251,7 @@ export class Match {
             if (p.settled) wish.setScalar(0)
           }
         }
-        else this.stroll(p, target, wish, pace, urgency, h, p.i === pressers[p.team] || manual)
+        else this.stroll(p, target, wish, pace, urgency, h, (p.i === pressers[p.team] && !this.safeKeeper) || manual)
         closeControl = !p.role || urgency < 1.02
       }
       if (own && !p.holding && p.role && !this.pending) {
@@ -3336,7 +3378,7 @@ export class Match {
       const watching = !own && p.role > 0 && !anyJockey && !manual &&
         p.vel.lengthSq() < 3.2 && wish.lengthSq() < 3.2
       this.run(p, wish, h, closeControl, own, anyJockey || watching, own ? undefined : _look.copy(b).sub(p.pos).setY(0),
-        manual || own || p.i === this.target || p.i === pressers[p.team] || !p.role ? 1
+        manual || own || p.i === this.target || p.i === pressers[p.team] || p.i === ctx.runner[p.team] || !p.role ? 1
           // Runs into the box are made flat out.
           : p.role > 7 && p.team === this.possession && this.distance(p.team, b.x) < 34 ? 1 : 0.62)
       if (!own && !p.role) {
@@ -3442,7 +3484,11 @@ export class Match {
           aggressiveness > slideThreshold
         // Holding Press contains; it only sticks a foot in when the ball is there to be won.
         const reach = manual ? (ballExposed ? 1.24 + 0.2 * this.ease : 0.9) : profile.tackleReach
-        if (slide || (range < reach && (manual || aggressiveness > profile.tackleGate)))
+        if (cpu && !this.fullLength && this.dice && !slide) {
+          const call = tackleCall(p, this.holder, b, profile.tackleReach, profile, this.time, this.dice)
+          if (call === 'stand') this.challenge(p, false)
+          else if (call === 'lunge') this.challenge(p, false, _perp.set(bx, 0, bz).normalize().clone())
+        } else if (slide || (range < reach && (manual || aggressiveness > profile.tackleGate)))
           this.challenge(p, slide)
       }
     }
@@ -5000,12 +5046,7 @@ export class Match {
           p.face.copy(this.ball.p).sub(p.pos).setY(0).normalize()
         }
       }
-      const restartDelay = this.duel ? this.duel.wait :
-        this.restart === 'Kick-off' ||
-        this.restart === 'Penalty' ||
-        (this.restart === 'Free kick' && this.hasWall)
-          ? 1.14
-          : 1.55
+      const restartDelay = this.duel ? this.duel.wait : this.restartWait
       if (this.scenes && !this.duel && !this.pending) this.settleRestart(h)
       if (cpu && this.timer > restartDelay && this.restartReady) this.think(this.holder)
       else if (!cpu && !manual && this.timer > 9 && !this.pending) {
@@ -5028,6 +5069,7 @@ export class Match {
       this.checkTime()
     )
       return
+    if (this.elapsed - this.judgedAt > 15) this.coach()
     this.stats[this.possession].seconds += h
     this.stats[this.possession].possessionTime += h
     let flightStep = h
@@ -5126,6 +5168,8 @@ export class Match {
       const strict = this.scenes && this.difficulty > 0 && !this.auto
       const overdue = !cpu && this.holder.holding && this.held > 8 && !strict
       const busy = !this.holder.role && this.holder.recovery >= 0 && this.holder.recovery < 0.85
+      if (this.dice && !this.holder.holding)
+        minHold = holdFor(this.holder, minHold, this.players, difficultyProfile(this.difficulty, this.holder.team, this.auto), this.dice)
       // The count begins once he is on his feet with it.
       if (this.holder.holding && !busy) this.handsFor += h
       if (strict && this.handsFor >= 8) {
