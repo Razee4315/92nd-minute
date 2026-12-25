@@ -96,7 +96,11 @@ function joinAnkles(g: T.BufferGeometry) {
       const priorLeft = joints.getY(i) === thigh[1] ? weights.getY(i) : weights.getZ(i)
       const w = T.MathUtils.lerp(priorLeft, total * left, 0.7 * share)
       joints.setXYZ(i, joints.getX(i), thigh[1], thigh[0])
-      weights.setXYZ(i, weights.getX(i), w, total - w)
+      // The very middle hangs from the hips as much as from the legs. With one thigh folded and the other down it
+      // would otherwise stand up in front of him like a board. The number beside it keeps to its leg.
+      const hips = weights.getX(i) + total * 0.5 * share * Math.max(0, 1 - Math.abs(x) / 0.045)
+      const legs = (1 - hips) / Math.max(1e-4, total)
+      weights.setXYZ(i, hips, w * legs, (total - w) * legs)
     }
     if (h < 0.08 || h > 0.17) continue
     // The tongue stood four centimetres proud of the laces. Cut it down and lay it against the sock.

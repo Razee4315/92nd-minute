@@ -64,6 +64,11 @@ function build(number: number) {
       return line(ball, ankle.clone().setY(ankle.y - 0.035), toe.addScaledVector(toe.clone().sub(ankle).normalize(), 0.075), 0.045)
     })),
     leg: (ball: V) => Math.min(...['L_', 'R_'].map((s) => Math.min(line(ball, at(s + 'Thigh'), at(s + 'Calf'), 0.075), line(ball, at(s + 'Calf'), at(s + 'Foot'), 0.055)))),
+    /** How far open a joint is, in degrees: 180 for a straight arm. */
+    open(a: string, b: string, c: string) {
+      const mid = at(b)
+      return T.MathUtils.radToDeg(at(a).sub(mid).angleTo(at(c).sub(mid)))
+    },
     /** The ball as his own face sees it, from the joint at the top of his neck. */
     seen: (ball: V) => ball.clone().sub(at('Head'))
       .applyQuaternion(lookup._Head.getWorldQuaternion(new Q()).multiply(headRestQ.clone().invert()).invert()).divideScalar(scale),
@@ -80,7 +85,8 @@ function pose(m: Match, p: Footballer): LivePose {
     blocking: blocking > -0.4 && blocking < 0.6 ? blocking : -9, blockSide: p.blockSide,
     watch: m.ball.p, ballTarget: p.holding ? m.ball.p : undefined, lead: p.i === m.owner,
     approach: m.owner < 0 && p.i === m.target ? 1 : 0,
-    goalkeeping: !p.role && (p.i !== m.owner || p.holding) ? { dive: p.dive, height: p.height, recovery: p.recovery } : undefined,
+    distribute: m.time - p.distribute, windup: p.windup,
+    goalkeeping: !p.role && (p.i !== m.owner || p.holding) ? { dive: p.dive, height: p.height, recovery: p.recovery, due: p.diveDue, full: p.diveFull } : undefined,
   }
 }
 function setup() {
@@ -216,5 +222,117 @@ for (const up of [0.2, 0.55, 0.75, 0.9]) for (const aside of [-0.25, 0.1, 0.3]) 
   const gap = Math.min(body.boot(m.ball.p), body.leg(m.ball.p))
   seen.push(`block at ${m.ball.p.y.toFixed(2)} m ${cm(gap)}`)
   assert.ok(gap < 0.08, `A shot at ${m.ball.p.y.toFixed(2)} m, ${aside} aside, is blocked ${cm(gap)} cm from his leg`)
+}
+// --- He takes it down with the part of him that he has made ready. ---
+for (const [part, up, seconds] of [['thigh', 0.8, 0.62], ['chest', 1.25, 0.62]] as const) {
+  const m = setup(), d = m.dir(0)
+  const p = place(m.players[9], 60, 0, d * 0.35, -1)
+  lob(m, 60, 0, 4, up, seconds, p.i)
+  const [body] = until(m, [p], () => {}, () => m.owner === p.i, part)
+  const y = m.ball.p.y
+  const gap = part === 'thigh' ? body.leg(m.ball.p) : body.at('Spine2').distanceTo(m.ball.p) - 0.26
+  seen.push(`${part} at ${y.toFixed(2)} m ${cm(gap)}`)
+  assert.equal(p.claim, part)
+  assert.ok(part === 'thigh' ? y > 0.6 && y < 1.05 : y > 1.05 && y < 1.42, `The ${part} takes it at ${y.toFixed(2)} m`)
+  assert.ok(gap < 0.07, `The ball is ${cm(gap)} cm from his ${part}`)
+}
+// --- The foot he stands on is put down once and stays there, and the other goes right through the ball. ---
+for (const style of ['normal', 'finesse', 'driven'] as const) for (const wait of [0, 7]) {
+  const m = setup(), d = m.dir(0)
+  for (let k = 0; k < wait; k++) m.tick(h, neutral)
+  const p = place(m.players[9], (d > 0 ? 105 : 0) - d * 22, -7, d, 0.15)
+  p.vel.set(d * 3.4, 0, 0.6)
+  m.owner = m.lastTouch = m.control = p.i
+  m.possession = 0
+  m.ball.p.copy(p.pos).addScaledVector(p.face, 0.5).setY(0.11)
+  m.ball.v.copy(p.vel)
+  const body = build(p.number)
+  const last = [new V(), new V()]
+  let struck = -1, fastest = 0, highest = 0
+  for (let k = 0; k < 110 && (struck < 0 || k < struck + 14); k++) {
+    if (k === 6) m.press('shot', { ...neutral, x: d })
+    if (k === 26) m.release(style)
+    m.tick(h, { ...neutral, x: k < 24 ? d * 0.6 : 0 })
+    body.step(pose(m, p))
+    if (struck < 0 && k > 26 && m.strikeAt === m.time) struck = k
+    const toes = [body.at('L_Toe0'), body.at('R_Toe0')], stands = toes[1 - p.kickFoot]
+    if (k > 26 && (struck < 0 || k < struck + 5) && stands.y < 0.035 && last[1 - p.kickFoot].y < 0.035)
+      fastest = Math.max(fastest, Math.hypot(stands.x - last[1 - p.kickFoot].x, stands.z - last[1 - p.kickFoot].z) / h)
+    if (struck >= 0) highest = Math.max(highest, toes[p.kickFoot].y)
+    last[0].copy(toes[0])
+    last[1].copy(toes[1])
+  }
+  assert.ok(struck > 0, 'No shot')
+  seen.push(`${style} foot ${fastest.toFixed(1)} m/s, through to ${highest.toFixed(2)} m`)
+  assert.ok(fastest < 2.5, `The standing foot slides at ${fastest.toFixed(1)} m/s before a ${style} shot`)
+  assert.ok(highest > 0.4, `The leg stops at ${highest.toFixed(2)} m after a ${style} shot`)
+}
+// --- One jump, up and down again: nothing lifts him a second time once the ball has gone. ---
+for (const run of [0, 3]) {
+  const m = setup(), d = m.dir(0), x = (d > 0 ? 105 : 0) - d * 9
+  const p = place(m.players[9], x - d * run * 1.2, 0, run ? d : d * 0.35, run ? 0 : -1)
+  lob(m, x, 0, 12, 2.15, 1.2, p.i)
+  p.vel.set(d * run, 0, 0)
+  const input = { ...neutral, x: run ? d * 0.8 : 0 }
+  const [body] = until(m, [p], (k) => {
+    if (k === 30) m.press('shot', { ...neutral, x: d })
+    if (k === 44 && m.charge >= 0) m.release()
+  }, () => m.tickSounds.includes('header'), 'jump', input)
+  let before = body.at('Pelvis').y, speed = 9
+  for (let k = 0; k < 12; k++) {
+    m.tick(h, input)
+    body.step(pose(m, p))
+    const y = body.at('Pelvis').y, now = (y - before) / h
+    if (k) assert.ok(now < speed + 0.35, `Lifted again after the header: from ${speed.toFixed(1)} to ${now.toFixed(1)} m/s`)
+    assert.ok(now < 1.4, `Still rising at ${now.toFixed(1)} m/s after the header`)
+    speed = now
+    before = y
+  }
+  assert.ok(speed < -0.8, 'He hangs in the air after a header')
+}
+// --- A goalkeeper at full stretch: long arms, and down again once the ball has met them. ---
+for (const [across, up] of [[2.6, 1], [2.3, 2], [-2.6, 1.2]]) {
+  const m = setup(), d = m.dir(0), goal = d > 0 ? 105 : 0
+  const p = place(m.players[11], goal - d * 1.2, 0, -d, 0)
+  m.owner = -1
+  m.lastTouch = 9
+  m['flight'] = 0.4
+  m.possession = m['kickerTeam'] = 0
+  m.shot = true
+  m.ball.p.set(goal - d * 17.4, 0.3, 0)
+  m.ball.v.set((d * 16) / 0.72, (up - 0.3) / 0.72 + 4.905 * 0.72, across / 0.72)
+  let was = m.ball.v.clone()
+  const [body] = until(m, [p], () => was.copy(m.ball.v), () => m.owner === p.i || was.distanceTo(m.ball.v) > 3, 'dive')
+  const arms = ['L_', 'R_'].map((s) => body.open(s + 'UpperArm', s + 'Forearm', s + 'Hand')).sort((a, b) => b - a)
+  const hands = body.at('L_Hand').add(body.at('R_Hand')).multiplyScalar(0.5)
+  seen.push(`dive ${cm(hands.distanceTo(m.ball.p))}, arms ${arms.map((a) => a.toFixed(0)).join(' and ')} degrees`)
+  assert.ok(arms[0] > 145 && arms[1] > 105, `He dives with folded arms: ${arms.map((a) => a.toFixed(0)).join(' and ')} degrees`)
+  const top = body.at('Pelvis').y
+  let highest = top, foot = 9
+  for (let k = 0; k < 24; k++) {
+    m.tick(h, neutral)
+    body.step(pose(m, p))
+    highest = Math.max(highest, body.at('Pelvis').y)
+    if (k > 20) foot = Math.min(foot, Math.max(body.at('L_Foot').y, body.at('R_Foot').y))
+  }
+  assert.ok(highest < top + 0.06, `He goes up ${cm(highest - top)} cm after the save`)
+  assert.ok(foot < 0.5, `A leg is still ${cm(foot)} cm up as he lies there`)
+}
+// --- A long throw leaves the hand that has it. ---
+{
+  const m = setup(), d = m.dir(0)
+  const p = place(m.players[0], (d > 0 ? 0 : 105) + d * 7, 0, d, 0)
+  p.holding = true
+  m.owner = m.lastTouch = p.i
+  m['manualKeeper'] = 0
+  m.held = 1
+  m.ball.p.set(p.pos.x + d * 0.36, 1.14, 0)
+  const [body] = until(m, [p], (k) => { if (k === 20) m.press('pass', { ...neutral, x: d }) }, () => Math.abs(m.time - p.distribute) < h / 2, 'throw')
+  const hand = body.at('R_Hand'), away = hand.clone().sub(body.at('R_Forearm')).normalize()
+  // Back along its way to where it was as he let go.
+  const from = m.ball.p.clone().addScaledVector(m.ball.v, m.owner < 0 ? -h : 0)
+  const gap = Math.min(from.distanceTo(hand.clone().addScaledVector(away, 0.15)), m.ball.p.distanceTo(hand.addScaledVector(away, 0.15)))
+  seen.push(`throw ${cm(gap)}`)
+  assert.ok(gap < 0.2, `The ball leaves ${cm(gap)} cm from his throwing hand`)
 }
 console.log('From the ball in centimetres: ' + seen.join(', '))

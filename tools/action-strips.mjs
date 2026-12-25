@@ -59,6 +59,11 @@ try {
   await page.evaluate(() => document.querySelector('#skip').click())
   await page.locator('#scorebug').waitFor()
   await page.waitForTimeout(400)
+  // People, mountains and trees come a little later than the ground.
+  await page.evaluate(async () => {
+    const file = performance.getEntriesByType('resource').map((r) => r.name).find((n) => n.includes('/src/skarduKit.ts'))
+    if (file) await (await import(file)).artReady(20000)
+  })
   await page.evaluate(() => { window.requestAnimationFrame = () => 0 })
   await page.waitForTimeout(250)
   const all = ['run', 'sprintturn', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'volley', 'firsttime', 'tackle', 'slide', 'block', 'intercept', 'header', 'headerrun', 'headerlow', 'headerduel',
@@ -177,8 +182,8 @@ try {
         headerrun: [() => { return drop(9, G - d * 9, 0, 12, 2.15, 1.2, d * 3) }, () => ({ x: d * 0.8 }), 'header', (i) => { if (i === 30) m.press('shot', { ...neutral, x: d }); if (i === 44 && m.charge >= 0) m.release() }],
         headerlow: [() => drop(9, G - d * 9, 0, 12, 1.7, 1.1), () => ({}), 'header', (i) => { if (i === 26) m.press('shot', { ...neutral, x: d }); if (i === 40 && m.charge >= 0) m.release() }],
         receive: [() => { const q = m.players[9]; q.pos.set(60, 0, 0); q.stun = 0; loose([60 - d * 12, 0.11, 0], [d * 14, 0, 0], 9); q.face.set(-d, 0, 0); return q }, () => ({}), 'trap'],
-        thigh: [() => { const q = drop(9, 60, 0, 3.4, 0.6, 0.4); m.ball.p.y = 1; m.ball.v.y = 0.5; m.passSpot = q.pos.clone(); return q }, () => ({}), 'trap'],
-        chest: [() => { const q = drop(9, 60, 0, 3.6, 1.3, 0.4); m.ball.p.y = 1.5; m.ball.v.y = 1.1; m.passSpot = q.pos.clone(); return q }, () => ({}), 'trap'],
+        thigh: [() => { const q = drop(9, 60, 0, 4, 0.8, 0.62); m.passSpot = q.pos.clone(); return q }, () => ({}), 'trap'],
+        chest: [() => { const q = drop(9, 60, 0, 3.6, 1.3, 0.4); m.ball.p.y = 1.65; m.ball.v.y = 1.1; m.passSpot = q.pos.clone(); return q }, () => ({}), 'trap'],
         throwin: [() => { m.begin('Throw-in', 0, 60, 34); return m.players[m.owner] }, () => ({ z: -1 }), 'throw', (i) => i === 60 && m.press('pass', { ...neutral, z: -1 })],
         dive: save(2.6, 1),
         divelow: save(-2.3, 0.25),
@@ -299,8 +304,11 @@ try {
             camera.position.set(palm.x + fx * ahead - fz * out, palm.y + 0.08, palm.z + fz * ahead + fx * out)
             camera.lookAt(palm)
           } else {
-            camera.position.set(q.pos.x + fx * along - fz * across, high ? 1.6 : 0.95, q.pos.z + fz * along + fx * across)
-            camera.lookAt(q.pos.x + fx * 0.2, high ? 1.38 : 0.86, q.pos.z + fz * 0.2)
+            // A keeper in full flight is nowhere near his own feet, and longer than he is tall.
+            const at2 = name.startsWith('dive') ? at(byNumber.get(q.number).group, 'Spine2') : q.pos
+            const far = name.startsWith('dive') ? 1.25 : 1
+            camera.position.set(at2.x + (fx * along - fz * across) * far, high ? 1.6 : 0.95, at2.z + (fz * along + fx * across) * far)
+            camera.lookAt(at2.x + fx * 0.2, high ? 1.38 : 0.86, at2.z + fz * 0.2)
           }
           camera.updateProjectionMatrix()
           hide()
@@ -376,6 +384,8 @@ try {
       // Numbers: where ball and body are at the contact, the deepest overlap, and boots that slide while down.
       const lines = []
       const f0 = frames[contact]
+      // A thigh that is not where the ball comes is no thigh control, whatever the match calls it.
+      if (f0 && name === 'thigh' && !f0.gap[0].endsWith('thigh')) missed = true
       if (q.headLost) lines.push('the other man won it')
       const say = (v) => `${(v * 100).toFixed(0)}`
       if (f0) lines.push(`contact ${contact}: nearest ${f0.gap[0]} ${say(f0.gap[1])} cm; ball height ${f0.ball.y.toFixed(2)}, forehead gap ${say(f0.all.forehead)}, head ${f0.head.y.toFixed(2)}`)

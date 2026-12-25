@@ -276,8 +276,13 @@ export class Gait {
     }
   }
 
+  /** Is this boot on its spot on the ground? */
+  holds(j: number) {
+    return this.boots[j].locked
+  }
+
   /** An action has moved this boot: carry on from there when the stride takes it back. */
-  adopt(j: number, ankle: V, q: Q, toeOffset: V, scale: number) {
+  adopt(j: number, ankle: V, q: Q, toeOffset: V, scale: number, low: number) {
     const b = this.boots[j]
     rel.copy(toeOffset).multiplyScalar(scale).applyQuaternion(q)
     const x = ankle.x + rel.x
@@ -287,11 +292,20 @@ export class Gait {
     b.shown.set(x, 0, z)
     b.locked = false
     if (!this.standing) return
+    const up2 = Math.max(0, ankle.y - low)
+    // Down already, it stays where it is until it is that foot's turn. Two boots never leave together.
+    if (up2 < 0.012) {
+      b.locked = true
+      b.lock.copy(b.shown)
+      b.lockYaw = b.shownYaw
+      b.step = 0
+      return
+    }
     b.step = 1e-3
     b.pace = 4.4
     b.from.copy(b.shown)
     b.fromYaw = b.shownYaw
-    b.lift = Math.max(0, ankle.y)
+    b.lift = up2
   }
 
   /**
@@ -355,7 +369,7 @@ export class Gait {
           o.q.premultiply(spin)
           rel.applyQuaternion(spin)
         }
-        down = ramp((age - s0 + 0.03) / 0.06) * (1 - ramp((age - s1 + 0.01) / 0.07))
+        down = ramp((age - s0 + 0.012) / 0.05) * (1 - ramp((age - s1 + 0.01) / 0.07))
         // Carry the swinging boot clear of the turf.
         const swing = loop01(age - s1) / (1 - s1 + s0)
         if (swing < 1) {
