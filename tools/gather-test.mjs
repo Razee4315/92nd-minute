@@ -113,5 +113,12 @@ try {
   for (const c of cases) {
     assert.ok(c.contact.gloves.every(g => Math.abs(g) <= 3), 'Missed a glove at pickup '+JSON.stringify(c.contact))
     assert.ok(Math.abs(c.contact.mm) <= 3, 'Clipping into the keeper '+JSON.stringify(c.contact))
+    const rise = c.samples.filter(s => s.hold)
+    assert.ok(rise.at(-1).t - c.contact.t >= .64, 'Incomplete recovery')
+    for (const frame of rise) {
+      assert.ok(frame.gloves.every(g => Math.abs(g) < 15) && Math.abs(frame.mm) < 15,
+        'Ball left his hands during the rise '+JSON.stringify(frame))
+      assert.ok(frame.angle < 45 && frame.floor > -2, 'Unstable low collection '+JSON.stringify(frame))
+    }
   }
 } finally { await browser.close() }
