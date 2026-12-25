@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
 import { Match, neutral, chargeSeconds } from './src/match'
-import { R } from './src/play'
+import { R, slideDuration } from './src/play'
 import { laneDanger } from './src/matchAI'
 import { crossLine, headingIn } from './src/goalLine'
 import { POST_Z, CROSSBAR_Y } from './src/matchPhysics'
@@ -142,6 +142,67 @@ for (const team of [0, 1]) {
       }
       cases++
     }
+  }
+}
+
+// The wind-up reserves an attempt. A slide or the end of the half can
+// interrupt it. The exact same challenge after release keeps the attempt.
+for (const action of ['shot', 'pass'] as const) {
+  for (const when of ['ball first', 'foul', 'whistle', 'after release']) {
+    const m = new Match()
+    m.phase = 'play'
+    m.time = 2
+    m.addedMinutes = 1
+    const carrier = m.holder, defender = m.players[14]
+    for (const p of m.players) p.pos.set(45, 0, p.i - 10)
+    m.players[8].pos.set(97, 0, 5)
+    m.players[11].pos.set(103, 0, 1)
+    m.players[12].pos.set(101, 0, 15)
+    carrier.pos.set(91, 0, 0)
+    carrier.face.set(1, 0, 0)
+    m.ball.p.set(91.55, R, 0)
+    m.press(action, { ...neutral, x: 1 })
+    if (action === 'shot') m.release()
+    const team = m.stats[0], xg = team.xg
+    const struck = when === 'after release'
+    assert.ok(m.pending && team.shots + team.passes === 1)
+    assert.equal(xg > 0, action === 'shot')
+    if (when === 'whistle') {
+      // A reserved first-time receiver hasn't completed the prior pass yet.
+      m.pending.free = { lastTouch: 8, possession: 0, intended: true, counted: true }
+      m['prevPasser'] = 8
+      m['playerMetrics'][8].passesCompleted = 1
+      team.passes++
+      team.completed++
+      m.elapsed = m.halfEnd + 3
+      m.tick(1 / 60)
+      assert.equal(m.phase, 'interval')
+      assert.equal(team.completed, 0)
+      assert.equal(m['playerMetrics'][8].passesCompleted, 0)
+    } else {
+      if (struck) {
+        for (let i = 0; i < 60 && m.pending; i++) m.tick(1 / 60)
+        assert.ok(m.strikeAt > 2 && !m.pending)
+      }
+      // At full stretch the toe is 94 cm ahead of the hips. Approach
+      // from the front to nick the ball or from behind to clip the man.
+      const clean = when === 'ball first'
+      const target = clean ? m.ball.p : carrier.pos
+      defender.pos.set(target.x + (clean ? 1.04 : -1.04), 0, target.z)
+      defender.face.set(clean ? -1 : 1, 0, 0)
+      defender.slide = slideDuration - .22
+      defender.slideSpeed = 6
+      m['slideStep'](defender, 1 / 60)
+      assert.ok(defender.connected)
+      assert.equal(Boolean(m.incident), !clean)
+      if (!clean) assert.equal(m.restart, 'Penalty')
+    }
+    assert.equal(m.pending, null)
+    assert.equal(team.shots, Number(struck && action === 'shot'), when)
+    assert.equal(team.passes, Number(when === 'whistle' || (struck && action === 'pass')), when)
+    assert.equal(team.xg, struck ? xg : 0, when)
+    assert.equal(m.lastShot.by, struck && action === 'shot' ? carrier.i : -1)
+    cases++
   }
 }
 

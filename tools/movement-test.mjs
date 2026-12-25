@@ -9,10 +9,13 @@ const folder=process.env.MOTION_DIR??'.capture/verification/motion'
 mkdirSync(folder,{recursive:true})
 const report=name=>JSON.parse(readFileSync(folder+'/'+name+'.json','utf8'))
 async function run(tool,args,env={}) {
+  const start=Date.now()
+  console.log('Starting',tool,args[0])
   const child=spawn(process.execPath,['tools/'+tool+'.mjs',folder,...args],{
     stdio:'inherit',env:{...process.env,...env}
   })
   const [status]=await once(child,'exit')
+  console.log(tool,'elapsed seconds',((Date.now()-start)/1000).toFixed(1))
   assert.equal(status,0,tool+' failed')
 }
 
@@ -72,7 +75,7 @@ const contacts={
 const moves=['idle','walk','run','brake','sprintturn','shield','jockey','fall','rise','handsidle','handsrun','handshold']
 const names=[...Object.keys(contacts),...moves]
 await run('action-strips',[names.join(',')],{
-  PROBE:'1', VIEWS:stills?'side,front,back':'none', CELL:process.env.CELL??'210',
+  PROBE:'1', NUMERIC_FRAMES:stills?'0':'1', VIEWS:stills?'side,front,back':'none', CELL:process.env.CELL??'210',
   AT:process.env.AT??'-12,-10,-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3,4,5,6,7,8,10,12,15,18,22,27,32,36',
 })
 const actions=[]
@@ -98,7 +101,7 @@ if (!process.env.SKIP_CARRIES) {
   // Put these longer tests in their own subfolder to preserve the stills.
   const path=folder+'/carries'
   const child=spawn(process.execPath,['tools/action-strips.mjs',path,possession.join(',')],{
-    stdio:'inherit',env:{...process.env,PROBE:'1',VIEWS:'none',AT:'-12,0,40,86'}
+    stdio:'inherit',env:{...process.env,PROBE:'1',NUMERIC_FRAMES:'1',VIEWS:'none',AT:'-12,0,40,86'}
   })
   const [code]=await once(child,'exit')
   assert.equal(code,0,'Long carries failed')

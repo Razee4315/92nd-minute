@@ -58,9 +58,9 @@ try {
     await page.waitForTimeout(400)
   }
   await page.evaluate(() => document.querySelector('#start').click())
-  await page.locator('#skip').waitFor()
-  await page.waitForTimeout(500)
-  await page.evaluate(() => document.querySelector('#skip').click())
+  // On a busy renderer the entrance may already have ended.
+  await page.locator('#skip:visible, #scorebug:visible').first().waitFor()
+  if (await page.locator('#skip').isVisible()) await page.evaluate(() => document.querySelector('#skip')?.click())
   await page.locator('#scorebug').waitFor()
   await page.waitForTimeout(400)
   // People, mountains and trees come a little later than the ground.
@@ -73,10 +73,13 @@ try {
   const all = ['idle', 'walk', 'run', 'sprintturn', 'brake', 'shield', 'jockey', 'fall', 'rise', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'chip', 'volley', 'firsttime', 'tackle', 'slide', 'block', 'intercept', 'header', 'headerrun', 'headerlow', 'headerduel',
     'receive', 'thigh', 'chest', 'throwin', 'dive', 'divelow', 'divehigh', 'catch', 'punt', 'throw', 'roll', 'handsidle', 'handsrun', 'handshold']
   for (const name of only ? only.split(',') : all) {
-    const out = await page.evaluate(async ([name, count, views, wish, cell, probe, clean]) => {
+    const out = await page.evaluate(async ([name, count, views, wish, cell, probe, clean, numeric]) => {
       const find = (file) => import(performance.getEntriesByType('resource').map((r) => r.name).find((n) => n.includes(`/src/${file}.ts`)))
       const [view, { renderer, camera, scene }, { neutral }, { byNumber }, { football }] = await Promise.all(['matchView', 'stage', 'match', 'arena', 'equipment'].map(find))
       const m = window.getFixture(), d = m.dir(0), G = d > 0 ? 105 : 0, h = 1 / 60
+      const draw = () => view.drawMatch(m, view.capture(m), 'Broadcast', neutral, false)
+      const { probeDraw } = numeric && probe && !views.length ? await import('/tools/probe-render.mjs') : {}
+      const drawFrame = probeDraw ? () => probeDraw(renderer, draw) : draw
       const {castFoul} = await find('foulScene')
       const p0 = m.players[0].pos.clone()
       const V = p0.constructor
@@ -263,7 +266,7 @@ try {
           camera.position.set(60 + d * 3, 1, 0)
           camera.lookAt(60, 1, 0)
           camera.updateMatrixWorld()
-          view.drawMatch(m, view.capture(m), 'Broadcast', neutral, false)
+          drawFrame()
         }
         const { group } = byNumber.get(s.number)
         const head = group.getObjectByName('Head') ?? group.getObjectByName('_Head')
@@ -379,7 +382,7 @@ try {
         camera.position.set(q.pos.x - q.face.z * 2.6, 1, q.pos.z + q.face.x * 2.6)
         camera.lookAt(q.pos.x, 0.9, q.pos.z)
         camera.updateMatrixWorld()
-        view.drawMatch(m, view.capture(m), 'Broadcast', neutral, false)
+        drawFrame()
         // The broadcast camera inflates all axes together. The instant
         // of a strike compresses one while preserving volume. Recover
         // zoom from the determinant so the contact sheet keeps the dent.
@@ -477,7 +480,7 @@ try {
       lines.push(`fastest planted boot ${slip.toFixed(1)} m/s (${slipAt})`)
       const sheetFrames = chosen.map(([i]) => i)
       return { trace:probe?{name,contact,trace,sheetFrames,views,cell,h}:null, image: views.length ? sheet.toDataURL('image/jpeg', 0.93) : null, text: (missed ? 'FAILED: it never happened. ' : '') + lines.join('\n   '), missed }
-    }, [name, Number(count), process.env.VIEWS==='none'?[]:(process.env.VIEWS ?? 'side,front,back').split(','), process.env.AT?.split(',').map(Number) ?? null, Number(process.env.CELL ?? 300), process.env.PROBE === '1', process.env.CLEAN === '1'])
+    }, [name, Number(count), process.env.VIEWS==='none'?[]:(process.env.VIEWS ?? 'side,front,back').split(','), process.env.AT?.split(',').map(Number) ?? null, Number(process.env.CELL ?? 300), process.env.PROBE === '1', process.env.CLEAN === '1', process.env.NUMERIC_FRAMES === '1'])
     if (out.trace) writeFileSync(`${folder}/${name}.json`, JSON.stringify(out.trace))
     if (out.image) writeFileSync(`${folder}/${name}.jpg`, Buffer.from(out.image.split(',')[1], 'base64'))
     console.log(`${name.padEnd(10)} ${out.text}`)

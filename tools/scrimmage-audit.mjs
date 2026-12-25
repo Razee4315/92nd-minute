@@ -41,6 +41,7 @@ export async function auditScrimmage({seed,hz,spacing,capture=false}) {
       const dt=s.time-(prev?.time??-1)
       const nearby=prev?.step===stats.frames-1 && dt>0.001 && dt<0.06 && prev.at.distanceTo(r.at)<.8
       const pose={...r,at:drawAt[i],clock:s.time,watch:s.ball,idle:1-smooth(r.pace/2.9),
+        velocity:s.owner<0?s.velocity:undefined,
         lead:m.owner===i,seed:s.seed,load:r.tackle,approach:s.owner<0&&(m.target===i||i===m.control&&m.receiving)?1:0,
         shotLoad:m.owner===i&&m.charge>=0?m.power:0,
         ballTarget:r.holding?s.ball:undefined,rival:rivals[i]<0||dist>=30?undefined:drawAt[rivals[i]],
@@ -51,7 +52,7 @@ export async function auditScrimmage({seed,hz,spacing,capture=false}) {
       const track=prev??{at:v(),values:bones.map(b=>b.quaternion.clone()),row:[],tape:[]}
       if(capture){
         if(!nearby)track.tape.length=0
-        const frame={...pose,at:pose.at.clone(),watch:s.ball.clone(),velocity:s.velocity.clone(),
+        const frame={...pose,at:pose.at.clone(),watch:s.ball.clone(),velocity:s.velocity.clone(),carried:s.owner>=0,
           face:p.face.clone(),rival:pose.rival?.clone(),ballTarget:pose.ballTarget?.clone()}
         track.tape.push(frame)
         if(track.tape.length>Math.ceil(hz*1.2))track.tape.shift()

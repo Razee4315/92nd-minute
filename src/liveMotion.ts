@@ -3964,13 +3964,13 @@ export function animateLive(
     if (onThigh) aux2.copy(live.watch)
     else aux2.copy(live.at).add(s.claimAt)
     for (let j = 0; j < 2; j++) {
+      clearSleeve(body, rig.receiving, j, aux2, aerialMeet, onThigh)
       if (afterNod && claimed === 'chest' && !jumped && dt > 0 && dt < .06) {
         // Carry the elbow pull of the header through the first beat of
         // the chest control instead of switching poses in one frame.
         for (let joint = arm[j] + 1; joint <= arm[j] + 2; joint++)
           hold(body, joint, qAux.fromArray(a.last, 3 + 4 * joint).normalize(), 26 * dt)
       }
-      clearSleeve(body, rig.receiving, j, aux2, aerialMeet, onThigh)
       if (rig.palms && aerialMeet > .5) {
         aux.subVectors(body.pos(arm[j] + 3), aux2)
         seatHand(rig.palms, a.fingers, body, j, aux2, aux, a.glove[j], dt, aerialMeet, true, true, true)

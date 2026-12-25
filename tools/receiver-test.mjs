@@ -29,13 +29,21 @@ try {
     localStorage.setItem('92.sound','off')
   })
   await p.goto(process.env.MATCH_URL??'http://127.0.0.1:4339/',{waitUntil:'domcontentloaded'})
-  for(const id of ['playMatch','next','start','skip'])await p.locator('#'+id).click()
+  for(const id of ['playMatch','next','start'])await p.locator('#'+id).click()
+  // On a software renderer the entrance can end between browser paints.
+  await p.locator('#skip:visible, #scorebug:visible').first().waitFor()
+  if (await p.locator('#skip').isVisible()) {
+    try { await p.locator('#skip').click({timeout:10000}) }
+    catch (err) { if (!(await p.locator('#scorebug').isVisible()) || await p.locator('#skip').isVisible()) throw err }
+  }
   await p.locator('#scorebug').waitFor()
   await p.evaluate(async()=>{
     const {pitch,freeze}=passFixture()
     freeze()
     const name=performance.getEntriesByType('resource').map(r=>r.name).find(n=>n.includes('/src/stage.ts'))
     const {scene,camera,renderer}=await import(name)
+    const {probeDraw}=await import('/tools/probe-render.mjs')
+    const step=(play,dt,paint)=>probeDraw(renderer,()=>play(dt),paint)
     const circle=scene.getObjectByName('Controlled player direction')
     const marker=document.querySelector('#marker')
     window.inspectPass=async({hz,yard,x,z,angle,run,shot,star})=>{
@@ -51,7 +59,12 @@ try {
       const record=()=>path.push([m.time-release,m.ball.p.x,m.ball.p.z,r.pos.x,r.pos.z,giver.pos.x,giver.pos.z]
         .map(value=>Math.round(value*1000)))
       for(let frame=0;frame<hz*3.5;frame++) {
-        play(1/hz)
+        // The first flight, mid-run and receipt stills all use real
+        // WebGL. Decide at render time, after this frame's physics.
+        const capture=()=>shot && (m.owner<0
+          ? active===0 || (m.time-release>.29 && !stills.run)
+          : release>=0)
+        step(play,1/hz,capture)
         if(m.phase!=='play'||m.dead||m.incident)break
         const fromStart=r.pos.clone().sub(start).dot(forward)
         if(m.control!==lastControl)switched++
@@ -135,8 +148,30 @@ try {
         m.ball.v.setScalar(0)
       }
       place()
-      for(let i=0;i<4;i++)play(1/30)
+      for(let i=0;i<4;i++)step(play,1/30)
       place()
+    }
+    // The game reads performance.now() for pass power. A 35 ms tap
+    // otherwise becomes a full-power hold if a CI frame takes a second.
+    // Advance the input clock with the same manually stepped pictures.
+    // Chromium still delivers the real keyboard events and key repeat rules.
+    window.beginHold=()=>{
+      const start=performance.now(),original=Object.getOwnPropertyDescriptor(performance,'now')
+      let elapsed=0
+      Object.defineProperty(performance,'now',{configurable:true,value:()=>start+elapsed})
+      window.stepHold=({hz,duration})=>{
+        const {play}=passFixture()
+        const count=Math.round(hz*duration/1000)
+        for(let j=1;j<=count;j++) {
+          elapsed=duration*j/count
+          step(play,1/hz)
+        }
+        elapsed=duration
+      }
+      window.endHold=()=>{
+        if(original)Object.defineProperty(performance,'now',original)
+        else delete performance.now
+      }
     }
     window.enterGround=async([g,w])=>{
       pitch.setGround(g,w)
@@ -169,22 +204,26 @@ try {
       if(Math.abs(Math.sin(angle))>.5)keys.push(Math.sin(angle)>0?'ArrowDown':'ArrowUp')
       for(const k of keys)await p.keyboard.down(k)
       const duration=yard>25?325:yard>16?168:35
-      const began=Date.now()
-      await p.keyboard.down('s')
-      await p.evaluate(({hz,duration})=>{
-        const {play}=passFixture()
-        for(let j=0;j<Math.round(hz*duration/1000);j++)play(1/hz)
-      },{hz:args.hz,duration})
-      await p.waitForTimeout(Math.max(0,duration+began-Date.now()))
-      await p.keyboard.up('s')
+      await p.evaluate(()=>beginHold())
+      try {
+        const began=Date.now()
+        await p.keyboard.down('s')
+        await p.evaluate(a=>stepHold(a),{hz:args.hz,duration})
+        await p.waitForTimeout(Math.max(0,duration+began-Date.now()))
+        await p.keyboard.up('s')
+      } finally {
+        await p.evaluate(()=>endHold())
+      }
       const {trace,stills,path,...info}=await p.evaluate(a=>inspectPass(a),args)
       for(const k of keys)await p.keyboard.up(k)
       const desc=g+'-'+weather+'-'+i
-      const row={desc,hz:args.hz,...info}
+      const row={desc,hz:args.hz,holdMs:duration,...info}
       rows.push(row)
       console.log(desc,JSON.stringify({step:info.firstStep.toFixed(2),peak:info.maxAway.toFixed(2),minAim:info.minAim.toFixed(4),switch:info.onSwitch,
         got:info.received,checked:info.checked,held:info.held,active:info.active,cropped:info.offCamera,worst:info.worstScreen.toFixed(2),dead:info.dead}))
       if(folder) {
+        if(args.shot)for(const key of ['switch','run','touch'])
+          assert.ok(stills[key]?.startsWith('data:image/jpeg;base64,'),'Missing '+key+' image for '+desc)
         for(const [key,image] of Object.entries(stills))writeFileSync(folder+'/'+desc+'-'+key+'.jpg',Buffer.from(image.split(',')[1],'base64'))
         writeFileSync(folder+'/'+desc+'.json',JSON.stringify({...row,trace,path}))
       }
@@ -192,6 +231,7 @@ try {
   }
   if(folder)writeFileSync(folder+'/play.json',JSON.stringify(rows,null,2))
   assert.deepEqual(errors,[])
+  assert.equal(rows.length,indices.length*routes.length,'Incomplete receiver grid')
   for(const r of rows){
     assert(r.onSwitch===9&&r.switched===1&&r.absent===0&&r.received===9,'Bad handover '+r.desc)
     assert(r.firstStep<.05&&r.maxAway<.2,'Ran away '+r.desc)

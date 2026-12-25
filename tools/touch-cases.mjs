@@ -41,9 +41,12 @@ export async function playCases({cases,photo,size}) {
     }
     for(const [i,p] of c.tape.entries()) {
       for(const field of ['at','watch','velocity','ballTarget','face','rival'])if(p[field])p[field]=vector(p[field])
+      const ballVelocity=p.velocity
+      if(p.carried) p.velocity=undefined
       // Make discontinuous test cases start with fresh motion state.
       if(!i)actor(-1.3,{...p,clock:p.clock-1})
       actor(-1.3,p)
+      p.velocity=ballVelocity
       const f=i+tail-c.tape.length
       const dt=i?p.clock-c.tape[i-1].clock:0
       let worst=0,which=''

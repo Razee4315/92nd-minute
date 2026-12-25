@@ -24,8 +24,11 @@ export function replayCases(rig, cases, { tail = 6, details = false } = {}) {
     for (const [i, input] of c.tape.entries()) {
       const p = { ...input }
       for (const key of vectorFields) if (p[key]) p[key] = new Vector3().copy(p[key])
+      const ballVelocity = p.velocity
+      if (p.carried) p.velocity = undefined
       if (!i) actor(-1.3, { ...p, clock: p.clock - 1 })
       actor(-1.3, p)
+      p.velocity = ballVelocity
       // Start the angle measurement one pose before the requested window.
       if (i < c.tape.length - tail - 1) continue
       const dt = i ? p.clock - c.tape[i-1].clock : 0

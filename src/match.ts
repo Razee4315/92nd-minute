@@ -2391,7 +2391,13 @@ export class Match {
   }
   /** Takes a kick out of the books that was started and never happened. */
   private unkick() {
-    const { xg } = this.pending!, s = this.stats[this.holder.team]
+    const { xg, free } = this.pending!, s = this.stats[this.holder.team]
+    // A queued first-time kick reserves the receiver before the touch.
+    // If he never gets there, the incoming pass wasn't completed either.
+    if (free?.counted) {
+      s.completed--
+      if (this.prevPasser >= 0) this.playerMetrics[this.prevPasser].passesCompleted--
+    }
     if (this.shot) {
       s.shots--
       s.xg = Math.max(0, s.xg - xg)
@@ -2438,10 +2444,6 @@ export class Match {
     for (const q of this.players) if (this.reaches(q, team, _strike, h)) beaten = true
     if (!beaten) return
     this.unkick()
-    if (free.counted) {
-      this.stats[team].completed--
-      if (this.prevPasser >= 0) this.playerMetrics[this.prevPasser].passesCompleted--
-    }
     this.lastTouch = free.lastTouch
     this.possession = free.possession
     this.intendedPass = free.intended
@@ -3207,6 +3209,9 @@ export class Match {
     }
     if (!Number.isFinite(first)) return
     p.connected = true
+    // A sliding boot can win the ball or foul its carrier during the
+    // wind-up. Undo only a kick that hasn't reached the ball yet.
+    if (this.pending) this.unkick()
     if (victim) {
       p.slideSpeed *= 0.22
       const rear = victim.face.dot(p.face) > 0.53
@@ -3244,7 +3249,6 @@ export class Match {
           : 'Free kick'
       this.reason = rear ? 'Challenge from behind' : 'Late challenge'
       this.cancelInput()
-      this.pending = null
       this.shot = false
       // Momentum continues after the whistle. Keep the restart at the contact
       // point even while the ball rolls clear and both players recover.
@@ -6234,7 +6238,7 @@ export class Match {
     if (this.elapsed < this.halfEnd) return false
     this.phase = this.half === 1 ? 'interval' : 'full'
     this.charge = -1
-    this.pending = null
+    if (this.pending) this.unkick()
     if (this.phase === 'interval') this.applyChanges()
     this.tickSounds.push(this.half === 1 ? 'half' : 'end')
     return true

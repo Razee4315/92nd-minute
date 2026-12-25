@@ -152,6 +152,7 @@ const stud = new V(), vertical = new V(0, 1, 0)
 const contactSlope = [new V(), new V(), new V()]
 const turfSlope = [new V(), new V(), new V()]
 const savedLeg = [new Quaternion(), new Quaternion(), new Quaternion()]
+const beforeBounce = [new Quaternion(), new Quaternion(), new Quaternion()]
 const delta = new Quaternion(), jointAxis = new V()
 const surfaceWeights = new V()
 type LegFrame = { thigh: Quaternion; calf: Quaternion; foot: Quaternion }
@@ -198,18 +199,19 @@ export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball:
   // A sharp bounce can put the centre of the ball *inside* the bent
   // knee. The closest triangle then points the wrong way. Back off
   // along this frame's swing before solving the outside surface.
-  if (kneeNear && body.pos(hip + 1).distanceToSquared(ball) < .11 ** 2) {
+  let floorLimit = -Infinity
+  if (playing && kneeNear && body.pos(hip + 1).distanceToSquared(ball) < .11 ** 2) {
     const q = body.q[hip]
     const start = body.pos(hip + 1).distanceToSquared(ball)
     const floor = lowestStud(body, foot, support)
-    delta.copy(q)
-    q.rotateTowards(previous.thigh, .36)
+    for (let k = 0; k < 3; k++) beforeBounce[k].copy(body.q[hip + k])
+    q.rotateTowards(previous.thigh, .22)
     body.touch(hip)
     if (body.pos(hip + 1).distanceToSquared(ball) <= start ||
-        lowestStud(body, foot, support) < Math.min(floor, -.001)) {
-      q.copy(delta)
+        lowestStud(body, foot, support) < Math.min(floor, -.025)) {
+      q.copy(beforeBounce[0])
       body.touch(hip)
-    }
+    } else floorLimit = Math.min(floor, -.001)
   }
   // A bent knee exposes the seam between the calf and shorts. Select
   // the closest skin patch, keeping the planted foot on the turf.
@@ -222,7 +224,7 @@ export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball:
       gap = knee
     } else gap = probe(body, patch, ball)
   }
-  if (gap > (playing ? .23 : 0) || Math.abs(gap) < .002) return
+  if (floorLimit === -Infinity && (gap > (playing ? .23 : 0) || Math.abs(gap) < .002)) return
   let floor = lowestStud(body, foot, support)
   for (let iteration = 0; iteration < 6; iteration++) {
     // d(position) / d(rotation) dotted with each surface normal.
@@ -288,6 +290,12 @@ export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball:
     gap = next
     floor = below
     if (Math.abs(gap) < .001 && floor >= -.0004) break
+  }
+  // An intermediate tilt may have lowered the toe. Only commit the
+  // recovery if the final, constrained pose also cleared the ground.
+  if (floor < floorLimit) {
+    for (let k = 0; k < 3; k++) body.q[hip + k].copy(beforeBounce[k])
+    body.touch(hip)
   }
 }
 
