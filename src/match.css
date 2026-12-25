@@ -38,6 +38,10 @@ body:has(.match) canvas {
 }
 
 /* Score */
+#scorebug,
+.match nav {
+  flex: none;
+}
 #scorebug {
   display: flex;
   align-items: stretch;
@@ -184,6 +188,12 @@ body:has(.match) canvas {
   font-weight: 800;
   font-stretch: 108%;
 }
+#notice :is(kbd, .face, .disc),
+#coach :is(kbd, .face, .disc) {
+  margin: -4px 1px;
+  vertical-align: middle;
+}
+#flightControls small:empty,
 #notice span:empty {
   display: none;
 }
@@ -358,24 +368,89 @@ body:has(.match) canvas {
   justify-content: flex-end;
   gap: 6px;
   max-width: 42%;
-}
-/* Once the keys are familiar they step back. Pausing always lists them. */
-#shortcuts {
   transition: opacity 0.6s;
 }
+/* Once the keys are familiar they step back. Pausing always lists them. */
 #shortcuts.quiet {
   opacity: 0.38;
 }
-#shortcuts span {
+#shortcuts span:not(.sr) {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 10px 4px 4px;
+  min-height: 30px;
+  padding: 3px 10px 3px 4px;
   border-radius: var(--radius);
   background: var(--plate);
   font-size: 14px;
   font-weight: 600;
   line-height: 1;
+}
+#shortcuts.first span:not(.sr) {
+  min-height: 38px;
+  padding: 4px 13px 4px 5px;
+  font-size: 17px;
+}
+/* The key that the tip at the top is about. */
+[data-lesson='move'] #shortcuts [data-lesson='move'],
+[data-lesson='pass'] #shortcuts [data-lesson='pass'],
+[data-lesson='shoot'] #shortcuts [data-lesson='shoot'],
+[data-lesson='tackle'] #shortcuts [data-lesson='tackle'],
+[data-lesson='switch'] #shortcuts [data-lesson='switch'] {
+  color: var(--ink);
+  background: var(--turquoise);
+}
+.match:not([data-lesson='']) #shortcuts {
+  opacity: 1;
+}
+
+/* Buttons drawn into words: the four of a controller with one lit, and the round ones on the glass. */
+.face svg {
+  width: 26px;
+  height: 26px;
+  fill: #f4efe44d;
+  stroke: none;
+}
+.face .lit {
+  fill: var(--saffron);
+}
+.face,
+.disc {
+  display: inline-grid;
+  place-items: center;
+}
+#coach .face svg {
+  fill: #14201c40;
+}
+#coach .face .lit {
+  fill: var(--ink);
+}
+[data-lesson] #shortcuts [data-lesson] .face .lit {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+.disc {
+  width: 27px;
+  height: 27px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--saffron);
+}
+.disc:is(.pass, .swap) {
+  background: var(--turquoise);
+}
+.disc svg {
+  width: 17px;
+  height: 17px;
+}
+#coach kbd {
+  display: inline-grid;
+  color: var(--limewash);
+  background: var(--ink);
+}
+:is(#notice, #shortcuts) kbd {
+  display: inline-grid;
 }
 
 /* Set pieces keep the middle of the frame clear, flag to far post. */
@@ -386,7 +461,7 @@ body:has(.match) canvas {
   left: var(--edge);
   transform: none;
   justify-content: flex-start;
-  max-width: 31vw;
+  max-width: 37vw;
 }
 .match.setPiece #strength {
   top: calc(var(--under-bar) + 6px);
@@ -397,9 +472,8 @@ body:has(.match) canvas {
   width: min(25vw, 260px);
 }
 
-/* Full time: the photograph tells the result, the sheet gives the numbers. */
+/* Full time: a picture of the match just played tells the result, the sheet gives the numbers. */
 .match[data-scene='summary'] {
-  --shot: url('/ui/draw.webp');
   --sheet: clamp(430px, 43vw, 760px);
   display: flex;
   overflow-y: auto;
@@ -407,35 +481,25 @@ body:has(.match) canvas {
   touch-action: pan-y;
   background: #2f332f;
 }
-.match[data-scene='summary']::before {
-  content: '';
+#resultPhoto {
   position: fixed;
-  inset: 0 0 0 var(--sheet);
+  top: 0;
+  right: 0;
   z-index: -1;
-  background: var(--shot) var(--at, 60% 30%) / cover;
+  display: none;
+  width: calc(100% - var(--sheet));
+  height: 100%;
+  object-fit: cover;
 }
-.match:is([data-result='win'], [data-result='title']) {
-  --at: 71% 30%;
-  --shot: url('/ui/result-win-s.webp');
+[data-scene='summary'] #resultPhoto {
+  display: block;
 }
-.match[data-result='loss'] {
-  --at: 82% 30%;
-  --shot: url('/ui/result-loss-s.webp');
+/* No frame to be had: the ground itself, as the menu shows it. */
+#resultPhoto.empty {
+  background: url('/ui/places/skardu-sunny.webp') center / cover;
 }
-.match[data-result='half'] {
-  --at: 92% 40%;
-  --shot: url('/ui/dressing-s.webp');
-}
-@media (min-width: 1100px) {
-  .match:is([data-result='win'], [data-result='title']) {
-    --shot: url('/ui/result-win.webp');
-  }
-  .match[data-result='loss'] {
-    --shot: url('/ui/result-loss.webp');
-  }
-  .match[data-result='half'] {
-    --shot: url('/ui/dressing.webp');
-  }
+[data-ground='night'] #resultPhoto.empty {
+  background-image: url('/ui/places/night-sunny.webp');
 }
 .match[data-scene='summary'] header {
   display: none;
@@ -473,18 +537,6 @@ body:has(.match) canvas {
 }
 [data-result='title'] #summary h2 {
   font-size: clamp(36px, min(5.3vw, 12dvh), 96px);
-}
-#halfTeam {
-  order: 1;
-}
-#cupPhoto {
-  position: absolute;
-  z-index: 1;
-  left: calc(100% - 40px);
-  bottom: 3dvh;
-  width: auto;
-  height: min(62dvh, 34vw);
-  pointer-events: none;
 }
 #summary .fixture {
   display: grid;
@@ -641,19 +693,24 @@ body:has(.match) canvas {
 #report b:last-child {
   text-align: right;
 }
-#resultActions,
-.matchActions {
-  display: flex;
-  flex-wrap: wrap;
+#resultActions {
+  display: grid;
   gap: 8px;
 }
+/* Three side by side, or two and two when there is a goal to watch as well. */
 .matchActions {
-  flex: 1 1 100%;
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 8px;
+}
+.matchActions:has(#halfTeam:not([hidden])):has(#again:not([hidden])) {
+  grid-auto-flow: row;
+  grid-template-columns: 1fr 1fr;
 }
 #summary button {
-  flex: 1 1 auto;
   min-height: 52px;
-  padding: 0 14px;
+  padding: 0 10px;
   color: var(--ink);
   background: var(--plaster);
 }
@@ -661,7 +718,6 @@ body:has(.match) canvas {
   background: #d8cfbb;
 }
 #summary #continue {
-  flex: 1 1 100%;
   min-height: 58px;
   background: var(--turquoise);
   font-size: 20px;
@@ -680,7 +736,7 @@ body:has(.match) canvas {
   @keyframes sheetIn {
     from { transform: translateX(-30px); opacity: 0; }
   }
-  .match:is([data-result='win'], [data-result='title'])[data-scene='summary']::before {
+  .match:is([data-result='win'], [data-result='title']) #resultPhoto {
     animation: settle 1.1s var(--ease);
   }
   @keyframes settle {
@@ -717,6 +773,14 @@ body:has(.match) canvas {
 #pauseList small {
   display: block;
 }
+/* Nothing behind this one at the moment, and its small line says why. */
+#pauseList button:disabled {
+  background: #ece6d9;
+  opacity: 1;
+}
+#pauseList button:disabled :is(b, svg) {
+  opacity: 0.45;
+}
 #pauseList b {
   font-size: 18px;
   font-weight: 750;
@@ -727,6 +791,37 @@ body:has(.match) canvas {
   font-size: 14px;
   font-weight: 500;
   font-stretch: 100%;
+}
+/* What chooses and what goes back, once somebody steers without a pointer. */
+.steerHint {
+  display: none;
+}
+:root[data-steer] .steerHint {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 24px 12px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1;
+  white-space: pre;
+}
+.steerHint kbd {
+  display: inline-grid;
+  color: var(--limewash);
+  background: var(--ink-soft);
+}
+.steerHint .face svg {
+  width: 22px;
+  height: 22px;
+  fill: #14201c40;
+}
+.steerHint .face .lit {
+  fill: var(--ink);
+}
+#summary .steerHint {
+  padding: 4px 0 0;
 }
 #leave p {
   padding: 6px 0 10px;
@@ -759,7 +854,7 @@ body:has(.match) canvas {
   font-weight: 750;
   color: var(--ink-soft);
 }
-#menu :is(.guidePage, #options) > h3:first-of-type {
+#menu :is(.guidePage > h3:first-of-type, #options > section:first-child h3) {
   margin-top: 6px;
 }
 .guidePage ul {
@@ -869,18 +964,16 @@ body:has(.match) canvas {
   color: var(--ink-soft);
 }
 
-/* First-match tips: one line, out of the way of the ball. */
+/* First-match tips stand in the bar at the top, between the score and the buttons. Only the crowd is behind them. */
 #coach {
-  position: absolute;
-  top: calc(var(--under-bar) + 6px);
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 14px;
-  width: max-content;
-  max-width: min(92vw, 640px);
-  padding: 4px 4px 4px 16px;
+  gap: 4px;
+  min-width: 0;
+  height: 46px;
+  margin: -1px auto;
+  padding: 0 1px 0 15px;
   border-radius: var(--radius);
   color: var(--ink);
   background: var(--limewash);
@@ -888,27 +981,59 @@ body:has(.match) canvas {
   font-weight: 650;
   line-height: 1.25;
 }
+#coach:not([hidden]) + nav {
+  margin-left: 0;
+}
+.match header {
+  gap: 10px;
+}
 #coach button {
   flex: none;
+  width: 44px;
   min-height: 44px;
-  padding: 0 14px;
-  color: var(--ink);
-  background: var(--plaster);
-  font-size: 14px;
+  padding: 0;
+  color: var(--ink-soft);
+  background: none;
 }
-#notice:not([hidden]) + #coach {
-  margin-top: 48px;
+/* One line of a sheet: what it is on the left, the choice on the right. */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
 }
-#teamSheet label {
-  min-height: 48px;
+#teamSheet .row {
+  min-height: 50px;
   font-weight: 650;
 }
-#teamSheet label + #lineup {
-  margin: 8px 0 10px;
+.segments {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 5px;
+  background: var(--plaster);
 }
-#teamSheet #reserve {
-  min-width: 0;
-  max-width: 65%;
+.segments button {
+  min-height: 42px;
+  padding: 0 13px;
+  border-radius: 3px;
+  background: none;
+  font-size: 15px;
+  font-stretch: 98%;
+  white-space: nowrap;
+}
+.segments [aria-checked='true'] {
+  color: var(--ink);
+  background: var(--turquoise);
+  font-weight: 750;
+}
+#reserveName {
+  min-height: 46px;
+  padding: 0 10px 0 14px;
+}
+#teamSheet .row + #lineup {
+  margin: 8px 0 10px;
 }
 #lineup {
   position: relative;
@@ -982,9 +1107,6 @@ body:has(.match) canvas {
   font-size: 14px;
   color: var(--ink-soft);
 }
-#options select {
-  min-width: 150px;
-}
 #options input {
   margin-left: auto;
 }
@@ -1001,9 +1123,24 @@ body:has(.match) canvas {
   max-height: 32px;
   object-fit: contain;
 }
-#menu #options h3 {
-  min-height: 0;
-  border: 0;
+#options > section {
+  break-inside: avoid;
+}
+#options > section > :not(h3) {
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  width: 100%;
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+}
+#options a {
+  font-weight: 600;
+}
+@media (hover: hover) {
+  #options a:hover {
+    color: #1f5f96;
+  }
 }
 
 /* Phones use the whole height. */
@@ -1038,12 +1175,28 @@ body:has(.match) canvas {
     margin-bottom: 4px;
     font-size: 16px;
   }
-  .match #options > * {
+  #options > section > :not(h3) {
     min-height: 48px;
   }
-  .match #options select {
-    min-width: 0;
-    max-width: 58%;
+  .segments button {
+    padding: 0 10px;
+    font-size: 14px;
+  }
+}
+/* Four choices need the whole width of a narrow phone. */
+@media (max-width: 480px) {
+  .row:has(.segments) {
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+  }
+  #options .row:has(.segments) {
+    padding-top: 8px;
+  }
+  .segments {
+    flex: 1 1 100%;
+  }
+  .segments button {
+    flex: 1 1 auto;
   }
 }
 @media (max-height: 560px) and (min-width: 500px) {
@@ -1061,6 +1214,56 @@ body:has(.match) canvas {
     min-height: 58px;
     padding: 6px 12px;
     gap: 12px;
+  }
+  /* The way out and the way back are at the top. The low screen belongs to the page. */
+  #menu:is([data-view='guide'], [data-view='settings'], [data-view='team']) .menuFoot {
+    display: none;
+  }
+  #options {
+    columns: 2;
+    column-gap: 26px;
+  }
+  #menu #options > section:nth-child(n) h3 {
+    margin: 2px 0 0;
+  }
+  #options > section > :not(h3) {
+    min-height: 42px;
+  }
+  /* A full name stays on one line on the sheet of substitutes. */
+  #menu .choice[data-kind='rows'] .choiceList button {
+    grid-template-columns: 16em minmax(0, 1fr);
+  }
+  #teamSheet .segments button {
+    padding: 0 8px;
+  }
+  #playerDetails {
+    margin-top: 6px;
+  }
+  #options .row:has(.segments) {
+    flex-wrap: wrap;
+    padding: 3px 0;
+  }
+  #options .segments {
+    flex: 1 1 auto;
+  }
+  #options .segments button {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+  #teamSheet:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 0 20px;
+  }
+  #teamSheet #lineup {
+    grid-area: 1 / 1 / 4 / 2;
+    height: auto;
+    min-height: 264px;
+    margin: 4px 0;
+  }
+  #teamSheet .row {
+    min-height: 48px;
   }
   .match #pauseList b {
     font-size: 16px;
@@ -1080,31 +1283,40 @@ body:has(.match) canvas {
   }
 }
 
-/* Phones: thumbs take the corners, so the map and notes move up. */
+/* Thumbs take the corners, so the map and notes move up. */
+[data-hands='touch'] :is(#shortcuts, #who) {
+  display: none;
+}
+[data-hands='touch'] #tacticBadge {
+  position: fixed;
+  top: var(--under-bar);
+  right: var(--edge);
+  z-index: 2;
+  font-size: 13px;
+}
+[data-hands='touch'] #pitchMap {
+  width: 125px;
+}
+[data-hands='touch'] #notice {
+  font-size: 15px;
+  padding: 6px 12px 7px;
+}
 @media (any-pointer: coarse), (max-width: 890px) {
-  #shortcuts,
-  #who {
-    display: none;
-  }
-  #tacticBadge {
-    position: fixed;
-    top: var(--under-bar);
-    right: var(--edge);
-    z-index: 2;
-    font-size: 13px;
-  }
-  #pitchMap {
-    width: 125px;
-  }
-  #notice {
-    font-size: 15px;
-    padding: 6px 12px 7px;
-  }
   /* Above the action: a thumb on Shoot must never hide the shooter behind their own power bar. */
   #strength {
     top: calc(var(--under-bar) + 6px);
     bottom: auto;
     width: min(300px, 44vw);
+  }
+}
+/* A small window with a keyboard: the keys matter more than the name, which the player wears already. */
+@media (max-width: 890px) {
+  #who {
+    display: none;
+  }
+  #shortcuts {
+    max-width: calc(50% - 70px);
+    margin-left: auto;
   }
 }
 @media (max-height: 540px) {
@@ -1130,12 +1342,14 @@ body:has(.match) canvas {
     width: 10px;
     height: 18px;
   }
-  #pitchMap {
+  #onPitch #pitchMap {
     width: 96px;
   }
-  #notice {
-    top: var(--under-bar);
+  #onPitch #notice {
     font-size: 14px;
+  }
+  .match:not(.penaltyDuel) #notice {
+    top: var(--under-bar);
   }
   .match.setPiece #strength {
     top: var(--under-bar);
@@ -1148,13 +1362,18 @@ body:has(.match) canvas {
     max-width: min(56vw, 440px);
   }
   #coach {
-    top: var(--under-bar);
-    max-width: 62vw;
-    padding: 2px 2px 2px 12px;
-    font-size: 14px;
+    max-width: 330px;
+    padding-left: 11px;
+    font-size: 13.5px;
+    line-height: 1.2;
   }
-  #notice:not([hidden]) + #coach {
-    margin-top: 40px;
+  #coach .disc {
+    width: 20px;
+    height: 20px;
+  }
+  #coach .disc svg {
+    width: 13px;
+    height: 13px;
   }
 }
 @media (max-aspect-ratio: 1/1) {
@@ -1196,11 +1415,15 @@ body:has(.match) canvas {
   .match nav {
     gap: 5px;
   }
+  /* Little room at the top, and the camera is in Settings too. */
+  #view {
+    display: none;
+  }
   .match:not([data-scene='menu']) nav button {
     width: 40px;
     min-height: 40px;
   }
-  #pitchMap {
+  #onPitch #pitchMap {
     position: fixed;
     top: calc(var(--bar-top) + 50px);
     bottom: auto;
@@ -1208,18 +1431,31 @@ body:has(.match) canvas {
     transform: none;
     width: 100px;
   }
-  #notice {
+  #onPitch #notice {
     top: calc(var(--under-bar) + 70px);
   }
-  .match.setPiece #notice {
+  .match.setPiece #onPitch #notice {
     top: calc(var(--under-bar) + 6px);
     font-size: 13px;
   }
+  /* Beside the map, where only the stand is. */
   #coach {
-    top: calc(var(--under-bar) + 70px);
-    width: calc(100vw - 2 * var(--edge));
+    position: absolute;
+    top: 50px;
+    right: 0;
+    left: 108px;
+    height: 65px;
+    margin: 0;
     justify-content: space-between;
     font-size: 15px;
+  }
+  #coach:not([hidden]) + nav {
+    margin-left: auto;
+  }
+  #onPitch #tacticBadge {
+    top: calc(var(--under-bar) + 64px);
+    right: auto;
+    left: var(--edge);
   }
   #notice.keeper {
     max-width: 75vw;
@@ -1246,8 +1482,9 @@ body:has(.match) canvas {
 
 /* Results on tall and short screens */
 @media (max-aspect-ratio: 1/1) {
-  .match[data-scene='summary']::before {
-    inset: 0 0 55%;
+  #resultPhoto {
+    width: 100%;
+    height: calc(33dvh + 16px);
   }
   .match[data-scene='summary'] {
     background: var(--limewash);
@@ -1267,13 +1504,6 @@ body:has(.match) canvas {
     height: 16px;
     background: var(--course) left / auto 100% repeat-x;
   }
-  #cupPhoto {
-    left: auto;
-    right: var(--edge);
-    bottom: auto;
-    top: -20dvh;
-    height: 24dvh;
-  }
   #summary h2 {
     font-size: clamp(40px, 13vw, 96px);
   }
@@ -1283,6 +1513,11 @@ body:has(.match) canvas {
   }
   #finalScore {
     font-size: clamp(34px, 9.5vw, 76px);
+  }
+  #summary .matchActions button {
+    padding: 0 4px;
+    font-size: 15px;
+    white-space: nowrap;
   }
   #resultActions {
     position: sticky;
@@ -1366,25 +1601,20 @@ body:has(.match) canvas {
   }
   #resultActions {
     grid-column: 1 / 3;
-  }
-  #resultActions,
-  .matchActions {
-    flex-wrap: nowrap;
+    grid-template-columns: minmax(170px, 1fr) auto;
     gap: 6px;
   }
-  #halfTeam {
-    flex: 0 1 auto;
+  #resultActions .matchActions {
+    grid-auto-columns: auto;
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    gap: 6px;
   }
   #summary button,
   #summary #continue {
-    flex: 1 1 auto;
     min-height: 44px;
     font-size: 15px;
     white-space: nowrap;
-  }
-  #cupPhoto {
-    height: 76dvh;
-    left: calc(100% - 26px);
   }
 }
 

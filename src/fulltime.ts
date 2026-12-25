@@ -203,6 +203,22 @@ function travel(a: V, b: V, time: number, begin: number, quick: number) {
 let lastMatch: Match | undefined
 let lastTime = Infinity
 
+/** Sets the scene for one still picture of the result and says which second of it to draw: the cup, the
+    winners once they are all together, or a beaten man of his own when the player has lost. */
+export function bestMoment(m: Match, champions = false) {
+  const [a, b] = m.stats.map((s) => s.goals)
+  const winner = champions ? 0 : a === b ? -1 : a > b ? 0 : 1
+  resetPitchEffects()
+  settle(m, winner, champions)
+  // fullTime() goes on from here instead of drawing lots again.
+  lastMatch = m
+  lastTime = 0
+  if (champions) return liftAt + 1.3
+  if (style === 2) style = 1
+  reel = [[gatherAt, winner < 0 ? 'meet' : winner ? 'beaten' : 'group']]
+  return gatherAt + (winner < 0 ? 1.5 : winner ? 1.9 : 7)
+}
+
 export function fullTime(m: Match, time: number, champions = false) {
   const [a, b] = m.stats.map((s) => s.goals)
   const winner = champions ? 0 : a === b ? -1 : a > b ? 0 : 1
