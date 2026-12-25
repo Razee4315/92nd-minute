@@ -651,7 +651,7 @@ export function stepFoul(scene: FoulScene, players: Body[], referee: Official, h
         }
       }
     }
-    wish.clampLength(0, 4.3)
+    wish.clampLength(0, n < 0 ? 4.3 : Math.max(4.3, p.marks[n].pace))
     q.vel.lerp(wish, 1 - Math.exp(-h * (left > 2 ? 3.2 : 5)))
     if (q.vel.lengthSq() < 0.0025) q.vel.setScalar(0)
     q.pos.addScaledVector(q.vel, h)

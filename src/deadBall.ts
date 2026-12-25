@@ -81,7 +81,12 @@ export function castDead(m: DeadStart): DeadBall {
   const spot = new V(m.x, 0, m.z)
   const go = (i: number, t: number, x: number, z: number, pace: number) =>
     parts[i].marks.push({ t, x: cap(x, 0.6, 104.4), z: cap(z, -33.4, 33.4), pace })
-  const length = deadSeconds[cause]
+  const taker = players[m.taker]
+  // Long enough for him to run to the ball, so that he is there when the next picture shows him.
+  const lineZ = m.kind === 'Throw-in' ? Math.sign(m.z) * 34.02 : m.z
+  const need = taker ? Math.hypot(taker.pos.x - m.x, taker.pos.z - lineZ) : 0
+  const length = m.kind === 'Throw-in' || m.kind === 'Corner'
+    ? Math.max(deadSeconds[cause], cap(0.35 + need / 5.2 + 0.5, 1.5, 3.2)) : deadSeconds[cause]
   const scene: DeadBall = {
     offender: -1, victim: -1, card: null, at: spot.clone(), age: 0, version: Math.floor(random() * 6), heat: m.heat, parts, official, up: 0, miracle: false,
     kind: m.kind, team, x: m.x, z: m.z, reason: m.reason, taker: m.taker, cause, by, other, length, from: m.from,
@@ -164,8 +169,9 @@ export function castDead(m: DeadStart): DeadBall {
     const i = p.i
     parts[i].stun = p.stun
     if (i === m.taker) {
-      const pace = cap(gap(p.pos, spot) / Math.max(0.8, length - 0.5), 1.5, 4.1)
-      go(i, i === by ? 0.9 : 0.35, m.x - d * (m.kind === 'Goal kick' ? 1.9 : 0.5), m.z, pace)
+      const pace = cap(need / Math.max(0.6, length - (i === by ? 1.45 : 1)), 1.5, 5.6)
+      if (m.kind === 'Throw-in') parts[i].marks.push({ t: i === by ? 0.8 : 0.35, x: cap(m.x, 0.6, 104.4), z: lineZ, pace })
+      else go(i, i === by ? 0.9 : 0.35, m.x - d * (m.kind === 'Goal kick' ? 1.9 : 0.5), m.z, pace)
       continue
     }
     // The man it is about has nowhere to be until everyone has seen him.

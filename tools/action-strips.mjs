@@ -60,7 +60,7 @@ try {
   await page.waitForTimeout(400)
   await page.evaluate(() => { window.requestAnimationFrame = () => 0 })
   await page.waitForTimeout(250)
-  const all = ['run', 'sprintturn', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'volley', 'tackle', 'slide', 'header', 'headerrun', 'headerlow',
+  const all = ['run', 'sprintturn', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'volley', 'firsttime', 'tackle', 'slide', 'block', 'intercept', 'header', 'headerrun', 'headerlow', 'headerduel',
     'receive', 'thigh', 'chest', 'throwin', 'dive', 'divelow', 'divehigh', 'catch', 'punt', 'throw', 'handsidle', 'handsrun', 'handshold']
   for (const name of only ? only.split(',') : all) {
     const out = await page.evaluate(async ([name, count, views]) => {
@@ -165,15 +165,19 @@ try {
         shot: kick('normal'),
         finesse: kick('finesse'),
         driven: kick('driven'),
-        volley: [() => { const q = drop(9, G - d * 12, 0, 12, 0.5, 1); m.firstTouch = null; return q }, () => ({}), 'kick', (i) => { if (i === 20) m.press('shot', { ...neutral, x: d }); if (i === 40 && m.charge >= 0) m.release() }],
+        volley: [() => { const q = drop(9, G - d * 12, 0, 12, 0.8, 1); m.firstTouch = null; return q }, () => ({}), 'kick', (i) => { if (i === 20) m.press('shot', { ...neutral, x: d }); if (i === 40 && m.charge >= 0) m.release() }],
+        firsttime: [() => { const q = m.players[9]; q.pos.set(G - d * 14, 0, 0); q.stun = 0; loose([G - d * 13, 0.11, -13], [0, 0, 13], 9); q.face.set(d * 0.7, 0, -0.7).normalize(); return q }, () => ({}), 'kick', (i) => { if (i === 14) m.press('shot', { ...neutral, x: d }); if (i === 30 && m.charge >= 0) m.release() }],
+        block: [() => { own(9, G - d * 20, 0); const q = m.players[14]; q.pos.set(G - d * 16.2, 0, 0.3); q.stun = 0; q.face.set(-d, 0, 0); return q }, () => ({}), 'blocked', (i) => { m.players[14].vel.set(0, 0, 0); if (i === 6) m.press('shot', { ...neutral, x: d }); if (i === 22 && m.charge >= 0) { m.aim = 0; m.release() } }],
+        intercept: [() => { own(9, 60, 0); m.players[8].pos.set(60 + d * 16, 0, 0); m.players[8].stun = 0; const q = m.players[14]; q.pos.set(60 + d * 8, 0, 0.25); q.stun = 0; q.face.set(-d, 0, 0); return q }, () => ({}), 'blocked', (i) => { if (i < 80 && m.lastTouch !== 14 && Math.hypot(m.ball.p.x - 60 - d * 8, m.ball.p.z) > 2.4) { m.players[14].pos.set(60 + d * 8, 0, 0.25); m.players[14].vel.set(0, 0, 0); m.players[14].face.set(-d, 0, 0) } if (i === 10) m.press('pass', { ...neutral, x: d }) }],
+        headerduel: [() => { const q = drop(9, G - d * 9, 0, 12, 2.1, 1.2); const o = m.players[13]; o.pos.set(G - d * 8.1, 0, 0.3); o.stun = 0; o.face.set(0, 0, -1); return q }, () => ({}), 'header', (i) => { if (i === 30) m.press('shot', { ...neutral, x: d }); if (i === 44 && m.charge >= 0) m.release() }],
         tackle: [() => { own(20, 60, 0); m.players[20].face.set(-d, 0, 0); m.ball.p.set(60 - d * 0.5, 0.11, 0); m.control = 6; const q = m.players[6]; q.pos.set(60 - d * 1.9, 0, 0.1); q.face.set(d, 0, 0); return q }, () => ({ x: d }), 'tackle', (i) => { if (i === 2) { m.control = 6; m.press('shot', { ...neutral, x: d }) } }],
         slide: [() => { own(20, 60, 0, d * 2, 0); const q = m.players[6]; m.control = 6; q.pos.set(60 - d * 3.2, 0, 0.2); q.vel.set(d * 6, 0, 0); q.face.set(d, 0, 0); return q }, () => ({ x: d, sprint: true }), 'slide', (i) => { if (i === 2) { m.control = 6; m.press('lob', { ...neutral, x: d, sprint: true }) } }],
         header: [() => drop(9, G - d * 9, 0, 12, 2.15, 1.2), () => ({}), 'header', (i) => { if (i === 30) m.press('shot', { ...neutral, x: d }); if (i === 44 && m.charge >= 0) m.release() }],
         headerrun: [() => { return drop(9, G - d * 9, 0, 12, 2.15, 1.2, d * 3) }, () => ({ x: d * 0.8 }), 'header', (i) => { if (i === 30) m.press('shot', { ...neutral, x: d }); if (i === 44 && m.charge >= 0) m.release() }],
         headerlow: [() => drop(9, G - d * 9, 0, 12, 1.7, 1.1), () => ({}), 'header', (i) => { if (i === 26) m.press('shot', { ...neutral, x: d }); if (i === 40 && m.charge >= 0) m.release() }],
         receive: [() => { const q = m.players[9]; q.pos.set(60, 0, 0); q.stun = 0; loose([60 - d * 12, 0.11, 0], [d * 14, 0, 0], 9); q.face.set(-d, 0, 0); return q }, () => ({}), 'trap'],
-        thigh: [() => { const q = drop(9, 60, 0, 3.4, 0.6, 0.4); m.ball.p.y = 1; m.ball.v.y = 0.5; return q }, () => ({}), 'trap'],
-        chest: [() => { const q = drop(9, 60, 0, 3.6, 1.3, 0.4); m.ball.p.y = 1.5; m.ball.v.y = 1.1; return q }, () => ({}), 'trap'],
+        thigh: [() => { const q = drop(9, 60, 0, 3.4, 0.6, 0.4); m.ball.p.y = 1; m.ball.v.y = 0.5; m.passSpot = q.pos.clone(); return q }, () => ({}), 'trap'],
+        chest: [() => { const q = drop(9, 60, 0, 3.6, 1.3, 0.4); m.ball.p.y = 1.5; m.ball.v.y = 1.1; m.passSpot = q.pos.clone(); return q }, () => ({}), 'trap'],
         throwin: [() => { m.begin('Throw-in', 0, 60, 34); return m.players[m.owner] }, () => ({ z: -1 }), 'throw', (i) => i === 60 && m.press('pass', { ...neutral, z: -1 })],
         dive: save(2.6, 1),
         divelow: save(-2.3, 0.25),
@@ -188,6 +192,44 @@ try {
       const plan = acts[name]
       if (!plan) return { text: `no action called ${name}` }
       const [setup, input, mark, act] = plan
+      // Which way his face points in the head bone's own space, learnt while he stands and looks ahead.
+      // The face the match gives him says nothing about where the drawn head has turned to.
+      const nose = new V(), brow = new V(), quat = new (m.ball.q.constructor)()
+      {
+        const s = m.players[9]
+        const was = m.players.map((q) => [q.pos.clone(), q.face.clone()])
+        s.pos.set(60, 0, 0)
+        s.face.set(d, 0, 0)
+        s.stun = 9
+        loose([60 + d * 9, 0.11, 0], [0, 0, 0])
+        for (let i = 0; i < 50; i++) {
+          s.stun = 9
+          s.pos.set(60, 0, 0)
+          s.face.set(d, 0, 0)
+          m.tick(h, neutral)
+          camera.position.set(60 + d * 3, 1, 0)
+          camera.lookAt(60, 1, 0)
+          camera.updateMatrixWorld()
+          view.drawMatch(m, view.capture(m), 'Broadcast', neutral, false)
+        }
+        const { group } = byNumber.get(s.number)
+        const head = group.getObjectByName('Head') ?? group.getObjectByName('_Head')
+        head.updateWorldMatrix(true, false)
+        head.getWorldQuaternion(quat).invert()
+        nose.set(d, 0, 0).applyQuaternion(quat)
+        brow.set(d * 0.09, 0.1, 0).applyQuaternion(quat)
+        // Back to where they all were, or those who ran after that ball would stand in the next picture.
+        m.players.forEach((q, i) => {
+          q.pos.copy(was[i][0])
+          q.face.copy(was[i][1])
+          q.vel.set(0, 0, 0)
+          q.header = -9
+          q.stun = q.team ? 9 : 0
+          q.trap = 0
+        })
+        m.target = -1
+        m.control = 9
+      }
       let q = setup()
       q = m.players[q.i]
       const names = ['Thigh', 'Calf', 'Foot', 'Toe0']
@@ -213,10 +255,14 @@ try {
           list[list.length - 4].feet = [ankle, toe]
         }
         const head = at(group, 'Head')
-        const brow = head.clone().addScaledVector(q.face, 0.09).setY(head.y + 0.1)
-        list.push(['forehead', ball.distanceTo(brow) - 0.14])
+        ;(group.getObjectByName('Head') ?? group.getObjectByName('_Head')).getWorldQuaternion(quat)
+        const forward = nose.clone().applyQuaternion(quat)
+        list.push(['forehead', ball.distanceTo(brow.clone().applyQuaternion(quat).add(head)) - 0.14])
+        const to = ball.clone().sub(head)
+        // In front of the head joint, to the left of it and above it, as the drawn head looks.
+        const seen = [to.dot(forward), to.x * forward.z - to.z * forward.x, to.y]
         list.sort((a, b) => a[1] - b[1])
-        return { hips: at(group, 'Pelvis').y, gap: list[0], all: Object.fromEntries(list), ball: ball.clone(), feet: list.filter((l) => l.feet).map((l) => [l[0][0], l.feet[0], l.feet[1]]), head }
+        return { hips: at(group, 'Pelvis').y, gap: list[0], all: Object.fromEntries(list), ball: ball.clone(), feet: list.filter((l) => l.feet).map((l) => [l[0][0], l.feet[0], l.feet[1]]), head, seen }
       }
       const hide = () => scene.traverse((o) => {
         const u = o.material?.uniforms
@@ -229,6 +275,7 @@ try {
       const frames = []
       const pictures = []
       let contact = typeof mark === 'number' ? mark : -1
+      let missed = false
       const total = 220
       const wanted = typeof mark === 'number'
         ? Array.from({ length: count }, (_, i) => mark - 14 + i * 4)
@@ -239,7 +286,7 @@ try {
         for (const v of views) {
           const [along, across] = angles[v]
           const fx = q.face.x, fz = q.face.z
-          const high = ['header', 'headerrun', 'headerlow', 'throwin', 'chest', 'divehigh'].includes(name)
+          const high = ['header', 'headerrun', 'headerlow', 'headerduel', 'throwin', 'chest', 'divehigh'].includes(name)
           camera.fov = high ? 44 : 36
           camera.near = 0.05
           if (name.startsWith('hands')) {
@@ -284,8 +331,9 @@ try {
         let hit = false
         if (contact < 0) {
           if (mark === 'header') hit = c >= 0 && c < 0.3
-          else if (mark === 'tackle') hit = q.tackle > 0 && f.gap[1] < 0.02 && i > 4
-          else if (mark === 'slide') hit = q.slide > 0 && i > 5 && before.distanceTo(m.ball.v) > 2
+          // The step in which the match decides it, not the one that looks best.
+          else if (mark === 'tackle' || mark === 'slide') hit = i > 2 && m.time - m.impactAt < h / 2
+          else if (mark === 'blocked') hit = i > 8 && (m.lastTouch === q.i || m.owner === q.i)
           else if (mark === 'trap') hit = m.owner === q.i && owner !== q.i
           else if (mark === 'ball') hit = (m.owner === q.i && owner !== q.i) || (i > 10 && before.distanceTo(m.ball.v) > 3)
           else if (typeof mark === 'string') hit = c >= 0 && c < 0.2 && i > 12
@@ -301,7 +349,10 @@ try {
       }
       let chosen = recent
       if (!wanted) {
-        if (contact < 0) contact = frames.length - 1
+        if (contact < 0) {
+          contact = frames.length - 1
+          missed = true
+        }
         const lead = [-18, -12, -8, -4, -2, 0].slice(-Math.max(3, Math.floor(count / 2) + 1))
         const list = [...lead, 1, 5, 10, 15, 20, 25].slice(0, count)
         const keepOne = (o) => recent.find((r) => r[0] === contact + o) ?? recent.reduce((a, b) => (Math.abs(b[0] - contact - o) < Math.abs(a[0] - contact - o) ? b : a))
@@ -326,6 +377,9 @@ try {
       const f0 = frames[contact]
       const say = (v) => `${(v * 100).toFixed(0)}`
       if (f0) lines.push(`contact ${contact}: nearest ${f0.gap[0]} ${say(f0.gap[1])} cm; ball height ${f0.ball.y.toFixed(2)}, forehead gap ${say(f0.all.forehead)}, head ${f0.head.y.toFixed(2)}`)
+      if (f0 && name.startsWith('header')) lines.push(`ball from the head joint, as the drawn face looks: ${say(f0.seen[0])} cm in front, ${say(f0.seen[1])} to his left, ${say(f0.seen[2])} above`)
+      const nearest = frames.slice(0, contact + 1).reduce((a, f, i) => (f.gap[1] < a[1] ? [i, f.gap[1], f.gap[0]] : a), [0, 9, ''])
+      if (contact - nearest[0] > 3 && typeof mark === 'string') lines.push(`it was nearest long before, at ${nearest[0] - contact}: ${nearest[2]} ${say(nearest[1])} cm`)
       const worst = frames.map((f, i) => [i - contact, f.gap[0], f.gap[1]]).filter((f) => f[2] < -0.035)
       if (worst.length) lines.push('inside: ' + worst.slice(0, 14).map((w) => `${w[0]} ${w[1]} ${say(w[2])}`).join(', '))
       let slip = 0, slipAt = ''
@@ -344,10 +398,12 @@ try {
         if (f) lines.push(`${String(o).padStart(3)}: ${part(f, 'L boot')} ${part(f, 'R boot')} ${part(f, 'forehead')} | ${f.head.y.toFixed(2)} ${f.hips.toFixed(2)} | lowest boot ${say(Math.min(...f.feet.map((x) => Math.min(x[2].y - 0.015, x[1].y - 0.085))))}`)
       }
       lines.push(`fastest planted boot ${slip.toFixed(1)} m/s (${slipAt})`)
-      return { image: sheet.toDataURL('image/jpeg', 0.88), text: lines.join('\n   ') }
+      return { image: sheet.toDataURL('image/jpeg', 0.88), text: (missed ? 'FAILED: it never happened. ' : '') + lines.join('\n   '), missed }
     }, [name, Number(count), (process.env.VIEWS ?? 'side,front,back').split(',')])
     if (out.image) writeFileSync(`${folder}/${name}.jpg`, Buffer.from(out.image.split(',')[1], 'base64'))
     console.log(`${name.padEnd(10)} ${out.text}`)
+    // A strip of something that did not happen looks fine from afar, so it says so.
+    if (out.missed) process.exitCode = 1
   }
   if (errors.length) console.log('Page errors:', errors.slice(0, 5))
 } finally {

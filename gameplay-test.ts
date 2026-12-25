@@ -306,16 +306,16 @@ for (const hz of [90, 120]) {
   m.press('lob', { ...neutral, x: 0.3, z: -1 })
   assert.equal(m.target, 9)
   assert.ok(Math.abs(m.pending!.curve) > 1.5, 'Wide box lob should whip a curled cross')
-  step(m, 0.15)
+  step(m, 0.25)
   assert.equal(m.receiving, true)
-  // Place ball right on final aerial approach at head height and queue a header shot!
-  m.ball.p.set(m.players[9].pos.x - 0.3, 1.72, m.players[9].pos.z + 1.55)
-  m.ball.v.set(1.5, -0.3, -10)
+  // The cross on its last third of a second, coming down to head height, and a shot asked for.
+  m.ball.p.set(m.players[9].pos.x - 0.3, 1.95, m.players[9].pos.z + 3.2)
+  m.ball.v.set(1, 0.9, -10)
   m.press('shot', { ...neutral, z: 1 })
   m.charge = m.time - 0.5
   m.release()
   const shotsBefore = m.stats[0].shots
-  step(m, 0.2)
+  step(m, 0.55)
   assert.equal(m.stats[0].shots, shotsBefore + 1, 'Queued shot on high cross should trigger header')
   assert.ok(m.ball.v.x > 6, 'Header should travel toward opponent goal')
 }
@@ -335,6 +335,7 @@ for (const hz of [90, 120]) {
   m.press('pass', { ...neutral, x: 1 })
   step(m, 0.15) // Launch pass cleanly
   m.players[14].pos.set(60, 0, 0.72)
+  m.players[14].face.set(-1, 0, 0)
   m.ball.p.set(59.6, R, 0)
   m.ball.v.set(20, 0, 0)
   step(m, 0.08)
