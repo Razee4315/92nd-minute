@@ -926,19 +926,21 @@ export function animateLive(
         // Standing, he does not sit down for a low one. His hips stay up and he bends from them, chin tucked,
         // until his brow is as high as the ball.
         const tall = act.hipsAt('header_stand', 0), long = (act.headAt('header_stand') - tall) / Math.cos(standBow)
-        let least = 0, most = 1.15
+        let least = 0, most = 1.15, stands = standHips
         for (let i = 0; i < 9; i++) {
           bowed = (least + most) / 2
-          if (standHips + long * Math.cos(bowed) + 0.2 * Math.cos(0.5 * bowed) - 0.21 * Math.sin(0.5 * bowed) > low / scale) least = bowed
+          // Bent right over, his knees give a little as well.
+          stands = standHips - 0.05 * smooth((bowed - 0.55) / 0.4)
+          if (stands + long * Math.cos(bowed) + 0.2 * Math.cos(0.5 * bowed) - 0.21 * Math.sin(0.5 * bowed) > low / scale) least = bowed
           else most = bowed
         }
         const bell = smooth((h + 0.3) / 0.24) * (1 - smooth((h - 0.1) / 0.26)) * (1 - high)
-        nod += (1 - high) * (standHips - act.hipsAt('header_stand', h))
+        nod += (1 - high) * (stands - act.hipsAt('header_stand', h))
         bow = (bowed - standBow) * bell
         const back = long * (Math.sin(bowed) - Math.sin(standBow))
         bowBack = back * bell
         stood2 = w * (1 - high) * (1 - smooth((s.speed - 3.6) / 1.4)) * (1 - smooth((h - mix(0.24, 0.07, smooth(s.speed / 2.2))) / 0.15))
-        stoodAt = -0.03 - 0.55 * back
+        stoodAt = -0.03 - 0.8 * back
       }
     }
     if (throwWeight > 0.002) act.lay('throw_in', throwing, throwWeight * staged, false, throwWeight * staged * 0.9)
@@ -2014,7 +2016,7 @@ export function animateLive(
       // He sets himself for it: the boot that is in the air comes down behind, the other one ahead of it, and from there he heads it with both feet on the ground.
       if (s.stanceAt[0] === 9 && s.stanceAt[1] === 9 && !j) s.stanceLead = steps[0].ankle.y < steps[1].ankle.y ? 0 : 1
       const leads = j === s.stanceLead
-      if (s.stanceAt[j] === 9 && h! > (leads ? -0.2 : -0.35)) {
+      if (s.stanceAt[j] === 9 && h! > (leads ? -0.22 : -0.37)) {
         s.stanceAt[j] = jumped ? h! - 1 : h!
         s.stanceFrom[j].copy(jumped ? boot : aux.copy(live.at).add(a.limbs[j].last)).setY(0)
       }
