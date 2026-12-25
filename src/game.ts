@@ -2,6 +2,9 @@ import { FramePacer } from './frameBudget'
 import './game.css'
 import './challenge.css'
 import { wordmark } from './brand'
+import { deviceUsed, onDevice } from './device'
+import type { Device } from './guide'
+import { art, feelPad, pauseControls, pauseSheet } from './pauseSheet'
 import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
 import { controller, hasGamepad, onGamepadConnect } from './pad'
@@ -43,7 +46,7 @@ const paths = {
   straight: 'M12 21V3M6 9l6-6 6 6',
   arrow: 'M4 12h16M14 6l6 6-6 6',
   close: 'M5 5l14 14M5 19 19 5',
-  mouse: 'M5 10a7 7 0 0 1 14 0v5a7 7 0 0 1-14 0zM12 6v4',
+  drag: 'M8 12H2m0 0 3-3m-3 3 3 3M16 12h6m0 0-3-3m3 3-3 3M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
 }
 const icon = (key: keyof typeof paths) =>
   '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[key] + '"/></svg>'
@@ -61,7 +64,7 @@ const modeNotes = [
 root.innerHTML = `
 <header>${brand}
 <div class="tracker"><span id="count"></span><div id="attempts"></div></div>
-<nav><a class="break" href="./">Main menu</a><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
+<nav><button id="audio" aria-label="Toggle sound"></button><button id="help" aria-label="How to play">${icon('help')}</button><button id="pause" aria-label="Pause game">${icon('pause')}</button></nav></header>
 <div id="scores"><span id="scoreLabel">Score</span><b id="score"></b><div>${icon('trophy')} <span id="bestLabel">Best</span> <strong id="best"></strong></div></div>
 <div id="aiming">
  <div id="kickBrief" class="challenge-brief" aria-live="polite">
@@ -70,14 +73,14 @@ root.innerHTML = `
  </div>
  <div id="bonus"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="30"/><circle cx="32" cy="32" r="23"/><path d="M32 16l4.5 10 11 1-8 7.5 2.3 11L32 40l-9.8 5.5 2.3-11-8-7.5 11-1z"/></svg></div>
  <div id="target">${icon('target')}</div>
- <div id="hint">${icon('mouse')} <span>Drag to aim</span></div>
  <footer>
-  <div class="distance"><button id="modes" aria-label="Change game mode"><span id="mode">Free kick</span><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></button><span>${icon('distance')}<b id="distance"></b> to goal</span></div>
+  <div class="distance"><button id="modes" aria-haspopup="dialog"><span><small>Change game</small><b id="mode">Free kick</b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><span>${icon('distance')}<b id="distance"></b> to goal</span></div>
   <div class="shootbox">
+   <p id="hint" role="status">${icon('drag')}<span></span></p>
    <div class="meter" id="kickMeter"><i id="power"></i><em></em><b id="needle"></b></div>
    <button id="shoot"><kbd id="shootkey">D / Space</kbd><span>Hold to shoot</span><strong id="percent"></strong></button>
   </div>
-  <div class="bend"><div><kbd>Z</kbd> Spin <kbd>C</kbd></div><div id="choices" role="group" aria-label="Shot curve">
+  <div class="bend"><div><kbd>Z</kbd> Bend <kbd>C</kbd></div><div id="choices" role="group" aria-label="Shot curve">
     <button aria-label="Bend left">${icon('left')}</button><button aria-label="Straight">${icon('straight')}</button><button aria-label="Bend right">${icon('right')}</button>
   </div></div>
  </footer>
@@ -86,22 +89,36 @@ root.innerHTML = `
 <section id="result" hidden aria-live="polite"><div id="outcome"></div><h1 id="title"></h1><div id="tags" class="challenge-tags" hidden></div><div id="summaryCard" class="challenge-summary" hidden></div><p id="detail"></p>
  <div class="actions"><button id="replay">${icon('replay')} Replay</button><button id="next" class="gold"></button></div>
 </section>
-<dialog id="menu"><div class="menuHead">${brand}<button id="close" aria-label="Close">${icon('close')}</button></div>
- <div class="menuBody"><h2 id="menuTitle"></h2>
- <div id="formats" hidden>${modes.map((name, i) => '<button><b>' + name + '</b><span>' + modeNotes[i] + '</span></button>').join('')}</div>
- <div id="recordsPanel" hidden></div>
- <div id="instructions">
- <p>Score 100 per goal, plus 150 for the star or 50 for a top corner. Perfect power adds 25, and each kick's optional bonus target adds ${KICK_BONUS_POINTS}.</p>
- <dl><dt>Aim</dt><dd>Drag on the pitch, use the arrows or move the left stick.</dd>
- <dt>Curve</dt><dd>Z / C or the shoulder buttons change spin. The gold arrow shows launch direction. Dots predict ideal flight.</dd>
- <dt>Shoot</dt><dd>Hold D, S, Space or the bottom face button. Release in green for a blazing shot. Too little dips, too much flies high.</dd>
- <dt>Replay</dt><dd>Press R after a shot. Enter continues.</dd></dl></div>
- <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
- <button id="change">${icon('target')} Change game mode</button>
- <button id="records">${icon('trophy')} Personal bests</button>
- <button id="restart">${icon('replay')} Restart game</button>
- <a href="?break">${icon('distance')} Counterattack</a><button id="controls">${icon('help')} How to play</button></div></div>
- <div class="menuFoot"><a class="leave" href="./">Main menu</a><button class="gold" id="resume">Resume</button></div></dialog>`
+${pauseSheet([
+  { id: 'controls', art: art.help, name: 'How to play', note: 'Aim, shoot and bend' },
+  { id: 'change', art: art.target, name: 'Change game', note: 'Five kicks, sudden death or a duel' },
+  { id: 'restart', art: art.again, name: 'Restart', note: 'Back to the first kick' },
+  { id: 'toOptions', art: art.settings, name: 'Settings', note: 'Graphics' },
+  { id: 'records', art: art.best, name: 'Your best scores', note: 'Points, streaks and the fastest goal' },
+], `
+ <div id="formats" data-view="formats" hidden>${modes.map((name, i) => '<button><b>' + name + '</b><span>' + modeNotes[i] + '</span></button>').join('')}</div>
+ <div id="recordsPanel" data-view="records" hidden></div>
+ <div id="instructions" data-view="instructions" hidden></div>
+ <div id="options" data-view="options" hidden><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label></div>`)}`
+
+/** The same three steps in the words for his hands. */
+const steps: Record<Device, [aim: string, shoot: string, bend: string]> = {
+  touch: ['Drag anywhere on the picture. The crosshair shows where the ball goes.', 'Hold the yellow button and let go in the green.', 'The three arrows curl the ball around the wall.'],
+  keys: ['Drag with the mouse, or use the arrow keys.', 'Hold D or Space and let go in the green.', 'Z and C curl the ball around the wall.'],
+  pad: ['Move the left stick. The crosshair shows where the ball goes.', 'Hold A and let go in the green.', 'LB and RB curl the ball around the wall.'],
+}
+const hints: Record<Device, [aim: string, shoot: string]> = {
+  touch: ['Drag anywhere to aim', 'Now hold Shoot, and let go in the green'],
+  keys: ['Drag or use the arrow keys to aim', 'Now hold D, and let go in the green'],
+  pad: ['Aim with the left stick', 'Now hold A, and let go in the green'],
+}
+function explain() {
+  const [aimWords, shootWords, bendWords] = steps[deviceUsed()]
+  $('instructions').innerHTML = `<ul class="steps"><li>${icon('target')}<b>Aim</b><span>${aimWords}</span></li>
+<li>${icon('distance')}<b>Shoot</b><span>${shootWords} Too little dips, too much flies over.</span></li>
+<li>${icon('left')}<b>Bend</b><span>${bendWords}</span></li></ul>
+<p class="scoring">A goal is 100 points, a top corner 150 and the star 250. Every kick also has a small bonus of ${KICK_BONUS_POINTS} to go for.</p>`
+}
 
 const dialog = $('menu') as HTMLDialogElement
 const canvas = document.querySelector('canvas')!
@@ -465,17 +482,31 @@ function setup(mode?: Mode) {
   scoreboard()
   updateObjectiveHud(contest.turn > 0)
   $('distance').textContent = Math.round(Math.hypot(s.distance, s.offset)) + ' m'
-  $('hint').hidden = contest.turn > 0
+  aimed = false
+  teach()
   audio.intensity(0.24 + Math.min(0.2, contest.round * 0.04), aim.z / 10, kickDrama())
 }
 
+/** One thing at a time, on the first kick only: first how to aim, then how to shoot. */
+let aimed = false
+function teach() {
+  const hint = $('hint')
+  hint.hidden = contest.turn > 0 || start !== null || phase !== 'aim'
+  hint.dataset.step = aimed ? 'shoot' : 'aim'
+  setText(hint.querySelector('span')!, hints[deviceUsed()][aimed ? 1 : 0])
+  // Bending and bonuses wait until he has seen a ball fly.
+  root.dataset.fresh = String(progress.runs === 0 && contest.turn === 0)
+  root.dataset.learning = String(progress.runs === 0)
+  root.dataset.hands = deviceUsed()
+}
+onDevice(teach)
 function charge(pointer = -1) {
   if (start !== null || phase !== 'aim' || dialog.open) return
   audio.enable()
   held = pointer
   start = performance.now()
   wasSweet = false
-  $('hint').hidden = true
+  teach()
   $('aiming').classList.add('is-charging')
   $('shoot').classList.add('charging')
   setText(shootSpanEl, 'Release to shoot')
@@ -603,102 +634,80 @@ $('replay').onclick = () => {
   replay()
 }
 
-function openDialogView(view: 'options' | 'instructions' | 'formats' | 'records') {
-  resetCharge()
-  clearDrag()
-  keys.clear()
-  $('formats').hidden = view !== 'formats'
-  $('instructions').hidden = view !== 'instructions'
-  $('options').hidden = view !== 'options'
-  $('recordsPanel').hidden = view !== 'records'
-  if (view === 'formats') updateFormatDescriptions()
-  if (view === 'records') renderRecordsPanel()
-  $('menuTitle').textContent =
-    view === 'instructions'
-      ? 'How to play'
-      : view === 'formats'
-        ? 'Game mode'
-        : view === 'records'
-          ? 'Personal bests'
-          : 'Paused'
-  $('resume').textContent =
-    view === 'instructions' || view === 'records'
-      ? 'Got it'
-      : view === 'formats'
-        ? 'Cancel'
-        : 'Resume'
-  dialog.querySelector('.menuBody')!.scrollTop = 0
-  if (!dialog.open) dialog.showModal()
-  audio.quiet(true)
-  suspendIfIdle()
-}
-
-function pause(help: boolean) {
-  openDialogView(help ? 'instructions' : 'options')
-}
-
-function closeDialog() {
-  audio.quiet(false)
-  if (dialog.open) dialog.close()
-}
-
-dialog.oncancel = () => audio.quiet(false)
-dialog.onclose = () => {
-  prev = performance.now()
-  audio.quiet(document.hidden)
-  dirty = true
-  wake()
-}
-$('resume').onclick = $('close').onclick = () => {
-  audio.select()
-  closeDialog()
-}
+const sheet = pauseControls({
+  pause: {
+    title: 'Paused',
+    opened() {
+      $('pauseLine').textContent = contest.mode + (contest.endless
+        ? ', kick ' + (contest.round + 1) : ', kick ' + (contest.round + 1) + ' of 5') + ', score ' + totalScore()
+      $('records').hidden = progress.runs === 0
+    },
+  },
+  instructions: { title: 'How to play', opened: explain },
+  formats: { title: 'Change game', opened: updateFormatDescriptions },
+  records: { title: 'Your best scores', opened: renderRecordsPanel },
+  options: { title: 'Settings' },
+}, {
+  opened() {
+    resetCharge()
+    clearDrag()
+    keys.clear()
+    audio.quiet(true)
+    suspendIfIdle()
+  },
+  closed() {
+    prev = performance.now()
+    audio.quiet(document.hidden)
+    dirty = true
+    teach()
+    wake()
+  },
+})
+const pause = () => sheet.open()
+const closeDialog = sheet.close
+dialog.addEventListener('click', (e) => {
+  if (e.target instanceof Element && e.target.closest('button')) audio.select()
+})
 $('restart').onclick = () => {
-  audio.select(true)
   closeDialog()
   setup(contest.mode)
 }
-$('change').onclick = $('modes').onclick = () => {
-  audio.select()
-  openDialogView('formats')
-}
-$('records').onclick = () => {
-  audio.select()
-  openDialogView('records')
-}
+$('change').onclick = $('modes').onclick = () => sheet.open('formats')
+$('records').onclick = () => sheet.show('records')
+$('toOptions').onclick = () => sheet.show('options')
 formatButtons.forEach((button, i) => {
   button.onclick = () => {
-    audio.select(true)
     closeDialog()
     setup(modes[i])
   }
 })
 $('pause').onclick = () => {
   audio.select()
-  pause(false)
+  pause()
 }
-$('controls').onclick = $('help').onclick = () => {
+$('controls').onclick = () => sheet.show('instructions')
+$('help').onclick = () => {
   audio.select()
-  pause(true)
+  sheet.open('instructions')
 }
 
 const minuteBack = createChallengeBackHandler({
   isDialogOpen: () => dialog.open,
-  closeDialog,
+  closeDialog: sheet.back,
   isActiveGame: () =>
     phase === 'play' ||
     phase === 'replay' ||
     start !== null ||
     (phase === 'aim' && contest.turn > 0) ||
     (phase === 'result' && !contest.over),
-  pauseGame: () => pause(false),
+  pauseGame: () => pause(),
   toMainMenu: () => {
     location.href = './'
   },
 })
 Object.assign(window, { minuteBack })
 window.addEventListener('minute-pause', () => {
-  if (!dialog.open && phase !== 'result') pause(false)
+  if (!dialog.open && phase !== 'result') pause()
   else {
     resetCharge()
     clearDrag()
@@ -719,7 +728,10 @@ $('audio').onclick = () => {
 function aimAt(y: number, z: number) {
   aim.y = MathUtils.clamp(y, 0.14, 3.2)
   aim.z = MathUtils.clamp(z, -4.55, 4.55)
-  $('hint').hidden = true
+  if (!aimed && start === null) {
+    aimed = true
+    teach()
+  }
   dirty = true
   wake()
 }
@@ -776,7 +788,7 @@ window.onkeydown = (e) => {
   if (dialog.open || e.metaKey || e.ctrlKey || e.altKey) return
   const k = e.code
   if (k === 'Escape' || k === 'KeyP') {
-    pause(false)
+    pause()
     e.preventDefault()
     return
   }
@@ -814,7 +826,7 @@ window.onblur = () => {
 }
 document.onvisibilitychange = () => {
   if (document.hidden) {
-    if (phase !== 'result') pause(false)
+    if (phase !== 'result') pause()
     suspendIfIdle()
   } else {
     wake()
@@ -891,9 +903,11 @@ function tick(now: number) {
   prev = now
   const dt = Math.min(0.09, elapsed)
   const pad = controller()
+  feelPad(pad)
+  if (dialog.open) sheet.pad(pad)
   if (pad.press(9)) {
     if (dialog.open) closeDialog()
-    else pause(false)
+    else pause()
   }
   if (!dialog.open && !document.hidden) {
     if (pad.press(2)) replay()

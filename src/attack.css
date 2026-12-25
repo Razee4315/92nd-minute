@@ -1,4 +1,7 @@
 /* Counterattack: clock and score on top, thumbs in the corners. */
+.attack {
+  --edge: var(--pad);
+}
 .attack header {
   z-index: 2;
 }
@@ -59,23 +62,12 @@
   left: 0;
   text-align: center;
 }
-#activeMark span {
-  display: block;
-  min-width: 26px;
-  padding: 2px 7px 3px;
-  border-radius: 3px;
-  color: var(--ink);
-  background: var(--saffron);
-  font-size: 16px;
-  font-weight: 850;
-  line-height: 1.1;
-}
-#activeMark i {
-  display: block;
-  width: 0;
-  margin: -1px auto 0;
-  border: 7px solid transparent;
-  border-top-color: var(--saffron);
+/* The star is you, as in a match. */
+#activeMark svg {
+  width: clamp(20px, 3.2dvh, 32px);
+  height: auto;
+  fill: var(--saffron);
+  stroke: var(--ink);
 }
 #recipient {
   width: 15px;
@@ -142,7 +134,7 @@
   max-width: calc(100vw - 2 * var(--pad));
 }
 #intro {
-  bottom: 13%;
+  bottom: 10%;
   display: flex;
   align-items: center;
   gap: 32px;
@@ -185,6 +177,11 @@
   font-size: 14px;
   font-weight: 600;
   line-height: 1;
+}
+/* The bar names keys, so a controller does not need it. */
+.attack[data-hands='pad'] .moveKeys,
+.attack[data-learning='true'] #breakObjective {
+  visibility: hidden;
 }
 .attack #playHud:has(#force:not([hidden])) .moveKeys {
   visibility: hidden;
@@ -237,104 +234,39 @@
   line-height: 1.1;
 }
 
-/* Touch */
-#spin,
-#stick,
-#pads {
-  display: none;
-  position: absolute;
+/* Touch: the stick and the buttons are those of the match. Here you choose the bend where the
+   through ball is there, because every ball in this game goes to a man. */
+.attack #touch #spin {
+  --x: 1.84;
+  --y: 1.33;
 }
-#stick,
-#pads {
-  bottom: max(calc(var(--inset-bottom) + 8px), 22px);
-  touch-action: none;
-  pointer-events: auto;
+.attack #touch #spin[data-curl='-1'] svg {
+  transform: scaleX(-1);
 }
-#stick {
-  left: max(6vw, var(--inset-left));
-  width: 124px;
-  height: 124px;
-  border: 2px solid #f4efe4b3;
-  border-radius: 50%;
-  background: #14201c73;
-}
-#stick.active,
-#stick.aimHint {
-  border-color: var(--limewash);
-  background: #14201c99;
-}
-#stick div {
-  position: absolute;
-  inset: 30%;
-  border: 2px solid var(--ink);
-  border-radius: 50%;
+.attack #touch #spin:is([data-curl='-1'], [data-curl='1']) {
+  color: var(--ink);
+  border-color: var(--ink);
   background: var(--limewash);
 }
-#stick.active div {
-  background: var(--turquoise);
-}
-#stick.aimHint div {
-  background: var(--saffron);
-}
-#pads {
-  right: max(5vw, var(--inset-right));
-  grid-template-columns: repeat(2, 78px);
-  gap: 7px;
-}
-#pads button {
-  min-height: 60px;
-  padding: 0;
-  border: 2px solid #f4efe4d9;
-  border-radius: 30px;
-  background: #14201cc7;
-  font-size: 16px;
-  font-weight: 750;
-  touch-action: none;
-}
-#pads #pass {
-  border-color: var(--ink);
+.attack #touch #dash.active {
   color: var(--ink);
-  background: var(--turquoise);
-}
-#pads #strike {
   border-color: var(--ink);
-  color: var(--ink);
-  background: var(--saffron);
-  font-weight: 850;
+  background: var(--limewash);
 }
-#pads #strike.charging.sweet {
+.attack #touch #shoot.charging.sweet {
   background: var(--good);
 }
-#pads #run.active,
-#pads button.pressed,
-#pads button:active {
-  color: var(--ink);
-  border-color: var(--ink);
-  background: var(--limewash);
+.attack #stick.aimHint i {
+  background: var(--saffron);
 }
-#spin {
-  right: max(5vw, var(--inset-right));
-  bottom: calc(max(calc(var(--inset-bottom) + 8px), 22px) + 135px);
-  width: 163px;
-  min-height: 44px;
-  padding: 0;
-  font-size: 15px;
-}
-#spin:is([data-curl='-1'], [data-curl='1']) {
-  color: var(--ink);
-  background: var(--limewash);
+@media not all and (any-pointer: coarse) {
+  .attack .forTouch {
+    display: none !important;
+  }
 }
 
-@media (max-width: 850px), (pointer: coarse) {
-  #spin,
-  #stick {
-    display: block;
-  }
-  #pads {
-    display: grid;
-  }
-  .moveKeys,
-  .attack #intro p {
+@media (any-pointer: coarse), (max-width: 890px) {
+  .moveKeys {
     display: none;
   }
   #radar {
@@ -347,16 +279,6 @@
     right: var(--pad);
     left: auto;
     justify-items: end;
-  }
-  #intro {
-    bottom: 5%;
-    display: grid;
-    gap: 10px;
-    padding: 14px 16px 15px;
-    text-align: center;
-  }
-  #intro h1 {
-    font-size: 25px;
   }
   #force,
   #review {
@@ -393,22 +315,31 @@
   }
 }
 @media (max-aspect-ratio: 1/1) {
-  .attack .break {
-    top: var(--under-bar);
-  }
+  /* Above the men, never on them: he should see whom he plays and where the ball is. */
   .attack #intro {
-    bottom: max(24%, 218px);
+    top: calc(var(--under-bar) + 112px);
+    bottom: auto;
+    display: grid;
+    gap: 11px;
+    width: calc(100vw - 2 * var(--pad));
+    max-width: 380px;
+    padding: 13px 16px 15px;
+  }
+  .attack #intro h1 {
+    font-size: 26px;
   }
   .attack #intro p {
-    display: block;
-    font-size: 15px;
+    margin-top: 5px;
+  }
+  .attack #intro button {
+    min-height: 54px;
   }
   #force {
-    bottom: 226px;
+    bottom: calc(max(5dvh, calc(var(--inset-bottom) + 14px)) + 52vw);
     width: 62%;
   }
   #call {
-    bottom: 28%;
+    bottom: 36%;
   }
 }
 @media (max-height: 540px) and (min-aspect-ratio: 1/1) {
@@ -421,40 +352,26 @@
     width: 62px;
   }
   #intro {
-    bottom: 4%;
-    gap: 7px;
-    padding: 9px 12px 11px;
+    top: calc(var(--under-bar) + 4px);
+    bottom: auto;
+    gap: 18px;
+    padding: 8px 8px 9px 16px;
   }
   #intro h1 {
     font-size: 20px;
   }
+  #intro p {
+    margin-top: 3px;
+    font-size: 14px;
+    line-height: 1.25;
+  }
   #introBest {
-    font-size: 12px;
+    display: none;
   }
   #intro button {
-    min-height: 46px;
-    min-width: 150px;
-    font-size: 17px;
-  }
-  #stick {
-    width: 108px;
-    height: 108px;
-  }
-  #pads {
-    grid-template-columns: repeat(2, 70px);
-    gap: 5px;
-  }
-  #pads button {
-    min-height: 50px;
-  }
-  #stick,
-  #pads {
-    bottom: max(calc(var(--inset-bottom) + 6px), 12px);
-  }
-  #spin {
-    bottom: calc(max(calc(var(--inset-bottom) + 6px), 12px) + 112px);
-    width: 145px;
-    min-height: 40px;
+    min-height: 48px;
+    min-width: 120px;
+    font-size: 18px;
   }
   #force,
   #call {

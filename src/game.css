@@ -7,23 +7,6 @@ canvas {
 main {
   --under-bar: calc(max(calc(var(--inset-top) + 8px), clamp(14px, 3dvh, 34px)) + 58px);
 }
-.break {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 46px;
-  padding: 0 16px;
-  border-radius: var(--radius);
-  background: var(--plate);
-  font-weight: 650;
-}
-.break:hover {
-  background: #2b3a34;
-}
-.break svg {
-  display: none;
-}
-
 /* Progress: five blocks, painted by the outcome of each attempt */
 .tracker {
   position: absolute;
@@ -141,21 +124,42 @@ main {
   stroke: none;
   fill: var(--limewash);
 }
+/* The one thing to do now, right above the button it leads to. */
 #hint {
   position: absolute;
-  top: 69%;
+  bottom: calc(100% + 10px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 11px 6px;
+  gap: 9px;
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  padding: 7px 15px 8px 12px;
   border-radius: var(--radius);
-  background: var(--plate);
-  font-size: 15px;
+  color: var(--ink);
+  background: var(--limewash);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
 }
 #hint svg {
-  width: 17px;
+  width: 24px;
+  height: 24px;
+}
+#hint[data-step='shoot'] svg {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The finger shows the movement twice, then rests. */
+  #hint[data-step='aim'] svg {
+    animation: dragHint 1.4s ease-in-out 0.8s 2;
+  }
+  @keyframes dragHint {
+    25% { transform: translateX(-9px); }
+    75% { transform: translateX(9px); }
+  }
 }
 
 /* Kick controls */
@@ -169,14 +173,29 @@ footer {
   justify-content: space-between;
 }
 #modes {
-  gap: 8px;
-  padding: 0 14px 0 16px;
-  min-height: 52px;
+  gap: 14px;
+  padding: 5px 14px 7px 16px;
+  min-height: 56px;
+  text-align: left;
 }
-#modes span {
-  font-size: clamp(20px, 1.7vw, 28px);
+#modes :is(small, b) {
+  display: block;
+}
+#modes small {
+  font-size: 14px;
+  font-weight: 550;
+  font-stretch: 100%;
+}
+#modes b {
+  font-size: 21px;
   font-weight: 850;
-  font-stretch: 116%;
+  font-stretch: 114%;
+}
+/* He learns to aim and shoot before anything bends or scores extra. */
+.kick[data-fresh='true'] .bend,
+.kick[data-learning='true'] #kickObjective,
+.kick[data-hands='pad'] :is(.bend, #shoot) kbd {
+  visibility: hidden;
 }
 .distance > span {
   display: flex;
@@ -242,7 +261,8 @@ footer {
   padding: 3px 5px;
   border-radius: var(--radius);
   background: var(--plate);
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 650;
 }
 #choices {
   display: flex;
@@ -366,15 +386,6 @@ footer {
   font-size: 15px;
 }
 
-@media (max-width: 900px) {
-  .break {
-    position: fixed;
-    top: var(--under-bar);
-    right: var(--pad);
-    min-height: 40px;
-    font-size: 14px;
-  }
-}
 @media (max-width: 760px), (max-height: 540px) {
   :root {
     --pad: max(var(--sides), 14px);
@@ -422,11 +433,17 @@ footer {
     min-height: 54px;
     font-size: 18px;
   }
-  #modes span {
+  #modes b {
     font-size: 17px;
   }
+  #modes small {
+    font-size: 13px;
+  }
   #modes {
-    min-height: 44px;
+    min-height: 48px;
+  }
+  #hint {
+    font-size: 16px;
   }
   #choices button {
     width: 46px;
@@ -442,9 +459,6 @@ footer {
   #scores {
     top: calc(var(--under-bar) + 46px);
   }
-  .break {
-    top: calc(var(--under-bar) + 46px);
-  }
   footer {
     padding-bottom: 96px;
   }
@@ -452,8 +466,9 @@ footer {
     bottom: 0;
     width: 100%;
   }
+  /* Clear of the mode and the bend buttons, which stand above the meter here. */
   #hint {
-    top: 63%;
+    bottom: calc(100% + 106px);
   }
 }
 @media (max-width: 760px), (max-height: 540px) {
@@ -464,9 +479,11 @@ footer {
 }
 @media (max-height: 540px) and (min-aspect-ratio: 1/1) {
   #hint {
-    display: none;
+    padding: 5px 13px 6px 10px;
+    font-size: 15px;
   }
-  .bend > div:first-child {
+  /* The pause sheet changes the game. Here the ground stays free. */
+  .distance #modes {
     display: none;
   }
   .shootbox .meter {
@@ -503,6 +520,6 @@ footer {
 }
 @media (pointer: coarse) {
   .bend > div:first-child {
-    display: none;
+    padding: 3px 10px 4px;
   }
 }
