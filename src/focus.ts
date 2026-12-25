@@ -3,10 +3,12 @@
 const shown = (el: HTMLElement) => el.getClientRects().length > 0
 /** Everything in this panel that can be chosen now. */
 export const choices = (panel: ParentNode) =>
-  [...panel.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],select,input,[tabindex="0"]')].filter(shown)
+  [...panel.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],select,input,summary,[tabindex="0"]')].filter(shown)
 
 /** Moves the focus one step. At the edge it stays where it is. */
 export function moveFocus(panel: ParentNode, dx: number, dy: number, first?: HTMLElement | null) {
+  // An open sheet of choices lies over the screen that asked, and is all there is to move through.
+  panel = document.querySelector('dialog.choice[open]') ?? panel
   const list = choices(panel)
   const from = document.activeElement as HTMLElement | null
   if (!from || !list.includes(from)) {
