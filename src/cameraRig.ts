@@ -445,10 +445,10 @@ function restartView(eye: V, focus: V, restart: string, angle: Angle, x: number,
     const end = x > 52.5 ? 1 : -1
     const nearFlag = side > 0 && !wideDelivery
     eye.set(x - end * (nearFlag ? 4 - portrait * 2 : 10 - portrait * 6),
-      (nearFlag ? 6.6 : 17) * scale, side > 0 ? 46 : 12 + 6 * scale)
+      (nearFlag ? 8.6 : 17) * scale, side > 0 ? (nearFlag ? 44 : 46) : 12 + 6 * scale)
     focus.set(x - end * 4, 0.6, side > 0 ? 24 : -9)
     if (nearFlag) {
-      // Look over the taker's shoulder towards the penalty spot and far post.
+      // Look over the taker's shoulder towards the penalty spot and far post, and over the backs of the people behind him.
       focus.set(x - end * 6, 1.25, 25)
       fov = 51 + portrait * 6
     }

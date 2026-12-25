@@ -65,7 +65,17 @@ async function read(file: string) {
   if (!reply.ok) throw new Error(`${file} ${reply.status}`)
   return reply
 }
-export const readJson = <R>(file: string): Promise<R> => counted(async () => (await read(file)).json())
+const facts = new Map<string, Promise<unknown>>()
+/** A few numbers that belong to a picture. Read once, and too small to keep a match waiting. */
+export function readJson<R>(file: string): Promise<R> {
+  let json = facts.get(file)
+  if (!json) {
+    json = read(file).then((reply) => reply.json())
+    facts.set(file, json)
+    json.catch(() => facts.delete(file))
+  }
+  return json as Promise<R>
+}
 export const readBytes = (file: string) => counted(async () => (await read(file)).arrayBuffer())
 export const readImage = (file: string) =>
   counted(async () => createImageBitmap(await (await read(file)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))

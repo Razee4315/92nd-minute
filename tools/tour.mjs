@@ -103,7 +103,8 @@ try {
     await press('#kickNow')
     await page.locator('#skip').waitFor({ timeout: 120000 })
     await wait(2500); await shot('walkout')
-    await page.locator('#skip').click({ force: true })
+    // Tapped on a phone: a mouse would bring the keys back.
+    await page.locator('#skip')[touch ? 'tap' : 'click']({ force: true })
     await page.locator('#scorebug').waitFor()
     await wait(1500); await shot('kickoff')
     // With his own hands: thumbs on the glass, or the keys.

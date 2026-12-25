@@ -160,22 +160,25 @@ function show(name: string, make: () => { m: Match; p: Footballer; act: (k: numb
     if (hit < 0) { console.log(name + ' never happened'); return }
   }
 }
-for (const away of [2.6, 3.2]) for (const aside of [-0.25, 0.05, 0.3]) {
+for (const away of [3.2, 3.6, 3.9, 4.1, 4.3, 4.5]) for (const roll of [0, 1.5]) {
   const m = setup(), d = m.dir(0)
-  const q = place(m.players[20], 60, 0, -d, 0), p = place(m.players[6], 60 - d * away, aside, d, 0)
+  const p = place(m.players[6], 60 - d * away, 0.15, d, 0)
   p.vel.set(d * 6, 0, 0)
-  m.owner = m.lastTouch = q.i
-  m.possession = 1
+  m.owner = -1
+  m.lastTouch = 20
+  m.possession = m['kickerTeam'] = 1
+  m['flight'] = 1
   m.ball.p.set(60 - d * 0.6, 0.11, 0)
+  m.ball.v.set(d * roll, 0, 0)
   const body = build(p.number)
-  console.log('== late', away, aside)
+  let was = m.ball.v.clone()
   for (let k = 0; k < 60; k++) {
-    q.stun = 0.1
     m.control = p.i
-    if (k === 2) m.press('lob', { ...neutral, x: d, sprint: true })
+    if (k === 2) m['challenge'](p, true, p.face)
+    m.ball.p.y = 0.11
+    was.copy(m.ball.v)
     m.tick(h, { ...neutral, x: d, sprint: true })
     body.step(pose(m, p))
-    if (p.slide && k > 8) { console.log('age', (0.58 - p.slide).toFixed(3), 'gap', body.boot(m.ball.p).toFixed(3), 'aside', p.slideAside.toFixed(2)); rows(body, p, m, k) }
-    if (m.lastTouch === p.i) break
+    if (m.lastTouch === p.i) { console.log('late', away, roll, 'age', (0.58 - p.slide).toFixed(3), 'gap', body.boot(m.ball.p).toFixed(3)); rows(body, p, m, k); break }
   }
 }
