@@ -211,16 +211,23 @@ for (const [claim, y, ahead] of [['foot', 0.11, 0.46], ['foot', 0.4, 0.46], ['th
   assert.ok(gap < 0.07, `The ${claim} is ${(gap * 100).toFixed(0)} cm short of a ball at ${y} m, ${aside} aside`)
   if (!aside) meets.push(`${claim} ${y} ${gap.toFixed(2)}`)
 }
-for (const [aside, y] of [[0.55, 0.15], [-0.55, 0.15], [0.1, 0.35], [-0.3, 0.45]] as const) {
+for (const [aside, y] of [[0.55, 0.15], [-0.55, 0.15], [0.1, 0.35], [-0.3, 0.45], [0.2, 0.6], [-0.15, 0.8], [0.25, 0.95]] as const) {
   const player = buildRig(6)
   let gap = 9
   for (let i = -36; i <= 24; i++) {
     const t = i / 60
     const ball = new V(aside, y, 0.35 - 20 * t)
     player.step({ at: new V(), heading: 0, clock: 4 + t, ...still, blocking: t > -0.3 ? t : -9, blockSide: aside > 0 ? -1 : 1, watch: ball })
-    if (!i) gap = Math.min(...['L_', 'R_'].flatMap((s) => [player.pos(s + 'Foot').distanceTo(ball), player.pos(s + 'Toe0').distanceTo(ball)])) - 0.11
+    // From the ball to the skin of the leg on that side: boot, shin or thigh, whichever it comes to.
+    const s = aside > 0 ? 'L_' : 'R_'
+    const line = (a: V, b: V, thick: number) => {
+      const along = b.clone().sub(a)
+      return ball.distanceTo(a.clone().addScaledVector(along, T.MathUtils.clamp(ball.clone().sub(a).dot(along) / along.lengthSq(), 0, 1))) - 0.11 - thick
+    }
+    const [hip, knee, foot, toe] = ['Thigh', 'Calf', 'Foot', 'Toe0'].map((n) => player.pos(s + n))
+    if (!i) gap = Math.min(line(hip, knee, 0.075), line(knee, foot, 0.055), line(foot, toe.addScaledVector(toe.clone().sub(foot).normalize(), 0.075), 0.045))
   }
-  assert.ok(gap < 0.14, `He blocks a ball ${(gap * 100).toFixed(0)} cm from his boot`)
+  assert.ok(gap < 0.07, `He blocks a ball ${(gap * 100).toFixed(0)} cm from his leg`)
   meets.push(`block ${aside} ${gap.toFixed(2)}`)
 }
 if (has('catch_chest')) for (const height of [0.2, 1.2, 2.1]) {
