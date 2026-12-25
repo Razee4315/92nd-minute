@@ -3,7 +3,82 @@ import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
 
 const browser = await chromium.launch({ channel: 'chrome', args: gpu })
+
+/** The whole way to a match without a pointer, and every sheet of choices on the way. */
+async function keysAndSheets() {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' })
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(process.env.MATCH_URL ?? 'http://127.0.0.1:4339/')
+  await page.locator('#boot').waitFor({ state: 'detached' })
+  const at = () => page.evaluate(() => document.activeElement?.id)
+  const key = (name) => page.keyboard.press(name)
+  const value = (id) => page.locator('#' + id).inputValue()
+  const sheet = page.locator('dialog.choice')
+  // Somebody new is told where the buttons are, and starts on the gentle side.
+  assert.equal(await page.locator('#help').innerText(), 'New here? See the buttons')
+  assert.equal(await value('difficulty'), '0')
+  await key('ArrowDown')
+  assert.equal(await at(), 'playMatch')
+  await key('ArrowDown')
+  assert.equal(await at(), 'help')
+  await key('ArrowDown')
+  assert.ok(['playLeague', 'playKicks'].includes(await at()))
+  await key('ArrowUp')
+  await key('ArrowUp')
+  await key('Enter')
+  assert.equal(await at(), 'kickNow')
+  await key('ArrowUp')
+  assert.match(await at(), /Chip$/, 'Up from Kick off is a setting')
+  for (let i = 0; i < 4; i++) await key('ArrowLeft')
+  assert.equal(await at(), 'groundChip')
+  await key('ArrowRight')
+  assert.equal(await at(), 'weatherChip')
+  await key('Enter')
+  assert.equal(await sheet.locator('[aria-checked="true"]').getAttribute('data-value'), 'sunny')
+  await key('ArrowRight')
+  await key('Escape')
+  await sheet.waitFor({ state: 'detached' })
+  assert.equal(await value('weather'), 'sunny', 'closing chooses nothing')
+  assert.equal(await page.locator('#teams').isVisible(), true, 'Esc closed the sheet and nothing else')
+  assert.equal(await at(), 'weatherChip')
+  await key('Enter')
+  await key('ArrowRight')
+  await key('ArrowRight')
+  await key('Enter')
+  await sheet.waitFor({ state: 'detached' })
+  assert.equal(await value('weather'), 'snow')
+  assert.equal(await page.evaluate(() => localStorage.getItem('92.weather')), 'snow')
+  await page.waitForFunction(() => document.querySelector('#place img:last-child').matches('.on[src$="skardu-snow.webp"]'))
+  // Back on Android closes the sheet first.
+  await page.click('#groundChip')
+  assert.equal(await page.evaluate(() => window.minuteBack()), true)
+  assert.equal(await sheet.count(), 0)
+  assert.equal(await page.locator('#teams').isVisible(), true)
+  // Everything on every sheet can be reached without scrolling.
+  for (const [width, height] of [[320, 568], [390, 844], [568, 320], [844, 390], [1366, 768], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    for (const id of ['groundChip', 'weatherChip', 'durationChip', 'difficultyChip', 'club0Name']) {
+      await page.click('#' + id)
+      const outside = await sheet.evaluate((el) => [...el.querySelectorAll('button')].filter((b) => {
+        const r = b.getBoundingClientRect()
+        return r.width < 40 || r.height < 40 || r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1
+      }).map((b) => b.textContent))
+      assert.deepEqual(outside, [], id + ' at ' + width + ' by ' + height)
+      await page.click('.choiceClose')
+    }
+  }
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await key('Escape')
+  await key('Enter')
+  await key('Enter')
+  await page.locator('#pause').waitFor({ timeout: 60000 })
+  assert.deepEqual(errors, [])
+  await page.close()
+  console.log('Keys, sheets and the first visit passed')
+}
 try {
+  await keysAndSheets()
   const page = await browser.newPage({
     viewport: { width: 844, height: 390 },
     hasTouch: true, isMobile: true, reducedMotion: 'reduce',

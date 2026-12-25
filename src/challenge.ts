@@ -187,8 +187,8 @@ const kickObjectives: Record<KickObjectiveId, KickObjective> = {
   },
   'curl-goal': {
     id: 'curl-goal',
-    label: 'Curl a goal with spin',
-    shortLabel: 'Score with spin',
+    label: 'Bend the ball into the goal',
+    shortLabel: 'Score with a bend',
     check: (shot, aim) => shot.scored && aim.curl !== 0,
   },
   'top-corner': {
@@ -266,7 +266,7 @@ export function kickCoachingTip(
   aim: Aim,
 ): string {
   if (shot.result === 'Blocked') {
-    return aim.curl === 0 ? 'Add spin to bend around the wall' : 'Aim wider past the wall'
+    return aim.curl === 0 ? 'Bend it around the wall' : 'Aim wider past the wall'
   }
   if (shot.result === 'Saved') return 'Aim closer to a post or top corner'
   if (shot.result === 'Off the post' || shot.result === 'Crossbar') {
@@ -297,7 +297,7 @@ export function evaluateKick(input: KickEvalInput): KickEvaluation {
   } else {
     badges.push({ text: Math.round(shot.speed) + ' km/h', tone: 'ice' })
     if (isSweet) badges.push({ text: 'Good power', tone: 'mint' })
-    if (aim.curl !== 0) badges.push({ text: aim.curl < 0 ? 'Left spin' : 'Right spin', tone: 'ice' })
+    if (aim.curl !== 0) badges.push({ text: aim.curl < 0 ? 'Bent left' : 'Bent right', tone: 'ice' })
   }
 
   let callout = ''
@@ -477,7 +477,7 @@ const breakObjectives: Record<BreakObjectiveId, BreakObjective> = {
   },
   'curled-finish': {
     id: 'curled-finish',
-    label: 'Score using shot spin',
+    label: 'Bend the shot into the goal',
     shortLabel: 'Curled goal',
     check: (a) => a.scored && a.curl !== 0,
   },

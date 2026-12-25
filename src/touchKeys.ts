@@ -10,6 +10,7 @@ export const keyArt = {
   sprint: 'M5 5l7 7-7 7M12 5l7 7-7 7',
   tackle: 'M2.5 12h7M6 8l4 4-4 4M21.5 12h-7M18 8l-4 4 4 4',
   slide: 'M7.5 6.5h.1M8 11l5 4h8M3 20h18M9 15l4 0',
+  bend: 'M6 21Q5 8 19 6m-4-4 5 4-3 6',
   swap: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
 }
 /** Dresses a button as one of the round keys. The match, Counterattack and the guide all use these. */

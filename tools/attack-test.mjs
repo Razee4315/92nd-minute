@@ -27,6 +27,12 @@ try {
   await page.waitForTimeout(600)
   await shot('start')
   await page.keyboard.press('p')
+  // The pause is a short list. Best scores wait until there are some.
+  assert.equal(await el('menuTitle').innerText(), 'Paused')
+  assert.equal(await el('records').isVisible(), false)
+  await el('controls').click()
+  assert.equal(await page.locator('.guideBoard:visible').count(), 1)
+  await el('menuBack').click()
   await el('resume').click()
   await page.keyboard.down('d')
   await page.keyboard.down('ArrowLeft')
@@ -72,8 +78,8 @@ try {
     timeout: 6000,
   })
   await el('spin').tap()
-  await page.waitForFunction(() => document.getElementById('spin').textContent === 'Bend left')
-  await el('strike').hover()
+  await page.waitForFunction(() => document.getElementById('spin').dataset.curl === '-1')
+  await el('shoot').hover()
   await page.mouse.down()
   await el('force').waitFor()
   await page.mouse.up()
@@ -91,7 +97,7 @@ try {
   })
   await page.waitForFunction(
     () =>
-      document.getElementById('spin').textContent === 'Bend left' &&
+      document.getElementById('spin').dataset.curl === '-1' &&
       Number(document.getElementById('remaining').textContent) < 13.8,
   )
   await page.evaluate(() => {

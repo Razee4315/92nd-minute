@@ -1,0 +1,121 @@
+/* Free kicks and Counterattack pause with the same list as a match. */
+.pauseRows {
+  display: grid;
+  gap: 8px;
+}
+.pauseRows button {
+  justify-content: flex-start;
+  gap: 16px;
+  min-height: 64px;
+  padding: 8px 18px;
+  text-align: left;
+}
+.pauseRows button > span,
+.pauseRows small {
+  display: block;
+}
+.pauseRows b {
+  font-size: 18px;
+  font-weight: 750;
+}
+.pauseRows small {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 500;
+  font-stretch: 100%;
+}
+#pauseLine {
+  padding: 2px 0 4px;
+  font-size: 17px;
+  font-weight: 650;
+}
+.menuFoot .leave[hidden] {
+  display: none;
+}
+#formats {
+  display: grid;
+  gap: 8px;
+}
+dialog#menu #formats button {
+  margin: 0;
+}
+#options > label {
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+}
+#menuTitle {
+  white-space: nowrap;
+}
+/* Three things to know, with the words big enough to read at a glance. */
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 14px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.35;
+}
+.steps li > svg {
+  grid-row: 1 / 3;
+  width: 30px;
+  height: 30px;
+}
+.steps b {
+  font-size: 18px;
+  font-weight: 800;
+}
+.steps span {
+  font-size: 16px;
+  color: var(--ink-soft);
+}
+.scoring {
+  padding: 14px 0 6px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+@media (max-width: 480px) {
+  dialog#menu .menuHead:has(#menuBack:not([hidden])) #menuTitle {
+    font-size: 20px;
+  }
+}
+@media (max-height: 540px) and (min-width: 500px) {
+  /* The way out and the way back are at the top. The low screen belongs to the page. */
+  dialog#menu:not([data-view='pause']) .menuFoot {
+    display: none;
+  }
+  #formats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #formats button {
+    display: grid;
+    align-content: start;
+  }
+  dialog#menu {
+    width: min(720px, 94vw);
+  }
+  .pauseRows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #pauseLine {
+    grid-column: 1 / -1;
+    padding: 0;
+  }
+  .pauseRows button {
+    gap: 12px;
+    min-height: 58px;
+    padding: 6px 12px;
+  }
+  .steps li {
+    padding: 8px 0;
+  }
+  .scoring {
+    padding-top: 8px;
+  }
+}

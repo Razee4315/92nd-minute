@@ -1,5 +1,6 @@
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -46,7 +47,7 @@ try {
   await el('resume').click()
   assert.equal(await p.locator('canvas').count(), 0)
   await el('playMatch').click()
-  await el('duration').selectOption('2')
+  await choose(p, 'duration', '2')
   await snap('club-selection')
   await el('next').click()
   await p.locator('[data-shape="4-4-2"]').click()

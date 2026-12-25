@@ -1,5 +1,6 @@
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 import assert from 'node:assert/strict'
 
 const browser = await chromium.launch({ channel: 'chrome', args: gpu })
@@ -69,13 +70,15 @@ try {
     await el('playMatch').tap()
     await page.waitForTimeout(300)
     await checkVisible([
-      'club0',
-      'club1',
+      'club0Name',
+      'club1Name',
       'kickNow',
       'next',
       'back',
-      'duration',
-      'difficulty',
+      'groundChip',
+      'weatherChip',
+      'durationChip',
+      'difficultyChip',
     ])
     await snap('setup-' + width)
     await el('next').tap()
@@ -88,8 +91,8 @@ try {
   }
   await el('playMatch').tap()
   // Your club is always on the left. Picking the opponent's club swaps the two.
-  await el('club1').selectOption('2')
-  await el('club0').selectOption('2')
+  await choose(page, 'club1', '2')
+  await choose(page, 'club0', '2')
   assert.equal(await el('club1').inputValue(), '0')
   await el('next').tap()
   const shirts = page.locator('#plan button')

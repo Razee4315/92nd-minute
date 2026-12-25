@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -25,7 +26,7 @@ try {
   }
   await page.goto(process.env.MATCH_URL ?? 'http://localhost:4339/')
   await page.click('#playMatch')
-  await page.selectOption('#ground', 'skardu')
+  await choose(page, 'ground', 'skardu')
   for (const [width, height] of [
     [320, 568],
     [568, 320],

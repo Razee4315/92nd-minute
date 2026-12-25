@@ -1,0 +1,416 @@
+/* How to play: the buttons where they really are, on a piece of the pitch. */
+.guide {
+  --key: 66px;
+}
+.guideTurn {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.guideTurn button {
+  min-height: 44px;
+}
+.guide .guideTurn [aria-pressed='true'] {
+  color: var(--limewash);
+  background: var(--green);
+}
+.guideBoard {
+  position: relative;
+  height: calc(3.2 * var(--key) + 32px);
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: repeating-linear-gradient(90deg, #a88d67 0 12.5%, #a1865f 12.5% 25%);
+}
+.guideBoard > small {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 9px 4px;
+  border-radius: 3px;
+  color: var(--limewash);
+  background: #14201cb3;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.guide .guideKey {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid #f4efe4d9;
+  color: var(--limewash);
+  background: #14201ccc;
+  font-weight: 750;
+  font-stretch: 94%;
+  line-height: 1;
+  font-size: clamp(9.5px, calc(var(--key) * 0.21), 13px);
+  white-space: nowrap;
+}
+.guide .guideKey:is([data-key='pass'], [data-key='shoot']) {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--turquoise);
+}
+.guide .guideKey[data-key='shoot'] {
+  background: var(--saffron);
+}
+/* The one being explained wears a ring. */
+.guide .guideKey[aria-pressed='true'] {
+  outline: 4px solid var(--limewash);
+  outline-offset: 2px;
+}
+.guide .guideKey:focus-visible {
+  outline: 4px solid var(--blue);
+  outline-offset: 2px;
+}
+.guide .guideKey kbd {
+  display: block;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  color: inherit;
+  background: none;
+  font-size: clamp(13px, calc(var(--key) * 0.32), 21px);
+  font-weight: 850;
+}
+.guideKey em {
+  font-style: normal;
+}
+/* A stick: a disc with a knob. */
+.guideKey > i {
+  display: block;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--limewash);
+}
+
+/* Touch: the same places and sizes as on the pitch, in units of one key. */
+#page-touch .guideKey {
+  --size: 1.06;
+  right: calc(16px + var(--x) * var(--key));
+  bottom: calc(14px + var(--y) * var(--key));
+  width: calc(var(--size) * var(--key));
+  height: calc(var(--size) * var(--key));
+  border-radius: 50%;
+  font-size: clamp(9px, calc(var(--key) * 0.2), 13px);
+}
+#page-touch .guideKey svg {
+  width: calc(var(--key) * 0.4);
+  height: calc(var(--key) * 0.4);
+}
+#page-touch [data-key='shoot'] {
+  --x: 0;
+  --y: 0.02;
+  --size: 1.42;
+  font-size: calc(var(--key) * 0.27);
+}
+#page-touch [data-key='shoot'] svg {
+  width: calc(var(--key) * 0.56);
+  height: calc(var(--key) * 0.56);
+}
+#page-touch [data-key='pass'] {
+  --x: 1.55;
+  --y: 0;
+  --size: 1.2;
+  font-size: calc(var(--key) * 0.24);
+}
+#page-touch [data-key='dash'] {
+  --x: 0.04;
+  --y: 1.58;
+}
+#page-touch :is([data-key='through'], [data-key='bend']) {
+  --x: 1.84;
+  --y: 1.33;
+  font-stretch: 80%;
+}
+#page-touch [data-key='lob'] {
+  --x: 1.02;
+  --y: 2.14;
+}
+#page-touch [data-key='run'],
+#page-pad .guideKey[data-key='run'] {
+  right: auto;
+  bottom: calc(14px + 0.1 * var(--key));
+  left: 16px;
+  width: calc(2.2 * var(--key));
+  height: calc(2.2 * var(--key));
+  align-content: end;
+  padding-bottom: calc(0.2 * var(--key));
+  border-radius: 50%;
+  font-size: calc(var(--key) * 0.25);
+}
+.guideKey[data-key='run'] > i {
+  position: absolute;
+  inset: 27%;
+}
+
+/* Keyboard: the keys as they lie on it. */
+#page-keys .guideKey {
+  left: calc(16px + var(--x) * (var(--key) * 1.12));
+  top: calc(18px + var(--y) * (var(--key) * 1.12));
+  width: calc(1.04 * var(--key));
+  height: calc(1.04 * var(--key));
+  gap: 5px;
+  border-radius: 6px;
+}
+#page-keys [data-key='finesse'] {
+  --x: 0;
+  --y: 0;
+}
+#page-keys [data-key='dash'] {
+  --x: 1;
+  --y: 0;
+}
+#page-keys [data-key='through'] {
+  --x: 2;
+  --y: 0;
+}
+#page-keys [data-key='lob'] {
+  --x: 0.28;
+  --y: 1;
+}
+#page-keys [data-key='pass'] {
+  --x: 1.28;
+  --y: 1;
+}
+#page-keys [data-key='shoot'] {
+  --x: 2.28;
+  --y: 1;
+}
+#page-keys [data-key='bend'] {
+  --x: 0.6;
+  --y: 2;
+}
+#page-keys .guideKey[data-key='run'] {
+  top: auto;
+  right: 16px;
+  bottom: 16px;
+  left: auto;
+  grid-template-columns: repeat(3, auto);
+  width: auto;
+  height: auto;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+#page-keys [data-key='run'] kbd {
+  display: grid;
+  place-items: center;
+  width: calc(0.62 * var(--key));
+  height: calc(0.62 * var(--key));
+  border: 2px solid #f4efe4d9;
+  border-radius: 5px;
+  color: var(--limewash);
+  background: #14201ccc;
+  font-size: 18px;
+}
+#page-keys [data-key='run'] kbd:first-child {
+  grid-column: 2;
+}
+#page-keys [data-key='run'] kbd:nth-child(2) {
+  grid-column: 1;
+}
+#page-keys [data-key='run'] span {
+  grid-area: 3 / 1 / 4 / 4;
+  padding: 3px 9px 4px;
+  border-radius: 3px;
+  background: #14201ccc;
+}
+#page-keys [data-key='run'][aria-pressed='true'] {
+  outline-offset: 6px;
+}
+
+/* Controller: a stick, four buttons in a diamond, and the triggers above them. */
+#page-pad .guideKey {
+  border-radius: 50%;
+  width: calc(1.12 * var(--key));
+  height: calc(1.12 * var(--key));
+  right: calc(16px + var(--x) * var(--key));
+  bottom: calc(14px + var(--y) * var(--key));
+}
+#page-pad [data-key='shoot'] {
+  --x: 1.02;
+  --y: 0;
+}
+#page-pad [data-key='pass'] {
+  --x: 2.04;
+  --y: 0.72;
+}
+#page-pad [data-key='through'] {
+  --x: 0;
+  --y: 0.72;
+}
+#page-pad [data-key='lob'] {
+  --x: 1.02;
+  --y: 1.44;
+}
+#page-pad .guideKey:is([data-key='dash'], [data-key='hold'], [data-key='bend']) {
+  top: 14px;
+  right: 16px;
+  bottom: auto;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  height: calc(0.58 * var(--key));
+  padding: 0 14px;
+  border-radius: 6px 14px 6px 6px;
+}
+#page-pad .guideKey:is([data-key='hold'], [data-key='bend']) {
+  right: auto;
+  left: 16px;
+  border-radius: 14px 6px 6px 6px;
+}
+#page-pad .guideKey:is([data-key='dash'], [data-key='hold'], [data-key='bend']) kbd {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+/* What it does, always in the same place. */
+.guideSays {
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  min-height: 62px;
+  padding: 8px 2px;
+  font-size: 17px;
+  line-height: 1.35;
+}
+.guideSays b {
+  font-size: 20px;
+  font-weight: 850;
+  font-stretch: 112%;
+}
+.guideMore {
+  border-top: 1px solid var(--line);
+}
+.guideMore summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.guideMore summary::-webkit-details-marker {
+  display: none;
+}
+.guideMore summary::after {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: 0 6px 4px;
+  border: solid var(--ink);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.guideMore[open] > summary::after {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+.guideMore h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 750;
+}
+.guideMore p {
+  margin: 2px 0 14px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.guideOther {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+.guideOther span {
+  margin-right: auto;
+}
+.guideOther button {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+.guide kbd {
+  display: inline-grid;
+}
+dialog[data-view='guide'] {
+  width: min(640px, 94vw);
+}
+
+@media (max-width: 620px) {
+  .guide {
+    --key: clamp(40px, 14vw, 64px);
+  }
+  .guideTurn button {
+    padding: 0 6px;
+    white-space: nowrap;
+  }
+  .guideOther button {
+    padding: 0 11px;
+  }
+  .guideBoard > small {
+    display: none;
+  }
+  .guide #page-keys {
+    --key: clamp(38px, 12.2vw, 60px);
+  }
+  .guide #page-keys .guideKey {
+    font-size: 10.5px;
+    font-stretch: 86%;
+  }
+  .guideSays {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    min-height: 92px;
+    font-size: 16px;
+  }
+}
+/* A phone on its side: the picture and its line fill the sheet, and the cross is the way out. */
+@media (max-height: 540px) and (min-aspect-ratio: 1/1) {
+  .guide {
+    --key: clamp(36px, 11dvh, 58px);
+  }
+  .guide #page-keys {
+    --key: clamp(38px, 12dvh, 58px);
+  }
+  .guideTurn button {
+    padding: 0 6px;
+  }
+  .guideTurn {
+    margin-bottom: 6px;
+  }
+  .guideTurn button {
+    min-height: 40px;
+  }
+  .guideSays {
+    grid-template-columns: 5.2em minmax(0, 1fr);
+    align-content: center;
+    min-height: 48px;
+    padding: 4px 2px;
+    font-size: 16px;
+    line-height: 1.25;
+  }
+  dialog[data-view='guide'] {
+    width: min(720px, 94vw);
+  }
+  dialog[data-view='guide'] .menuFoot {
+    display: none;
+  }
+}
