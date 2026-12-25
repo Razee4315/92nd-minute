@@ -342,6 +342,11 @@ export function capture(m: Match, frame = createEmptyFrame(m.players.length)): F
     r.mood = p.mood
     r.moodFor = p.moodFor
     r.moodAge = p.mood && felt >= 0 && felt < p.moodFor ? felt : -1
+    const taken = now - p.claimAt, blocked = now - p.blockAt
+    r.claim = p.claim
+    r.claiming = p.claim && taken > -0.6 && taken < 0.6 ? taken : -9
+    r.blocking = blocked > -0.4 && blocked < 0.6 ? blocked : -9
+    r.blockSide = p.blockSide
     r.diveDue = p.diveDue
     r.diveFull = p.diveFull
   }
@@ -706,6 +711,10 @@ export function drawMatch(
     livePose.kickStyle = r.kickStyle
     livePose.kickFoot = r.kickFoot
     livePose.header = r.header
+    livePose.claim = r.claim
+    livePose.claiming = r.claiming
+    livePose.blocking = r.blocking
+    livePose.blockSide = r.blockSide
     livePose.stagger = r.stagger
     const cr = r as Cycle2RunnerFrame
     const cPose = livePose as Cycle2LivePose

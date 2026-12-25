@@ -39,6 +39,7 @@ import * as commentary from './commentary'
 import { surfaceOf, type Weather } from './weather'
 import { guide, guideHtml } from './guide'
 import { Coach } from './coach'
+import { icon, touchKey } from './touchKeys'
 
 const main = document.createElement('main')
 main.className = 'match'
@@ -46,26 +47,6 @@ document.body.append(main)
 const $ = (id: string) => document.getElementById(id)!
 const select = (id: string) => $(id) as HTMLSelectElement
 const logo = '<div class="logo">' + wordmark + '</div>'
-const icon = (d: string) => '<svg viewBox="0 0 24 24"><path d="' + d + '"/></svg>'
-// Touch buttons carry a picture and a word. The word alone is the text content.
-const keyArt = {
-  shoot: 'M20 9a5 5 0 1 1-10 0 5 5 0 0 1 10 0M3 21l6-6M3 14l4-3M10 21l3-4',
-  pass: 'M3 12h13M11 7l5 5-5 5M20.5 12h.1',
-  lob: 'M3 19Q8 1 19 14M19.5 7v7.5H12',
-  keeper: 'M4 20V6h16v14M12 9v8m-3-3 3 3 3-3',
-  through: 'M12 3v5m0 8v5M3 12h17M15 7l5 5-5 5',
-  sprint: 'M5 5l7 7-7 7M12 5l7 7-7 7',
-  tackle: 'M2.5 12h7M6 8l4 4-4 4M21.5 12h-7M18 8l-4 4 4 4',
-  slide: 'M7.5 6.5h.1M8 11l5 4h8M3 20h18M9 15l4 0',
-  swap: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
-}
-function touchKey(id: string, label: string, art: keyof typeof keyArt) {
-  const el = $(id)
-  if (el.textContent !== label || el.dataset.art !== art) {
-    el.dataset.art = art
-    el.innerHTML = icon(keyArt[art]) + '<span>' + label + '</span>'
-  }
-}
 main.innerHTML = `
 <header>${backButton}
  <div id="scorebug" hidden><b id="period">1H</b><time id="clock">00:00</time><em id="added" hidden></em><span>MAR</span><strong id="scoreline">0 – 0</strong><span>NOR</span></div>

@@ -320,6 +320,12 @@ function runner(i: number) {
     headYaw: 0,
     /** Called at the last moment: he gets what he can on it. */
     headLate: false,
+    /** The ball he is about to take: which part of him it comes to, and match time of the touch. */
+    claim: '' as '' | 'foot' | 'thigh' | 'chest',
+    claimAt: -9,
+    /** A shot or pass he gets a leg to: match time of the contact and the side of it, -1 left or 1 right. */
+    blockAt: -9,
+    blockSide: 1,
     /** What sets him apart from the next man in his position. Given out with the squad. */
     skill: undefined as Character | undefined,
   }

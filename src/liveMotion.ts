@@ -69,6 +69,12 @@ export type LivePose = {
   kickFoot?: 0 | 1
   strikeHeight?: number
   header?: number
+  /** The part of him the ball comes to and seconds from the touch, -9 for none. See Footballer.claim. */
+  claim?: '' | 'foot' | 'thigh' | 'chest'
+  claiming?: number
+  /** Seconds from getting a leg to a shot, -9 for none, and which leg: -1 left, 1 right. */
+  blocking?: number
+  blockSide?: number
   /** Seconds he is still off balance after losing a challenge. */
   stagger?: number
   frustrated?: number

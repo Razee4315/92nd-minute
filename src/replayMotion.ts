@@ -48,6 +48,12 @@ export type RunnerFrame = {
   /** Seconds until the gloves meet the ball, 9 when no dive is planned, and the size it will have. */
   diveDue: number
   diveFull: number
+  /** The part of him that takes the ball next and seconds from that touch, below 0 before it, -9 when there is none. */
+  claim: '' | 'foot' | 'thigh' | 'chest'
+  claiming: number
+  /** Seconds from a block with the leg, below 0 before it, -9 when there is none, and its side. */
+  blocking: number
+  blockSide: number
 }
 
 export type Frame = {
@@ -125,6 +131,10 @@ export function createEmptyRunnerFrame(): RunnerFrame {
     moodFor: 0,
     diveDue: 9,
     diveFull: 0,
+    claim: '',
+    claiming: -9,
+    blocking: -9,
+    blockSide: 1,
   }
 }
 
@@ -163,6 +173,10 @@ function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
   dst.moodFor = src.moodFor
   dst.diveDue = src.diveDue
   dst.diveFull = src.diveFull
+  dst.claim = src.claim
+  dst.claiming = src.claiming
+  dst.blocking = src.blocking
+  dst.blockSide = src.blockSide
 }
 
 export function createEmptyFrame(count: number): Frame {
@@ -692,6 +706,11 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     const planned = p.diveDue < 9 && q.diveDue < 9
     const plan = planned || pickB ? q : p
     r.diveDue = planned ? T.MathUtils.lerp(p.diveDue, q.diveDue, u) : plan.diveDue
+    const taking = q.claiming > -9 && (pickB || p.claim === q.claim) ? q : p
+    r.claim = taking.claim
+    r.claiming = p.claim === q.claim && p.claiming > -9 && q.claiming > -9 ? T.MathUtils.lerp(p.claiming, q.claiming, u) : taking.claiming
+    r.blocking = p.blocking > -9 && q.blocking > -9 ? T.MathUtils.lerp(p.blocking, q.blocking, u) : pickB ? q.blocking : p.blocking
+    r.blockSide = pickB ? q.blockSide : p.blockSide
     r.diveFull = planned ? T.MathUtils.lerp(p.diveFull, q.diveFull, u) : plan.diveFull
   }
 
