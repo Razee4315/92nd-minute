@@ -258,7 +258,8 @@ export class Gait {
 
   private settle() {
     for (const b of this.boots) {
-      if (b.locked) continue
+      // Just put on his spot, he has no step to finish: from nowhere the boots, and the legs with them, would be lost.
+      if (b.locked || Number.isNaN(b.shown.x)) continue
       b.step = 0.35
       b.pace = 5
       b.from.copy(b.shown)

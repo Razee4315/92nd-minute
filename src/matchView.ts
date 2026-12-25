@@ -348,6 +348,9 @@ export function capture(m: Match, frame = createEmptyFrame(m.players.length)): F
     r.claiming = p.claim && taken > -0.6 && taken < 0.6 ? taken : -9
     r.blocking = blocked > -0.4 && blocked < 0.6 ? blocked : -9
     r.blockSide = p.blockSide
+    r.headLost = p.headLost
+    r.slideAside = p.slideAside
+    r.windup = p.windup
     r.diveDue = p.diveDue
     r.diveFull = p.diveFull
   }
@@ -382,7 +385,7 @@ function meetRival(i: number, j: number, d2: number) {
   rivalAway[i] = d2
   rivals[i] = j
 }
-function keepApart({ runners, time, owner, ball }: Frame, on: number) {
+function keepApart({ runners, time, owner }: Frame, on: number) {
   rivals.fill(-1)
   rivalAway.fill(1.69)
   const dt = time - asideTime
@@ -428,16 +431,6 @@ function keepApart({ runners, time, owner, ball }: Frame, on: number) {
         asideWant[j].z -= (nz * by * fb) / (fa + fb)
       }
     }
-  // Chest and thigh go to a dropping ball: a short step under it as he takes it down.
-  const r = on && owner >= 0 ? runners[owner] : undefined
-  if (r && r.trap > 0 && r.trapHeight > 0.62 && r.trapHeight < 1.7) {
-    const x = ball.x - r.at.x, z = ball.z - r.at.z, far = Math.hypot(x, z)
-    const step = Math.min(0.34, Math.max(0, far - 0.34)) * smooth(r.trap / 0.5)
-    if (far > 0.1) {
-      asideWant[owner].x += (x / far) * step
-      asideWant[owner].z += (z / far) * step
-    }
-  }
   for (let i = 0; i < runners.length; i++) {
     aside[i].lerp(asideWant[i].clampLength(0, 0.4), blend)
     if (aside[i].lengthSq() < 1e-6) aside[i].set(0, 0, 0)
@@ -474,7 +467,7 @@ function inHand(r: Runner | undefined, ball: V) {
     facing.set(Math.sin(r.heading), 0, Math.cos(r.heading))
     return throwLoad(handBall.copy(ball), facing, playerHeight(r.number) / 1.821, r.throwing)
   }
-  if (!r || !r.holding || r.distribute < -0.29 || r.distribute > 0) return ball
+  if (!r || !r.holding || r.distribute < -r.windup - 0.01 || r.distribute > 0) return ball
   const { group } = byNumber.get(r.number)!
   const hand = group.getObjectByName('_R_Hand'), fore = group.getObjectByName('_R_Forearm')
   if (!hand || !fore) return ball
@@ -484,7 +477,7 @@ function inHand(r: Runner | undefined, ball: V) {
   // On the fingers, a little beyond the wrist.
   handBall.copy(palm).sub(elbow).normalize().multiplyScalar(0.15).add(palm)
   handBall.y = Math.max(0.11, handBall.y)
-  return handBall.lerp(ball, 1 - smooth((r.distribute + 0.29) / 0.1) * (1 - smooth((r.distribute + 0.06) / 0.06)))
+  return handBall.lerp(ball, 1 - smooth((r.distribute + r.windup + 0.01) / 0.1) * (1 - smooth((r.distribute + 0.06) / 0.06)))
 }
 /** The assistant whose flag this is: the one signalling, or the nearer. */
 function flagMan(m: Match, x: number) {
@@ -715,7 +708,9 @@ export function drawMatch(
       r.trap > 0.01 ||
       emoteOn > 0.01 ||
       Math.abs(r.throwing) < 0.35 ||
-      Math.abs(r.distribute) < 0.35
+      Math.abs(r.distribute) < 0.6 ||
+      r.claiming > -9 ||
+      r.blocking > -9
 
     let isLight = false
     if (!featured) {
@@ -755,6 +750,9 @@ export function drawMatch(
     livePose.claiming = r.claiming
     livePose.blocking = r.blocking
     livePose.blockSide = r.blockSide
+    livePose.headLost = r.headLost
+    livePose.slideAside = r.slideAside
+    livePose.windup = r.windup
     livePose.stagger = r.stagger
     const cr = r as Cycle2RunnerFrame
     const cPose = livePose as Cycle2LivePose

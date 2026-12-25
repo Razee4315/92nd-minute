@@ -137,8 +137,10 @@ jobs:
           - { name: tall, run: node tools/tour.mjs shots/tall 390 844 touch }
           - { name: keeper, run: 'node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12' }
           - { name: keeper2, run: 'node tools/action-strips.mjs shots/keeper2 dive,divelow,divehigh 22' }
-          - { name: heads, run: 'node tools/action-strips.mjs shots/heads header,headerrun,headerlow,chest,thigh,receive 12' }
+          - { name: heads, run: 'node tools/action-strips.mjs shots/heads header,headerrun,headerlow,headerduel,chest,thigh,receive 12' }
           - { name: duels, run: 'node tools/action-strips.mjs shots/duels tackle,slide,throwin,sprintturn,run,shot,volley,cross 12' }
+          - { name: duels2, run: 'node tools/action-strips.mjs shots/duels2 firsttime,block,intercept,driven,finesse 12' }
+          - { name: inmatch, run: node tools/match-tour.mjs shots/inmatch }
           - { name: hands, run: 'node tools/action-strips.mjs shots/hands handsidle,handsrun,handshold 8' }
           - { name: scenes, run: 'node tools/scene-strips.mjs shots/scenes out,wide,near,save,offside,keeperhold,goal 3' }
           - { name: scenes-tall, run: 'SIZE=390x844 node tools/scene-strips.mjs shots/scenes-tall wide,save,offside 2' }

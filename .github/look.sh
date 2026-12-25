@@ -1,1 +1,1 @@
-echo nothing to look at
+node tools/menu-art.mjs shots/art

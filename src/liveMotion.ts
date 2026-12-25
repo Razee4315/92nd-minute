@@ -76,6 +76,10 @@ export type LivePose = {
   /** Seconds from getting a leg to a shot, -9 for none, and which leg: -1 left, 1 right. */
   blocking?: number
   blockSide?: number
+  /** Beaten in a header duel: lower, and his forehead is not brought to the ball. */
+  headLost?: boolean
+  /** How far to the side his sliding leg is steered, plus is left. */
+  slideAside?: number
   /** Seconds he is still off balance after losing a challenge. */
   stagger?: number
   frustrated?: number
@@ -1903,7 +1907,7 @@ export function animateLive(
       const reaching = side === fallSide
       goal.copy(live.at)
         .addScaledVector(dir, (reaching ? 0.68 + 0.12 * strike - 0.14 * rise - 0.3 * drawIn : 0.31 - 0.29 * rise - 0.12 * drawIn) * scale)
-        .addScaledVector(left, side * (reaching ? 0.155 : 0.34 - 0.18 * drawIn) * scale)
+        .addScaledVector(left, side * (reaching ? 0.155 : 0.34 - 0.18 * drawIn) * scale + (reaching ? (live.slideAside ?? 0) * strike * (1 - rise) : 0))
       // Drawn back under him flat to the ground: he stands up over it rather than behind it.
       goal.y = (reaching ? 0.12 + 0.047 * strike - 0.02 * drawIn : 0.121) * scale
       if (reaching && live.watch && live.watch.y < 0.6) {
@@ -2145,7 +2149,13 @@ export function animateLive(
   if (browed > 0.001) {
     // The forehead itself goes to the ball: whatever the whip and the neck have left over, he glides.
     const near2 = browed * smooth((h! + 0.2) / 0.17) * (1 - smooth((h! - 0.01) / 0.15))
-    if (near2 > 0.001) {
+    if (live.headLost) {
+      // The other man won it: he gets up less high and meets nothing.
+      const less = 0.08 * near2
+      hips.y -= less
+      body.moved()
+      for (const o of steps) o.ankle.y = Math.max(Math.min(o.ankle.y, 0.1 * scale), o.ankle.y - less * scale)
+    } else if (near2 > 0.001) {
       aux.set(0, 0.2, 0.21).multiplyScalar(scale).applyQuaternion(stage.headFrame(a.headRestInv)).add(body.pos(Head))
       headShift.copy(live.at).add(s.headerAt).sub(aux)
       const y = cap(headShift.y, -0.16, 0.12)

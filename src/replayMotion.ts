@@ -2,6 +2,7 @@ import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { clamp, R, slideDuration, smooth } from './play'
 import type { Performance } from './gestures'
+import { rollWind } from './moments'
 
 export type OfficialFrame = {
   at: V
@@ -54,6 +55,12 @@ export type RunnerFrame = {
   /** Seconds from a block with the leg, below 0 before it, -9 when there is none, and its side. */
   blocking: number
   blockSide: number
+  /** Beaten in a header duel: up a little late, a little lower, and not on the ball. */
+  headLost: boolean
+  /** How far to the side a sliding leg is steered, plus is left. */
+  slideAside: number
+  /** Seconds from the start of a throw out of the hands to letting go. */
+  windup: number
 }
 
 export type Frame = {
@@ -135,6 +142,9 @@ export function createEmptyRunnerFrame(): RunnerFrame {
     claiming: -9,
     blocking: -9,
     blockSide: 1,
+    headLost: false,
+    slideAside: 0,
+    windup: rollWind,
   }
 }
 
@@ -177,6 +187,9 @@ function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
   dst.claiming = src.claiming
   dst.blocking = src.blocking
   dst.blockSide = src.blockSide
+  dst.headLost = src.headLost
+  dst.slideAside = src.slideAside
+  dst.windup = src.windup
 }
 
 export function createEmptyFrame(count: number): Frame {
@@ -711,6 +724,9 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     r.claiming = p.claim === q.claim && p.claiming > -9 && q.claiming > -9 ? T.MathUtils.lerp(p.claiming, q.claiming, u) : taking.claiming
     r.blocking = p.blocking > -9 && q.blocking > -9 ? T.MathUtils.lerp(p.blocking, q.blocking, u) : pickB ? q.blocking : p.blocking
     r.blockSide = pickB ? q.blockSide : p.blockSide
+    r.headLost = pickB ? q.headLost : p.headLost
+    r.slideAside = T.MathUtils.lerp(p.slideAside, q.slideAside, u)
+    r.windup = pickB ? q.windup : p.windup
     r.diveFull = planned ? T.MathUtils.lerp(p.diveFull, q.diveFull, u) : plan.diveFull
   }
 

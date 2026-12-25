@@ -322,7 +322,7 @@ try {
         camera.updateMatrixWorld()
         view.drawMatch(m, view.capture(m), 'Broadcast', neutral, false)
         // From the broadcast camera the ball is drawn a little large. Here it has its true size.
-        const large = 1 + (football.position.y - m.ball.p.y) / 0.11
+        const large = football.scale.y
         if (large > 1.005 && !q.holding && mark !== 'throw') football.scale.multiplyScalar(1 / large)
         if (!q.holding && !(clock() < 0 && mark === 'throw')) football.position.copy(m.ball.p)
         const f = measure()

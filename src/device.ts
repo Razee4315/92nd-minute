@@ -17,5 +17,5 @@ export function onDevice(tell: (device: Device) => void) {
 }
 if (typeof addEventListener === 'function') {
   addEventListener('keydown', () => useDevice('keys'), true)
-  addEventListener('pointerdown', (e) => useDevice(e.pointerType === 'touch' ? 'touch' : 'keys'), true)
+  addEventListener('pointerdown', (e) => useDevice(e.pointerType === 'mouse' ? 'keys' : 'touch'), true)
 }
