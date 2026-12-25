@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { numbers, reserves } from './match'
-import { athlete } from './athlete'
+import { athlete, dressOfficials } from './athlete'
 import { players, position, smooth, clamp, playerHeight } from './play'
 import { strike } from './strike'
 import { matchBall, football } from './equipment'
@@ -56,6 +56,7 @@ import {
   rosterHead,
 } from './rosterIdentities'
 import { enlist } from './officials'
+import { chooseOfficialKit } from './officialKit'
 
 matchNight.value = true
 resurface()
@@ -83,6 +84,8 @@ export const squad = await Promise.all(
   ),
 )
 export const [striker, keeper, ...line] = squad
+/** The referee and his assistants, once they are here. */
+const officials: { setClub: (index: number) => void }[] = []
 export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
 export function setKits(homeKit: number, awayKit: number, isAway = false) {
   squad.forEach((actor, i) => {
@@ -93,6 +96,9 @@ export function setKits(homeKit: number, awayKit: number, isAway = false) {
     actor.setName(identity.name)
     actor.setLook(identity, teams[club]?.secondary)
   })
+  const home = teams[homeKit], away = teams[awayKit]
+  if (home && away) dressOfficials(chooseOfficialKit(home, away))
+  for (const man of officials) man.setClub(0)
   setStadiumClubs(isAway ? awayKit : homeKit, isAway ? homeKit : awayKit)
 }
 setKits(0, Math.min(1, teams.length - 1))
@@ -181,6 +187,7 @@ const refHead = rosterHead(0)
 export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, refHead, headToneHex(refHead))
 referee.setLook(officialIdentity)
 referee.group.visible = false
+officials.push(referee)
 // Two assistants run the lines, but only where there are lines to run.
 if (fullMatch)
   enlist(
@@ -190,6 +197,7 @@ if (fullMatch)
         const head = rosterHead(identity.number)
         const actor = await athlete(man, head, headToneHex(head))
         actor.setLook(identity)
+        officials.push(actor)
         // Number 0 got him the referee's kit. A number of his own gives him habits of his own.
         man.id = identity.number
         actor.group.visible = false
@@ -231,17 +239,23 @@ export function showCard(color: 'yellow' | 'red' | null) {
   card.material.emissive.copy(card.material.color).multiplyScalar(0.38)
   notifyCardEvent(color)
 }
+const usualLens = Math.tan((17.75 * Math.PI) / 180)
+/** A phone, where the ball is only a few pixels across. */
+export const smallScreen = () => mobileGpu && Math.min(innerWidth, innerHeight) < 480
 export function gameBall(p: V, q: T.Quaternion, t: number, held = false) {
   matchBall(p, q, t)
   updateBallTelemetry(p, t, held)
+  // A ball far off is drawn a little larger, or it is lost. What counts is how large it is on the
+  // screen, so a long lens counts as standing nearer.
+  const far = (camera.position.distanceTo(p) * Math.tan((camera.fov * Math.PI) / 360)) / usualLens
   const scale = held
     ? 1
-    : 1 + (fullMatch ? 0.46 : 0.23) * smooth((camera.position.distanceTo(p) - 6) / 12) +
-      (fullMatch ? 0.24 * smooth((camera.position.distanceTo(p) - 24) / 16) : 0)
+    : 1 + 0.22 * smooth((far - 6) / 12) + (fullMatch ? (smallScreen() ? 0.28 : 0.12) * smooth((far - 24) / 12) : 0)
   football.scale.multiplyScalar(scale)
-  football.position.y += 0.11 * (scale - 1)
   const height = Math.max(0, p.y - 0.11)
-  const shadowSize = 0.52 * (1 + Math.min(1.45, height * 0.28))
+  // Only a ball on the ground would sink into it. In the air it has to stay where the boot and the brow are.
+  football.position.y += 0.11 * (scale - 1) * (1 - smooth(height / 0.35))
+  const shadowSize = 0.62 * scale * (1 + Math.min(1.45, height * 0.28))
   shade.scale.set(shadowSize, shadowSize, 1)
   shade.position.copy(p).y = 0.013
   shade.material.opacity = 0.94 / (1 + height * 1.65)

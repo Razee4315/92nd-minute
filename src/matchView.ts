@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
-import { squad, byNumber, gameBall, screen, referee, showCard } from './arena'
-import { mobileGpu, scene, moveLights, camera, mesh, box } from './stage'
+import { squad, byNumber, gameBall, screen, referee, showCard, smallScreen } from './arena'
+import { daylight, mobileGpu, scene, moveLights, camera, mesh, box } from './stage'
 import {
   setLateDrama,
   setScoringClub,
@@ -23,6 +23,7 @@ import { clearTurfBursts, emitTurfBurst, slideSpray } from './slideSpray'
 import { cutGrass } from './grass'
 import { clearEndFence } from './ground'
 import { feel } from './weather'
+import { kneesFrom, kneesTo } from './moments'
 import { clearPrints, tread } from './weatherView'
 import { createEmptyFrame, interpolateFrame, type Frame } from './replayMotion'
 import {
@@ -391,12 +392,19 @@ function keepApart({ runners, time, owner, ball }: Frame, on: number) {
   if (on)
     for (let i = 0; i < runners.length; i++) {
       const a = runners[i]
-      if (a.sentOff || a.slide > 0 || a.fall > 0) continue
+      if (a.sentOff || a.fall > 0) continue
       for (let j = i + 1; j < runners.length; j++) {
         const b = runners[j]
         const x = a.at.x - b.at.x, z = a.at.z - b.at.z
         const d2 = x * x + z * z
-        if (d2 > 1.69 || b.sentOff || b.slide > 0 || b.fall > 0) continue
+        if (d2 > 1.69 || b.sentOff || b.fall > 0) continue
+        if (a.slide > 0 || b.slide > 0) {
+          // The man on the ground lies where he lies. Whoever is on his feet goes round his legs.
+          if (a.slide > 0 && b.slide > 0) continue
+          if (a.slide > 0) clearLegs(a, b, asideWant[j])
+          else clearLegs(b, a, asideWant[i])
+          continue
+        }
         if ((i < 11) !== (j < 11)) {
           meetRival(i, j, d2)
           meetRival(j, i, d2)
@@ -408,7 +416,12 @@ function keepApart({ runners, time, owner, ball }: Frame, on: number) {
         const nx = d > 0.02 ? x / d : Math.cos(a.heading), nz = d > 0.02 ? z / d : -Math.sin(a.heading)
         // Whoever is on the ball stays with it, and so does a man in the middle of his kick or header.
         const firm = (r: Runner, k: number) => (k === owner || Math.abs(r.kicking) < 0.25 || Math.abs(r.header) < 0.2 ? 0.25 : 1)
-        const fa = firm(a, i), fb = firm(b, j)
+        let fa = firm(a, i), fb = firm(b, j)
+        if (Math.abs(a.header) < 0.45 && Math.abs(b.header) < 0.45 && Math.abs(a.header - b.header) > 0.02) {
+          // Two in the air: the ball is on one brow, so only the man who comes late gives way.
+          if (a.header > b.header) fa = 0
+          else fb = 0
+        }
         asideWant[i].x += (nx * by * fa) / (fa + fb)
         asideWant[i].z += (nz * by * fa) / (fa + fb)
         asideWant[j].x -= (nx * by * fb) / (fa + fb)
@@ -426,12 +439,31 @@ function keepApart({ runners, time, owner, ball }: Frame, on: number) {
     }
   }
   for (let i = 0; i < runners.length; i++) {
-    aside[i].lerp(asideWant[i].clampLength(0, 0.36), blend)
+    aside[i].lerp(asideWant[i].clampLength(0, 0.4), blend)
     if (aside[i].lengthSq() < 1e-6) aside[i].set(0, 0, 0)
     drawAt[i].copy(runners[i].at).add(aside[i])
   }
 }
 type Runner = Frame['runners'][number]
+/** Moves `man` off the line from a slider's hips to his boot, by as much as he stands inside it. */
+function clearLegs(slider: Runner, man: Runner, want: V) {
+  const fx = Math.sin(slider.heading), fz = Math.cos(slider.heading)
+  const x = man.at.x - slider.at.x, z = man.at.z - slider.at.z
+  const along = cap(x * fx + z * fz, -0.35, 0.85)
+  let nx = x - fx * along, nz = z - fz * along
+  let d = Math.hypot(nx, nz)
+  if (d > 0.46) return
+  if (d < 0.03) {
+    // Right on the line: to the side he is running to anyway.
+    const side = man.vel.x * fz - man.vel.z * fx < 0 ? -1 : 1
+    nx = fz * side
+    nz = -fx * side
+    d = 1
+  }
+  const by = Math.min(0.4, 0.46 - (d === 1 ? 0 : d))
+  want.x += (nx / d) * by
+  want.z += (nz / d) * by
+}
 const palm = new V()
 const elbow = new V()
 const handBall = new V()
@@ -509,6 +541,8 @@ export function drawMatch(
   camInput.restart = m.restart
   camInput.penalty = m.restart === 'Penalty' && !m.auto && !replay ? (m.duel ? 'save' : 'score') : undefined
   camInput.live = m.live
+  camInput.open = daylight.value
+  camInput.small = smallScreen()
   camInput.control = m.control
   camInput.charge = m.charge
   camInput.aim = m.aim
@@ -650,6 +684,12 @@ export function drawMatch(
       }
     }
 
+    if (cheer && hero && i !== s.scorer && r.at.distanceToSquared(hero.at) < 3.2) {
+      // What a team-mate's hands go round: the scorer himself, at the height of his shoulders.
+      const kneels = s.celebrationStyle === 3 ? smooth((goal - kneesFrom) / 0.32) * (1 - smooth((goal - kneesTo) / 0.45)) : 0
+      livePose.touch = touchAt.copy(hero.at).setY(((1.38 - 0.5 * kneels) * playerHeight(hero.number)) / 1.821)
+    }
+
     if (!reaction && !perform && r.moodAge >= 0 && r.mood && !cheer && !r.holding && !r.slide && !r.fall && i !== s.owner &&
         r.pace < 5.5 && absKick > 0.5 && Math.abs(r.header) > 0.55) {
       perform = r.mood
@@ -746,7 +786,7 @@ export function drawMatch(
     livePose.relief = s.emoteKind === 2 ? emoteOn : 0
     livePose.light = isLight
     // Beyond the action and only a few millimetres tall: a slow phone may skip every other pose.
-    livePose.far = isLight && quality < 2 && eye.distanceToSquared(r.at) * fovScaleSq > 900
+    livePose.far = isLight && quality < 2 && eye.distanceToSquared(r.at) * fovScaleSq > (quality ? 900 : 760)
     livePose.ballTarget = r.holding ? ball : undefined
     if (keeper) {
       gkPose.dive = r.dive
@@ -862,11 +902,12 @@ export function drawMatch(
       s.celebrationStyle === 3 &&
       hero &&
       !hero.sentOff &&
-      goal >= 0.78 &&
-      goal <= 2.15 &&
+      goal >= kneesFrom &&
+      goal <= kneesTo &&
       time - lastKneeSprayTime >= 0.14
     ) {
-      const kneeFactor = smooth((goal - 0.77) / 0.34) * (1 - smooth((goal - 2.1) / 0.35))
+      // Only while his knees really plough through it, not while he kneels there.
+      const kneeFactor = smooth((goal - kneesFrom + 0.01) / 0.34) * smooth((hero.pace - 0.5) / 1.5)
       if (kneeFactor > 0.22) {
         lastKneeSprayTime = time
         const dirX = hero.pace > 0.5 ? -hero.vel.x : -Math.sin(hero.heading)

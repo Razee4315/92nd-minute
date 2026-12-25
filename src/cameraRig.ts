@@ -2,6 +2,7 @@ import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { clamp, smooth } from './play'
 import type { Phase } from './match'
+import { goalCut } from './moments'
 import { cardUp, foulCues, foulShot, foulShotKind, foulShotStart, type Card } from './foulScene'
 import type { Frame } from './replayMotion'
 import { penaltyShot } from './penaltyDuel'
@@ -67,6 +68,10 @@ export type CameraInput = {
   replayAngle?: ReplayAngle
   replayScorer?: number
   replayFocusZ?: number
+  /** Nothing stands behind the near steps, so the gantry may go back further. */
+  open?: boolean
+  /** A phone: the same picture is a few centimetres high, so come closer. */
+  small?: boolean
 }
 
 export type CameraOutput = {
@@ -97,16 +102,28 @@ const cap = T.MathUtils.clamp
 /** How much closer the gantry comes at the goal line. Smaller men are lost there; too close hides the cut-back. */
 const boxCloseUp = 0.13
 
+/** Seconds for the way from the gantry to a throw-in or a corner. */
+const glideFor = 1.1
+
+/**
+ * The match camera on a wide screen: a long lens from well back, as on television, so that the men
+ * on the far side are not half the size of the near ones. Upright phones keep their own short lens.
+ */
+export const matchLens = { fov: 28, high: 13.2, back: 33 }
+
 // A goal is not always told the same way. 0 stays with the scorer, 1 goes on to the keeper he has beaten,
 // 2 follows from down on the turf, 3 opens on the men chasing him.
-const goalSeconds = [3.12, 4, 3.4, 3.9]
+// All of them first stay wide on the net, the beaten keeper and the stand: see goalCut.
+const goalSeconds = [4.3, 5.2, 4.6, 5.1]
+const keeperFrom = 3.3
+const chaseUntil = 2.95
 export const goalVersions = goalSeconds.length
 export const goalSceneLength = (version = 0) => goalSeconds[version] ?? goalSeconds[0]
 export type GoalView = 'scorer' | 'keeper' | 'low' | 'chase'
 export function goalView(version: number, goal: number): GoalView {
-  if (version === 1 && goal > 2.05) return 'keeper'
+  if (version === 1 && goal > keeperFrom) return 'keeper'
   if (version === 2) return 'low'
-  if (version === 3 && goal < 1.75) return 'chase'
+  if (version === 3 && goal < chaseUntil) return 'chase'
   return 'scorer'
 }
 
@@ -231,7 +248,14 @@ function insidePerimeterMargin(x: number, z: number): number {
 
 // Keep the broadcast gantry strictly inside the open stadium bowl:
 // in front of Tier 1/2 overhangs (z <= 52.5), above Tier 0 fascia, and below the roof lip (y < 37.5).
-export function clampGantryInBowl(eye: V) {
+// At Shaheen Ground there is no bowl: the near steps end three metres up at z = 49 and the street
+// behind them is empty as far as the first houses, so the long lens may stand further back.
+export function clampGantryInBowl(eye: V, open = false) {
+  if (open) {
+    eye.z = softMin(60, eye.z, 2.8)
+    eye.y = softMax(9.5, eye.y, 1.4)
+    return
+  }
   eye.z = softMin(52.2, eye.z, 2.8)
   if (eye.z > 38) {
     // Climb gradually as play comes to the near side, so the lens clears the front rows.
@@ -295,6 +319,9 @@ export type CameraRigState = {
   /** The dead ball being shown, whether it is worth a close-up, and the last close-up there was. */
   deadFrom: number
   deadPlain: boolean
+  /** Whether the gantry glides to this throw-in or corner, or cuts when it is set. Settled once. */
+  glide: boolean
+  gliding: number
   closeUpAt: number
   closeUpMan: number
   goalView: GoalView
@@ -340,6 +367,8 @@ export function createCameraRig(): CameraRigState {
     foulFrom: new V(),
     deadFrom: -1,
     deadPlain: false,
+    glide: false,
+    gliding: -1,
     closeUpAt: -Infinity,
     closeUpMan: -1,
     goalView: 'scorer',
@@ -382,7 +411,7 @@ export function resetCameraRig(rig: CameraRigState) {
   rig.inputYaw = 0
   rig.foulPhase = -1
   rig.foulSide = 1
-  rig.deadFrom = -1
+  rig.deadFrom = rig.gliding = -1
   rig.closeUpAt = -Infinity
   rig.closeUpMan = -1
   rig.saveSide = 1
@@ -433,9 +462,11 @@ function restartView(eye: V, focus: V, restart: string, angle: Angle, x: number,
       fov = Math.max(fov, fitPoint(eye, focus, aspect, x - end * 8, 0, -side * 4))
     }
   } else if (restart === 'Throw-in') {
-    // Higher touchline two-shot with room for the short outlet and a runner down the line.
+    // Over his shoulder on the near side and facing him on the far one, low enough that he is a man
+    // and not a mark on the line, with the short outlet and a runner in front of him.
     const forward = cap(x + d * 4, 5, 100) - x
-    eye.set(x - forward * 0.7, 15 * scale, side > 0 ? 46 : -13)
+    fov = 34 + portrait * 16
+    eye.set(x - forward * 0.9, (side > 0 ? 8.5 : 9.5) * scale, side > 0 ? 44 : -14)
     focus.set(x + forward * 0.65, 0.9, side * 29)
     fov = Math.max(fov, fitPoint(eye, focus, aspect, cap(x + d * 6, 3, 102), 1, side * 28))
   } else if (restart === 'Goal kick' || restart === 'Free kick') {
@@ -562,7 +593,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
   const ultraWide = clamp((aspect - 1.85) / 0.65)
   const reduced = input.reducedMotion
 
-  const celebrate = goal > 0.56 && !input.replay && !reduced
+  const celebrate = goal > goalCut && !input.replay && !reduced
   const foul = !input.replay ? input.incident : null
   const ownerRunner = s.owner >= 0 ? s.runners[s.owner] : undefined
   const dramaticSave = input.saveReach === undefined || Math.abs(input.saveReach) > 0.42
@@ -750,13 +781,13 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     // Subtle lateral Steadicam angle so the scorer's face and chasing teammates read together.
     const acrossX = rz
     const acrossZ = -rx
-    const progress = smooth((goal - 0.65) / 2.2)
+    const progress = smooth((goal - goalCut - 0.09) / 2.2)
     const inward = hero.at.z > 0 ? -1 : 1
     let reach = 5.75 + 0.7 * progress + portrait * 0.75
     let lateral = (0.55 - 0.9 * progress) * inward
     let high = 1.32 + 0.08 * progress
-    let desiredFov = 26 + portrait * 15
-    focus.set(hero.at.x + rx * 0.35, 1.06, hero.at.z + rz * 0.35)
+    let desiredFov = 29 + portrait * 13
+    focus.set(hero.at.x + rx * 0.35, 1, hero.at.z + rz * 0.35)
     if (view === 'low') {
       // Looking up at him from the turf, with the stand over his shoulder.
       reach = 7.2 - 0.9 * progress + portrait * 0.9
@@ -766,7 +797,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       desiredFov = 27 + portrait * 15
     } else if (view === 'chase') {
       // From further off, to see them all come after him.
-      reach = 12.5 + portrait * 1.5
+      reach = 10.8 + portrait * 1.5
       lateral = 2.4 * inward
       high = 2.9
       desiredFov = 31 + portrait * 15
@@ -777,11 +808,15 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       focus.copy(beaten.at).setY(T.MathUtils.lerp(0.55, 1.12, up))
       reach = 5 * (1 + portrait * 0.3)
       if (cut) clearView(rig, s, focus, reach, Math.atan2(-(s.side || 1), 0), 0.55, false, s.scorer < 11 ? 11 : 0, -2, 0, undefined, true)
-      eye.copy(focus).addScaledVector(rig.foulFrom, reach * (1 - 0.08 * smooth((goal - 2.05) / 1.9))).setY(1.12)
+      eye.copy(focus).addScaledVector(rig.foulFrom, reach * (1 - 0.08 * smooth((goal - keeperFrom) / 1.9))).setY(1.12)
       leanOut(rig, s, eye)
       desiredFov = 29 + portrait * 13
-    } else
+    } else {
       eye.set(hero.at.x + rx * reach + acrossX * lateral, high, hero.at.z + rz * reach + acrossZ * lateral)
+      // Whoever comes to embrace him must not put an arm across the lens.
+      rig.foulFrom.subVectors(eye, hero.at).setY(0).normalize()
+      leanOut(rig, s, eye)
+    }
     clampInsideStadiumPerimeter(eye)
 
     settleCut(rig, cut, desiredFov, step, 8.5, 12.5, 7)
@@ -1045,9 +1080,9 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.aperture = aperture
   } else {
     // Live broadcast gantry camera ('Broadcast' | 'Close' | 'Wide')
-    // Broadcast shows about 42 m of the 105 m pitch across a wide screen, as football on television
+    // Broadcast shows about 40 m of the 105 m pitch across a wide screen, as football on television
     // and other football games do. Close shows about 30 m and Wide about 50 m.
-    const baseScale = input.angle === 'Close' ? 0.92 : input.angle === 'Wide' ? 1.54 : 1.3
+    const baseScale = input.angle === 'Close' ? 0.92 : input.angle === 'Wide' ? 1.54 : input.small ? 1.08 + 0.06 * portrait : 1.24
     const inRestart = input.phase === 'restart'
     const enteringLive = !isLiveAngle(rig.priorMode) || timeReset
     const enteringRestart = inRestart && !rig.wasRestart
@@ -1112,11 +1147,11 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
         rawLeadX = 0
       }
     } else if (goal >= 0) {
-      // Hold steadily on the goalmouth during the 0.56s before celebration cut instead of following net bounce.
+      // Hold on the goalmouth until the cut, and push in slowly: the net, the keeper and the stand tell it.
       const goalDir = anchorX > 52.5 ? 1 : -1
-      rawLeadX = goalDir * (2.6 - portrait * 0.6)
+      rawLeadX = goalDir * (reduced ? 2.6 : 5)
       rawLeadZ = 0
-      contextZoom *= 1 - (reduced ? 0 : 0.06)
+      contextZoom *= 1 - (reduced ? 0 : (0.34 - 0.12 * portrait) * smooth(goal / 0.7))
     } else {
       // Your keeper is choosing a delivery: open the view upfield to the players it could go to.
       const choosing = Boolean(ownerRunner?.holding) && !input.keeperAI && input.ownerTeamDir === input.attackDir0
@@ -1170,14 +1205,17 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     let desiredZoom = baseScale * contextZoom * (1 + 0.72 * portrait) * (1 - 0.15 * ultraWide)
     const desiredFocusY = 0.75 + aerial * 1.6
     const desiredFov =
-      35.5 + portrait * 14.5 + ultraWide * 0.4 - (reduced ? 0 : (s.shot ? 1.4 : (input.angle === 'Wide' ? 0.8 : 1.6) * boxDepth))
+      matchLens.fov + portrait * (50 - matchLens.fov) + ultraWide * 0.4 -
+      (reduced ? 0 : (s.shot ? 1.4 : (input.angle === 'Wide' ? 0.8 : 1.6) * boxDepth) * (0.8 + 0.2 * portrait))
+    const high = T.MathUtils.lerp(matchLens.high, 12.4, portrait)
+    const back = T.MathUtils.lerp(matchLens.back, 21.4, portrait)
 
     if (aiming > 0) {
       // The place being aimed at has to be on screen: slide toward the goal, and only then pull back.
       const span = Math.abs((input.attackDir0 > 0 ? 105 : 0) - anchorX)
       const reachable = aiming * (1 - smooth((span - 30) / 8))
-      const lens = Math.tan((desiredFov * Math.PI) / 360) * aspect
-      const half = lens * Math.hypot(12.4 * desiredZoom + 5.2 * portrait, 28 * desiredZoom) * (0.84 - 0.08 * portrait)
+      const across = Math.tan((desiredFov * Math.PI) / 360) * aspect
+      const half = across * Math.hypot(high * desiredZoom + 5.2 * portrait, (back + 2.6 + 4 * portrait) * desiredZoom) * (0.84 - 0.08 * portrait)
       const wider = cap((span / 2 + 0.9) / half, 1, 1.42)
       swing = -input.attackDir0 * portrait * reachable * cap(span * 0.9, 0, 21)
       const toward = input.attackDir0 * Math.min(span * (0.5 + 0.12 * portrait), half * wider + 1.1 * portrait)
@@ -1186,7 +1224,9 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       desiredZoom *= T.MathUtils.lerp(1, wider, reachable)
     }
 
-    const previewX = cap(anchorX + rawLeadX + rawCtrlX, 5.5, 99.5)
+    // The ends stay near the edge of the picture in play. A goal is the one thing worth going there for.
+    const end = goal >= 0 && !reduced ? 3 : 5.5
+    const previewX = cap(anchorX + rawLeadX + rawCtrlX, end, 105 - end)
     const previewZ = cap(anchorZ + rawLeadZ + rawCtrlZ, -31.5, 31.5)
     const teleported = Math.hypot(rig.pitch.x - previewX, rig.pitch.z - previewZ) > 19
     const snap = enteringLive || enteringRestart || teleported
@@ -1209,7 +1249,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       stepSpring1D(rig.controlX, rawCtrlX, 5.6, step)
       stepSpring1D(rig.controlZ, rawCtrlZ, 5.6, step)
 
-      const targetX = cap(anchorX + rig.leadX.x + rig.controlX.x, 5.5, 99.5)
+      const targetX = cap(anchorX + rig.leadX.x + rig.controlX.x, end, 105 - end)
       const targetZ = cap(anchorZ + rig.leadZ.x + rig.controlZ.x, -31.5, 31.5)
 
       // Continuous speed-adaptive gantry tracking: silky on dribbles, locked-on for hard shots.
@@ -1220,7 +1260,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
 
       // Smooth angle-switch and dynamic context zoom/elevation.
       // Out at once, in slowly, or the picture pumps as the ball goes in and out of the area.
-      stepSpring1D(rig.zoom, desiredZoom, desiredZoom < rig.zoom.x ? 3.2 : 7.6, step)
+      stepSpring1D(rig.zoom, desiredZoom, desiredZoom < rig.zoom.x ? (goal >= 0 ? 5 : 3.2) : 7.6, step)
       stepSpring1D(rig.focusY, desiredFocusY, 6.2, step)
       stepSpring1D(rig.fov, desiredFov, 6.8, step)
       stepSpring1D(rig.swing, swing, swing ? 6.4 : 3.4, step)
@@ -1233,15 +1273,17 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     // Authentic broadcast gantry perspective: subtle midfield parallax + compressed near-stand Z travel.
     const gantryParallax = 0.088 - 0.02 * portrait
     // A low gantry: players read as people, and the far terrace and mountains stay in shot.
-    eye.set(px + (52.5 - px) * gantryParallax + rig.swing.x, 12.4 * zScale + 5.2 * portrait, pz * 0.9 + (25.4 - 4 * portrait) * zScale)
+    eye.set(px + (52.5 - px) * gantryParallax + rig.swing.x, high * zScale + 5.2 * portrait, pz * 0.9 + back * zScale)
     const wanted = Math.hypot(eye.y, eye.z - pz)
-    clampGantryInBowl(eye)
+    clampGantryInBowl(eye, input.open)
     // The stand stops the gantry when play comes to the near side. Open the lens by as much as the
     // camera could not move back, so the pitch does not seem to shrink there.
-    const lost = cap(wanted / Math.max(1, Math.hypot(eye.y, eye.z - pz)), 1, 1.45)
+    const lost = cap(wanted / Math.max(1, Math.hypot(eye.y, eye.z - pz)), 1, 1.6)
 
     // Keep the action comfortably centered in the unobstructed viewport band on portrait phones.
-    const focusZBias = -3.1 + portrait * 2.3 + ultraWide * 1.5
+    // By the near touchline at the open ground aim further in, or the backs of the crowd fill a third of
+    // the picture. In the stadium nothing is in the way, so aim at the men on that side.
+    const focusZBias = -3.1 + portrait * 2.3 + ultraWide * 1.5 - (input.open ? 4.2 * smooth((pz - 14) / 17) : -2.4 * (1 - portrait) * smooth((pz - 8) / 12))
     focus.set(px, rig.focusY.x, pz + focusZBias)
     out.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(rig.fov.x) / 2) * lost))
     out.near = 0.35
@@ -1260,8 +1302,15 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       }
     }
     if (dead && !reduced && !closeUp && (dead.kind === 'Throw-in' || dead.kind === 'Corner')) {
-      // Glide to where the restart will be seen from, so that there is no cut when it is set.
-      const ease = smooth(1 - (dead.length - dead.age) / 1.1)
+      // Glide to where the restart will be seen from, so that there is no cut when it is set. But only
+      // if the taker will be there by then: a cut hides that he is put on his spot, a glide shows it.
+      const left = dead.length - dead.age
+      if (left < glideFor && rig.gliding !== dead.from) {
+        const taker = s.runners[dead.taker]?.at
+        rig.gliding = dead.from
+        rig.glide = Boolean(taker) && Math.hypot(taker.x - dead.x, taker.z - dead.z) - 0.8 < 5.6 * left
+      }
+      const ease = rig.glide && rig.gliding === dead.from ? smooth(1 - left / glideFor) : 0
       const view = ease > 0
         ? restartView(tmpA, tmpB, dead.kind, input.angle, dead.x, dead.z, dead.team ? -input.attackDir0 : input.attackDir0, aspect, portrait)
         : 0
