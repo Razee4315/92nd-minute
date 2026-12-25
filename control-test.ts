@@ -122,6 +122,35 @@ for (const surface of ['grass', 'soil'] as const) {
   assert.ok(rookie < regular && regular < 2.5 && pro >= 4, `help fades with difficulty: ${[rookie, regular, pro].map((t) => t.toFixed(1))}`)
 }
 
+// Pressed while their pass is still on its way to the man you are marking: it is a tackle, not a shot into the air.
+{
+  const m = scene()
+  const me = put(m, 5, 61.6, 1), man = put(m, 20, 62)
+  me.face.set(0, 0, -1)
+  man.face.set(-1, 0, 0)
+  m.control = 5
+  m.owner = -1
+  m.target = 20
+  m.possession = 1
+  m.lastTouch = 16
+  Object.assign(m, { kickerTeam: 1, flight: 0.3, intendedPass: true })
+  m.ball.p.set(52, R, 0)
+  m.ball.v.set(12, 0, 0)
+  let took = -1, won = -1, pressed = false
+  run(m, 2, neutral, () => {
+    if (!pressed) me.pos.set(61.6, 0, 1)
+    if (!pressed && m.ball.p.x > 56) {
+      pressed = true
+      m.press('shot')
+      assert.ok(m.charge >= 0, 'the ball might still come to you, so it begins as a shot')
+    }
+    if (took < 0 && m.owner === 20) took = m.time
+    if (won < 0 && (me.lunge > 0 || m.lastTouch === 5)) won = m.time
+  })
+  assert.ok(took > 0, 'their man gets it')
+  assert.ok(won > 0 && won - took < 0.6, 'and your tackle comes at once')
+}
+
 // From two or three strides a tap closes the distance and tackles.
 {
   let won = 0

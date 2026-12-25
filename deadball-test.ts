@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
 import { Match, neutral, type Input } from './src/match'
+import { RestartDial } from './src/aimControls'
 import { castDead, deadSeconds, deadShot, type DeadCause } from './src/deadBall'
 import { R } from './src/play'
 
@@ -311,4 +312,15 @@ for (const seed of [0.9, 2.2, 4.4]) {
   assert.ok(new V().copy(m.assistants[0].pos).x >= 52.4)
 }
 assert.ok(causes.size > 2, `Only ${[...causes].join()} in three matches`)
+// At a throw-in on either side the aim starts on a man who comes to show for it, not on one far away.
+for (const z of [34, -34]) {
+  const m = fresh()
+  ;(m as unknown as { begin(kind: string, team: number, x: number, z: number): void }).begin('Throw-in', 0, 60, z)
+  const dial = new RestartDial(m)
+  run(m, 6, neutral, () => dial.step(h, 0, 0, 0))
+  assert.ok(m.showing > 0, 'somebody shows for it')
+  const man = m.players[m.showing]
+  assert.ok(Math.hypot(dial.target.x - man.pos.x, dial.target.z - man.pos.z) < 5, 'the ring goes with him')
+  assert.ok(Math.hypot(dial.target.x - 60, dial.target.z - z) < 16, `The ring is ${Math.hypot(dial.target.x - 60, dial.target.z - z).toFixed(1)} m away`)
+}
 console.log('Dead balls, offside, keeper in possession, getting up and added time passed')

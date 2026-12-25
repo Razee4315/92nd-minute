@@ -9,7 +9,7 @@ const H = 1 / 60
 type Open = any
 
 /** A high ball dropping onto your number nine, who is told what to do with it in the air. */
-function highBall(action: 'pass' | 'shot' | 'lob' | null, depth: number, k: number) {
+function highBallScene(depth: number, k: number) {
   const m = new Match(4, 1, '4-3-3', false, false, k * 0.41) as Open
   m.time = 3 + k
   m.phase = 'play'
@@ -32,6 +32,10 @@ function highBall(action: 'pass' | 'shot' | 'lob' | null, depth: number, k: numb
   m.intendedPass = true
   m.target = m.control = 9
   m.passSpot = m.players[9].pos.clone()
+  return m
+}
+function highBall(action: 'pass' | 'shot' | 'lob' | null, depth: number, k: number) {
+  const m = highBallScene(depth, k), d = m.dir(0)
   let headed = false
   let offered = false
   const shots = m.stats[0].shots
@@ -62,6 +66,47 @@ for (const action of ['pass', 'shot', 'lob'] as const) {
   assert.ok(headed >= 7, `${action}: headed ${headed} of 10`)
 }
 assert.ok([0, 1, 2, 3].every((k) => !highBall(null, 45, k).headed), 'nobody heads it unasked')
+
+// With a rival beside him he goes up for it by himself, as long as you leave the stick alone. Any stick has him back at once.
+{
+  const beside = (stick: (m: Open) => { x: number; z: number } | null, ask = false) => {
+    const { m } = { m: highBallScene(45, 0) }
+    const me = m.players[9], rival = m.players[14]
+    // Where it comes through head height, not where it lands.
+    me.pos.z = -2.6
+    m.passSpot.z = -2.6
+    let headed = false, planned = false, moved = 0, held = 0
+    for (let i = 0; i < 150 && !headed && m.owner < 0; i++) {
+      if (i < 60) {
+        rival.pos.set(me.pos.x + m.dir(0) * 1.1, 0, me.pos.z + 0.5)
+        rival.vel.set(0, 0, 0)
+        rival.stun = 0
+      }
+      if (ask && i === 45) {
+        m.press('shot', { ...neutral, x: m.dir(0) })
+        m.release()
+      }
+      planned ||= me.headAt > m.time
+      const s = stick(m), from = me.pos.clone()
+      m.tickSounds.length = 0
+      m.tick(H, s ? { ...neutral, ...s } : neutral)
+      if (s) {
+        held++
+        moved += (me.pos.x - from.x) * s.x + (me.pos.z - from.z) * s.z
+        if (held === 2 && !ask) assert.ok(!(me.headAt > m.time) && me.header < -1, 'the header is off as soon as the stick moves')
+      }
+      headed = m.tickSounds.includes('header') && m.lastTouch === 9
+    }
+    return { headed, planned, moved, held }
+  }
+  const left = beside(() => null)
+  assert.ok(left.planned, 'left alone he gets ready for a ball only a head can reach')
+  assert.ok(!beside(() => ({ x: 0, z: 1 })).planned, 'with the stick held he does not jump unasked')
+  let going = false
+  const away = beside((m) => ((going ||= m.players[9].headAt - m.time > 0.2) ? { x: 0, z: 1 } : null))
+  assert.ok(away.held > 0 && !away.headed && away.moved > 0.5, `the stick takes him away: ${away.moved.toFixed(2)} m in ${away.held} steps`)
+  assert.ok(beside(() => ({ x: 0.3, z: 0 }), true).planned, 'asked for with a button he goes up, stick or not')
+}
 
 // Corners with the real aiming dial, any aim and any weight: a contest, not a gift to either side.
 {

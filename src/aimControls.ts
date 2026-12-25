@@ -98,7 +98,10 @@ export class RestartDial {
   }
 
   private follow() {
-    if (this.steered || this.mate < 0) return
+    if (this.steered) return
+    // Two men come to show for a throw. One of them is worth finding, not somebody twenty metres off.
+    if (this.throwing && this.m.showing >= 0) this.mate = this.m.showing
+    if (this.mate < 0) return
     const mate = this.m.players[this.mate]
     const x = mate.pos.x + mate.vel.x * 0.7
     const z = mate.pos.z + mate.vel.z * 0.7
