@@ -34,14 +34,16 @@ function watch(m: Match, i: number, from: number, high: number, input = neutral)
     const swing = Math.abs(Math.atan2(face.x * p.face.z - face.z * p.face.x, face.dot(p.face))) / h
     if (p.header > -0.2 && p.header < 0.25) turn = Math.max(turn, swing)
     if (!m.tickSounds.includes('header') && !(m.owner === i && p.header === 0)) continue
-    const to = ball.clone().sub(pos).setY(0)
+    // Where the ball had got to when he met it.
+    const met = ball.clone().addScaledVector(v, h)
+    const to = met.clone().sub(pos).setY(0)
     // Keep looking for a moment: he must not spin once he has headed it.
     for (let n = 0; n < 12; n++) {
       const was = p.face.clone()
       m.tick(h, neutral)
       turn = Math.max(turn, Math.abs(Math.atan2(was.x * p.face.z - was.z * p.face.x, was.dot(p.face))) / h)
     }
-    return { from, high, ahead: to.lengthSq() > 1e-4 ? to.normalize().dot(face) : 1, gap: ball.clone().sub(pos).setY(0).length(), turn, closing: -(v.x * (ball.x - pos.x) + v.z * (ball.z - pos.z)), y: ball.y }
+    return { from, high, ahead: to.lengthSq() > 1e-4 ? to.normalize().dot(face) : 1, gap: met.clone().sub(pos).setY(0).length(), turn, closing: -(v.x * (ball.x - pos.x) + v.z * (ball.z - pos.z)), y: ball.y }
   }
   return null
 }
@@ -91,7 +93,7 @@ console.log(`${seen.length} of ${tried} headed. Least in front: ${tell(back)}. W
 if (missed) console.log('Never headed:', none)
 assert.ok(missed < tried * 0.12, `${missed} of ${tried} balls at head height were never headed`)
 assert.ok(back.ahead > 0.4, `Headed with the back of the head: ${tell(back)}`)
-assert.ok(wide.gap < 0.6, `Headed without touching it: ${tell(wide)}`)
+assert.ok(wide.gap < 0.5, `Headed without touching it: ${tell(wide)}`)
 assert.ok(spin.turn < 14.5, `Spins in the air: ${tell(spin)}`)
 const gone = seen.filter((s) => s.closing < -0.4).length
 assert.equal(gone, 0, `${gone} headers came after the ball had gone past him`)
@@ -104,7 +106,7 @@ assert.equal(gone, 0, `${gone} headers came after the ball had gone past him`)
     for (let n = 0; n < 60 * 60 * 7 && m.phase !== 'full'; n++) {
       if (m.phase === 'interval') m.secondHalf()
       if (m.phase === 'goal' && m.timer > 1) m.resumeGoal()
-      const ball = m.ball.p.clone()
+      const ball = m.ball.p.clone().addScaledVector(m.ball.v, h)
       const faces = m.players.map((p) => p.face.clone())
       m.tickSounds.length = 0
       m.tick(h)
