@@ -92,6 +92,12 @@ try {
       assert.equal(await p.locator('.mine td:last-child').innerText(), '6')
     }
   }
+  // After a reload a new season starts from what he played, not from the built-in answers.
+  await p.reload()
+  await el('playLeague').tap()
+  await el('leagueAction').tap()
+  assert.equal(await el('leagueLevel').inputValue(), '2')
+  await el('leagueReset').tap()
   await snap('champions')
   assert.match(await el('leagueStatus').innerText(), /are champions/)
   assert.equal(await el('honours').innerText(), '1 of 6 titles won')

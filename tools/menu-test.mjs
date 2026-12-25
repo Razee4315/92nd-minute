@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 
 const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 
@@ -62,17 +63,57 @@ async function keysAndSheets() {
       await page.click('#' + id)
       const outside = await sheet.evaluate((el) => [...el.querySelectorAll('button')].filter((b) => {
         const r = b.getBoundingClientRect()
-        return r.width < 40 || r.height < 40 || r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1
+        // Five lengths on the lowest screen of all are 43 px each. Everywhere else a thumb gets 44.
+        const least = innerHeight < 360 ? 40 : 43.9
+        return r.width < least || r.height < least || r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1
       }).map((b) => b.textContent))
       assert.deepEqual(outside, [], id + ' at ' + width + ' by ' + height)
       await page.click('.choiceClose')
     }
   }
-  await page.setViewportSize({ width: 1366, height: 768 })
+  // The longest name of a fixture leaves the arrow inside its button.
+  await page.setViewportSize({ width: 568, height: 320 })
+  await choose(page, 'ground', 'night')
+  await choose(page, 'club0', '2')
+  await choose(page, 'club1', '5')
   await key('Escape')
-  await key('Enter')
+  await page.locator('#playMatch').waitFor()
+  assert.ok(await page.evaluate(() =>
+    document.querySelector('#playMatch svg').getBoundingClientRect().right <= document.querySelector('#playMatch').getBoundingClientRect().right - 8))
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.click('#playMatch')
   await key('Enter')
   await page.locator('#pause').waitFor({ timeout: 60000 })
+  // A list left open goes with the page under it, and what it covered can be used again.
+  await page.evaluate(() => {
+    const pad = { mapping: 'standard', connected: true, axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) }
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] })
+    window.padDown = (i, on) => { pad.buttons[i].pressed = on }
+  })
+  await page.locator('#skip').click({ timeout: 2000 }).catch(() => {})
+  await page.locator('#scorebug').waitFor()
+  await page.waitForTimeout(600)
+  await page.click('#pause')
+  await page.click('#manage')
+  assert.equal(await page.locator('#replace.gold').count(), 0, 'blue is for going on')
+  await page.click('#lineup button:nth-child(4)')
+  assert.equal(await page.locator('#replace.gold').count(), 1, 'he chose somebody himself')
+  await page.click('#reserveName')
+  await sheet.waitFor()
+  await page.evaluate(() => window.padDown(9, true))
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'))
+  assert.equal(await sheet.count(), 0)
+  await page.evaluate(() => window.padDown(9, false))
+  await page.waitForTimeout(100)
+  await page.click('#pause')
+  assert.equal(await page.locator('#menu').isVisible(), true)
+  // Back on the menu by keys, the button to go on is lit.
+  await page.locator('#quit').focus()
+  await key('Enter')
+  await page.locator('#quit').focus()
+  await key('Enter')
+  await page.locator('#playMatch').waitFor()
+  assert.equal(await at(), 'playMatch')
   assert.deepEqual(errors, [])
   await page.close()
   console.log('Keys, sheets and the first visit passed')
@@ -120,7 +161,20 @@ try {
         await page.tap('#menuBack')
         await page.tap('#toSettings')
       }
+      // Small drawings, but a thumb that lands a little beside them still counts.
+      const missed = (ids) => page.evaluate((ids) => ids.flatMap((id) => [...document.querySelectorAll(id)].flatMap((e) => {
+        if (!e.getClientRects().length) return []
+        if (e.closest('dialog')) e.scrollIntoView({ block: 'center' })
+        const r = e.getBoundingClientRect()
+        const x = r.left + r.width / 2, y = r.top + r.height / 2
+        return [-21, 21].filter((d) => !e.contains(document.elementFromPoint(x, y + d))).map((d) => {
+          const hit = document.elementFromPoint(x, y + d)
+          return `${e.id || e.textContent} in ${innerWidth}: ${d} px from its middle at ${Math.round(y)} lies ${hit?.id || hit?.className || hit?.tagName}`
+        })
+      })), ids)
       const body = page.locator('#menu .menuBody')
+      assert.deepEqual(await missed(['#options .segments button']), [])
+      await body.evaluate(e => { e.scrollTop = 0 })
       const box = await body.boundingBox()
       assert.ok(box.height > 140)
       assert.equal(await body.evaluate(e => e.scrollWidth - e.clientWidth), 0)
@@ -150,8 +204,52 @@ try {
       assert.equal(await page.locator('#resume').isVisible(), height > 560)
       await page.tap(width < 500 && height > 560 ? '#resume' : '#close')
       assert.equal(await page.locator('#menu').isVisible(), false)
+      if (trigger === '#pause') {
+        if (process.env.REVIEW) await page.screenshot({ path: `.capture/bar-${width}.png` })
+        assert.deepEqual(await missed(['.match nav button']), [])
+        await page.tap('#pause')
+        await page.tap('#toGuide')
+        assert.deepEqual(await missed(['.guideTurn button']), [])
+        await page.tap('#close')
+      }
       console.log(trigger, width, height, 'passed')
     }
+  }
+  // The longest tips of a first match stay on their plate, and the plate on the screen.
+  await page.tap('#pause')
+  for (const [width, height] of [[320, 568], [360, 640], [390, 844], [568, 320], [640, 360], [667, 375], [740, 360], [844, 390], [820, 1180], [1024, 768]]) {
+    await page.setViewportSize({ width, height })
+    const spilled = await page.evaluate(async () => {
+      document.documentElement.style.setProperty('--safe-left', innerWidth > 600 ? '42px' : '0px')
+      const { lessons } = await import('/src/coach.ts')
+      const { say } = await import('/src/hints.ts')
+      const { Coach, ready } = await import('/src/coach.ts')
+      const tip = document.querySelector('#coach'), words = tip.querySelector('span')
+      const out = []
+      // Added minutes make the score wider, and Pause still has to be there.
+      const added = document.querySelector('#added'), was = [added.hidden, added.textContent]
+      added.hidden = false
+      added.textContent = '+3â€²'
+      const pause = document.querySelector('#pause').getBoundingClientRect()
+      if (pause.right > innerWidth - 8) out.push('Pause leaves the screen, ' + Math.round(pause.right))
+      ;[added.hidden, added.textContent] = was
+      tip.hidden = false
+      for (const device of ['touch', 'keys', 'pad']) for (const lesson of [...lessons, 'done']) {
+        const coach = new Coach(true, () => {})
+        for (const l of lessons) if (l !== lesson) coach.done.add(l)
+        say(words, lesson === 'done' ? ready : coach.step(0.1, device, ['move', 'pass', 'shoot'].includes(lesson), lesson === 'shoot' ? 10 : 60, false))
+        const a = words.getBoundingClientRect(), b = tip.getBoundingClientRect()
+        if (!a.height || a.top < b.top - 0.5 || a.bottom > b.bottom + 0.5 || a.left < b.left || a.right > b.right + 0.5) out.push(device + ' ' + lesson + ' spills')
+        if (b.left < 0 || b.right > innerWidth || b.bottom > innerHeight) out.push(device + ' ' + lesson + ' leaves the screen')
+        for (const id of ['#scorebug', '.match nav']) {
+          const c = document.querySelector(id).getBoundingClientRect()
+          if (c.left < b.right && c.right > b.left && c.top < b.bottom && c.bottom > b.top) out.push(device + ' ' + lesson + ' covers ' + id)
+        }
+      }
+      tip.hidden = true
+      return out
+    })
+    assert.deepEqual(spilled, [], 'tips at ' + width + ' by ' + height)
   }
   assert.deepEqual(errors, [])
 } finally {

@@ -166,6 +166,37 @@ try {
   await p.waitForFunction(() => getFixture().phase === 'goal', null, { timeout: 5000 })
   await p.waitForTimeout(1140)
   await snap('goal')
+  // The card with the scorer never lies on the word, on any screen and with the longest of names.
+  const size = p.viewportSize()
+  for (const [width, height] of [[1366, 768], [1920, 1080], [1024, 768], [844, 390], [568, 320], [390, 844]]) {
+    await p.setViewportSize({ width, height })
+    const touching = await p.evaluate(() => {
+      const card = document.querySelector('.hlCard'), name = card.querySelector('b'), before = name.textContent
+      const meta = card.querySelector('#hlMeta'), said = meta.textContent
+      name.textContent = 'Muhammad Ibrahim Hussaini 12, 34, 56'
+      meta.textContent = 'Star strike from 28 m at 112 km/h. Assist: Muhammad Ibrahim'
+      const word = document.createRange()
+      word.selectNodeContents(document.querySelector('#goalBurst strong'))
+      // The letters themselves, from the line they stand on. The box of a line is a good deal taller.
+      const strong = document.querySelector('#goalBurst strong'), foot = document.createElement('i')
+      foot.style.cssText = 'display:inline-block;width:0;height:0'
+      // It may be on its way out already. Here it stands where it stands while it can be read.
+      strong.style.animation = 'none'
+      strong.append(foot)
+      const size = parseFloat(getComputedStyle(strong).fontSize), base = foot.getBoundingClientRect().bottom
+      const wide = word.getBoundingClientRect()
+      foot.remove()
+      strong.style.removeProperty('animation')
+      const b = { left: wide.left, right: wide.right, top: base - 0.75 * size, bottom: base + 0.03 * size }
+      const a = card.getBoundingClientRect(), skip = document.querySelector('#skip').getBoundingClientRect()
+      name.textContent = before
+      meta.textContent = said
+      const meet = (c) => c.left < b.right && c.right > b.left && c.top < b.bottom && c.bottom > b.top
+      return [meet(a) && 'card', meet(skip) && 'skip'].filter(Boolean)
+    })
+    assert.deepEqual(touching, [], 'around the word Goal at ' + width + ' by ' + height)
+  }
+  await p.setViewportSize(size)
   console.log('Crowd RMS', volume, 'Goal RMS', await rms())
   await p.waitForFunction(
     () => document.querySelector('#highlight small').textContent === 'Instant replay',

@@ -29,6 +29,14 @@ try {
   const step = async (name, run) => {
     try { await run() } catch (e) { failed = true; console.log('FAILED', name, e.message.split('\n')[0]); await shot('failed-' + name) }
   }
+  /** Puts a thumb down, slides it if asked, and returns the way to lift it. */
+  const thumb = async (from, to) => {
+    const cdp = await page.context().newCDPSession(page)
+    const send = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x, y })) })
+    await send('touchStart', from)
+    if (to) await send('touchMove', to)
+    return () => send('touchEnd')
+  }
   const end = (s) => page.evaluate((s) => { const e = document.querySelector(s); if (e) e.scrollTop = 99999 }, s)
 
   /** Opens a sheet of choices, takes its picture and picks one. */
@@ -98,9 +106,17 @@ try {
     await page.locator('#skip').click({ force: true })
     await page.locator('#scorebug').waitFor()
     await wait(1500); await shot('kickoff')
-    await page.keyboard.press('KeyS'); await wait(2500); await shot('play')
-    await page.keyboard.down('ArrowRight'); await wait(4000); await shot('play-run')
-    await wait(5000); await shot('play-later'); await page.keyboard.up('ArrowRight')
+    // With his own hands: thumbs on the glass, or the keys.
+    if (touch) await press('#pass')
+    else await page.keyboard.press('KeyS')
+    await wait(2500); await shot('play')
+    let letGo = () => page.keyboard.up('ArrowRight')
+    if (touch) {
+      const { x, y, width, height } = await page.locator('#stick').boundingBox()
+      letGo = await thumb([x + width / 2, y + height / 2], [x + width * 0.95, y + height / 2])
+    } else await page.keyboard.down('ArrowRight')
+    await wait(4000); await shot('play-run')
+    await wait(5000); await shot('play-later'); await letGo()
   })
   await step('pause', async () => {
     await press('#pause'); await wait(500); await shot('pause')
@@ -120,24 +136,25 @@ try {
         // Aim, and see that the words move on to the next step.
         if (query === '?kick') {
           const from = { x: +w * 0.5, y: +h * 0.45 }, to = { x: +w * 0.56, y: +h * 0.42 }
-          if (touch) {
-            const cdp = await page.context().newCDPSession(page)
-            const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points })
-            await send('touchStart', [from]); await send('touchMove', [to]); await send('touchEnd', [])
-          } else {
+          if (touch) await (await thumb([from.x, from.y], [to.x, to.y]))()
+          else {
             await page.mouse.move(from.x, from.y); await page.mouse.down()
             await page.mouse.move(to.x, to.y, { steps: 4 }); await page.mouse.up()
           }
         } else await press('#start')
         await wait(500); await shot(name + '-started')
       }
-      await page.keyboard.press('Escape'); await wait(600); await shot(name + '-pause')
+      await press('#pause'); await wait(600); await shot(name + '-pause')
       if (part) {
         await press('#controls'); await wait(500); await shot(name + '-guide')
         await press('#menuBack')
         await press(query === '?kick' ? '#change' : '#toOptions'); await wait(400); await shot(name + '-more')
         await press('#menuBack'); await press('#resume'); await wait(300)
-        await page.keyboard.down('KeyD'); await wait(650); await page.keyboard.up('KeyD')
+        if (touch) {
+          const { x, y, width, height } = await page.locator('#shoot').boundingBox()
+          const shoot = await thumb([x + width / 2, y + height / 2])
+          await wait(650); await shoot()
+        } else { await page.keyboard.down('KeyD'); await wait(650); await page.keyboard.up('KeyD') }
         await page.locator('#result').waitFor({ timeout: 20000 }); await wait(500); await shot(name + '-result')
         await press('#next'); await wait(1200); await shot(name + '-second')
       }
