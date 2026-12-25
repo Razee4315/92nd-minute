@@ -184,14 +184,31 @@ export function cheerTorso(s: Stage, c: Cheer) {
     }
   } else {
     const phase = t * 5.2 + id * 1.7
-    s.pitch(Spine1, (-0.07 + 0.05 * Math.sin(phase)) * w)
+    const hug = hugging(c)
+    s.pitch(Spine1, (-0.07 + 0.05 * Math.sin(phase)) * w * (1 - hug))
     s.roll(Spine2, 0.07 * Math.sin(phase * 0.5) * w)
+    if (hug > 0.001 && s.touch) {
+      // Into him with the chest, further down when he is still on his knees.
+      goal.subVectors(s.touch, s.body.pos(Spine1))
+      const low = Math.max(0, 1.25 * s.scale - s.touch.y)
+      const round = Math.max(-0.7, Math.min(0.7, Math.atan2(goal.dot(s.left), Math.max(0.1, goal.dot(s.dir)))))
+      s.pitch(Spine, (0.1 + 0.7 * low) * hug)
+      s.pitch(Spine1, (0.12 + 0.5 * low) * hug)
+      s.yaw(Spine1, round * 0.4 * hug)
+      s.yaw(Spine2, round * 0.4 * hug)
+    }
   }
 }
 
+/** The picture stays on the net for a while, so what the scorer does with his arms waits for the cut. */
+export const cheerLater = (t: number) => Math.min(t, Math.max(0.4, t - 1))
+
+/** Who a team-mate has come to: how near he is to him, and how much of the embrace there is. */
+const hugging = (c: Cheer) => (c.star ? 0 : (1 - smooth((c.near - 0.66) / 0.3)) * c.weight)
+
 export function cheerArms(s: Stage, c: Cheer, side: number, restInverse: Q) {
   const { id } = s
-  const t = c.time
+  const t = c.star && c.style < 3 ? cheerLater(c.time) : c.time
   const w = c.weight
   const j = side > 0 ? 0 : 1
   const strong = side === (id % 2 ? 1 : -1)
@@ -251,7 +268,7 @@ export function cheerArms(s: Stage, c: Cheer, side: number, restInverse: Q) {
     return
   }
   // Team-mates run in with their own signals and wrap their arms round the pile when they arrive.
-  const close = 1 - smooth((c.near - 1.05) / 0.75)
+  const close = hugging(c)
   // Dealt out in turn, so that the men beside each other never do the same.
   const kind = (Math.abs(Math.round(id)) * 2) % 5
   const beat = 0.5 + 0.5 * Math.sin(t * (6 + hash(id, 22)) + id)
@@ -273,14 +290,38 @@ export function cheerArms(s: Stage, c: Cheer, side: number, restInverse: Q) {
     s.arm(side, 0.12, 0.35, 0.9, 0.02, 0.4 + 0.12 * beat, 1, free)
     s.point[j] = free
   }
-  if (close > 0.001) embrace(s, side, close * w, beat)
+  if (!s.touch) return
+  if (close > 0.001) embrace(s, side, close, beat)
+  // Those who come after them stand off a little and hold out one hand to him.
+  const out = strong ? w * (1 - close) * (1 - smooth((c.near - 1.3) / 0.25)) * (1 - smooth((c.running - 0.2) / 0.4)) : 0
+  if (out > 0.001) {
+    pole.copy(s.body.pos(arm[j] + 1))
+    goal.subVectors(s.touch, pole).addScaledVector(up, 0.05 + 0.12 * beat).clampLength(0, 0.5 * s.scale)
+    fingers.copy(goal)
+    goal.add(pole)
+    s.hand(side, goal, 0.7, -0.6, 0, out * 0.9)
+    s.palm(side, fingers, normal.copy(up).negate().addScaledVector(s.left, -side * 0.4), out * 0.8)
+    s.spread[j] = Math.max(s.spread[j], 0.5 * out)
+  }
 }
 
+/** One arm over his shoulder and round his neck, the other round his ribs, patting him. */
 function embrace(s: Stage, side: number, w: number, beat: number) {
+  const { body, scale } = s
   const high = side === (s.id % 2 ? 1 : -1)
-  s.arm(side, 0.62, high ? 0.25 + 0.08 * beat : -0.32, 0.75, -0.42, high ? 0.12 : 0.05, 0.9, w)
-  // Hands lie on the other man's back, not edge on against it.
-  s.face(side, -0.9, high ? 0.25 : -0.1, 0.45, -0.7, 0, -0.7, w * 0.7)
+  // The way to him along the ground, and the way across it on this arm's side.
+  u.subVectors(s.touch!, body.pos(Pelvis)).setY(0)
+  if (u.lengthSq() < 1e-4) u.copy(s.dir)
+  u.normalize()
+  f.crossVectors(up, u).multiplyScalar(side)
+  goal.copy(s.touch!).addScaledVector(u, (high ? 0.05 : 0.02) * scale)
+    .addScaledVector(f, (high ? 0.1 : 0.21) * scale).addScaledVector(up, (high ? 0.11 + 0.035 * beat : -0.3 + 0.03 * beat) * scale)
+  pole.copy(f).multiplyScalar(high ? 0.75 : 0.95).addScaledVector(up, high ? -0.35 : -0.5).addScaledVector(u, -0.2)
+  body.reach(arm[side > 0 ? 0 : 1] + 1, goal, pole, w)
+  // The hands lie on his back, not edge on against it.
+  fingers.copy(u).addScaledVector(f, high ? -0.75 : -0.6).addScaledVector(up, high ? -0.35 : 0.1)
+  normal.copy(f).multiplyScalar(-0.6).addScaledVector(u, -0.35).addScaledVector(up, high ? -0.6 : 0)
+  body.palmTo(side > 0 ? 0 : 1, fingers, normal, w * 0.85)
 }
 
 /** The gesture out of a list that player `i` is on: he moves on every few seconds, in his own order. */

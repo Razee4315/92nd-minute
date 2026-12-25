@@ -1,7 +1,7 @@
 import { Quaternion as Q, Vector3 as V } from 'three'
 import { blendPose, motionLibrary, rowSize, samplePose, type MotionClip } from './motionLibrary'
 import { loop01, wrapAngle } from './motionHelpers'
-import { leg, type Body } from './skeleton'
+import { leg, Neck, Pelvis, type Body } from './skeleton'
 
 // Walking and running. Captured strides are blended by speed and stretched to the distance the
 // player really covers; each boot is then held to the spot where it landed until it lifts off.
@@ -12,12 +12,16 @@ export const ease = (dt: number, tau: number) => (dt > 0 ? 1 - Math.exp(-dt / ta
 const ramp = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
 export const hash = (id: number, salt: number) => loop01(Math.sin(id * 12.9898 + salt * 78.233) * 43758.5453)
 
+/** Each stride at the speed it was captured at. */
 const nodes = [
-  { v: 1.2, names: ['walk_a', 'walk_b'] },
-  { v: 2.7, names: ['jog_a', 'jog_b'] },
-  { v: 4.2, names: ['run_a', 'run_b'] },
-  { v: 6.8, names: ['sprint_a', 'sprint_b'] },
+  { v: 1, names: ['walk_a', 'walk_b'] },
+  { v: 2.5, names: ['jog_a', 'jog_b'] },
+  { v: 3.4, names: ['run_a', 'run_b'] },
+  { v: 5.2, names: ['sprint_a', 'sprint_b'] },
 ]
+/** How far the trunk leans in a stride, in radians, and how high the ankle comes up behind him. */
+type Carriage = { lean: number; heel: number }
+const carriages = new WeakMap<MotionClip, Carriage>()
 // Metres covered by a full stride (two steps) at each speed, for a 1.82 m player.
 const strides = [
   [0, 0.7], [0.6, 0.95], [1.3, 1.4], [2.7, 2.08], [4.2, 2.86], [5.5, 3.32], [7, 3.72], [8.5, 4.05], [12, 4.6],
@@ -87,6 +91,10 @@ export class Gait {
   private resync = true
   private pull = 0
   private pullTo = 0
+  /** Lean and heel of the stride being played, and how much of it is a man pushing off. */
+  lean = 0
+  pushed = 0
+  private heel = 0.45
   private window: [number, number] = [-0.2, 0.2]
   private clipStride = 1.3
   /** A goalkeeper, whose feet close and open but never pass each other. */
@@ -127,6 +135,24 @@ export class Gait {
       b.off.set(0, 0, 0)
       b.offYaw = 0
       b.shown.set(NaN, 0, 0)
+    }
+  }
+
+  /** Learns how each captured stride is carried. No two of the men who were captured run alike. */
+  study(body: Body) {
+    body.place(home.set(0, 0, 0), 0, 1)
+    for (const clip of [...this.picks, this.drive]) {
+      if (carriages.has(clip)) continue
+      let lean = 0
+      let heel = 0
+      for (let i = 0; i < clip.count; i++) {
+        body.load(samplePose(hold, clip, i))
+        const { y, z } = body.pos(Pelvis)
+        const neck = body.pos(Neck)
+        lean += Math.atan2(neck.z - z, neck.y - y) / clip.count
+        heel = Math.max(heel, body.pos(leg[0] + 2).y, body.pos(leg[1] + 2).y)
+      }
+      carriages.set(clip, { lean, heel })
     }
   }
 
@@ -202,11 +228,19 @@ export class Gait {
       this.window[0] = s0 + (b.stance[0] - s0) * u
       this.window[1] = s1 + (b.stance[1] - s1) * u
       this.clipStride = a.stride + (b.stride - a.stride) * u
+      const ca = carriages.get(a)!, cb = carriages.get(b)!
+      this.lean = ca.lean + (cb.lean - ca.lean) * u
+      this.heel = ca.heel + (cb.heel - ca.heel) * u
+      this.pushed = 0
       if (u > 0.01 && u < 0.99) blendPose(row, samplePose(hold, b, loop01(phase) * b.count), u)
       const w = push * ramp((speed - 1.2) / 1.6) * (1 - ramp((speed - 5.2) / 2))
       if (w > 0.02) {
         blendPose(row, samplePose(hold, this.drive, loop01(phase) * this.drive.count), w)
         this.clipStride += (this.drive.stride - this.clipStride) * w
+        const c = carriages.get(this.drive)!
+        this.lean += (c.lean - this.lean) * w
+        this.heel += (c.heel - this.heel) * w
+        this.pushed = w
       }
     }
   }
@@ -278,6 +312,10 @@ export class Gait {
     const s0 = Math.max(other[0], -0.4 * half)
     const s1 = Math.min(other[1], 0.52 * half)
     const strafe = Math.abs(Math.sin(this.slant))
+    // At a run the heel comes up to the knee behind him, and at a sprint nearly to the shorts.
+    const onward = this.gear > 0 ? (1 - this.stand) * (1 - strafe) * (square ? 0.4 : 1) : 0
+    const kickUp = onward * Math.max(0, 0.36 + 0.15 * ramp((speed - 2.5) / 2.7) + 0.1 * ramp((speed - 5.4) / 2.8) - this.heel)
+    const drives = 0.07 * onward * ramp((speed - 4.6) / 3)
     const across = travel.dot(left)
     const sideways = ramp((Math.abs(across) - 0.3) / 0.4)
     const shuffle = sideways * (1 - ramp((speed - (square ? 4.4 : 3.3)) / 1.1))
@@ -319,7 +357,14 @@ export class Gait {
         down = ramp((age - s0 + 0.03) / 0.06) * (1 - ramp((age - s1 + 0.01) / 0.07))
         // Carry the swinging boot clear of the turf.
         const swing = loop01(age - s1) / (1 - s1 + s0)
-        if (swing < 1) clear = Math.min(1, swing / 0.2, (1 - swing) / 0.24)
+        if (swing < 1) {
+          clear = Math.min(1, swing / 0.2, (1 - swing) / 0.24)
+          const fold = 1 - Math.min(1, Math.abs(swing - 0.36) / 0.34)
+          const drive = 1 - Math.min(1, Math.abs(swing - 0.66) / 0.3)
+          const up2 = ramp(fold), on = ramp(drive)
+          ankleY += (kickUp * up2 + drives * on) * scale
+          toe.addScaledVector(travel, 0.55 * kickUp * up2 * scale)
+        }
       }
       const w = 0.5 * alert
       const out = (this.width + 0.05 * w + spread) * scale

@@ -16,6 +16,8 @@ export type HandShape = {
   flat: number[]
   /** Fully open gloves in a dive. */
   dive: number
+  /** Where each arm is in its swing: 1 up in front of him, -1 behind. */
+  swing: number[]
   speed: number
   clock: number
   id: number
@@ -93,10 +95,12 @@ function toward(q: Q, to: Q, u: number) {
   q.set(q.x * k + to.x * w, q.y * k + to.y * w, q.z * k + to.z * w, q.w * k + to.w * w).normalize()
 }
 
+/** How far the thumb of a hand at ease lies in towards the first finger. */
+const tucked = -0.32
 const want = new Float32Array(poses.length)
 /** Hands at ease, on the run, spread for balance or a save, round a ball, closed, or pointing. */
 export function shapeHands(fingers: Fingers, shape: HandShape) {
-  const { fist, spread, grip, flat, dive, point, speed, clock, id, keeper } = shape
+  const { fist, spread, grip, flat, dive, point, speed, clock, id, keeper, swing } = shape
   const memory = memories.get(fingers) ?? remember(fingers, id)
   const { made, weight, habit } = memory
   // Shapes flow into each other. Only a cut or a rewind takes the new one up at once.
@@ -105,17 +109,25 @@ export function shapeHands(fingers: Fingers, shape: HandShape) {
   memory.clock = clock
 
   const run = smooth((speed - 1.5) / 3)
+  const fast = smooth((speed - 3.2) / 1.8)
   const sprint = smooth((speed - 6) / 1.2)
+  // Standing, now and then one hand slowly closes and opens again.
+  const every = 3.5 + 2.5 * hash(id, 105)
+  const beat = clock / every + hash(id, 106)
+  const nth = Math.floor(beat)
+  const into = (beat - nth) * every
+  const flex = into < 1.1 ? Math.sin((Math.PI * into) / 1.1) ** 2 * (1 - run) : 0
+  const busy = hash(id + nth * 1.7, 107) > 0.5 ? 1 : 0
   for (let j = 0; j < 2; j++) {
     const f = fingers[j]
     const side = j ? -1 : 1
-    // Some sprint with loose fists, some with flat hands, some just keep them loose.
-    const own = sprint * (1 - Math.min(1, Math.max(spread[j], grip[j], dive, point[j], fist[j])))
+    // Most run with loose fists that close as they come up, some with flat hands.
+    const own = keeper ? 0 : fast * (1 - Math.min(1, Math.max(spread[j], grip[j], dive, point[j], fist[j])))
     want[OPEN] = keeper ? 0 : spread[j]
     want[GLOVE] = Math.max(dive, keeper ? spread[j] : 0)
-    want[BLADE] = habit > 0.6 ? 0.65 * own : 0
+    want[BLADE] = habit > 0.62 ? (0.36 + 0.26 * sprint - 0.1 * swing[j]) * own : 0
     want[GRIP] = grip[j]
-    want[FIST] = Math.max(fist[j], habit < 0.4 ? 0.35 * own : 0)
+    want[FIST] = Math.max(fist[j], (habit > 0.62 ? 0.1 : 0.3 + 0.2 * sprint + 0.12 * swing[j]) * own)
     want[POINT] = point[j]
     const from = j * poses.length
     for (let n = 0; n < poses.length; n++) weight[from + n] += (Math.min(1, want[n]) - weight[from + n]) * share
@@ -126,14 +138,17 @@ export function shapeHands(fingers: Fingers, shape: HandShape) {
     memory.level[j] = level
 
     // How far the relaxed fingers have let go of the curl they run with. No two hands hang alike.
-    const loose = (keeper ? 0.68 - 0.15 * run : 0.64 - 0.3 * run) + memory.ease[j]
+    const loose = (keeper ? 0.68 - 0.15 * run : 0.6 - 0.26 * run - 0.12 * run * swing[j]) + memory.ease[j] - (j === busy ? 0.42 * flex : 0)
     for (let i = 0; i < f.bones.length; i++) {
       const thumb = f.thumb[i]
       const finger = Math.floor(i / 3)
       qFinger.copy(f.loose[i])
       // The little finger folds furthest, and standing fingers are never quite still.
-      const u = loose - (thumb ? 0 : 0.05 * (finger - 1)) + 0.05 * (1 - run) * Math.sin(clock * 0.7 + id + j * 2 + finger * 0.6)
+      // The thumb hangs against the first finger and only opens with the whole hand.
+      const u = thumb && !keeper ? 0.2 - 0.15 * run
+        : loose - (thumb ? 0 : 0.06 * (finger - 1)) + (0.05 - 0.02 * run) * Math.sin(clock * (0.7 + run) + id + j * 2 + finger * 0.6)
       toward(qFinger, f.rest[i], u < 0 ? 0 : u > 1 ? 1 : u)
+      if (thumb && !keeper && !f.joint[i]) qFinger.premultiply(about(qCurl, 0, 1, 0, side * tucked))
       for (let n = 0; n < POINT; n++) {
         const w = weight[from + n]
         if (w > 0.004) toward(qFinger, made[j][n][i], w)
