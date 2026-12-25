@@ -673,7 +673,8 @@ export function animateLive(
     if (live.watch && (h < 0.001 || !s.headerFor)) {
       s.headerAt.copy(live.watch).addScaledVector(s.seenVel, soon).sub(live.at).addScaledVector(s.smoothVel, -soon)
       s.headerAt.y -= 4.905 * soon * soon
-      const want = cap(s.headerAt.y - 1.6 * scale, 0, 0.5)
+      // The match lets him meet a ball at 2.24 m, so he has to be able to get up there.
+      const want = cap(s.headerAt.y - 1.6 * scale, 0, 0.62)
       // Too low to jump for: he meets it with both feet on the ground.
       const go = want < 0.09 ? 0 : want
       const fresh = !s.headerFor || jumped
