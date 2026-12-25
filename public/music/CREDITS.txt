@@ -1,18 +1,26 @@
-92nd Minute | Music credits
+92nd Minute | Soundtrack
 
-Original instrumental score created for this game with OpenAI Sound and
-mastered with tools/audio/valley.py. The musical direction draws on Balti
-festival and polo music, with double reeds, plucked strings, dhol and paired
-daman drums. These are new compositions inspired by Baltistan. They contain
-no samples of traditional performances or arrangements of existing songs.
+HoliznaCC0 released the following recordings under CC0 1.0 Universal.
+https://creativecommons.org/publicdomain/zero/1.0/
 
-menu.mp3        Terraces, the opening dance
-entrance.mp3    Procession, the walk onto the pitch
-halftime.mp3    Shigar, the interval and results
-sting.mp3       Polo, the goal call
-victory.mp3     Polo, the winning reply
-defeat.mp3      Shigar, the closing phrase
-trophy.mp3      Polo, the title celebration
+The Good Times | Menu and optional in-match background
+https://freemusicarchive.org/music/holiznacc0/be-happy-with-who-you-are/the-good-times/
 
-The separate in-match drum loop is in public/audio/dhol.mp3.
-The game plays the local MP3 files. No network or generation account is required.
+On Foot | Interval, victory and defeat
+https://freemusicarchive.org/music/holiznacc0/city-slacker/on-foot/
+
+Never Giving Up | Walkout, goal and trophy
+https://freemusicarchive.org/music/holiznacc0/left-overs/never-giving-up/
+
+Public-domain copies are from the SoundSafari CC0 music collection.
+https://github.com/SoundSafari/CC0-1.0-Music/tree/655388f987eacf6d08d73080fcc3e727f267bfde/freemusicarchive.org
+
+The game uses edited excerpts with fades, wrap padding, crossfades and
+level adjustment. tools/music-master.py verifies the original file hashes.
+The Good Times is good-cc0.mp3, On Foot is onfoot-cc0.mp3 and Never Giving
+Up is never-cc0.mp3 in the mastering workspace. These are contemporary
+instrumentals. No artist affiliation or endorsement is implied.
+
+The Skardu supporters' dhol in public/audio/dhol.mp3 is an original
+Balti-inspired drum recording generated for this game with OpenAI Sound.
+All audio is local. Gameplay requires no music or speech service.

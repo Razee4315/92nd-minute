@@ -2,9 +2,11 @@
 from pathlib import Path
 import os
 import re
+import struct
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 
 if os.getenv("GITHUB_ACTIONS") != "true":
@@ -30,6 +32,40 @@ def screenshot(name):
     if not png.startswith(b"\x89PNG"):
         raise RuntimeError("Android screenshot failed")
     (out / (name + ".png")).write_bytes(png)
+    return struct.unpack(">II", png[16:24])
+
+
+def installed_version():
+    info = shell("dumpsys", "package", package)
+    version = re.search(r"\bversionCode=(\d+)\b", info)
+    if not version:
+        raise RuntimeError("No installed version for " + package)
+    return int(version.group(1))
+
+
+def install_game():
+    upgrade = os.environ.get("M92_UPGRADE") == "true"
+    apk = "92nd-Minute-universal-test.apk"
+    with (out / "installation.txt").open("w", encoding="utf-8") as log:
+        def record(message):
+            print(message, flush=True)
+            print(message, file=log, flush=True)
+
+        record(("Upgrade" if upgrade else "Clean install") + " of " + package)
+        if upgrade:
+            record(adb("install", "preview/" + apk, timeout=120).decode().strip())
+            previous = installed_version()
+            record(f"Installed preview versionCode={previous}")
+            if previous != 1006031:
+                raise RuntimeError("The installed preview must be version 1006031")
+        # Keep app data and let Android verify signing compatibility.
+        record(adb("install", "-r", "artifacts/" + apk, timeout=120).decode().strip())
+        current = installed_version()
+        record(f"Installed candidate versionCode={current}")
+        if upgrade:
+            if current <= previous:
+                raise RuntimeError("The replacement APK did not increase versionCode")
+            record(f"Android accepted an in-place update from {previous} to {current}.")
 
 
 def find(label, seconds=90):
@@ -85,6 +121,41 @@ def tap(label):
     shell("input", "tap", *find(label))
 
 
+def check_actions(name):
+    # Possession can change while the emulator renders. Accept either
+    # set of live buttons, including their aerial and restart labels.
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        find("pause match", max(1, deadline - time.monotonic()))
+        xml = (out / "last-screen.xml").read_bytes()
+        buttons = {
+            node.get(attr, "").strip().lower()
+            for node in ET.fromstring(xml).iter("node")
+            if node.get("clickable") == "true" and node.get("enabled") != "false"
+            for attr in ("text", "content-desc")
+        }
+        primary = buttons & {"pass", "switch", "head pass", "throw"}
+        secondary = buttons & {"shoot", "tackle", "header", "cross", "long"}
+        if primary and secondary:
+            print("Live controls", sorted(primary | secondary), flush=True)
+            (out / (name + ".xml")).write_bytes(xml)
+            return screenshot(name)
+        time.sleep(1)
+    raise RuntimeError("The live match action buttons did not return")
+
+
+def sprint_gesture(width, height):
+    # One finger provides both direction and sprint. Drag from the
+    # floating stick zone past the rim and capture the ring before lift.
+    # This exercises the touch UI. Match physics is checked separately.
+    x, y, end = str(round(width * .14)), str(round(height * .75)), str(round(width * .43))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        swipe = worker.submit(shell, "input", "touchscreen", "swipe", x, y, end, y, "4500")
+        time.sleep(3)
+        screenshot("02-sprint-input")
+        swipe.result()
+
+
 adb("wait-for-device", timeout=180)
 try:
     end = time.monotonic() + 210
@@ -97,7 +168,7 @@ try:
     shell("wm", "density", "240")
     for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         shell("settings", "put", "global", setting, "0")
-    print(adb("install", "-r", "artifacts/92nd-Minute-universal-test.apk", timeout=120).decode())
+    install_game()
     launch()
     find("play match")
     screenshot("01-home")
@@ -118,8 +189,8 @@ try:
     # Give WebView time to display the ball in flight and the receiving
     # team before asking Android to send this activity to the background.
     time.sleep(4)
-    find("pause match")
-    screenshot("02-after-pass")
+    sprint_gesture(*check_actions("02-after-pass"))
+    check_actions("02-after-run")
     shell("input", "keyevent", "HOME")
     time.sleep(3)
     launch()
@@ -127,10 +198,16 @@ try:
     screenshot("03-paused")
     # Keep the real pause menu in the test evidence even after resuming.
     (out / "03-pause-menu.xml").write_bytes((out / "last-screen.xml").read_bytes())
+    tap("settings")
+    find("sound")
+    screenshot("03-sound")
+    (out / "03-sound.xml").write_bytes((out / "last-screen.xml").read_bytes())
+    # Leave every volume, mute and commentary preference untouched.
+    tap("back")
     tap("resume")
     find("pause match")
     screenshot("04-resumed")
-    print("Android launch, kickoff, Back and background recovery passed.")
+    print("Android launch, kickoff, Back, live controls, Sound menu and background recovery passed.")
 except Exception:
     screenshot("failure")
     raise

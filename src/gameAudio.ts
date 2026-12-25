@@ -102,6 +102,9 @@ const parsedVolume =
 
 export let sound = readStorage('92.sound') !== 'off'
 export let volume = Number.isFinite(parsedVolume) ? clamp(parsedVolume) : 0.8
+const savedMusic = readStorage('92.musicVolume')
+export let musicVolume = savedMusic?.trim() && Number.isFinite(+savedMusic) ? clamp(+savedMusic) : .55
+export let musicInPlay = readStorage('92.musicInPlay') !== 'off'
 
 const storedSpeech = Number(readStorage('92.commentaryVolume') ?? NaN)
 export let commentary = readStorage('92.commentary') !== 'off'
@@ -503,6 +506,7 @@ function buildGraph(context: AudioContext) {
   master.gain.value = 0
   mixBus = context.createGain()
   musicBus = context.createGain()
+  musicBus.gain.value = musicVolume
   bedBus = context.createGain()
   reactionBus = context.createGain()
   fieldBus = context.createGain()
@@ -773,6 +777,7 @@ function findOnset(buffer: AudioBuffer): number {
 
 function load(name: Clip) {
   if (name === 'net' || name === 'rain') return
+  if (!musicVolume && musicFiles.has(name)) return
   if (!ac || ac.state === 'closed' || samples.has(name) || loading.has(name)) return
   const failed = failedAt.get(name)
   if (failed !== undefined && nowMs() - failed < RETRY_COOLDOWN_MS) return
@@ -956,6 +961,13 @@ function duckBeds(target: number, hold: number, release: number) {
 }
 
 function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefined {
+  if (!musicVolume && musicFiles.has(name)) return undefined
+  // Keep a single source running through stoppages. The music can recede
+  // without starting from bar one after every replay or decision.
+  if (name === 'menu' && musicInPlay) {
+    if (sceneMode === 'match') return .27 - .14 * energy
+    if (sceneMode === 'goal' || sceneMode === 'foul' || sceneMode === 'replay') return .045
+  }
   if (name === 'rain') {
     if (!raining || sceneMode === 'menu' || sceneMode === 'summary') return undefined
     // It drums on the stadium roofs and falls softer on open ground.
@@ -1370,6 +1382,7 @@ export function prepareMatch(ceremony: boolean) {
   if (ceremony) wantCeremony = true
   if (!sound || volume <= 0.001 || !ac || ac.state === 'closed') return
   if (ceremony) load('entrance')
+  if (musicInPlay) load('menu')
   load('stands')
   load('whistle')
   load('pressure')
@@ -1528,7 +1541,7 @@ export function prepareCues(title = false) {
 /** A short piece of music over the scene. If it is still loading it plays as soon as it arrives. */
 export function cue(name: Cue, delay = 0) {
   stopCue(0.3)
-  if (!ac || !shouldRun()) return
+  if (!ac || !shouldRun() || !musicVolume) return
   const buffer = samples.get(name)
   if (!buffer) {
     wantCue = name
@@ -1617,6 +1630,27 @@ export function hush(seconds = 0.12) {
 
 export function onScene(listen: (next: Scene) => void) {
   sceneListeners.add(listen)
+}
+
+export function setMusicVolume(value: number) {
+  if (!Number.isFinite(value)) return
+  const wasOff = !musicVolume
+  musicVolume = clamp(value)
+  writeStorage('92.musicVolume', String(musicVolume))
+  if (!ac) return
+  // The commentary side-chain has its own gain. Its release must never
+  // restore music that the listener turned down.
+  fade(musicBus.gain, musicVolume, .045)
+  if (!musicVolume) stopCue(.1)
+  if (wasOff && musicVolume) ensureSceneAssets()
+  if (wasOff || !musicVolume) mix()
+}
+
+export function setMusicInPlay(on: boolean) {
+  musicInPlay = on
+  writeStorage('92.musicInPlay', on ? 'on' : 'off')
+  if (on && sound && ac && mode !== 'summary') load('menu')
+  mix()
 }
 
 export function setVolume(value: number) {

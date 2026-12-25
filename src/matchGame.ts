@@ -148,7 +148,9 @@ ${lobby}
 ${guideHtml}
 <div id="options" hidden>
 <section><h3>Sound</h3>
-<label>Stadium<input id="mix" type="range" min="0" max="100" value="80"></label>
+<label>Master volume<input id="mix" type="range" min="0" max="100" value="80"></label>
+<label>Music volume<input id="musicMix" type="range" min="0" max="100" step="5"></label>
+<label>Music during play<input id="musicInPlay" type="checkbox"></label>
 <label>Commentary<input id="commentary" type="checkbox"></label>
 <label>Commentary volume<input id="commentaryMix" type="range" min="0" max="100" step="5"></label>
 <label>Commentary in words<input id="captions" type="checkbox"></label></section>
@@ -541,6 +543,12 @@ $('audio').onclick = () => {
 const mix = $('mix') as HTMLInputElement
 mix.value = String(audio.volume * 100)
 mix.oninput = () => audio.setVolume(mix.valueAsNumber / 100)
+const musicMix = $('musicMix') as HTMLInputElement
+const musicInPlay = $('musicInPlay') as HTMLInputElement
+musicMix.value = String(Math.round(audio.musicVolume * 100))
+musicMix.oninput = () => audio.setMusicVolume(musicMix.valueAsNumber / 100)
+musicInPlay.checked = audio.musicInPlay
+musicInPlay.onchange = () => audio.setMusicInPlay(musicInPlay.checked)
 commentary.bindControls(main)
 const captionEl = $('caption')
 const captionsOn = $('captions') as HTMLInputElement
