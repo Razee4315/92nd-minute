@@ -6,6 +6,8 @@ import { chargeSeconds, Match, neutral } from './src/match'
 import { foulCues, foulShot } from './src/foulScene'
 import { goalCut } from './src/moments'
 import { R, slideDuration } from './src/play'
+import { framingGrid } from './tools/camera-grid'
+import { passCameraGrid } from './tools/pass-camera'
 import { createEmptyFrame, interpolateFrame, type Frame } from './src/replayMotion'
 import {
   createCameraRig,
@@ -20,6 +22,20 @@ import {
   type Angle,
   type CameraInput,
 } from './src/cameraRig'
+
+// Both ends, every live angle and five viewports. Keep the shooting
+// lane inside the HUD margins during the charge, without a camera cut.
+for (const shot of framingGrid()) {
+  assert.ok(shot.early < .9 && shot.full < .85 && shot.player < .85, 'Unframed shot '+JSON.stringify(shot))
+  assert.ok(shot.actorStep < .085 && shot.visibleStep < .115 && shot.maxStep < 3.1,
+    'Abrupt pan '+JSON.stringify(shot))
+}
+
+for (const route of passCameraGrid()) {
+  assert.ok(route.worst < .88 && route.star < .96 && route.foot < .96 && route.meet < .8,
+    'Unframed reception ' + JSON.stringify(route))
+  assert.ok(route.jump < .16 && route.change < 3.5, 'Abrupt reception ' + JSON.stringify(route))
+}
 
 function captureFromMatch(m: Match, frame = createEmptyFrame(m.players.length)): Frame {
   frame.time = m.time

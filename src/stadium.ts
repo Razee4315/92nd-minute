@@ -8,6 +8,7 @@ import {
   mobileGpu,
   nightStands,
   scene,
+  skyShift,
   weather,
 } from './stage'
 import {
@@ -107,6 +108,8 @@ export function stadium(t: number, hit?: NetHit, lateDrama?: number) {
     openNight()
   }
   stepAtmosphere(t, hit, false, reduced.matches, camera.position, lateDrama)
+  const shift = reduced.matches ? 0 : Math.sin(t * .012)
+  skyShift.value.set(.18 + .16 * shift, .16 + .11 * shift)
   const q = detail.value
 
   // Under snow only the pitch shader shows what grass is left.

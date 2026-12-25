@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 if os.getenv("GITHUB_ACTIONS") != "true":
     raise SystemExit("Run the Android workflow on GitHub Actions.")
 
-package = "app.minute92.game"
+package = "app.minute92.firsttouch" if os.environ.get("M92_FIRST_TOUCH") == "1" else "app.minute92.game"
 out = Path("evidence")
 out.mkdir(exist_ok=True)
 

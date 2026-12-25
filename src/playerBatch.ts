@@ -1,4 +1,5 @@
 import * as T from 'three'
+import LOD_MESHES from './playerMeshes.json'
 import { camera, canvas, daylight, lights, renderer, scene, shadowFade, weather } from './stage'
 import { sculpt } from './expressions'
 import {
@@ -164,7 +165,6 @@ function compact(source: T.BufferGeometry) {
   return g
 }
 
-const LOD_MESHES = ['m301_body', 'm001_head', 'm007_head', 'm010_head', 'm019_head', 'm021_head', 'm026_head', 'm300_head', 'm301_head']
 const lods = fetch('./players/lods.bin')
   .then((r) => r.arrayBuffer())
   .then((data) => {
@@ -242,7 +242,7 @@ export function useHead(
         for (const key of ['position', 'uv', 'skinIndex', 'skinWeight']) shaped.setAttribute(key, geometry.getAttribute(key))
         const targets = sculpt(shaped, upperLip).morphAttributes.position!
         ;['aOpen', 'aSmile', 'aBrow', 'aBlink'].forEach((key, i) => g.setAttribute(key, targets[i] as T.BufferAttribute))
-        const material = faceMaterial(map, normal, normalScale, hairGate)
+        const material = faceMaterial(map, normal, normalScale, hairGate, name.startsWith('v'))
         const [mid, far] = lists[name + '_head']
         heads.set(name, [geometry.index!, mid, far].map((index, i) => batch(g, index, material, `players-${name}-${i}`)))
       }),

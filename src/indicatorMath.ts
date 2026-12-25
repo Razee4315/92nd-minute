@@ -18,6 +18,8 @@ export type IndicatorRestart =
 
 export type IndicatorOptions = {
   suppressGroundArrow?: boolean
+  /** A receiver coming short for the ball, still under assisted control. */
+  checking?: boolean
   /** True when the user's team has possession (false when defending/off-ball). */
   onBall?: boolean
   /** True while charging a shot (`m.charge >= 0`). */
@@ -76,9 +78,12 @@ export function traceFlightPath(
   const airborne = origin.y > R + 1e-4 || velocity.y > 0.01
   for (let i = 1; i <= FLIGHT_STEPS; i++) {
     const before = points[i - 1]
-    const previousVy = body.v.y
-    const { impactSpeed } = stepBallPhysics(body, spin, FLIGHT_DT, false, surface)
+    const { impactSpeed, impactX, impactZ } = stepBallPhysics(body, spin, FLIGHT_DT, false, surface)
     const { p, v } = body
+    const hitGround = airborne && (impactSpeed > 0 || p.y <= R)
+    // The last sample may already be rising after a bounce. Clip the
+    // guide to contact before testing the pitch boundary.
+    if (hitGround && impactSpeed > 0) p.set(impactX, R, impactZ)
     const limitX = p.x > 105 + R ? 105 + R : p.x < -R ? -R : null
     const limitZ = Math.abs(p.z) > 34 + R ? Math.sign(p.z) * (34 + R) : null
     // A throw or corner can start outside the line and travel inward.
@@ -86,15 +91,10 @@ export function traceFlightPath(
       ? Math.max(0, (limitX - before.x) / (p.x - before.x)) : 1
     const tz = limitZ !== null && (p.z - before.z) * (p.z - limitZ) > 0
       ? Math.max(0, (limitZ - before.z) / (p.z - before.z)) : 1
-    // Recover the unclamped step height to place the marker at the contact,
-    // even when the integrator already applied the bounce to this sample.
-    const hitGround = airborne && p.y <= R
-    const stepY = impactSpeed > 0 ? before.y + (previousVy - impactSpeed) * FLIGHT_DT * 0.5 : p.y
-    const groundT = hitGround && stepY < before.y ? cap((before.y - R) / (before.y - stepY), 0, 1) : 1
-    const t = Math.min(tx, tz, groundT)
-    path.out = Math.min(tx, tz) < 1 && Math.min(tx, tz) <= groundT
+    const t = Math.min(tx, tz)
+    path.out = t < 1
     const point = points[i].copy(before).lerp(p, t)
-    point.y = Math.max(R, MathUtils.lerp(before.y, stepY, t))
+    point.y = Math.max(R, point.y)
     path.length += point.distanceTo(before)
     distances[i] = path.length
     path.count = i + 1

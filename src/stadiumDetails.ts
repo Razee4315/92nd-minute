@@ -116,16 +116,18 @@ export function updateJumbotron(
   draw()
 }
 
-/** The lit faces of both scoreboards. Their frames belong to the stadium mesh. */
-export function buildScreens(parent: T.Object3D) {
-  board = canvas(512, 192)
-  board.tex.anisotropy = mobileGpu ? 2 : 4
-  draw()
-  document.fonts?.load(face(850, 60)).then(draw)
+/** One shared score feed. Switching grounds must leave every screen connected. */
+export function buildScreens(parent: T.Object3D, freestanding?: { x: number; y: number; z: number; w: number; h: number }) {
+  if (!board) {
+    board = canvas(512, 192)
+    board.tex.anisotropy = mobileGpu ? 2 : 4
+    draw()
+    document.fonts?.load(face(850, 60)).then(draw)
+  }
   const pos: number[] = [], uv: number[] = [], index: number[] = []
-  const [w, h] = screenSize
-  for (const { x, y, z } of screens) {
-    const turn = Math.atan2(52.5 - x, -z)
+  const [w, h] = freestanding ? [freestanding.w, freestanding.h] : screenSize
+  for (const { x, y, z } of freestanding ? [freestanding] : screens) {
+    const turn = freestanding ? 0 : Math.atan2(52.5 - x, -z)
     const rx = Math.cos(turn), rz = -Math.sin(turn), fx = Math.sin(turn) * 0.02, fz = Math.cos(turn) * 0.02
     const i = pos.length / 3
     for (const [a, b] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) {

@@ -1,0 +1,46 @@
+import { MathUtils, Quaternion, Vector3 } from 'three'
+import { R, smooth } from './play'
+
+const cap = MathUtils.clamp
+
+/** Between push-off and plant. The displayed gait can be half a cycle
+ * out of phase with the match (either leg may have led the last cut). */
+export function tapPhase(pace: number) {
+  return 0.285 + 0.055 * smooth((pace - 1) / 4.6)
+}
+
+export function tapTime(cycle: number, pace: number, rate: number, strides: number) {
+  const phase = tapPhase(pace)
+  const miss = Math.round(2 * (cycle - phase)) * 0.5 + phase - cycle
+  return cap((strides + miss) / rate, 0.20, 1.04)
+}
+
+/** The stride gets shorter before the turn. Using just the dot product
+ * of movement and aim misses a sustained curve at speed. */
+export function turning(speed: number, yawRate: number, alignment: number) {
+  return smooth((speed - 1.3) / 2.6) * Math.max(
+    smooth((Math.abs(yawRate) - 0.18) / 0.68),
+    smooth((0.999 - alignment) / 0.086),
+  )
+}
+
+const q = new Quaternion(), center = new Vector3(), axis = new Vector3(), v = new Vector3()
+
+/** Distance the boot must move along a horizontal normal to meet the
+ * ball. Express the sphere in bind space once for all the boot vertices.
+ * This also works while braking, when the planted heel is nearest. */
+export function bootSeparation(points: Vector3[], rest: Quaternion, turn: Quaternion, scale: number,
+  ball: Vector3, ankle: Vector3, normal: Vector3) {
+  const radius = (R + 0.001) / scale
+  q.copy(turn).conjugate().premultiply(rest)
+  center.subVectors(ball, ankle).applyQuaternion(q).divideScalar(scale)
+  axis.copy(normal).applyQuaternion(q)
+  let depth = -1
+  for (const point of points) {
+    v.subVectors(point, center)
+    const projected = v.dot(axis)
+    const d = radius * radius - v.lengthSq() + projected * projected
+    if (d > 0) depth = Math.max(depth, Math.sqrt(d) - projected)
+  }
+  return depth * scale
+}

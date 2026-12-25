@@ -1,0 +1,23 @@
+// Only modify the disposable runner checkout. The local source and the
+// public app keep their original ID, storage and signing configuration.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { strict as assert } from 'node:assert'
+import { packageId, firstTouch } from './android-id.mjs'
+
+assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run the test Android workflow on GitHub')
+assert.equal(process.env.GITHUB_REF, 'refs/heads/android/first-touch')
+assert.equal(process.env.GITHUB_REPOSITORY, 'Razee4315/92nd-minute')
+assert.ok(firstTouch, 'Expected the test build flag')
+const base = 'app.minute92.game'
+const path = 'src-tauri/tauri.conf.json'
+const conf = JSON.parse(readFileSync(path, 'utf8'))
+assert.equal(conf.identifier, base)
+conf.identifier = packageId
+conf.productName = '92nd Minute First Touch'
+writeFileSync(path, JSON.stringify(conf, null, 2)+'\n')
+for (const file of ['src-tauri/android/MainActivity.kt','.cargo/config.toml']) {
+  const text = readFileSync(file, 'utf8')
+  assert.ok(text.includes(base), 'Missing original namespace in '+file)
+  writeFileSync(file, text.replaceAll(base, packageId))
+}
+console.log('Prepared test Android application', packageId)

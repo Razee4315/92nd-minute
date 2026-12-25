@@ -12,13 +12,31 @@ const shipped: Shipped = typeof __LOOKS__ === 'undefined' ? { phone: [], hd: [] 
 // stage.ts and this file need each other, so nothing here may run while they load.
 let names: Set<string> | undefined
 let hd = false
+let compact: Set<string> | undefined
+function selectedQuality() {
+  const option = document.querySelector<HTMLSelectElement>('select#quality')
+  if (option) return option.value
+  try { return localStorage.getItem('92.quality') } catch { return null }
+}
 function choose() {
-  // Computers with a full-size screen take the HD files when this build carries them.
+  const quality = selectedQuality()
+  // A full-size screen can still use shared graphics memory. Choose the
+  // pack once, before uploading textures. Swapping it during play would
+  // leave both packs resident and cause stalls on slower machines.
   hd =
     !mobileGpu &&
+    (quality !== '0' || !shipped.phone.length) &&
     shipped.hd.length > 0 &&
     Math.max(screen.width, screen.height) * devicePixelRatio >= 1280 &&
     renderer.capabilities.maxTextureSize >= 12288
+  if (hd && modestGpu && quality !== '2') {
+    // Lighting, UVs and calibration must come from the same bake. The
+    // 4096² version alone costs 64 MiB per ground plus a temporary
+    // 4096×12288 upload. Keep HD fabric, faces, pitch, crowd and sky.
+    const small = new Set(shipped.phone)
+    const lighting = ['light/skardu.webp', 'light/night.webp', 'light/light.json', 'uv-skardu.bin', 'uv-night.bin']
+    if (lighting.every(f => small.has(f))) compact = new Set(lighting)
+  }
   // A restored context gives back ordinary textures by itself, but not drawn ones.
   renderer.domElement.addEventListener('webglcontextrestored', () => {
     for (const pack of packed) void pack().catch(() => {})
@@ -26,7 +44,7 @@ function choose() {
   return new Set(hd ? shipped.hd : shipped.phone)
 }
 export const has = (...files: string[]) => files.every((file) => (names ??= choose()).has(file))
-const url = (file: string) => `./looks/${hd ? 'hd' : 'phone'}/${file}`
+const url = (file: string) => `./looks/${hd && !compact?.has(file) ? 'hd' : 'phone'}/${file}`
 
 // ------------------------------------------------------------------ loading
 

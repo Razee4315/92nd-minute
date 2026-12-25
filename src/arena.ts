@@ -87,21 +87,23 @@ export const [striker, keeper, ...line] = squad
 /** The referee and his assistants, once they are here. */
 const officials: { setClub: (index: number) => void }[] = []
 export const byNumber = new Map(roster.map((number, i) => [number, squad[i]]))
+let selectedFaces: Promise<void[]> = Promise.resolve([])
+export const featuredReady = () => selectedFaces
 export function setKits(homeKit: number, awayKit: number, isAway = false) {
-  squad.forEach((actor, i) => {
+  selectedFaces = Promise.all(squad.map((actor, i) => {
     const id = roster[i]
     const club = id > 0 ? homeKit : awayKit
     const identity = identityForRosterSlot(club, id)
     actor.setClub(club)
     actor.setName(identity.name)
-    actor.setLook(identity, teams[club]?.secondary)
-  })
+    return actor.setLook(identity, teams[club]?.secondary)
+  }))
   const home = teams[homeKit], away = teams[awayKit]
   if (home && away) dressOfficials(chooseOfficialKit(home, away))
   for (const man of officials) man.setClub(0)
   setStadiumClubs(isAway ? awayKit : homeKit, isAway ? homeKit : awayKit)
 }
-setKits(0, Math.min(1, teams.length - 1))
+setKits(...savedKits())
 
 function validClub(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < teams.length
@@ -242,8 +244,8 @@ export function showCard(color: 'yellow' | 'red' | null) {
 const usualLens = Math.tan((17.75 * Math.PI) / 180)
 /** A phone, where the ball is only a few pixels across. */
 export const smallScreen = () => mobileGpu && Math.min(innerWidth, innerHeight) < 480
-export function gameBall(p: V, q: T.Quaternion, t: number, held = false) {
-  matchBall(p, q, t)
+export function gameBall(p: V, q: T.Quaternion, t: number, held = false, impulse?: V) {
+  matchBall(p, q, t, impulse)
   updateBallTelemetry(p, t, held)
   // A ball far off is drawn a little larger, or it is lost. What counts is how large it is on the
   // screen, so a long lens counts as standing nearer.

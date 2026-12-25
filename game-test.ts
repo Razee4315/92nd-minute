@@ -51,6 +51,55 @@ for (const loft of [false, true]) {
   assert.ok(a.ball.distanceTo(a.runner.pos) < 1.2)
   assert.ok(Math.abs(a.spin.length() - 1) < 0.00001)
 }
+// A touch on Shoot immediately after the active shirt changes used to be
+// ignored all the way to a tackle. Press, release and keep steering while
+// the ball is still on its way. Preserve the power and aim from release.
+for (const loft of [false, true]) for (let level = 0; level < 5; level++) {
+  const a = new Attack(level)
+  const target = a.passTarget
+  a.pass(loft)
+  run(a, 19)
+  assert.equal(a.active, target)
+  assert.ok(a.transfer)
+  a.startCharge()
+  run(a, 11, 1)
+  const power = a.power, aim = a.aim.z
+  assert.ok(power > 0)
+  a.shoot()
+  assert.equal(a.charging, null)
+  assert.ok(a.transfer && !a.flight)
+  a.pass()
+  run(a, 118, -1)
+  assert.equal(a.active, target)
+  assert.equal(a.passes, 1)
+  assert.equal(a.aim.z, aim)
+  assert.equal((a as Attack).flight?.power, power)
+}
+{
+  const a = new Attack()
+  a.pass()
+  run(a, 21)
+  a.startCharge()
+  run(a, 9)
+  a.shoot()
+  a.cancelInput()
+  run(a, 70)
+  assert.ok(a.ready && !a.flight)
+  const b = new Attack()
+  b.pass()
+  run(b, 28)
+  b.pass()
+  run(b, 70)
+  assert.ok(b.passes === 1 && b.transfer?.passer === a.active)
+  const c = new Attack()
+  c.pass(true)
+  run(c, 32)
+  c.startCharge()
+  c.shoot()
+  c.runners[3].pos.copy(c.transfer!.to).setY(0)
+  run(c, 118)
+  assert.ok(!c.flight && c.result === 'Intercepted')
+}
 const idle = new Attack()
 run(idle, 100)
 assert.equal(idle.left, 14)

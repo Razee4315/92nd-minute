@@ -1401,6 +1401,7 @@ export function planThroughBall(
   d: number,
   players: AIPlayer[],
   oppGK: AIPlayer | undefined,
+  humanPower?: number,
 ): { targetSpot: V; curve: number } {
   const dist = gap(passer.pos, receiver.pos)
   const rSpeed = receiver.vel.length()
@@ -1428,6 +1429,28 @@ export function planThroughBall(
     cap(receiver.pos.x + _leadDir.x * leadDist, 3, 102),
     cap(receiver.pos.z + _leadDir.z * leadDist, -31.2, 31.2),
   )
+
+  if (humanPower !== undefined) {
+    // A square ball down the line has to respect the chosen channel. The old
+    // forward bias asked a standing runner for a 6m sprint in half a second.
+    // Spend part of the flight braking his initial velocity and use the
+    // remaining time for a lead that he can reach at a run.
+    const line = receiver.pos.clone().sub(passer.pos).setY(0).normalize()
+    const lane = line.clone().multiplyScalar(0.46).addScaledVector(aimDir, 0.42)
+    lane.x += d * 0.12
+    lane.normalize()
+    const pace = receiver.vel.dot(lane)
+    const inertia = Math.min(0.31, 0.06 + rSpeed / 24, dist / 26)
+    let range = dist
+    for (let i = 0; i < 3; i++) {
+      const time = cap(range / (10.5 + humanPower * 5.2 + 1.8 * smooth((range - 10) / 22)), 0.3, 2.05)
+      const stride = cap((time - 0.19 - inertia) * (4.1 + humanPower * 1.5) + pace * 0.065, 0.6, maxSafeLead)
+      spot.copy(receiver.pos).addScaledVector(receiver.vel, inertia).addScaledVector(lane, stride)
+      range = gap(spot, passer.pos)
+    }
+    spot.x = cap(spot.x, 1, 104)
+    spot.z = cap(spot.z, -32.8, 32.8)
+  }
 
   // Pull slightly back if the lead spot runs directly into the goalkeeper's claiming radius.
   if (oppGK && gap(spot, oppGK.pos) < 6.2) {

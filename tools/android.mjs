@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { packageId } from './android-id.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const read = file => readFileSync(file, 'utf8')
@@ -48,9 +49,9 @@ function patchGradle(source) {
 }
 
 function checkSources() {
-  assert.equal(pkg, 'app.minute92.game')
+  assert.equal(pkg, packageId)
   assert.equal(JSON.parse(read(join(root, 'src-tauri/tauri.android.conf.json'))).bundle.android.minSdkVersion, 26)
-  assert.match(read(native), /^package app\.minute92\.game\s*$/m)
+  assert.equal(read(native).match(/^package ([\w.]+)\s*$/m)?.[1], packageId)
   assert.match(read(native), /class MainActivity\s*:\s*TauriActivity\(\)/)
   assert.match(read(native), /minuteBack/)
   assert.match(read(native), /minute-pause/)

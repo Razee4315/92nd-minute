@@ -22,6 +22,9 @@ export function sculpt(geo: T.BufferGeometry, upperLip: number) {
       y = pos.getY(i),
       z = pos.getZ(i)
     const v = uv.getY(i)
+    // Rims, mask, beard tufts and locks follow the skull or jaw directly.
+    // They have a dedicated atlas island and must never become eyelids.
+    if ((v < .221 && uv.getX(i) > .376) || (v < .362 && uv.getX(i) > .765)) continue
     const front = smooth(z, 0.045, 0.104)
     if (y > 1.65 && y < 1.746 && z > 0.07) {
       if (v < 0.16) {

@@ -1,17 +1,18 @@
 92nd Minute | Music credits
 
-All music in this folder was composed for 92nd Minute and is rendered from
-code by tools/audio/score.py and tools/audio/synth.py. Every instrument is
-synthesised: plucked strings, reed, hand drums, brass, strings, choir, bass
-and drum kit. It contains no samples, recordings or third-party music.
+Original instrumental score created for this game with OpenAI Sound and
+mastered with tools/audio/valley.py. The musical direction draws on Balti
+festival and polo music, with double reeds, plucked strings, dhol and paired
+daman drums. These are new compositions inspired by Baltistan. They contain
+no samples of traditional performances or arrangements of existing songs.
 
-menu.mp3        Menu theme
-entrance.mp3    Walkout anthem
-halftime.mp3    Half-time and results loop
-sting.mp3       Goal
-victory.mp3     Win
-defeat.mp3      Defeat
-trophy.mp3      League title
+menu.mp3        Terraces, the opening dance
+entrance.mp3    Procession, the walk onto the pitch
+halftime.mp3    Shigar, the interval and results
+sting.mp3       Polo, the goal call
+victory.mp3     Polo, the winning reply
+defeat.mp3      Shigar, the closing phrase
+trophy.mp3      Polo, the title celebration
 
-The plucked lute, the double-reed and the paired kettledrums take their
-flavour from the folk music of Baltistan. The melody is original.
+The separate in-match drum loop is in public/audio/dhol.mp3.
+The game plays the local MP3 files. No network or generation account is required.

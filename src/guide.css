@@ -92,11 +92,10 @@
 
 /* Touch: the same places and sizes as on the pitch, in units of one key. */
 #page-touch .guideKey {
-  --size: 1.06;
   right: calc(16px + var(--x) * var(--key));
   bottom: calc(14px + var(--y) * var(--key));
-  width: calc(var(--size) * var(--key));
-  height: calc(var(--size) * var(--key));
+  width: calc(var(--size, 1.06) * var(--key));
+  height: calc(var(--size, 1.06) * var(--key));
   border-radius: 50%;
   font-size: clamp(9px, calc(var(--key) * 0.2), 13px);
 }
@@ -104,35 +103,18 @@
   width: calc(var(--key) * 0.4);
   height: calc(var(--key) * 0.4);
 }
-#page-touch [data-key='shoot'] {
-  --x: 0;
-  --y: 0.02;
-  --size: 1.42;
-  font-size: calc(var(--key) * 0.27);
+#page-touch .guideKey:not([data-key='run']) {
+  background: #14201c80;
+  color: white;
+  border-color: var(--rim, #f4efe4d9);
 }
-#page-touch [data-key='shoot'] svg {
-  width: calc(var(--key) * 0.56);
-  height: calc(var(--key) * 0.56);
+#page-touch .guideKey[aria-pressed='true']:not([data-key='run']) {
+  background: var(--rim, var(--limewash));
+  color: var(--ink);
 }
-#page-touch [data-key='pass'] {
-  --x: 1.55;
-  --y: 0;
-  --size: 1.2;
-  font-size: calc(var(--key) * 0.24);
-}
-#page-touch [data-key='dash'] {
-  --x: 0.04;
-  --y: 1.58;
-}
-#page-touch :is([data-key='through'], [data-key='bend']) {
-  --x: 1.84;
-  --y: 1.33;
-  font-stretch: 80%;
-}
-#page-touch [data-key='lob'] {
-  --x: 1.02;
-  --y: 2.14;
-}
+#page-touch [data-key='shoot'] { font-size: calc(var(--key) * .25) }
+#page-touch [data-key='pass'] { font-size: calc(var(--key) * .23) }
+#page-touch :is([data-key='through'],[data-key='bend']) { font-stretch: 78% }
 #page-touch [data-key='run'],
 #page-pad .guideKey[data-key='run'] {
   right: auto;
@@ -149,6 +131,11 @@
   position: absolute;
   inset: 27%;
 }
+[data-stick='right'] #page-touch .guideKey {
+  right: auto;
+  left: calc(16px + var(--x) * var(--key));
+}
+[data-stick='right'] #page-touch [data-key='run'] { left: auto; right: 16px }
 
 /* Keyboard: the keys as they lie on it. */
 #page-keys .guideKey {

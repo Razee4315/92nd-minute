@@ -316,14 +316,15 @@ export function cheerArms(s: Stage, c: Cheer, side: number, restInverse: Q) {
 
 /** One arm over his shoulder and round his neck, the other round his ribs, patting him. */
 function embrace(s: Stage, side: number, w: number, beat: number) {
+  if (!s.touch) return
   const { body, scale } = s
   const high = side === (s.id % 2 ? 1 : -1)
   // The way to him along the ground, and the way across it on this arm's side.
-  u.subVectors(s.touch!, body.pos(Pelvis)).setY(0)
+  u.subVectors(s.touch, body.pos(Pelvis)).setY(0)
   if (u.lengthSq() < 1e-4) u.copy(s.dir)
   u.normalize()
   f.crossVectors(up, u).multiplyScalar(side)
-  goal.copy(s.touch!).addScaledVector(u, (high ? 0.05 : 0.02) * scale)
+  goal.copy(s.touch).addScaledVector(u, (high ? 0.05 : 0.02) * scale)
     .addScaledVector(f, (high ? 0.1 : 0.21) * scale).addScaledVector(up, (high ? 0.11 + 0.035 * beat : -0.3 + 0.03 * beat) * scale)
   pole.copy(f).multiplyScalar(high ? 0.75 : 0.95).addScaledVector(up, high ? -0.35 : -0.5).addScaledVector(u, -0.2)
   body.reach(arm[side > 0 ? 0 : 1] + 1, goal, pole, w)

@@ -1,6 +1,8 @@
 import { Vector3 as V, MathUtils, Quaternion } from 'three'
 import { R, clamp, smooth } from './play'
 import { chargeAt, simulate, type Shot, type Aim, type Setup, sampleShot } from './freekick'
+import { flightLaunch } from './flight'
+import { DRAG_K, groundLaunchSpeed, groundPassTime, PASS_ROLL, stepBallPhysics, type SpinState } from './matchPhysics'
 
 const unit = (x: number, z: number) => new V(x, 0, z).normalize()
 const player = (x: number, z: number, i: number) => ({
@@ -9,12 +11,22 @@ const player = (x: number, z: number, i: number) => ({
   face: unit(i < 3 ? 1 : -1, 0),
   cycle: i * 0.241,
   kick: -10,
+  kickStyle: 0,
+  claim: '' as '' | 'foot' | 'thigh' | 'chest',
+  claimAt: -10,
   bank: 0,
 })
 export type Runner = ReturnType<typeof player>
 export type Controls = { forward: number; right: number; sprint: boolean }
 const limit = MathUtils.clamp
-function move(r: Runner, wish: V, h: number, celebrating = false) {
+function faceToward(r: Runner, look: V, h: number, pace: number, rate = 10) {
+  const angle = Math.atan2(r.face.x, r.face.z)
+  const diff = Math.atan2(look.x, look.z) - angle
+  const next = angle + limit(Math.atan2(Math.sin(diff), Math.cos(diff)), -rate * h, rate * h)
+  r.bank += Math.min(1, 9 * h) * (limit(Math.sin(diff) * pace * 0.13, -0.31, 0.31) - r.bank)
+  r.face.set(Math.sin(next), 0, Math.cos(next))
+}
+function move(r: Runner, wish: V, h: number, celebrating = false, look?: V) {
   const delta = wish
     .clone()
     .sub(r.velocity)
@@ -26,13 +38,8 @@ function move(r: Runner, wish: V, h: number, celebrating = false) {
   if (!celebrating && (r.pos.x === 63 || r.pos.x === 101)) r.velocity.x = 0
   if (!celebrating && Math.abs(r.pos.z) === 17) r.velocity.z = 0
   const pace = r.velocity.length()
-  if (pace > 0.2) {
-    const angle = Math.atan2(r.face.x, r.face.z),
-      diff = Math.atan2(r.velocity.x, r.velocity.z) - angle
-    const next = angle + limit(Math.atan2(Math.sin(diff), Math.cos(diff)), -10 * h, 10 * h)
-    r.bank += Math.min(1, 9 * h) * (limit(Math.sin(diff) * pace * 0.13, -0.31, 0.31) - r.bank)
-    r.face.set(Math.sin(next), 0, Math.cos(next))
-  }
+  if (look || pace > 0.2) faceToward(r, look ?? r.velocity, h, pace, look ? 12.5 : 10)
+  else r.bank *= Math.exp(-10 * h)
   r.cycle += h * (0.62 + 0.536 * Math.sqrt(pace))
 }
 export class Attack {
@@ -43,11 +50,17 @@ export class Attack {
   left = 14
   private receipt: V | null = null
   private receivedAt = -1
+  private settleUntil = -1
+  // The shirt changes as the ball leaves the passer. The next command
+  // belongs to that shirt, even if the button comes up before possession.
+  private next: { shot: true; power: number; aim: Aim } | { shot: false; loft: boolean } | null = null
   passes = 0
   aim: Aim = { z: -1.72, y: 1.36, curl: 0 }
   ball = new V()
   spin = new Quaternion()
   private beforeStrike = new V()
+  private releaseFacing = unit(1, 0)
+  private wind = 0.145
   flight: Shot | null = null
   setup: Setup | null = null
   elapsed = -0.145
@@ -57,6 +70,12 @@ export class Attack {
     from: V
     to: V
     pre: V
+    station: V
+    facing: V
+    velocity: V
+    rotation: SpinState
+    passer: number
+    wind: number
     target: number
     start: number
     duration: number
@@ -89,7 +108,11 @@ export class Attack {
     return !this.flight && !this.result && !this.transfer
   }
   get canAct() {
-    return this.ready
+    return !this.flight && !this.result && !this.next && (!this.transfer || this.active === this.transfer.target)
+  }
+  cancelInput() {
+    this.charging = null
+    this.next = null
   }
   get direction() {
     return this.charging === null
@@ -120,10 +143,18 @@ export class Attack {
   }
   shoot() {
     if (this.charging === null || !this.canAct) return
+    const power = this.power
+    this.charging = null
+    if (this.transfer || this.time < this.settleUntil) {
+      this.next = { shot: true, power, aim: { ...this.aim } }
+      return
+    }
+    this.strike(power)
+  }
+  private strike(power: number) {
     const r = this.runner
     const face = unit(105 - r.pos.x, this.aim.z - r.pos.z)
-    r.face.copy(face)
-    r.kick = this.time + 0.145
+    r.kickStyle = Math.abs(this.aim.curl) > 0.3 ? 3 : 1
     this.beforeStrike.copy(this.ball)
     const spot = r.pos.clone().addScaledVector(face, 0.56).setY(R)
     this.setup = {
@@ -138,28 +169,63 @@ export class Attack {
     this.flight = simulate(
       this.setup,
       this.aim,
-      this.power,
+      power,
       this.runners.slice(3).map((r) => r.pos),
       this.spin,
     )
-    this.charging = null
+    this.releaseFacing.copy(this.flight.frames[0].v).setY(0).normalize()
+    this.wind = Math.max(0.145, Math.acos(limit(r.face.dot(this.releaseFacing), -1, 1)) / 14)
+    this.elapsed = -this.wind
+    r.kick = this.time + this.wind
   }
   pass(loft = false) {
     if (!this.canAct || this.charging !== null) return
+    if (this.transfer || this.time < this.settleUntil) {
+      this.next = { shot: false, loft }
+      return
+    }
     this.started = true
     const target = this.passTarget,
       receiver = this.runners[target]
-    const duration = limit(receiver.pos.distanceTo(this.runner.pos) / (loft ? 15 : 18), 0.32, 1.34)
-    const to = receiver.pos.clone()
-    to.x = Math.min(99.4, to.x + duration * 4.25)
-    to.y = R
-    this.runner.kick = this.time + 0.128
-    this.runner.face.copy(to).sub(this.runner.pos).setY(0).normalize()
+    const passer = this.runner
+    const distance = receiver.pos.distanceTo(passer.pos)
+    const line = receiver.pos.clone().sub(passer.pos).normalize()
+    const sideways = receiver.velocity.clone().addScaledVector(line, -receiver.velocity.dot(line))
+    // Put the player just behind contact so he can take one step to meet it.
+    const check = Math.min(loft ? 1.1 : 2.1, Math.max(0, distance - 3.2) * 0.16)
+    const station = receiver.pos.clone().addScaledVector(sideways, Math.min(0.23, distance / 38))
+      .addScaledVector(line, -check + Math.min(0.9, Math.max(0, receiver.velocity.dot(line)) * 0.11))
+    station.x = limit(station.x, 63, 101)
+    station.z = limit(station.z, -17, 17)
+    const facing = station.clone().sub(passer.pos).setY(0).normalize()
+    const angle = Math.acos(limit(passer.face.dot(facing), -1, 1))
+    const wind = Math.max(0.128, angle / 15.8)
+    const from = passer.pos.clone().addScaledVector(facing, 0.56).setY(R)
+    const length = Math.max(0.45, station.distanceTo(passer.pos) - 0.56 - (loft ? 0.27 : 0.43))
+    const durationLoft = limit(length / 14.5, 0.715, 1.78)
+    const floated = smooth((durationLoft - 0.72) / 0.54)
+    const height = loft ? MathUtils.lerp(1.1, 0.34, floated) : R
+    const to = from.clone().addScaledVector(facing, length).setY(height)
+    const speed = loft ? Math.expm1(DRAG_K * length) / (DRAG_K * durationLoft)
+      : groundLaunchSpeed(length, 10.8, 'grass')
+    const duration = loft ? durationLoft : groundPassTime(length, speed, 'grass')
+    const velocity = facing.clone().multiplyScalar(speed)
+    // A short dink dips onto the thigh. A longer ball carries with backspin.
+    const top = loft ? MathUtils.lerp(1.1, -0.72, floated) : 0
+    const rotation = { side: 0, top, rate: 1, roll: loft ? 3 * top : speed * PASS_ROLL }
+    if (loft) {
+      velocity.y = (4.94 + 0.35 * top) * duration + (height - R) / duration
+      flightLaunch(velocity, to.x - from.x, height - R, to.z - from.z, speed, 0, rotation.top)
+    }
+    passer.kick = this.time + wind
+    passer.kickStyle = loft ? 2 : 0
+    receiver.claim = height > 1.15 ? 'chest' : height > 0.55 ? 'thigh' : 'foot'
+    receiver.claimAt = passer.kick + duration
     this.transfer = {
       pre: this.ball.clone(),
-      from: this.runner.pos.clone().addScaledVector(this.runner.face, 0.56).setY(R),
-      to,
-      start: this.time + 0.128,
+      from, to, station, facing, velocity, rotation, wind,
+      passer: this.active,
+      start: passer.kick,
       duration,
       target,
       loft,
@@ -182,7 +248,7 @@ export class Attack {
     if (this.flight) {
       this.elapsed += h
       this.ball.copy(sampleShot(this.flight, this.elapsed).p)
-      if (this.elapsed < 0) this.ball.lerp(this.beforeStrike, smooth(-this.elapsed / 0.145))
+      if (this.elapsed < 0) this.ball.lerp(this.beforeStrike, smooth(-this.elapsed / this.wind))
       this.runners.forEach((r, i) => {
         if (this.celebration && i < 3) {
           const path =
@@ -202,7 +268,10 @@ export class Attack {
             true,
           )
         } else if (i === this.active) {
-          if (this.elapsed < 0.048) r.velocity.setScalar(0)
+          if (this.elapsed < 0.048) {
+            r.velocity.setScalar(0)
+            faceToward(r, this.releaseFacing, h, 0, 14)
+          }
           else
             move(
               r,
@@ -219,11 +288,13 @@ export class Attack {
     this.left = Math.max(0, this.left - h)
     if (!this.left) {
       this.result = 'Time up'
+      this.cancelInput()
       return
     }
     const old = this.ball.clone()
-    const own = this.runner
     const pass = this.transfer
+    if (pass && this.time >= pass.start) this.active = pass.target
+    const own = this.runner
     const defenders = this.runners.slice(3)
     const close =
       defenders[0].pos.distanceTo(own.pos) < defenders[1].pos.distanceTo(own.pos) ? 0 : 1
@@ -233,27 +304,28 @@ export class Attack {
     }
     this.runners.forEach((r, i) => {
       let wish = new V()
-      if (i === this.active) {
+      let look: V | undefined
+      if (pass && i === pass.target) {
+        const left = pass.duration + pass.start - this.time
+        const station = left >= -0.01 ? pass.station : this.ball
+        wish.copy(station).setY(0).sub(r.pos)
+          .multiplyScalar(1 / Math.max(0.065, left - 0.085)).clampLength(0, 8.3)
+        look = pass.facing.clone().negate()
+      } else if (pass && i === pass.passer && this.time < pass.start + 0.09) {
+        r.velocity.setScalar(0)
+        look = pass.facing
+      } else if (i === this.active) {
         if (!pass && this.charging === null)
           wish
             .set(input.forward, 0, input.right)
             .clampLength(0, 1)
             .multiplyScalar(input.sprint ? 8.7 : 6.28)
       } else if (i < 3) {
-        if (pass && pass.target === i)
-          wish
-            .copy(pass.to)
-            .setY(0)
-            .sub(r.pos)
-            .multiplyScalar(1 / Math.max(0.05, pass.duration + pass.start - this.time))
-            .clampLength(0, 8.3)
-        else {
-          const lane = [0, -7.1, 7.1][i]
-          wish
-            .set(Math.min(99, own.pos.x + 6.5), 0, lane + 1.3 * Math.sin(this.time + i))
-            .sub(r.pos)
-            .clampLength(0, 6.88)
-        }
+        const lane = [0, -7.1, 7.1][i]
+        wish
+          .set(Math.min(99, own.pos.x + 6.5), 0, lane + 1.3 * Math.sin(this.time + i))
+          .sub(r.pos)
+          .clampLength(0, 6.88)
       } else {
         const pressure = i - 3 === close
         const mark = pressure
@@ -265,37 +337,62 @@ export class Attack {
           .multiplyScalar(2.5)
           .clampLength(0, (pressure ? 4.55 : 4.05) + this.level * 0.36)
       }
-      if (pass && i === this.active && this.time < pass.start + 0.09) r.velocity.setScalar(0)
-      move(r, wish, h)
-      if (i === this.active && this.charging !== null) r.face.copy(this.direction)
+      // Let the chest or foot meet the pass before opening up to shoot.
+      if (!pass && i === this.active && this.charging !== null) look = this.direction
+      else if (!pass && i === this.active && !wish.lengthSq() && this.time - this.receivedAt < 0.45)
+        look = unit(1, -r.pos.z / 25)
+      move(r, wish, h, false, look)
+      if (pass && i === pass.passer && this.time < pass.start) faceToward(r, pass.facing, h, 0, 4)
     })
     if (pass) {
-      const u = clamp((this.time - pass.start) / pass.duration)
-      this.ball.lerpVectors(pass.from, pass.to, u)
-      if (this.time < pass.start) this.ball.lerp(pass.pre, smooth((pass.start - this.time) / 0.128))
-      this.ball.y += 4 * u * (1 - u) * (pass.loft ? 2.46 : 0.085)
-      if (u >= 1) {
-        this.active = pass.target
+      const t = this.time - pass.start
+      if (t < h) this.ball.copy(pass.from).lerp(pass.pre, smooth(-t / pass.wind))
+      if (t > 0) {
+        const body = { p: this.ball, v: pass.velocity, q: this.spin }
+        stepBallPhysics(body, pass.rotation, Math.min(h, t))
+      }
+      const dx = this.ball.x - own.pos.x, dz = this.ball.z - own.pos.z
+      // Test the ball against the defender before crediting a completed
+      // pass. A sphere centred on his studs missed lobs through his chest.
+      const reach = 0.67 - 0.32 * smooth((this.ball.y - 0.2) / 0.68)
+      if (this.ball.y < 1.67 && defenders.some(r => Math.hypot(r.pos.x - this.ball.x, r.pos.z - this.ball.z) < reach)) {
+        this.result = 'Intercepted'
+        this.cancelInput()
+        return
+      }
+      // The player can actually miss a ball, and a defender can step in.
+      if (t >= pass.duration - 0.014 && Math.hypot(dx,dz) < 0.88 && this.ball.y < 1.51) {
         this.transfer = null
         this.passes++
         this.receivedAt = this.time
         this.receipt = this.ball.clone()
-        this.runner.face.set(1, 0, 0)
-      }
+        this.settleUntil = this.time + (this.ball.y > 0.47 ? 0.158 : 0.042)
+        own.claimAt = this.time
+      } else if (t > pass.duration + 0.34) this.result = 'Intercepted'
     } else {
       this.dribble()
       if (this.receipt) {
-        const weight = smooth((this.time - this.receivedAt) / 0.132)
+        const weight = smooth((this.time - this.receivedAt) / (0.145 + 0.09 * this.receipt.y))
         this.ball.lerp(this.receipt, 1 - weight)
         if (weight === 1) this.receipt = null
       }
     }
-    const axis = new V(this.ball.z - old.z, 0, old.x - this.ball.x)
-    const angle = (axis.length() / R) * (pass ? 0.24 : 1)
-    this.spin.premultiply(new Quaternion().setFromAxisAngle(axis.normalize(), angle))
-    if (this.ball.y < 1.63 && defenders.some((r) => r.pos.distanceTo(this.ball) < 0.68)) {
-      this.result = pass ? 'Intercepted' : 'Tackled'
-      this.charging = null
+    if (!pass || this.time <= pass.start) {
+      const axis = new V(this.ball.z - old.z, 0, old.x - this.ball.x)
+      const angle = (axis.length() / R) * (this.ball.y > R + 0.14 ? 0.22 : 1)
+      this.spin.premultiply(new Quaternion().setFromAxisAngle(axis.normalize(), angle))
+    }
+    if (!pass && defenders.some((r) => r.pos.distanceTo(this.ball) < 0.68)) {
+      this.result = 'Tackled'
+    }
+    if (this.result) this.cancelInput()
+    else if (this.next && !this.transfer && this.time >= this.settleUntil) {
+      const action = this.next
+      this.next = null
+      if (action.shot) {
+        this.aim = action.aim
+        this.strike(action.power)
+      } else this.pass(action.loft)
     }
   }
 }

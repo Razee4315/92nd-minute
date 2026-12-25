@@ -8,7 +8,8 @@ const _a = new V()
 const _perp = new V()
 const _axis = new V()
 const _q = new Quaternion()
-const _ballStepResult = { bounced: false, impactSpeed: 0 }
+type BallStep = { bounced: boolean; impactSpeed: number; impactAt: number; impactX: number; impactZ: number }
+const _ballStepResult: BallStep = { bounced: false, impactSpeed: 0, impactAt: 0, impactX: 0, impactZ: 0 }
 
 export const DRAG_K = 0.013
 export const GRAVITY = 9.81
@@ -79,9 +80,14 @@ export function stepBallPhysics(
   h: number,
   net = false,
   surface: Surface = 'grass',
-): { bounced: boolean; impactSpeed: number } {
+): BallStep {
   const { p, v, q } = ball
-  const ground = p.y <= R + 1e-4 && v.y <= 0.01
+  const ground = p.y <= R + 1e-4 && Math.abs(v.y) <= 0.01
+  let remainder = 0
+  if (ground) {
+    p.y = R
+    v.y = 0
+  }
   const pitch = feel[surface]
   const soil = pitch.soil
   const speed = v.length()
@@ -147,6 +153,16 @@ export function stepBallPhysics(
         }
       }
     }
+    // Resolve impact at its sub-frame time. Clamping below-ground samples to
+    // the grass used to lose a fractional step at every bounce, so the same
+    // cross skidded farther on slower devices.
+    if (p.y + h * (v.y + 0.5 * a.y * h) <= R && a.y < 0) {
+      const height = Math.max(0, p.y - R)
+      const normalSpeed = Math.sqrt(v.y * v.y - 2 * a.y * height)
+      const at = v.y < 0 ? 2 * height / (normalSpeed - v.y) : (v.y + normalSpeed) / -a.y
+      remainder = Math.max(0, h - at)
+      h = Math.min(h, at)
+    }
     const decay = Math.exp(-h * 0.2)
     spin.side *= decay
     spin.top *= decay
@@ -163,32 +179,37 @@ export function stepBallPhysics(
   p.addScaledVector(v, h).addScaledVector(a, 0.5 * h * h)
   v.addScaledVector(a, h)
 
+  const impactX = p.x, impactZ = p.z
   let bounced = false
   let impactSpeed = 0
-  if (p.y < R) {
+  if (remainder > 0 || (!ground && p.y <= R && v.y < 0)) {
     p.y = R
     impactSpeed = -v.y
-    if (impactSpeed > 0.44) {
+    if (impactSpeed > 0.58) {
       bounced = true
       // Lively pitch restitution, slightly more damped on heavy slams. Packed earth is
       // livelier and never quite level: the same pebble always throws the ball the same way.
       let restitution = cap(0.55 - 0.011 * impactSpeed, 0.41, 0.55) + (soil ? 0.055 : 0)
-      if (soil) restitution *= 1 + 0.09 * Math.sin(p.x * 7.3 + p.z * 11.9)
-      restitution *= pitch.bounce
+      if (soil) restitution *= 1 + 0.07 * Math.sin(p.x * 3.1 + p.z * 4.3) * smooth(impactSpeed / 3)
+      // Very small impacts compress the turf and roll out. Tapering the
+      // return avoids an extra bouncing step on one frame rate only.
+      const rebound = smooth((impactSpeed - 0.55) / 1.17)
+      restitution *= pitch.bounce * rebound
       v.y = impactSpeed * restitution
 
       // The contact patch grips against the slip between travel and spin. Backspin checks
       // up, topspin kicks on, and a flat skidding ball picks up forward roll.
-      if (hSpeed > 1e-3) {
-        const slip = hSpeed - roll
+      const onImpact = Math.hypot(v.x, v.z)
+      if (onImpact > 1e-3) {
+        const slip = onImpact - roll
         const grip = Math.min((soil ? 0.3 : 0.25) * pitch.grip * (1 + restitution) * impactSpeed, SHELL * Math.abs(slip))
         const kick = Math.sign(slip) * grip
-        const keep = Math.max(0.3, (hSpeed - kick) / hSpeed) * (1 - 0.018 * Math.min(1.4, impactSpeed / 5))
+        const keep = Math.max(0.3, (onImpact - kick) / onImpact) * (1 - 0.018 * Math.min(1.4, impactSpeed / 5))
         roll += kick * ((1 - SHELL) / SHELL)
         v.x *= keep
         v.z *= keep
         if (soil && impactSpeed > 1.2) {
-          const skew = 0.045 * Math.sin(p.x * 5.1 - p.z * 8.7) * Math.min(1, impactSpeed / 5)
+          const skew = 0.035 * Math.sin(p.x * 3.5 - p.z * 4.7) * smooth(impactSpeed / 5)
           const vx = v.x
           v.x -= v.z * skew
           v.z += vx * skew
@@ -207,8 +228,10 @@ export function stepBallPhysics(
       if (spin.knuckle) spin.knuckle = 0
     } else {
       v.y = 0
-      v.x *= 0.985
-      v.z *= 0.985
+      // A grazing contact merges into ordinary skid resistance.
+      const glide = 1 - Math.max(0, impactSpeed) * 0.003
+      v.x *= glide
+      v.z *= glide
     }
   }
 
@@ -220,13 +243,45 @@ export function stepBallPhysics(
   if (Math.abs(spin.side) > 0.1) {
     // Positive side-spin curves +Z; for +X flight, CCW-from-above (+Y) bends -Z,
     // so align visual spin with the true Magnus sense.
-    const dirSign = v.x < -1e-4 ? -1 : 1
+    const dirSign = spin.way ?? (v.x < -1e-4 ? -1 : 1)
     q.premultiply(_q.setFromAxisAngle(up, -dirSign * spin.side * (ground ? 0.85 : 2.2) * h))
   }
 
+  if (remainder > 1e-8) stepBallPhysics(ball, spin, remainder, net, surface)
   _ballStepResult.bounced = bounced
   _ballStepResult.impactSpeed = impactSpeed
+  _ballStepResult.impactAt = h
+  _ballStepResult.impactX = impactX
+  _ballStepResult.impactZ = impactZ
   return _ballStepResult
+}
+
+const landingProbe: BallBody = { p: new V(), v: new V(), q: new Quaternion() }
+const landingSpin: SpinState = { side: 0, top: 0, rate: 0 }
+
+/** First turf contact, with the same curl, drag and backspin as a live kick.
+ * This is a prediction only. The match ball and its spin are never modified. */
+export function predictLanding(out: V, ball: BallBody, spin: SpinState, surface: Surface) {
+  const probe = landingProbe
+  probe.p.copy(ball.p)
+  probe.v.copy(ball.v)
+  probe.q.identity()
+  landingSpin.way = landingSpin.roll = landingSpin.knuckle = undefined
+  Object.assign(landingSpin, spin)
+  const dt = 1 / 90
+  for (let i = 0; i < 405; i++) {
+    if (probe.p.y <= R + 1e-4 && Math.abs(probe.v.y) < 0.01) {
+      out.copy(probe.p).setY(0)
+      return i * dt
+    }
+    const value = stepBallPhysics(probe, landingSpin, dt, false, surface)
+    if (value.bounced || value.impactSpeed > 0) {
+      out.set(value.impactX, 0, value.impactZ)
+      return i * dt + value.impactAt
+    }
+  }
+  out.copy(probe.p).setY(0)
+  return Infinity
 }
 
 function segmentCircleT(

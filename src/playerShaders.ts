@@ -70,7 +70,7 @@ const faceVertex = /* glsl */ `
 vec3 personal(vec3 p) {
   vec4 k = param(7);
   float nose = param(8).x;
-  float face = smoothstep(1.545, 1.61, p.y);
+  float face = smoothstep(1.55, 1.61, p.y);
   float chin = face * (1. - smoothstep(1.61, 1.676, p.y));
   float crown = smoothstep(1.725, 1.806, p.y);
   float bridge = smoothstep(.115, .145, p.z) * (1. - smoothstep(0., .025, abs(p.x)));
@@ -184,7 +184,7 @@ export function kitMaterial(cloth: T.Texture, normal: T.Texture) {
   return m
 }
 
-export function faceMaterial(map: T.Texture, normal: T.Texture, normalScale: number, hairGate: number) {
+export function faceMaterial(map: T.Texture, normal: T.Texture, normalScale: number, hairGate: number, fitted = false) {
   const m = new T.MeshStandardMaterial({
     map,
     normalMap: normal,
@@ -203,10 +203,11 @@ export function faceMaterial(map: T.Texture, normal: T.Texture, normalScale: num
       vA = param(4); vB = param(5); vC = vec2(param(2).x, param(3).x);`,
     )
     s.uniforms.hairGate = { value: hairGate }
+    s.uniforms.fitted = { value: fitted }
     if (pores) s.uniforms.fineRelief = pores
     s.fragmentShader =
       (pores ? 'uniform sampler2D fineRelief;\n' : '') +
-      faceDeclare +
+      'uniform bool fitted;\n' + faceDeclare +
       s.fragmentShader
         .replace('void main() {', faceUnpack)
         .replace('#include <map_fragment>', faceMap)
@@ -539,7 +540,9 @@ const faceUnpack = /* glsl */ `void main() {
 const faceMap = /* glsl */ `#include <map_fragment>
         float cheek=abs(facePoint.x);
         vec2 atlas=vMapUv;
-        if(atlas.y<.4 && facePoint.y<1.65 && facePoint.y>1.57 && facePoint.z>.055){
+        bool combed=fitted && atlas.x>.376 && atlas.y<.221;
+        bool extra=combed || (fitted && atlas.x>.765 && atlas.y<.362);
+        if(!extra && atlas.y<.4 && facePoint.y<1.65 && facePoint.y>1.57 && facePoint.z>.055){
           float enamel=smoothstep(.113,.122,atlas.x)*step(atlas.x,.138)*step(.106,atlas.y)*step(atlas.y,.269);
           diffuseColor.rgb=mix(diffuseColor.rgb*.26,vec3(.49,.43,.39)*(.35+diffuseColor.r)* (1.-.56*smoothstep(.009,.022,cheek)),enamel);
         }
@@ -578,14 +581,21 @@ const faceColor = /* glsl */ `#include <color_fragment>
         float lkY = vLookPos.y;
         float lkZ = vLookPos.z;
         bool lkEye = vMapUv.y < 0.15 && vMapUv.x > 0.18 && vMapUv.x < 0.35 && lkY > 1.66 && lkY < 1.71;
-        bool lkMouthIn = vMapUv.y < 0.40 && lkY < 1.65 && lkY > 1.57 && lkZ > 0.055;
+        bool lkMouthIn = !extra && vMapUv.y < 0.40 && lkY < 1.65 && lkY > 1.57 && lkZ > 0.055;
         // Geometric + luminance-gated hair mask so receding hairlines (m010) and dark skin (m007) stay crisp.
         float lkDarkGate = 1.0 - smoothstep(uLookFaceParams.w * 0.55, uLookFaceParams.w, diffuseColor.r);
         float lkCrown = smoothstep(1.724, 1.772, lkY) * mix(lkDarkGate, 1.0, smoothstep(1.758, 1.785, lkY));
         float lkBackHair = smoothstep(0.025, -0.022, lkZ) * smoothstep(1.585, 1.645, lkY) * mix(lkDarkGate, 1.0, smoothstep(1.66, 1.73, lkY));
         float lkSideHair = smoothstep(0.068, 0.088, lkAx) * smoothstep(1.682, 1.732, lkY) * smoothstep(0.055, 0.012, lkZ) * lkDarkGate;
         float lkHairMask = clamp(max(lkCrown, max(lkBackHair, lkSideHair)), 0.0, 1.0);
-        float lkSkinMask = (lkEye || lkMouthIn) ? 0.0 : (1.0 - lkHairMask);
+        if(fitted && lkY<1.635 && lkZ>.043 && !lkMouthIn){
+          float whisker = smoothstep(1.53,1.566,lkY) * (1.-smoothstep(.024,.109,diffuseColor.r));
+          lkHairMask=max(lkHairMask,whisker);
+          locks=max(locks,.91*whisker);
+          diffuseColor.rgb *= 1.+microDetail*whisker*(grain*.51+.12*sin(1461.*lkAx+cos(718.*lkY+lkAx*429.)*3.));
+        }
+        if(extra) lkHairMask=combed?1.:0.;
+        float lkSkinMask = (lkEye || lkMouthIn || extra) ? 0.0 : (1.0 - lkHairMask);
 
         // Apply calibrated per-player skin tone & undertone variation cleanly to skin only.
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uLookSkinShift, lkSkinMask);
@@ -619,7 +629,8 @@ const faceColor = /* glsl */ `#include <color_fragment>
 const faceRough = /* glsl */ `
  #include <roughnessmap_fragment>
  float skinHairMask=clamp(locks+.5*beard*stubble,0.,1.);
- roughnessFactor=eye ? .21 : mix(.54,.92,skinHairMask)-(uMobile<.5 ? .055*microDetail*(1.-skinHairMask) : 0.);`
+ roughnessFactor=eye ? .21 : mix(.54,.92,skinHairMask)-(uMobile<.5 ? .055*microDetail*(1.-skinHairMask) : 0.);
+ if(extra)roughnessFactor=combed?.79:((atlas.x<.872 && diffuseColor.r<.07)?.26:.86);`
 const faceMetal = /* glsl */ `#include <metalnessmap_fragment>
         // Anatomical facial roughness: T-zone, upper cheekbones and lips catch subtle floodlight sheen.
         float lkTZone = smoothstep(0.088, 0.132, lkZ) * (

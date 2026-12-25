@@ -28,6 +28,11 @@ import {
   type GoalMeta,
 } from './match'
 import { cardUp } from './foulScene'
+import { recordPicture, stepPicture } from './matchStep'
+import {
+  adjacentPicture, contactView, firstLook, nearestMark, pictureIndex, reviewCue, reviewMarks,
+  type Mark, type ReviewView,
+} from './review'
 import type { Frame, Angle } from './matchView'
 import type { DeadBall } from './deadBall'
 import type { ReplayAngle } from './cameraRig'
@@ -45,6 +50,7 @@ import { segments } from './segments'
 import { guide, guideHtml } from './guide'
 import { Coach } from './coach'
 import { icon, touchKey } from './touchKeys'
+import { configureTouch, movementStick, touchOptions } from './touchStick'
 
 const main = document.createElement('main')
 main.className = 'match'
@@ -79,7 +85,7 @@ ${lobby}
   <div id="shortcuts"></div>
  </div>
  <div id="stick"><i></i></div>
- <div id="touch"><button id="through"></button><button id="lob"></button><button id="dash"></button><button id="pass"></button><button id="shoot"></button></div>
+ <div id="touch"><button id="through"></button><button id="lob"></button><button id="pass"></button><button id="shoot"></button></div>
 </div>
 <div id="goalBurst" hidden aria-hidden="true"><strong>Goal</strong><div class="risers">${terraceColumns(20, 2.5)}</div></div>
 <div id="formationBoard" hidden></div>
@@ -89,14 +95,16 @@ ${lobby}
     <span class="hlCopy"><small></small><b></b><div id="hlMeta" hidden></div></span>
   </div>
   <section id="transport" aria-label="Replay controls" hidden>
+    <button id="stepBack" title="Previous frame (,)" aria-label="Previous frame">${icon('M6 5v14M18 5l-9 7 9 7Z')}</button>
     <button id="freeze" aria-label="Pause replay"></button>
+    <button id="stepNext" title="Next frame (.)" aria-label="Next frame">${icon('M18 5v14M6 5l9 7-9 7Z')}</button>
     <span class="scrubWrap">
       <input id="scrub" aria-label="Replay position" type="range" min="0" max="1000" value="0">
-      <i class="scrubMark strike" id="markStrike" hidden aria-hidden="true"></i>
-      <i class="scrubMark goal" id="markGoal" hidden aria-hidden="true"></i>
+      <span id="replayMarks" aria-hidden="true"></span>
     </span>
-    <button id="reviewAngle" aria-label="Change replay angle">Main</button>
-    <button id="reviewRate" aria-label="Change replay speed"></button>
+    <button id="reviewMoment" title="Inspect key moments (K)" aria-label="Inspect key moments">${icon('M9 4H4v5m11-5h5v5m0 6v5h-5M9 20H4v-5m12-3a4 4 0 1 1-8 0 4 4 0 1 1 8 0')}<span>Inspect</span></button>
+    <button id="reviewAngle" title="Change camera (V)" aria-label="Change replay angle">Main</button>
+    <button id="reviewRate" title="Playback speed" aria-label="Change replay speed"></button>
   </section>
   <button id="skip">Skip</button>
 </div>
@@ -111,7 +119,10 @@ ${lobby}
  </div>
 </section>
 <p id="caption" hidden></p>
-<div id="replayBug" hidden aria-hidden="true"><b>Replay</b><em id="replayCamTag"></em></div>
+<div id="replayBug" hidden aria-hidden="true"><b>Replay</b><em id="replayCamTag"></em><span id="replayTime"></span></div>
+<section id="replayDetail" hidden aria-label="Play under review">
+  <strong id="reviewPlay"></strong><span id="reviewReadout"></span><small id="reviewHint"></small>
+</section>
 <div id="replayWipe" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <dialog id="menu" aria-labelledby="menuTitle"><div class="menuHead"><button id="menuBack" hidden>${icon('M15 5l-7 7 7 7')}Back</button><h2 id="menuTitle">Paused</h2><button id="close" aria-label="Close">${icon('M6 6l12 12M6 18L18 6')}</button></div>
 <div class="menuBody">
@@ -143,6 +154,7 @@ ${guideHtml}
 <label>Commentary in words<input id="captions" type="checkbox"></label></section>
 <section><h3>Controls</h3>
 <div class="row" id="stickRow">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></div>
+${touchOptions}
 <label>Tips while playing<input id="tips" type="checkbox"></label></section>
 <section><h3>Picture</h3>
 <div class="row">Camera<select id="angle"><option>Close</option><option selected>Broadcast</option><option>Wide</option></select></div>
@@ -162,6 +174,12 @@ let sight: typeof import('./matchView')
 let loading: Promise<void> | undefined
 let starting = false
 let recovering = false
+// Reloading a league while the next ground is preloading cancels any
+// remaining fetches. There is no error dialog to show on a page that
+// has already been discarded. Keep errors on a live page visible.
+let discarded = false
+window.addEventListener('pagehide', event => { discarded = !event.persisted })
+window.addEventListener('pageshow', () => { discarded = false })
 function prepare() {
   if (!loading)
     loading = Promise.all([import('./pitch'), import('./matchView')])
@@ -183,7 +201,7 @@ function prepare() {
         })
         window.onresize = () => {
           pitch.resize()
-          stickRect = null
+          movement.clear()
           mapW = mapH = meterW = 0
           reviewDirty = true
           wake()
@@ -192,6 +210,7 @@ function prepare() {
         audio.prepareMatch(!prefersReduced.matches)
       })
       .catch((error) => {
+        if (discarded) return
         console.error(error)
         $('loadPitch').hidden = false
         $('loadPitch').innerHTML =
@@ -238,8 +257,10 @@ const replayBugEl = $('replayBug')
 const replayCamTagEl = $('replayCamTag')
 const replayWipeEl = $('replayWipe')
 const reviewAngleBtn = $('reviewAngle')
-const markStrikeEl = $('markStrike')
-const markGoalEl = $('markGoal')
+const rateBtn = $('reviewRate')
+const momentBtn = $('reviewMoment')
+const detailEl = $('replayDetail')
+const timecode = $('replayTime')
 /** Is there a screen to put a thumb on at all? What is in use now is deviceUsed(). */
 const touching = matchMedia('(any-pointer: coarse)')
 const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -280,6 +301,7 @@ let matchKits: [number, number] = [0, 1]
 let clubCodes: [string, string] = [teams[0].code, teams[1].code]
 const FALLBACK_REPLAY_ANGLES: readonly ReplayAngle[] = [
   'Director',
+  'Contact',
   'BehindGoal',
   'GoalNet',
   'StrikerLow',
@@ -287,6 +309,7 @@ const FALLBACK_REPLAY_ANGLES: readonly ReplayAngle[] = [
 ]
 const REPLAY_ANGLE_LABELS: Record<ReplayAngle, string> = {
   Director: 'Main',
+  Contact: 'Close',
   BehindGoal: 'Behind',
   GoalNet: 'Net',
   StrikerLow: 'Low',
@@ -294,6 +317,7 @@ const REPLAY_ANGLE_LABELS: Record<ReplayAngle, string> = {
 }
 const REPLAY_BUG_LABELS: Record<ReplayAngle, string> = {
   Director: 'Main camera',
+  Contact: 'Contact',
   BehindGoal: 'Behind the goal',
   GoalNet: 'In the net',
   StrikerLow: 'Pitch level',
@@ -325,8 +349,7 @@ const held = new Set<string>()
 let m = new Match(),
   home = true,
   summary = false,
-  sprint = false,
-  stickId = -1,
+  rimRun = false,
   sx = 0,
   sz = 0,
   axisX = 0,
@@ -352,6 +375,9 @@ let frames: Frame[] = [],
   reviewPaused = false,
   reviewRate = 0.55,
   reviewDirty = false,
+  marks: Mark[] = [],
+  reviewView: ReviewView | undefined,
+  selectedMark: Mark | undefined,
   reviewSide = 1,
   reviewAngle: ReplayAngle = 'Director',
   pendingReplayAngle: ReplayAngle | null = null,
@@ -475,6 +501,7 @@ try {
 } catch { /* Keep automatic quality if device storage is unavailable. */ }
 select('quality').onchange = graphicsSetting
 graphicsSetting()
+configureTouch(main)
 const controlSide = select('stickSide')
 try {
   if (localStorage.getItem('92.stick') === 'right') controlSide.value = 'right'
@@ -486,7 +513,6 @@ try {
 main.dataset.stick = controlSide.value
 controlSide.onchange = () => {
   clear()
-  stickRect = null
   main.dataset.stick = controlSide.value
   try { localStorage.setItem('92.stick', controlSide.value) } catch { /* Session only. */ }
 }
@@ -735,14 +761,13 @@ function clear() {
   flight.clear()
   cancelPass()
   held.clear()
-  sprint = padRun = padFinesse = padDriven = padShield = false
-  sx = sz = axisX = axisY = 0
-  stickId = -1
+  padRun = padFinesse = padDriven = padShield = false
+  axisX = axisY = 0
   for (const id of contacts.keys()) $(id).classList.remove('held')
   contacts.clear()
   if (m.charge >= 0) m.spin = 0
   m.cancelInput()
-  settleStick()
+  movement.clear()
 }
 function layout() {
   // A dead ball is not a scene to watch: the notice, the map and the buttons all stay.
@@ -760,6 +785,7 @@ function layout() {
   $('highlight').hidden = home || summary || !watching
   $('transport').hidden = review < 0
   replayBugEl.hidden = home || summary || review < 0
+  detailEl.hidden = replayBugEl.hidden || !reviewPaused
   $('summary').hidden = !summary
   audio.scene(
     home
@@ -798,6 +824,7 @@ function toMenu(page = 0) {
   returnToPause = false
   home = true
   intro = finale = -1
+  if (review >= 0) pitch?.endReview()
   clip = []
   summary = false
   review = -1
@@ -839,17 +866,19 @@ async function start() {
   }
   const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
   const sky = flow.league.current ? flow.league.weather : (select('weather').value as Weather)
+  main.dataset.weather = sky
   pitch.setGround(ground, sky)
+  const [ours, theirs] = setup.kits
+  pitch.setKits(ours, theirs, setup.away)
   // The crowd, the mountains and the earth are pictures of their own. The first look at a ground is not a bare one,
   // and a picture that never comes keeps nobody waiting for long.
   const art = pitch.artReady(4000)
   if (art) {
     $('loadPitch').hidden = false
-    await art
   }
+  await Promise.all([art, Promise.race([pitch.featuredReady(), new Promise(resolve => setTimeout(resolve, 4000))])])
   $('loadPitch').hidden = true
   starting = false
-  const [ours, theirs] = setup.kits
   matchKits = [ours, theirs]
   try {
     localStorage.setItem(
@@ -891,7 +920,6 @@ async function start() {
   audio.ground(ground as audio.Ground)
   audio.setWeather(sky)
   pitch.warm()
-  pitch.setKits(ours, theirs, m.away)
   pitch.resetPitchEffects()
   pitch.cleanKits()
   pitch.setScoringClub?.(null)
@@ -1000,8 +1028,8 @@ function pauseRows() {
   row('manage', team, team ? 'Substitutes and formation' : started ? 'When play goes on' : 'Once the match has started')
   // At half time the last goal has its own button on the sheet.
   $('recent').hidden = summary
-  const seen = team && !m.incident && justNow().length > 2
-  row('recent', seen, seen ? 'Slow it down and look again' : review >= 0 ? 'You are watching it' : m.incident ? 'When the referee has finished' : 'Nothing to replay yet')
+  const seen = team && justNow().length > 2
+  row('recent', seen, seen ? 'Slow it down and look again' : review >= 0 ? 'You are watching it' : 'Nothing to replay yet')
 }
 function openMenu(first: View) {
   if (menu.open) return
@@ -1440,12 +1468,22 @@ function freeze(value: boolean) {
     reviewDirty = true
   }
   reviewPaused = value
+  if (!value) scrub.removeAttribute('aria-valuetext')
+  detailEl.hidden = !value || review < 0
+  if (value) { reviewDirty = true; wake() }
   $('freeze').innerHTML = value ? iconPlay : iconPause
   $('freeze').setAttribute('aria-label', value ? 'Play replay' : 'Pause replay')
   if (!value) wake()
 }
 $('freeze').onclick = () => freeze(!reviewPaused)
 function updateReplayBug(liveSpeed?: number) {
+  // The director ramps speed around impact. A fixed multiplier in the
+  // controls would contradict the live number in the corner.
+  const label = reviewAuto ? 'Auto' : reviewRate === 0.125 ? '⅛×' : reviewRate + '×'
+  if (rateBtn.textContent !== label) {
+    setText(rateBtn, label)
+    rateBtn.setAttribute('aria-label', 'Change replay speed, currently ' + (reviewAuto ? 'automatic' : label))
+  }
   if (reviewAuto) {
     const speedText = (liveSpeed ?? reviewRate).toFixed(2) + '×'
     setText(replayCamTagEl, `${REPLAY_BUG_LABELS[reviewAngle]}, ${speedText}`)
@@ -1469,6 +1507,12 @@ function cycleReplayAngle(dir = 1) {
   const idx = angles.indexOf(baseAngle)
   const next = angles[(idx + dir + angles.length) % angles.length]
   reviewAuto = false
+  if (reviewPaused) {
+    if (wipePending) clearReplayWipe()
+    if (next === 'Contact') frameContact()
+    setReplayAngle(next)
+    return
+  }
   pendingReplayAngle = next
   triggerReplayWipe(() => {
     pendingReplayAngle = null
@@ -1476,34 +1520,132 @@ function cycleReplayAngle(dir = 1) {
   })
 }
 reviewAngleBtn.onclick = () => cycleReplayAngle(1)
-$('reviewRate').onclick = () => {
+rateBtn.onclick = () => {
   reviewAuto = false
-  reviewRate = reviewRate === 1 ? 0.25 : reviewRate === 0.25 ? 0.55 : 1
-  $('reviewRate').textContent = reviewRate + '×'
+  reviewRate = reviewRate === 1 ? 0.125 : reviewRate === 0.125 ? 0.25 : reviewRate === 0.25 ? 0.55 : 1
+  updateReplayBug()
+}
+function seekTime(time: number) {
+  if (review < 0 || wiping || !clip.length) return
+  if (wipePending) clearReplayWipe()
+  reviewAuto = false
+  const start = clip[0].time, end = clip.at(-1)!.time
+  review = Math.max(start, Math.min(end, time))
+  scrub.valueAsNumber = Math.round(1000 * (review - start) / (end - start))
+  reviewIndex = Math.min(clip.length - 2, pictureIndex(clip, review))
+  reviewGoalSounded = clip[pictureIndex(clip, review)].goal >= 0
+  freeze(true)
   updateReplayBug()
 }
 function seekReplay(value: number) {
-  if (review < 0 || wiping) return
-  if (wipePending) clearReplayWipe()
-  reviewAuto = false
-  scrub.valueAsNumber = Math.min(1000, Math.max(0, value))
-  freeze(true)
-  review = clip[0].time + (clip.at(-1)!.time - clip[0].time) * scrub.valueAsNumber / 1000
-  reviewIndex = 0
-  while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) reviewIndex++
-  reviewGoalSounded = clip[reviewIndex].goal >= 0
-  updateReplayBug()
-  reviewDirty = true
-  wake()
+  if (review < 0 || !clip.length) return
+  seekTime(clip[0].time + (clip.at(-1)!.time - clip[0].time) * value / 1000)
 }
+function stepReview(dir: number) {
+  if (review < 0 || !clip.length) return
+  seekTime(clip[adjacentPicture(clip, review, dir)].time)
+}
+function frameContact(mark = nearestMark(marks, review)) {
+  const f = clip[pictureIndex(clip, review)]
+  const close = mark && Math.abs(mark.at - review) < .55
+  const actor = close ? mark.by : f.owner
+  reviewView = contactView(close ? clip[mark.index] : f, actor)
+}
+function inspectMoment(dir = 0) {
+  if (review < 0 || wiping) return
+  let mark: Mark | undefined
+  if (dir < 0) {
+    for (const cue of marks) if (cue.at < review - 1e-5) mark = cue
+    mark ??= marks.at(-1)
+  } else if (dir > 0) {
+    mark = marks.find(cue => cue.at > review + 1e-5) ?? marks[0]
+  } else {
+    mark = selectedMark ? marks[(marks.indexOf(selectedMark) + 1) % marks.length] : firstLook(marks)
+  }
+  selectedMark = mark
+  seekTime(mark?.at ?? review)
+  frameContact(mark)
+  setReplayAngle(mark?.flag ? 'TacticalHigh' : mark?.kind === 'goal' ? 'GoalNet' : 'Contact')
+}
+function syncReview(frame: Frame) {
+  const mark = nearestMark(marks, review)
+  const offset = mark ? Math.round(1000 * (review - mark.at)) : 0
+  const near = mark && Math.abs(offset) <= 550
+  if (reviewView) {
+    reviewView.still = reviewPaused
+    reviewView.flag = near && mark.flag && Math.abs(offset) <= 300 ? mark.flag : undefined
+  }
+  const seconds = (review - clip[0].time).toFixed(reviewPaused ? 3 : 1)
+  setText(timecode, seconds + ' s')
+  if (!reviewPaused) return
+  const who = near && mark.player
+  const name = near ? mark.name + (who ? ' · ' + who : '') : 'Open play'
+  const instant = !near ? '' : offset === 0 ? 'Contact' : (offset > 0 ? '+' : '−') + Math.abs(offset) + ' ms'
+  const position = 'Frame ' + (pictureIndex(clip, review) + 1) + ' / ' + clip.length
+  const speed = Math.round(frame.velocity.length() * 3.6) + ' km/h'
+  const value = near && mark.flag ? mark.flag.margin.toFixed(2) + ' m beyond' :
+    near && !offset && !['play','shot','touch'].includes(mark.kind) ? '' : instant
+  const caption = [position, value, speed].filter(Boolean).join('  ·  ')
+  scrub.setAttribute('aria-valuetext', name + ', ' + caption)
+  setText($('reviewPlay'), name)
+  setText($('reviewReadout'), caption)
+  setText($('reviewHint'), touching.matches ? 'Drag to orbit · Pinch to zoom' : 'Drag to orbit · Scroll to zoom')
+}
+$('stepBack').onclick = () => stepReview(-1)
+$('stepNext').onclick = () => stepReview(1)
+momentBtn.onclick = () => inspectMoment()
 scrub.oninput = () => seekReplay(scrub.valueAsNumber)
+scrub.onpointerup = () => {
+  const mark = nearestMark(marks, review)
+  if (mark && Math.abs(mark.at - review) < .055) seekTime(mark.at)
+}
+
+// Only a replay consumes these gestures. The live stick and set-piece
+// controls keep their existing dead zones and never see review drags.
+const fingers = new Map<number, [number, number]>()
+function orbit(yaw: number, up: number, scale = 1) {
+  if (review < 0 || !reviewView || wiping || menu.open) return
+  if (wipePending) clearReplayWipe()
+  if (reviewAngle !== 'Contact') frameContact()
+  if (!reviewPaused) freeze(true)
+  reviewView.yaw += yaw
+  reviewView.height = Math.max(-.08, Math.min(1.34, reviewView.height + up))
+  reviewView.zoom = Math.min(2.8, Math.max(.31, reviewView.zoom * scale))
+  setReplayAngle('Contact')
+}
+window.addEventListener('pointerdown', (e) => {
+  if (review < 0 || menu.open || !(e.target instanceof HTMLCanvasElement) || e.button !== 0) return
+  e.target.setPointerCapture(e.pointerId)
+  fingers.set(e.pointerId, [e.clientX, e.clientY])
+})
+window.addEventListener('pointermove', (e) => {
+  const point = fingers.get(e.pointerId)
+  if (!point || review < 0) return
+  const dx = e.clientX - point[0], dy = e.clientY - point[1]
+  if (!dx && !dy) return
+  if (fingers.size === 1) orbit(-dx * .009, dy * .005)
+  else for (const other of fingers.values()) if (other !== point) {
+    const distance = Math.hypot(e.clientX - other[0], e.clientY - other[1])
+    if (distance > 10) orbit(0, 0, Math.max(10, Math.hypot(point[0] - other[0], point[1] - other[1])) / distance)
+    break
+  }
+  point[0] = e.clientX
+  point[1] = e.clientY
+})
+window.addEventListener('lostpointercapture', (e) => fingers.delete(e.pointerId))
+window.addEventListener('wheel', (e) => {
+  if (review < 0 || e.ctrlKey || menu.open || !(e.target instanceof HTMLCanvasElement)) return
+  e.preventDefault()
+  orbit(0, 0, Math.exp(Math.min(.25, Math.max(-.25, e.deltaY * .0016))))
+}, { passive: false })
 $('recent').onclick = () => {
   closeMenu()
   replay('paused')
 }
 /** The play going on now once there is enough of it to watch, or the one before the ball went dead. */
 const justNow = () =>
-  frames.length > 2 && (frames.at(-1)!.time - frames[0].time > 1.5 || lastPlay.length < 3) ? frames : lastPlay
+  frames.length > 2 && (frames.at(-1)!.time - frames[0].time > 1.5 || lastPlay.length < 3 ||
+    frames.some(f => f.cue?.kind === 'call' || f.cue?.kind === 'shot' || f.cue?.kind === 'touch')) ? frames : lastPlay
 /** 67′, or 90+2′ in added time. */
 const minuteOf = (goal: { minute: number; extra?: number }) => goal.minute + (goal.extra ? '+' + goal.extra : '') + '′'
 /** The angles of a goal, first to last. The second is never the one the goal before it had. */
@@ -1524,7 +1666,7 @@ function goalAngles(): ReplayAngle[] {
 type ReplayKind = 'goal' | 'again' | 'chance' | 'last' | 'paused'
 function replay(kind: ReplayKind) {
   if (!onPitch() && !summary) return
-  if (review >= 0 || wiping || menu.open || home || m.incident) return
+  if (review >= 0 || wiping || menu.open || home) return
   const seen = kind === 'chance' ? chance : null
   const next = kind === 'last' || kind === 'paused' ? justNow()
     // The chance belongs to the play that has just ended, however short that was.
@@ -1549,13 +1691,18 @@ function showClip(kind: ReplayKind, next: Frame[], seen: Chance | null) {
   reviewFrom = clock
   freeze(false)
   scrub.value = '0'
-  $('reviewRate').textContent = reviewRate + '×'
   reviewIndex = 0
   review = clip[0].time
   reviewFromGoal = kind === 'goal'
   reviewPass = 1
   reviewGoalSounded = false
   reviewClipInfo = pitch?.analyzeClip ? pitch.analyzeClip(clip) : null
+  marks = reviewMarks(clip)
+  const key = firstLook(marks)
+  selectedMark = undefined
+  const startFrame = key ? clip[key.index] : clip[0]
+  reviewView = contactView(startFrame, key?.by ?? startFrame.owner)
+  if (reviewClipInfo && key?.kind === 'shot') reviewClipInfo.tStrike = key.at
   reviewPeak = seen ? seen.at : reviewClipInfo?.tGoal ?? -1
   reviewShooter = seen ? seen.by : reviewClipInfo?.scorer ?? -1
   reviewAuto = (reviewGoal || !!seen) && !prefersReduced.matches && reviewClipInfo !== null && reviewPeak >= 0
@@ -1567,27 +1714,24 @@ function showClip(kind: ReplayKind, next: Frame[], seen: Chance | null) {
   if (reviewAuto) updateReplayBug(replayPace())
   const t0 = clip[0].time
   const span = Math.max(0.001, clip.at(-1)!.time - t0)
-  const showMarkers = reviewGoal && reviewClipInfo !== null
-  if (showMarkers && reviewClipInfo && reviewClipInfo.tStrike >= t0 && reviewClipInfo.tStrike <= t0 + span) {
-    const strikeFrac = Math.min(1, Math.max(0, (reviewClipInfo.tStrike - t0) / span))
-    markStrikeEl.hidden = false
-    markStrikeEl.style.left = `calc(8px + (100% - 16px) * ${strikeFrac.toFixed(4)})`
-  } else {
-    markStrikeEl.hidden = true
-  }
-  if (showMarkers && reviewClipInfo && reviewClipInfo.tGoal >= t0 && reviewClipInfo.tGoal <= t0 + span) {
-    const goalFrac = Math.min(1, Math.max(0, (reviewClipInfo.tGoal - t0) / span))
-    markGoalEl.hidden = false
-    markGoalEl.style.left = `calc(8px + (100% - 16px) * ${goalFrac.toFixed(4)})`
-  } else {
-    markGoalEl.hidden = true
-  }
+  $('replayMarks').replaceChildren(...marks.map((mark) => {
+    const tick = document.createElement('i')
+    tick.className = 'scrubMark ' + mark.kind
+    tick.style.left = (100 * (mark.at - t0) / span).toFixed(3) + '%'
+    return tick
+  }))
+  momentBtn.title = key ? 'Inspect ' + key.name.toLowerCase() + ' (K) · Press again for the next event' : 'Inspect play (K)'
   audio.intensity(0.18)
   summary = false
   layout()
+  commentary.review(marks, clip)
   if (seen) {
     const about = m.players[seen.kind === 'save' ? seen.keeper : seen.by]
-    caption(seen.kind === 'post' ? 'Off the post' : seen.kind === 'save' ? 'Great save' : 'So close', about.name + ', ' + clubs[about.team])
+    caption(seen.kind === 'post' ? 'Off the post' : seen.kind === 'save' ? 'Great save' : 'So close', about.name)
+    const club = document.createElement('span')
+    club.className = 'hlClub'
+    club.textContent = ', ' + clubs[about.team]
+    highlightBoldEl.append(club)
     setGoalBanner(null, null)
   } else if (!reviewGoal) {
     caption('Instant replay', 'Last play')
@@ -1673,6 +1817,10 @@ function leaveScene() {
   }
   clip = []
   const advance = review < 0 || reviewFromGoal
+  if (review >= 0) pitch.endReview()
+  fingers.clear()
+  marks = []
+  selectedMark = reviewView = undefined
   review = -1
   reviewFromGoal = false
   reviewAuto = false
@@ -1743,7 +1891,7 @@ function input(): Input {
     x: x * cos - z * sin,
     z: x * sin + z * cos,
     analog: sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0,
-    sprint: sprint || rimRun || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
+    sprint: rimRun || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
     press: defending && (held.has('KeyC') || padShield),
     chase: defending && (held.has('KeyD') || held.has('Space') || contacts.has('shoot') || padStrike),
     rush: defending && (held.has('KeyE') || contacts.has('through')),
@@ -1933,6 +2081,27 @@ window.onkeydown = (e) => {
   // An open list answers for itself, wherever the focus is. Back and the arrows find their way to it from here.
   if (document.querySelector('dialog.choice[open]') && e.code !== 'Escape' && !e.code.startsWith('Arrow')) return
   if (review >= 0) {
+    if (e.code === 'Comma' || e.code === 'Period') {
+      e.preventDefault()
+      stepReview(e.code === 'Comma' ? -1 : 1)
+      return
+    }
+    if (e.code === 'KeyK' || e.code === 'BracketLeft' || e.code === 'BracketRight') {
+      e.preventDefault()
+      if (!e.repeat) inspectMoment(e.code === 'KeyK' ? 0 : e.code === 'BracketLeft' ? -1 : 1)
+      return
+    }
+    if (e.shiftKey && e.code.startsWith('Arrow')) {
+      e.preventDefault()
+      orbit(e.code === 'ArrowLeft' ? -.12 : e.code === 'ArrowRight' ? .12 : 0,
+        e.code === 'ArrowUp' ? .07 : e.code === 'ArrowDown' ? -.07 : 0)
+      return
+    }
+    if (e.code === 'Equal' || e.code === 'Minus') {
+      e.preventDefault()
+      orbit(0, 0, e.code === 'Equal' ? .89 : 1/.89)
+      return
+    }
     if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault()
       if (!e.repeat) freeze(!reviewPaused)
@@ -2006,105 +2175,44 @@ document.onvisibilitychange = () => {
 }
 document.oncontextmenu = (e) => e.preventDefault()
 const stick = $('stick')
-const stickKnob = stick.firstElementChild as HTMLElement
-let stickRect: DOMRect | null = null
-// The stick floats: it centres where the thumb lands and trails a thumb that wanders off. Pushing
-// past the rim sprints, so one thumb is enough to run at full pace.
-let stickX = 0, stickY = 0
-let rimRun = false
-function floatStick(x: number, y: number) {
-  const home = stickRect!
-  stickX = x
-  stickY = y
-  stick.style.transform = 'translate3d(' + (x - home.left - home.width / 2) + 'px,' +
-    (y - home.top - home.height / 2) + 'px,0)'
-}
-function settleStick() {
-  sx = sz = 0
-  stickId = -1
-  rimRun = false
-  stick.classList.remove('steering', 'sprinting')
-  stick.style.removeProperty('transform')
-  stickKnob.removeAttribute('style')
-}
-function steer(e: PointerEvent) {
-  if (e.pointerId !== stickId || !stickRect) return
-  const r = stickRect.width * 0.35
-  let x = e.clientX - stickX, y = e.clientY - stickY
-  let distance = Math.hypot(x, y)
-  if (distance > r * 1.75) {
-    const slack = 1 - (r * 1.75) / distance
-    floatStick(stickX + x * slack, stickY + y * slack)
-    x -= x * slack
-    y -= y * slack
-    distance = r * 1.75
-  }
-  // Remap the travel outside a small dead zone to the full speed range.
-  const strength = Math.min(1, Math.max(0, (distance / r - 0.09) / 0.91))
-  sx = distance ? (x / distance) * strength : 0
-  sz = distance ? (y / distance) * strength : 0
-  const pushed = distance > r * (rimRun ? 1.18 : 1.36)
-  if (pushed !== rimRun) {
-    rimRun = pushed
-    stick.classList.toggle('sprinting', pushed)
-    if (pushed) haptic(8)
-  }
-  const shown = distance ? Math.min(distance, r * 1.3) / distance : 0
-  stickKnob.style.transform = 'translate3d(' + x * shown + 'px,' + y * shown + 'px,0)'
-}
-function takeStick(e: PointerEvent) {
-  // The thumb may settle while the ball is dead, ready for what comes next.
-  if (stickId !== -1 || !(live() || (m.dead && onPitch()))) return
-  if (!stickRect) stickRect = stick.getBoundingClientRect()
-  if (!stickRect.width) return
-  stickId = e.pointerId
-  stick.classList.add('steering')
-  stick.setPointerCapture(e.pointerId)
-  floatStick(e.clientX, e.clientY)
-  steer(e)
-}
-stick.onpointerdown = takeStick
+const movement = movementStick(stick,
+  () => live() || Boolean(m.dead && onPitch()),
+  (x, z, run) => { sx = x; sz = z; rimRun = run },
+  () => haptic(8),
+)
 // Anywhere low on the stick's side of the pitch will do. A dead ball keeps the pitch for aiming.
 window.addEventListener('pointerdown', (e) => {
-  if (m.manualAim || !(e.target instanceof HTMLCanvasElement)) return
+  if (review >= 0 || m.manualAim || !(e.target instanceof HTMLCanvasElement)) return
   const across = main.dataset.stick === 'right' ? innerWidth - e.clientX : e.clientX
-  if (e.pointerType !== 'mouse' && across < innerWidth * 0.46 && e.clientY > innerHeight * 0.3) takeStick(e)
+  if (e.pointerType !== 'mouse' && across < innerWidth * 0.46 && e.clientY > innerHeight * 0.3) movement.take(e)
   // A tap anywhere else gets on with it.
   else if (m.dead && onPitch()) hurry()
 })
-stick.onpointermove = steer
-stick.onlostpointercapture = (e) => {
-  if (e.pointerId === stickId) settleStick()
-}
 const contacts = new Map<string, number>()
 for (const [id, key] of [
   ['shoot', 'KeyD'],
   ['pass', 'KeyS'],
   ['lob', 'KeyA'],
   ['through', 'KeyE'],
-  ['dash', 'KeyW'],
 ]) {
   const el = $(id)
   let pressY = 0, pressX = 0, size = 64
   el.onpointerdown = (e) => {
     e.preventDefault()
     const waiting = m.dead && onPitch()
-    if (waiting && id !== 'dash') {
+    if (waiting) {
       hurry()
       return
     }
-    if (!(live() || waiting) || contacts.has(id)) return
+    if (!live() || contacts.has(id)) return
     contacts.set(id, e.pointerId)
     el.classList.add('held')
     el.setPointerCapture(e.pointerId)
     pressY = e.clientY
     pressX = e.clientX
     size = el.clientWidth || 64
-    if (id === 'dash') sprint = true
-    else {
-      if (id === 'shoot') m.spin = 0
-      action(key, id)
-    }
+    if (id === 'shoot') m.spin = 0
+    action(key, id)
   }
   if (id === 'pass' || id === 'lob') {
     el.onpointermove = (e) => {
@@ -2134,7 +2242,6 @@ for (const [id, key] of [
     if (contacts.get(id) !== e.pointerId) return
     contacts.delete(id)
     el.classList.remove('held')
-    if (id === 'dash') sprint = false
     releasePass(id)
     if (id === 'shoot' && live()) m.release()
   }
@@ -2142,7 +2249,6 @@ for (const [id, key] of [
     if (contacts.get(id) !== e.pointerId) return
     contacts.delete(id)
     el.classList.remove('held')
-    if (id === 'dash') sprint = false
     if (delivery?.source === id) cancelPass()
     if (id === 'shoot') {
       m.cancelInput()
@@ -2182,9 +2288,9 @@ function pointAt(lesson: string) {
 function inHand() {
   document.documentElement.dataset.hands = deviceUsed()
   $('flightControls').querySelector('small')!.innerHTML = aimKeys[deviceUsed()]
-  if (!coachEl.hidden && coach.lesson) say(coachText, coach.line(deviceUsed()))
+  if (!coachEl.hidden && pointed && coach.lesson) say(coachText, coach.line(deviceUsed()))
   shownMoment = ''
-  stickRect = null
+  if (deviceUsed() !== 'touch') movement.clear()
   mapW = mapH = meterW = 0
 }
 onDevice(inHand)
@@ -2244,6 +2350,7 @@ function hud(point: { x: number; y: number }) {
     markerEl.style.transform = 'translate3d(' + mx + 'px,' + my + 'px,0) translate(-50%,-100%)'
   }
   markerEl.hidden = !!dead || point.x < 0 || point.x > viewW
+  markerEl.classList.toggle('checking', m.checkingToBall)
   setText(carrierName, p.name)
   carrierName.hidden = markerEl.hidden || my < 92 || mx < 40 || mx > viewW - 40
   const nameSpot = 'translate3d(' + mx + 'px,' + (my - 20) + 'px,0) translate(-50%,-100%)'
@@ -2284,7 +2391,6 @@ function hud(point: { x: number; y: number }) {
     shortcutsEl.classList.toggle('first', first)
     $('through').hidden = throwing || penalty || corner || goalKick || free
     $('lob').hidden = throwing || penalty || corner || goalKick || free
-    $('dash').hidden = $('lob').hidden || hands
     $('pass').hidden = penalty
     if (throwing || hands) touchKey('pass', 'Throw', 'pass')
     else if (head) touchKey('pass', 'Head pass', 'pass')
@@ -2296,7 +2402,6 @@ function hud(point: { x: number; y: number }) {
     else if (offence) touchKey('shoot', 'Shoot', 'shoot')
     else touchKey('shoot', 'Tackle', 'tackle')
     touchKey('through', hands ? 'Roll' : offence ? 'Through' : 'Keeper', offence ? 'through' : 'keeper')
-    touchKey('dash', 'Sprint', 'sprint')
     touchKey('lob', hands ? 'Kick' : head ? 'Clear' : offence ? 'Lob' : 'Slide', offence ? 'lob' : 'slide')
   }
   if (clock >= nextMap) {
@@ -2369,19 +2474,24 @@ function hud(point: { x: number; y: number }) {
   }
   if (second) keeperClockEl.style.setProperty('--left', ((8 - m.handsFor) / 5).toFixed(2))
   noticeEl.classList.toggle('keeper', m.keeperAI || hands)
-  noticeEl.hidden = !lead
+  // Camera and tactic messages must not sit under a live power meter.
+  // Preserve restart, possession countdown and refereeing information.
+  noticeEl.hidden = !lead || (!!delivery || m.charge >= 0) && m.phase === 'play' &&
+    !hands && !m.keeperAI && !dead && !strayed && !facing
   setText(noticeLeadEl, lead)
   say(noticeMoreEl, more)
   const aiming = m.charge >= 0
   const attacking = m.holder ? m.holder.team === 0 : m.possession === 0
   if (coach.on && m.stats[0].shots > 0) coach.did('shoot')
-  const advice = m.phase === 'play' && !dead && !hands && !aiming && !delivery && !m.keeperAI
+  const checking = coach.on && m.checkingToBall && m.stats[0].passes <= 4 && !aiming && !dead
+  const advice = checking ? 'Blue star. Steer the first touch.' :
+    m.phase === 'play' && !dead && !hands && !aiming && !delivery && !m.keeperAI && !m.receiving
     ? coach.step(coachDt, device, attacking, m.dir(0) > 0 ? 105 - m.ball.p.x : m.ball.p.x, m.active.vel.lengthSq() > 4 && (sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0 || keyX !== 0 || keyZ !== 0))
     : ''
   coachDt = 0
   coachEl.hidden = !advice
   if (advice) say(coachText, advice)
-  pointAt(advice ? coach.lesson ?? '' : '')
+  pointAt(advice && !checking ? coach.lesson ?? '' : '')
   const inSweet = aiming && !m.manualAim && sweet(m.power)
   markerEl.classList.toggle('hot', inSweet)
   meterEl.classList.toggle('sweet', inSweet)
@@ -2407,18 +2517,14 @@ function hud(point: { x: number; y: number }) {
     powerEl.style.transform = 'scaleX(' + power + ')'
   }
   if (aiming) {
-    const style = currentShotStyle()
-    const bullY =
-      style === 'driven'
-        ? 0.24 + m.power * 0.42
-        : style === 'finesse' || style === 'chip'
-          ? 0.72 + m.power * 1.25
-          : 0.26 + m.power * 1.47 + Math.max(0, m.power - 0.83) * 7.5
-    // A dragged shot shows the height it was dragged to. The ring opens with the likely miss.
-    aimPoint.set(m.dir(0) === 1 ? 105 : 0, m.aimY < 0 ? bullY : m.aimY + Math.max(0, m.power - 0.86) * 5, m.aim)
+    const { style, y, z, spread, tap, power } = m.shotGuide(currentShotStyle())
+    aimPoint.set(m.dir(0) === 1 ? 105 : 0, y, z)
+    const rising = y > 2.44 - 0.11
+    bullEl.classList.toggle('high', rising)
+    bullEl.classList.toggle('precise', inSweet && !rising)
     const above = pitch.screen(spreadPoint.copy(aimPoint).setY(aimPoint.y + 1)).y
     const to = pitch.screen(aimPoint)
-    const open = Math.round(Math.min(2.2, Math.max(0.8, 0.62 + (m.shotSpread * Math.abs(to.y - above)) / 26)) * 20) / 20
+    const open = Math.round(Math.min(2.2, Math.max(0.8, 0.62 + (spread * Math.abs(to.y - above)) / 26)) * 20) / 20
     if (open !== lastOpen) bullEl.style.setProperty('--open', String((lastOpen = open)))
     const bx = Math.round(Math.min(viewW - 25, Math.max(25, to.x)))
     const by = Math.round(Math.max(85, Math.min(viewH - 95, to.y)))
@@ -2427,15 +2533,15 @@ function hud(point: { x: number; y: number }) {
       lastBullY = by
       bullEl.style.transform = 'translate3d(' + bx + 'px,' + by + 'px,0) translate(-50%,-50%)'
     }
-    const side = m.aim < -0.65 ? 'Far side' : m.aim > 0.65 ? 'Near side' : 'Centre'
+    const side = Math.abs(z) <= 0.65 ? 'Centre' : z * m.dir(0) < 0 ? 'Left' : 'Right'
     setText(
       strengthLabelEl,
       shotWords[style] +
         (style === 'normal' ? side : side.toLowerCase()) +
         ' ' +
-        Math.round(100 * m.power) +
+        Math.round(100 * power) +
         '%' +
-        (m.spin && style !== 'finesse' ? ', curling' : ''),
+        (rising ? ' · High' : tap ? ' · Tap' : m.spin && style !== 'finesse' ? ' · Curl' : ''),
     )
     if (meterW === 0) meterW = meterEl.clientWidth
     const powerKey = Math.round(m.power * 200)
@@ -2449,28 +2555,33 @@ function hud(point: { x: number; y: number }) {
     lastPowerKey = -1
   }
 }
-/** Who would be shouting now. The words are not recorded yet, see calls in gameAudio.ts. */
+/** Only invite a call from a teammate who could see the same opportunity. */
+let lastCallCheck = -1
 function voices(holder: Match['holder'] | undefined, chaser: Match['holder'] | undefined) {
   const b = m.ball.p
   const from = (p: Match['holder'], kind: audio.Call) => audio.call(kind, ballPan(p.pos.x), Math.hypot(p.pos.x - b.x, p.pos.z - b.z))
   const header = m.tickSounds.includes('header')
   if (header || m.tickSounds.includes('impact')) {
     const p = m.players[m.lastTouch]
-    if (p && m.players.some((q) => q.team !== p.team && Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < 1)) from(p, 'effort')
+    if (p && m.players.some((q) => !q.sentOff && q.team !== p.team && Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < 1)) from(p, 'effort')
     else if (p && header && m.distance(p.team, b.x) > 75) from(p, 'away')
   }
   if (b.y > 1.9 && !m.shot) {
     const keeper = m.players[(m.dir(0) > 0) === (b.x < 52.5) ? 0 : 11]
     if (keeper.vel.lengthSq() > 9 && Math.hypot(keeper.pos.x - b.x, keeper.pos.z - b.z) < 7) from(keeper, 'keeper')
   }
-  if (holder?.team !== 0) return
-  // The man on his heels is behind him, and he cannot see that.
-  if (chaser && (chaser.pos.x - holder.pos.x) * holder.face.x + (chaser.pos.z - holder.pos.z) * holder.face.z < -0.4) from(holder, 'behind')
-  else if (Math.random() < 0.004) {
-    const free = m.players.find((q) => !q.team && q.role && q !== holder && Math.hypot(q.pos.x - b.x, q.pos.z - b.z) < 24 &&
-      m.players.every((o) => !o.team || Math.hypot(o.pos.x - q.pos.x, o.pos.z - q.pos.z) > 5))
-    if (free) from(free, chaser ? 'ball' : Math.random() < 0.5 ? 'time' : 'ball')
+  if (holder?.team !== 0 || m.pending || (m.time >= lastCallCheck && m.time-lastCallCheck < .19)) return
+  lastCallCheck = m.time
+  if (holder.holding) {
+    if (m.held > 1.1) from(holder, 'push')
+    return
   }
+  const behind = chaser && (chaser.pos.x - holder.pos.x) * holder.face.x + (chaser.pos.z - holder.pos.z) * holder.face.z < -0.4
+  if (!behind && Math.random() > .045) return
+  const free = m.players.find((q) => !q.team && !q.sentOff && q.role && !q.fall && !q.slide && q !== holder &&
+    Math.hypot(q.pos.x - b.x, q.pos.z - b.z) < 24 && (behind ||
+      m.players.every((o) => !o.team || o.sentOff || Math.hypot(o.pos.x - q.pos.x, o.pos.z - q.pos.z) > 5)))
+  if (free) from(free, behind ? 'behind' : chaser ? 'ball' : Math.random() < 0.5 ? 'time' : 'ball')
 }
 let stride = 0
 let chase = 0
@@ -2484,7 +2595,10 @@ function sounds() {
     Math.abs(m.stats[0].goals - m.stats[1].goals) <= 1
       ? Math.min(1, Math.max(0.25, (m.clock - 5100) / 300))
       : 0
-  const energy = m.phase === 'goal' ? 1 : m.dead ? 0.22 : calm ? 0.06 : Math.max(0.02, 0.75 - d / 34)
+  const approach = (m.ball.p.x > 52.5 ? m.ball.v.x : -m.ball.v.x)
+  const threat = Math.hypot(d, Math.max(0, Math.abs(m.ball.p.z) - 5) * .78)
+  const chanceEnergy = Math.max(.03, .94 - threat / 34) + (d < 33 ? Math.min(.18, Math.max(0, approach)*.014) : 0)
+  const energy = m.phase === 'goal' ? 1 : m.dead ? 0.22 : calm ? 0.06 : m.shot ? Math.max(.77, chanceEnergy) : chanceEnergy
   // Whose chance it was decides whether the ground groans or breathes out.
   const homeTeam = Number(m.away)
   const ours = m.lastShot.by >= 0 && m.time - m.lastShot.at < 4
@@ -2525,7 +2639,7 @@ function sounds() {
     switch (k) {
       case 'kick': {
         const spd = m.lastKickSpeed || m.ball.v.length()
-        audio.kick(spd, pan)
+        audio.kick(spd, pan, m.lastDelivery)
         break
       }
       case 'pass':
@@ -2579,6 +2693,9 @@ function sounds() {
         break
       case 'touch':
         audio.touch(pan)
+        break
+      case 'control':
+        audio.touch(pan, true)
         break
       case 'slide':
         audio.slide(pan)
@@ -2643,18 +2760,11 @@ function play(dt: number) {
   const before = m.phase,
     { incident, dead } = m,
     keys = input()
-  // The match moves by exactly the time this picture stands for, so that on a screen of any speed nothing
-  // stops and jumps. Long frames are cut into steps near a sixtieth.
-  owed += dt
-  if (owed >= 1 / 200) {
-    const span = Math.min(owed, 1 / 15)
-    const steps = Math.max(1, Math.round(span * 60))
-    for (let i = 0; i < steps; i++) {
-      m.tick(span / steps, keys)
-      validatePass()
-    }
-    owed = 0
+  if (delivery?.action === 'pass' && delivery.heading === undefined && m.phase === 'play' &&
+      m.owner === m.control && m.holder && !m.holder.holding && !m.pending && !m.auto) {
+    keys.offer = m.receiver(m.active, m.aimDirection(keys), 'pass', false, passPower())
   }
+  owed = stepPicture(m, owed, dt, keys, validatePass)
   if (before !== m.phase) steerFlight(0)
   checkExecutedSubs()
   if (m.incident !== incident) {
@@ -2678,6 +2788,8 @@ function play(dt: number) {
       booked.name + ', ' + clubs[booked.team],
     )
   }
+  const cue = reviewCue(m, frames.at(-1))
+  if (cue) cue.player = m.players[cue.by]?.name
   sounds()
   if (m.dead && m.dead !== dead) stopped(m.dead)
   if (before !== m.phase) {
@@ -2710,8 +2822,10 @@ function play(dt: number) {
   }
   const s = pitch.capture(m, spareFrame)
   spareFrame = s
-  if ((m.phase === 'play' && !m.incident && (!m.dead || m.dead.age < 0.5)) || (m.phase === 'goal' && m.timer < 1.15)) {
-    if (!frames.length || s.time - frames.at(-1)!.time > 1 / 32) {
+  if ((m.phase === 'play' && (!m.incident || m.incident.age < .65) && (!m.dead || m.dead.age < 0.5)) || (m.phase === 'goal' && m.timer < 1.15)) {
+    const last = frames.at(-1)
+    if (!last || (cue && s.time > last.time + 1e-5) || recordPicture(m, last.time)) {
+      s.cue = cue
       frames.push(s)
       spareFrame = undefined
       while (frames.length && frames[0].time < s.time - 5.6) spareFrame = frames.shift()
@@ -2725,6 +2839,7 @@ function play(dt: number) {
   hud(
     pitch.drawMatch(m, s, angle, passDirection(keys), false, 'Director', clubCodes, goalBanner, -1, undefined, preview),
   )
+  if (frames.at(-1) === s) pitch.recordPoses(s)
   if (m.phase === 'goal' && m.timer > sight.goalSceneLength(sight.goalVersion(m))) {
     if (prefersReduced.matches || lastGoal.length < 3) skip()
     else replay('goal')
@@ -2822,8 +2937,12 @@ function tick(now: number) {
       else if (pad.press(3)) $('reviewRate').click()
       else if (pad.press(4)) cycleReplayAngle(-1)
       else if (pad.press(5)) cycleReplayAngle(1)
-      else if (pad.press(14) || pad.press(15))
-        seekReplay(scrub.valueAsNumber + (pad.press(14) ? -50 : 50))
+      else if (pad.press(12) || pad.press(13)) inspectMoment(pad.press(12) ? -1 : 1)
+      else if (pad.press(14) || pad.press(15)) {
+        const dir = pad.press(14) ? -1 : 1
+        if (reviewPaused) stepReview(dir)
+        else seekReplay(scrub.valueAsNumber + dir * 50)
+      }
     } else if (!usingMenu) {
       if (pad.press(4)) {
         padFinesse = true
@@ -2881,13 +3000,17 @@ function tick(now: number) {
       const stepRate = replayPace()
       if (reviewAuto && !wipePending) updateReplayBug(stepRate)
       if (!reviewPaused && !wipePending) review += dt * stepRate
-      while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) {
+      while (!reviewPaused && reviewIndex < clip.length - 1 && clip[reviewIndex + 1].time <= review) {
         const a = clip[reviewIndex++],
           b = clip[reviewIndex]
         const rPan = ballPan(b.ball.x)
-        if (a.owner >= 0 && b.owner < 0) {
+        if (b.cue?.kind === 'save') audio.glove(true, rPan)
+        else if (b.cue?.kind === 'post') audio.post(rPan)
+        else if (b.cue?.name === 'Header') audio.header(b.velocity.length(), rPan)
+        else if (b.cue?.kind === 'touch') audio.touch(rPan, true)
+        else if (b.cue?.kind === 'play' || b.cue?.kind === 'shot' || (!b.cue && a.owner >= 0 && b.owner < 0)) {
           const spd = b.velocity.length()
-          if (b.shot) audio.kick(spd, rPan)
+          if (b.shot) audio.kick(spd, rPan, b.cue?.technique)
           else audio.pass(spd, rPan)
         }
         if (a.goal < 0 && b.goal >= 0 && !reviewGoalSounded) {
@@ -2907,7 +3030,9 @@ function tick(now: number) {
           triggerReplayWipe(() => {
             if (review < 0 || !clip.length) return
             // A third look is a slower one.
-            if (reviewPass > 2) reviewRate = 0.42
+            if (reviewPass > 2) {
+              reviewRate = 0.42
+            }
             setReplayAngle(nextAngle, false)
             review = targetTime
             reviewIndex = 0
@@ -2926,8 +3051,10 @@ function tick(now: number) {
         reviewDirty = false
         if (!reviewPaused)
           scrub.valueAsNumber = Math.round((1000 * (review - clip[0].time)) / (end - clip[0].time))
-        replayFrame = pitch.interpolate(clip[reviewIndex], clip[reviewIndex + 1], review, replayFrame)
+        const pair = Math.min(reviewIndex, clip.length - 2)
+        replayFrame = pitch.interpolate(clip[pair], clip[pair + 1], Math.min(end, review), replayFrame)
         replayFrame.side = reviewSide
+        syncReview(replayFrame)
         const replayLastRow =
           !returnToPause && reviewClipInfo && reviewClipInfo.tGoal >= 0 ? m.scoreLog.at(-1) : undefined
         const replayBanner = replayLastRow ? 'Goal, ' + replayLastRow.name : undefined
@@ -2942,6 +3069,8 @@ function tick(now: number) {
           replayBanner,
           reviewShooter,
           reviewClipInfo?.goalZ,
+          undefined,
+          reviewView,
         )
       }
     } else if (!summary && !wiping) {

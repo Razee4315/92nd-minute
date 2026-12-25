@@ -49,16 +49,14 @@ function fly(aim: RestartAim, from: Vector3, surface: Surface, goalX: number | n
   const way = goalX === null ? 0 : Math.sign(goalX - from.x)
   for (let i = 0; i < 600; i++) {
     before.copy(body.p)
-    const falling = body.v.y
-    stepBallPhysics(body, spin, STEP, false, surface)
+    const result = stepBallPhysics(body, spin, STEP, false, surface)
     if (goalX !== null) {
       if ((body.p.x - goalX) * way >= 0) {
         const t = (goalX - before.x) / (body.p.x - before.x)
         return end.copy(before).lerp(body.p, t)
       }
-    } else if (falling < 0 && body.p.y <= R + 1e-4) {
-      const drop = before.y - (before.y + falling * STEP)
-      return end.copy(before).lerp(body.p, drop > 1e-4 ? Math.min(1, (before.y - R) / drop) : 1).setY(R)
+    } else if (result.impactSpeed > 0) {
+      return end.set(result.impactX, R, result.impactZ)
     }
     if (body.v.lengthSq() < 0.02) break
   }

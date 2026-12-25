@@ -21,7 +21,7 @@ type Key = {
   codes?: string[]
 }
 
-const pass: Says = ['Pass', 'Tap for a short pass. Hold it for a longer one.']
+const pass: Says = ['Pass', 'Tap for a short pass or hold for distance. Your teammate comes to meet it.']
 const shoot: Says = ['Shoot', 'Near the goal, hold it, then let go in the green.']
 const lob: Says = ['Lob', 'High over a defender, or into the box.']
 const through: Says = ['Through', 'Rolls the ball into the space ahead of a runner.']
@@ -32,9 +32,8 @@ const keeper: Says = ['Keeper', 'Hold it to bring your goalkeeper off his line.'
 
 const boards: Record<Device, Key[]> = {
   touch: [
-    { id: 'run', attack: ['Run', 'Put your thumb on the stick and push. Push further to sprint.'] },
+    { id: 'run', attack: ['Move', 'Push gently to walk. Push to the rim to sprint. The ring turns gold at full speed.'] },
     { id: 'lob', attack: lob, defend: slide, art: 'lob', artDefend: 'slide' },
-    { id: 'dash', attack: ['Sprint', 'Hold it to run flat out. He gets tired, so let him breathe.'], art: 'sprint' },
     { id: 'through', attack: through, defend: keeper, art: 'through', artDefend: 'keeper' },
     { id: 'pass', attack: pass, defend: swap, art: 'pass', artDefend: 'swap' },
     { id: 'shoot', attack: shoot, defend: tackle, art: 'shoot', artDefend: 'tackle' },
@@ -73,10 +72,15 @@ const breakBoard = (device: Device): Key[] => boards[device]
   .map(({ defend, artDefend, ...key }) => ({ ...key, attack: breakSays[key.id] ?? key.attack }))
   .concat({ id: 'bend', ...bend[device] } as Key)
 
+const receive: [string, string] = [
+  'Receiving a pass',
+  'The star turns blue as your teammate comes short. The white arrow at his feet points to the ball. Keep holding your direction to guide his first touch. Change direction early to take over his run. Use Through to lead a runner into space.',
+]
 const more: Record<Device, [string, string][]> = {
   touch: [
     ['Placing a shot', 'Slide your thumb off Shoot while you hold it. The crosshair shows where the ball is going, and opens when a shot is likely to miss.'],
     ['Aiming a pass', 'Hold Pass or Lob and slide your thumb the way you want the ball to go. The white ring shows who it is for. Amber means offside.'],
+    receive,
     ['Corners, free kicks and throw-ins', 'Tap the spot you want, or drag the pitch. Pass plays it short, and the big button crosses, clears or shoots. Slide sideways off the button to bend it. The sliders set the exact height and speed.'],
     ['Saving a penalty', 'Tap one of the six zones in your goal. You can change your mind until the kick. The kicker usually runs towards the side he is aiming for.'],
     ['Your goalkeeper', 'Saves are automatic. With the ball in his hands you can walk him around, then throw, roll or kick it. Let it go within eight seconds, or the other side gets a corner. On Easy he clears it himself.'],
@@ -84,14 +88,17 @@ const more: Record<Device, [string, string][]> = {
   keys: [
     ['Other shots', 'Hold Q for a curled shot, C for a low hard one or Z for a chip while you shoot. Aim with up and down.'],
     ['Aiming a pass', 'Hold S or A and turn the arrow with J or L. The white ring shows who it is for. Amber means offside. Hold Q with S for a one-two.'],
+    receive,
     ['Shielding and containing', 'Hold C with the ball to shield it. Hold C without it to stay in front of the attacker.'],
     ['Corners, free kicks and throw-ins', 'The arrow keys move the target. S plays it short, A lobs it and D goes long or shoots. J and L bend it, and + and − change the speed.'],
     ['Saving a penalty', 'Choose one of six zones with the arrow keys. You can change your mind until the kick. The kicker usually runs towards the side he is aiming for.'],
     ['Your goalkeeper', 'Saves are automatic. With the ball in his hands, move him with the arrows, then S throws, E rolls, A kicks and D kicks long. Let it go within eight seconds, or the other side gets a corner. On Easy he clears it himself.'],
     ['Pause, camera, tactics and replays', 'Esc pauses. V changes the camera, T the tactics, and R replays the last play.'],
+    ['Inspect a replay', 'K finds the action. Use [ and ] for events, comma and period for frames. V changes angles. Drag to orbit and scroll to zoom.'],
   ],
   pad: [
     ['Other shots', 'Hold LB for a curled shot or RB for a low hard one while you shoot. LB with a pass plays a one-two.'],
+    receive,
     ['Corners, free kicks and throw-ins', 'The left stick moves the target. LB and RB bend the ball, and holding the button hits it harder.'],
     ['Saving a penalty', 'Choose one of six zones with the left stick. The kicker usually runs towards the side he is aiming for.'],
     ['Your goalkeeper', 'Saves are automatic. With the ball in his hands, move him with the stick, then X throws, B rolls, Y kicks and A kicks long. Let it go within eight seconds, or the other side gets a corner. On Easy he clears it himself.'],

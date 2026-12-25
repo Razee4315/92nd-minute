@@ -207,7 +207,12 @@ for (let i = 0; i < 24; i++) {
   const auto = new Match(4, 1, '4-3-3', true)
   auto['begin']('Penalty', 1, 11, 0)
   assert.equal(auto.duel, null)
-  assert.ok(until(auto, () => !!auto.pending, 1.3) && !auto.pending!.approach, 'AI against AI is as before')
+  const start = auto.holder.pos.clone()
+  assert.ok(until(auto, () => !!auto.pending, 1.3), 'AI starts its own penalty without user input')
+  const run = auto.pending!.approach
+  assert.ok(run && run.duration < 0.7 && run.start.distanceTo(start) < 0.01, 'short AI run-up starts in place')
+  assert.ok(until(auto, () => auto.shot && auto.owner < 0, 0.7), 'AI releases without entering a keeper duel')
+  assert.equal(auto.duel, null)
   const mine = new Match()
   mine['begin']('Penalty', 0, 94, 0)
   assert.equal(mine.duel, null)

@@ -1,0 +1,272 @@
+import { MathUtils, Quaternion, Triangle, Vector3 as V, type BufferGeometry, type Skeleton } from 'three'
+import { R } from './play'
+import { Head, Spine, Spine1, Spine2, arm, leg, names, type Body } from './skeleton'
+
+const { clamp } = MathUtils
+
+/** The sim forecasts in 1/30s steps. Refine the final few frames against
+ * the same interception radius used for possession. Otherwise the pose
+ * alternates between getting close and being a full stride away. */
+export function anticipate(ball: V, at: V, previous: V, from: V, dt: number, estimate: number,
+  scale: number, part: string, offset: V) {
+  const x = ball.x - at.x, z = ball.z - at.z
+  const vx = (x - previous.x + from.x) / dt, vz = (z - previous.z + from.z) / dt
+  const speed2 = vx * vx + vz * vz
+  const b = x * vx + z * vz
+  let t = Math.max(0, estimate)
+  if (speed2 > 1 && b < 0) {
+    const zone = (part === 'foot' ? 0.46 : part === 'thigh' ? 0.42 : 0.29) * scale
+    const c = x * x + z * z - zone * zone
+    const lead = Math.max(0, (-b - Math.sqrt(Math.max(0, b * b - speed2 * c))) / speed2)
+    if (Math.abs(lead - t) < 0.12 || (lead < .09 && t < .35 && part === 'foot' && ball.y < .56)) t = lead
+  }
+  const vy = ball.y > R + 0.005 ? (ball.y - previous.y) / dt - 4.905 * dt : 0
+  const y = Math.max(R, ball.y + vy * t - 4.905 * t * t)
+  offset.set(x + vx * t, y - at.y, z + vz * t)
+  return t
+}
+
+type Point = { local: V; bone: number; weight: number }
+type Patch = { vertices: Point[][]; triangles: number[]; world: V[] }
+export type ReceivingSurface = { chest: Patch; thigh: Patch[]; boot: Patch[]; sleeve: Patch[] }
+const cache = new WeakMap<BufferGeometry, ReceivingSurface>()
+
+/** Actual shirt and shorts, local to their influencing bones. Only these
+ * small patches are skinned on CPU, and only during an aerial reception. */
+export function receivingSurface(geo: BufferGeometry, rig: Skeleton) {
+  const entry = cache.get(geo)
+  if (entry) return entry
+  const { position, skinIndex, skinWeight } = geo.attributes
+  const index = geo.index!
+  const joints = rig.bones.map(b => names.indexOf(b.name))
+  const patch = (low: number, high: number): Patch => {
+    const vertices: Point[][] = [], triangles: number[] = [], world: V[] = []
+    const used = new Map<number, number>()
+    const include = (i: number) => {
+      let strong = 0
+      for (let k = 1; k < 4; k++) if (skinWeight.getComponent(i,k) > skinWeight.getComponent(i,strong)) strong = k
+      const bone = joints[skinIndex.getComponent(i,strong)]
+      return bone >= low && bone <= high
+    }
+    const vertex = (i: number) => {
+      const known = used.get(i)
+      if (known !== undefined) return known
+      const slot = vertices.length, points: Point[] = []
+      let total = 0
+      for (let k = 0; k < 4; k++) {
+        const weight = skinWeight.getComponent(i,k)
+        const id = skinIndex.getComponent(i,k), bone = joints[id]
+        if (weight <= 0 || bone < 0) continue
+        const local = new V().fromBufferAttribute(position, i).applyMatrix4(rig.boneInverses[id])
+        points.push({ local, bone, weight })
+        total += weight
+      }
+      for (const p of points) p.weight /= total
+      vertices.push(points)
+      world.push(new V())
+      used.set(i, slot)
+      return slot
+    }
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i), b = index.getX(i+1), c = index.getX(i+2)
+      if (include(a) || include(b) || include(c)) triangles.push(vertex(a),vertex(b),vertex(c))
+    }
+    return { vertices, triangles, world }
+  }
+  const surface = {
+    chest: patch(0, 4), thigh: leg.map(i => patch(i, i+1)),
+    boot: leg.map(i => patch(i+1, i+3)), sleeve: arm.map(i => patch(i+1, i+2)),
+  }
+  cache.set(geo, surface)
+  return surface
+}
+
+const tmp = new V(), near = new V(), hit = new V(), normal = new V(), tri = new Triangle()
+const velocity = new V(), rotation = new V()
+const supporting = new V(), pole = new V()
+const orientation = new Quaternion(), inverse = new Quaternion()
+function probe(body: Body, patch: Patch, ball: V) {
+  const { vertices, triangles, world } = patch
+  for (let i = 0; i < vertices.length; i++) {
+    const p = world[i].setScalar(0)
+    for (const { local, bone, weight } of vertices[i]) {
+      tmp.copy(local).multiplyScalar(body.scale).applyQuaternion(body.rot(bone)).add(body.pos(bone))
+      p.addScaledVector(tmp, weight)
+    }
+  }
+  let best = Infinity
+  for (let k = 0; k < triangles.length; k += 3) {
+    tri.set(world[triangles[k]], world[triangles[k+1]], world[triangles[k+2]])
+    tri.closestPointToPoint(ball, near)
+    const d = near.distanceToSquared(ball)
+    if (d < best) {
+      best = d
+      hit.copy(near)
+    }
+  }
+  normal.subVectors(ball, hit).normalize()
+  return Math.sqrt(best) - (R + 0.001)
+}
+
+/** An interception can arrive while the support leg is still in
+ * mid-stride. Check its shin and shoe too, preserving the ankle roll. */
+export function clearReceivingLeg(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean, weight: number) {
+  const thigh = leg[j], foot = thigh + 2
+  if (body.pos(foot).distanceToSquared(ball) > .58 ** 2) return false
+  const patch = surface.boot[j]
+  let adjusted = false
+  for (let i = 0; i < 3; i++) {
+    const gap = probe(body, patch, ball)
+    if (Math.abs(gap) < .002 || gap > (playing ? .105 : 0) || !Number.isFinite(gap)) break
+    const ankle = body.pos(foot)
+    supporting.copy(ankle)
+    orientation.copy(body.rot(foot))
+    // A foot on the pitch gives sideways. In the air it can also lift.
+    if (ankle.y < .155 && normal.y * gap < 0) normal.setY(0).normalize()
+    const share = clamp(1 - body.pos(foot).distanceTo(hit) / (body.calf * body.scale), .52, 1)
+    supporting.addScaledVector(normal, clamp(gap / share, -.086, .075) * weight)
+    supporting.y = Math.max(.072 * body.scale, supporting.y)
+    body.reach(thigh, supporting, body.hinge(thigh, pole))
+    body.setWorld(foot, orientation)
+    adjusted = true
+    if (weight < .92) break
+  }
+  return adjusted
+}
+
+/** In a low catch the ball can still brush a knee as the keeper crouches.
+ * Swivel around the line between the hip and ankle. This keeps the sole
+ * planted and leaves the knee hinge and all bone lengths unchanged. */
+export function makeRoomToScoop(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number) {
+  const thigh = leg[j], foot = thigh + 2
+  const shifted = clearReceivingLeg(body, surface, j, ball, false, weight)
+  if (body.pos(thigh + 1).distanceToSquared(ball) > .45 ** 2) return shifted
+  const hip = body.pos(thigh)
+  rotation.subVectors(body.pos(foot), hip).normalize()
+  orientation.copy(body.rot(foot))
+  let limit = .23 * weight
+  for (let i = 0; i < 3 && limit > .001; i++) {
+    const gap = probe(body, surface.thigh[j], ball)
+    if (gap >= -.001) break
+    const slope = tmp.subVectors(hit, hip).cross(rotation).dot(normal)
+    if (Math.abs(slope) < .045) break
+    const swivel = clamp(-gap * weight / slope, -limit, limit)
+    body.turn(thigh, rotation, swivel)
+    body.setWorld(foot, orientation)
+    limit -= Math.abs(swivel)
+  }
+  return shifted
+}
+
+/** Give a goalkeeper room to scoop a low, bouncing ball. Move the
+ * shoulders and hips while the planted ankles are still constrained. */
+export function clearShirt(body: Body, surface: ReceivingSurface, ball: V, forward: V, weight: number) {
+  const gap = probe(body, surface.chest, ball)
+  if (gap >= 0) return
+  const distance = clamp((gap - .004) / Math.max(.42, normal.dot(forward)), -.105, 0)
+  body.hips.z += distance * weight / body.scale
+  body.moved()
+}
+
+/** Solve the final centimetres along the chest normal before planting
+ * the legs. Keep his feet where the stride placed them. */
+export function cushionChest(body: Body, surface: ReceivingSurface, ball: V, forward: V, weight: number) {
+  // Open the upper chest and rise onto the toes for a high ball. Looking
+  // down over it brings the chin into the flight path ahead of the shirt.
+  rotation.set(forward.z, 0, -forward.x)
+  tmp.subVectors(body.pos(Head), body.pos(Spine2))
+  const tilt = Math.atan2(tmp.dot(forward), Math.max(0.05, tmp.y))
+  const lift = clamp(-0.33 - tilt, -0.65, 0.12) * weight
+  body.turn(Spine, rotation, lift * 0.4)
+  body.turn(Spine1, rotation, lift * 0.6)
+  body.turn(Head, rotation, -lift * 0.38)
+  const height = ball.y + 0.214 * body.scale - body.pos(Head).y
+  if (height > 0) {
+    body.hips.y += Math.min(0.155, height / body.scale) * weight
+    body.moved()
+  }
+  for (let i = 0; i < 2; i++) {
+    const gap = probe(body, surface.chest, ball)
+    if (Math.abs(gap) < 0.0005 || !Number.isFinite(gap)) break
+    const along = clamp(gap / Math.max(0.45, normal.dot(forward)), -0.091, 0.091)
+    body.hips.z += weight * along / body.scale
+    body.moved()
+    if (weight < 0.98) break
+  }
+}
+
+/** Lift the knee about the hip until the top of the thigh reaches the
+ * dropping ball. The ankle gives with it. No bone length changes. */
+export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, ball: V, axis: V, weight: number) {
+  const thigh = leg[j]
+  rotation.copy(axis).normalize()
+  let used = 0
+  for (let i = 0; i < 4; i++) {
+    const gap = probe(body, surface.thigh[j], ball)
+    if (Math.abs(gap) < 0.0005 || !Number.isFinite(gap)) break
+    // Prefer sagittal flexion. Near the outside of a knee the normal
+    // can be perpendicular to that arc. Open the hip a little there.
+    velocity.subVectors(hit, body.pos(thigh)).cross(normal)
+    if (i > 0 || Math.abs(velocity.dot(rotation)) < 0.12) rotation.copy(velocity).normalize()
+    const speed = velocity.dot(rotation)
+    if (Math.abs(speed) < 0.02) break
+    const change = clamp(gap / speed, used - 0.56, 0.56 - used)
+    body.turn(thigh, rotation, change * weight)
+    body.turn(thigh + 1, rotation, -change * weight * 0.81)
+    used += Math.abs(change)
+    if (weight < 0.95 || Math.abs(change) < 0.002) break
+  }
+}
+
+/** On a cross-body trap the trailing arm can sweep through the falling
+ * ball. Open the shoulder just enough to keep the sleeve clear. Rotate
+ * the entire chain so the elbow bend and palm shape stay intact. */
+export function clearSleeve(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number) {
+  const upper = arm[j] + 1
+  if (body.pos(upper + 1).distanceToSquared(ball) > .49 ** 2) return
+  let budget = .32 * weight
+  for (let i = 0; i < 3 && budget > .001; i++) {
+    const gap = probe(body, surface.sleeve[j], ball)
+    if (gap >= -.0005) break
+    rotation.subVectors(hit, body.pos(upper)).cross(normal)
+    const rate = rotation.length()
+    if (rate < .025) break
+    const turn = Math.min(budget, (.002 - gap) * weight / rate)
+    body.turn(upper, rotation.normalize(), -turn)
+    budget -= turn
+  }
+}
+
+/** Beyond the top of the knee, a few more degrees of flexion won't
+ * close the gap. Rise on the supporting leg instead. */
+export function riseToBall(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number) {
+  const patch = surface.thigh[j]
+  const gap = probe(body, patch, ball)
+  if (Math.abs(gap) >= .002 && Math.abs(gap) < .245) {
+    const planted = leg[1 - j], foot = planted + 2
+    supporting.copy(body.pos(foot))
+    orientation.copy(body.rot(foot))
+    body.hinge(planted, pole)
+    tmp.copy(normal).multiplyScalar(clamp(gap, -0.058, 0.064) * weight / body.scale)
+    tmp.applyQuaternion(inverse.copy(body.turnQ).conjugate())
+    body.hips.add(tmp)
+    body.moved()
+    body.reach(planted, supporting, pole)
+    body.setWorld(foot, orientation)
+  }
+  // At the upper end of a thigh trap, leave room below the sternum.
+  // This affects the torso only, so the knee stays at the contact point.
+  if (ball.y - body.at.y > .78) {
+    let budget = .27 * weight
+    for (let i = 0; i < 3 && budget > .001; i++) {
+      const shirt = probe(body, surface.chest, ball)
+      if (shirt >= 0) break
+      rotation.subVectors(hit, body.pos(Spine)).cross(normal)
+      const rate = rotation.length()
+      if (rate < .02) break
+      const turn = Math.min(budget, (.002 - shirt) * weight / rate)
+      body.turn(Spine, rotation.normalize(), -turn)
+      budget -= turn
+    }
+  }
+}

@@ -39,9 +39,10 @@ import {
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateRawSync } from "node:zlib";
+import { packageId } from "./android-id.mjs";
 
 export const CONFIG = Object.freeze({
-	packageName: "app.minute92.game",
+	packageName: packageId,
 	appLibrary: "libminute92_lib.so",
 	minSdk: 26,
 	minTargetSdk: 37,
@@ -50,7 +51,7 @@ export const CONFIG = Object.freeze({
 	defaultAbis: Object.freeze(["arm64-v8a"]),
 	universalAbis: Object.freeze(["arm64-v8a", "armeabi-v7a", "x86_64"]),
 	allowedPermissions: Object.freeze([
-		"app.minute92.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+		packageId + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 	]),
 });
 

@@ -1,208 +1,24 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
-import { canvas, mesh, scene, camera, detail, renderer, mobileGpu } from './stage'
+import { loader, mesh, scene, camera, detail, renderer, mobileGpu } from './stage'
 import { crush } from './strike'
 import { R } from './play'
 
 const tau = 2 * Math.PI
-let seed = 987
-export const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
-let finishSeed = 92117
-const ballRand = () =>
-  (finishSeed = (Math.imul(1664525, finishSeed) + 1013904223) >>> 0) / 4294967296
-
-// A repeating, staggered emboss. Store the slope so it softens naturally
-// through the mip levels, without paying for height derivatives per pixel.
+// Baked from the very same unfolded panel coordinates, including clear
+// coat, embossed polyurethane and a separate high-visibility print. The
+// far ball only samples its colour map. No per-pixel painting at startup.
 const maxAniso = Math.min(mobileGpu ? 1 : 4, renderer.capabilities.getMaxAnisotropy())
-const leather = (() => {
-  const { ctx, tex } = canvas(256, 256)
-  const data = ctx.createImageData(256, 256)
-  for (let y = 0; y < 256; y++) {
-    const row = Math.floor(y / 8)
-    for (let x = 0; x < 256; x++) {
-      const dx = (((x + (row % 2) * 4) % 8) - 3.5) / 4
-      const dy = (3.5 - (y % 8)) / 4
-      const slope = Math.max(0, 1 - dx * dx - dy * dy) * (0.42 + 0.18 * random())
-      const i = (y * 256 + x) * 4
-      data.data[i] = 128 + 128 * dx * slope + 12 * (random() - 0.5)
-      data.data[i + 1] = 128 + 128 * dy * slope + 12 * (random() - 0.5)
-      data.data[i + 2] = 253
-      data.data[i + 3] = 255
-    }
-  }
-  ctx.putImageData(data, 0, 0)
-  tex.wrapS = tex.wrapT = T.RepeatWrapping
-  tex.repeat.set(4, 4)
+function panelMap(name: string, color = false) {
+  const tex = loader.load('./ball/' + name + '.webp')
   tex.anisotropy = maxAniso
-  tex.colorSpace = T.NoColorSpace
+  tex.colorSpace = color ? T.SRGBColorSpace : T.NoColorSpace
   return tex
-})()
-
-// One sweep of the artwork crosses a seam between a pentagon and a hexagon.
-// The four print plates fit in one atlas, including the unprinted panels.
-const print = canvas(1024, 1024)
-const ink = print.ctx
-// Paired roughness atlas differentiates glossy gold foil, semi-gloss inks, satin leather and matte seams.
-const finish = canvas(512, 512)
-const rCtx = finish.ctx
-finish.tex.colorSpace = T.NoColorSpace
-
-function paint(
-  path: string,
-  color: string | CanvasGradient,
-  edge?: string | CanvasGradient,
-  width = 2,
-  roughHex = '#4d4d4d',
-  edgeRoughHex = '#2e2e2e',
-) {
-  const p = new Path2D(path)
-  ink.fillStyle = color
-  ink.fill(p)
-  rCtx.fillStyle = roughHex
-  rCtx.fill(p)
-  if (edge) {
-    ink.lineWidth = width
-    ink.strokeStyle = edge
-    ink.stroke(p)
-    rCtx.lineWidth = width + 1
-    rCtx.strokeStyle = edgeRoughHex
-    rCtx.stroke(p)
-  }
 }
-function foil(colors: string[]) {
-  const g = ink.createLinearGradient(-180, 100, 160, -150)
-  colors.forEach((color, i) => g.addColorStop(i / (colors.length - 1), color))
-  return g
-}
-ink.fillStyle = '#f4f3ef'
-ink.fillRect(0, 0, 1024, 1024)
-// Base satin synthetic leather roughness (~0.45) with subtle tactile scuff grain.
-rCtx.fillStyle = '#737373'
-rCtx.fillRect(0, 0, 512, 512)
-for (let i = 0; i < 420; i++) {
-  const gx = ballRand() * 512
-  const gy = ballRand() * 512
-  const gr = 3 + ballRand() * 14
-  const shade = Math.round(104 + ballRand() * 34)
-  rCtx.fillStyle = `rgba(${shade},${shade},${shade},0.16)`
-  rCtx.beginPath()
-  rCtx.arc(gx, gy, gr, 0, tau)
-  rCtx.fill()
-}
-for (let tile = 0; tile < 4; tile++) {
-  const cx = 256 + (tile % 2) * 512
-  const cy = 256 + Math.floor(tile / 2) * 512
-  ink.save()
-  ink.translate(cx, cy)
-  ink.beginPath()
-  ink.rect(-256, -256, 512, 512)
-  ink.clip()
-
-  rCtx.save()
-  rCtx.scale(0.5, 0.5)
-  rCtx.translate(cx, cy)
-  rCtx.beginPath()
-  rCtx.rect(-256, -256, 512, 512)
-  rCtx.clip()
-
-  // Subtle matte recessed seam halo near outer perimeter of each panel plate.
-  const seamGrad = rCtx.createRadialGradient(0, 0, 184, 0, 0, 242)
-  seamGrad.addColorStop(0, 'rgba(130,130,130,0)')
-  seamGrad.addColorStop(0.75, 'rgba(175,175,175,0.45)')
-  seamGrad.addColorStop(1, 'rgba(218,218,218,0.92)')
-  rCtx.fillStyle = seamGrad
-  rCtx.fillRect(-256, -256, 512, 512)
-
-  if (tile === 0) {
-    // Authentic match-ball subtle valve ring & technical specification micro-mark on unprinted panels.
-    ink.strokeStyle = 'rgba(42, 58, 84, 0.24)'
-    ink.lineWidth = 2.4
-    ink.beginPath()
-    ink.arc(0, 0, 26, 0, tau)
-    ink.stroke()
-    ink.beginPath()
-    ink.arc(0, 0, 14, 0, tau)
-    ink.stroke()
-    ink.fillStyle = 'rgba(34, 44, 62, 0.42)'
-    ink.beginPath()
-    ink.arc(0, 0, 5.5, 0, tau)
-    ink.fill()
-    // Fine thermal-bond seam grip micro-dots around panel periphery.
-    ink.fillStyle = 'rgba(85, 98, 118, 0.14)'
-    for (let k = 0; k < 24; k++) {
-      const a = (tau * k) / 24
-      ink.beginPath()
-      ink.arc(Math.cos(a) * 196, Math.sin(a) * 196, 2.2, 0, tau)
-      ink.fill()
-    }
-    rCtx.fillStyle = '#a8a8a8'
-    rCtx.beginPath()
-    rCtx.arc(0, 0, 16, 0, tau)
-    rCtx.fill()
-  } else if (tile === 1) {
-    // Draw the mark as outlines for identical, sharply angled figures on every OS.
-    const blue = foil(['#050e21', '#05244d', '#06122b'])
-    const goldAccent = foil(['#8a5c1d', '#fff0b2', '#be8628'])
-    ink.transform(1, 0, -0.31, 1, 0, 0)
-    rCtx.transform(1, 0, -0.31, 1, 0, 0)
-    paint(
-      'M-130 63H-32L-12 43V-49L-26 -63H-112L-128 -47V6L-114 20H-50V32H-117ZM-92 -32H-50V-10H-92Z',
-      blue,
-      undefined,
-      2,
-      '#424242',
-    )
-    paint(
-      'M0 -30L11 -63H108L124 -47V-16L111 0L39 24V32H125L114 63H2V15L17 -3L88 -26V-32Z',
-      blue,
-      undefined,
-      2,
-      '#424242',
-    )
-    // Glossy metallic gold match-edition underline bar below the 92 emblem.
-    paint('M-118 76H118V87H-118Z', goldAccent, undefined, 1, '#2b2b2b')
-  } else if (tile > 1) {
-    // Unfold both panels against the same edge so the curves meet exactly.
-    const a = tile === 2 ? Math.PI / 6 : -Math.PI / 10
-    const scale = tile === 2 ? 1 : 2 * Math.sin(Math.PI / 5)
-    const radius = 1024 * 0.224
-    const tx = tile === 2 ? -radius * 0.5 : radius * Math.sin(Math.PI / 5)
-    const ty = tile === 2 ? -radius * Math.cos(Math.PI / 6) : -radius * Math.cos(Math.PI / 5)
-    ink.translate(tx, ty)
-    ink.rotate(a)
-    ink.scale(scale, scale)
-    rCtx.translate(tx, ty)
-    rCtx.rotate(a)
-    rCtx.scale(scale, scale)
-    const blue = foil(['#050e21', '#072650', '#0754a7', '#051b38', '#02091e'])
-    const red = foil(['#730723', '#df1236', '#ba002a', '#81001b'])
-    const gold = foil(['#83561d', '#fff1b9', '#be8628', '#ffea9e', '#895c24'])
-    paint(
-      'M-322 152Q-232 56 -84 30Q-130 56 -155 90Q67 -46 365 70Q269 49 132 90Q246 117 334 204Q96 69 -86 155Q-68 122 -37 100Q-210 119 -257 219Q-254 168 -188 101Q-264 111 -322 152Z',
-      blue,
-      gold,
-      3,
-      '#4a4a4a',
-      '#2c2c2c',
-    )
-    paint(
-      'M-243 236Q-7 17 327 220Q127 152 -24 191Q-149 205 -243 236Z',
-      red,
-      gold,
-      3,
-      '#4d4d4d',
-      '#2c2c2c',
-    )
-    paint('M-100 87Q106 2 316 62Q103 22 -100 87Z', '#0c8bd2', undefined, 2, '#404040')
-    paint('M-80 131Q98 50 310 187Q92 70 -80 131Z', '#031733', undefined, 2, '#525252')
-    paint('M-214 199Q-15 6 355 182Q84 66 -91 138Z', gold, undefined, 2, '#2d2d2d')
-    paint('M-172 239Q100 147 286 234Q66 168 -172 239Z', gold, undefined, 2, '#2d2d2d')
-  }
-  ink.restore()
-  rCtx.restore()
-}
-print.tex.anisotropy = maxAniso
-finish.tex.anisotropy = maxAniso
+const print = panelMap('summit', true)
+const leather = panelMap('grain')
+const finish = panelMap('finish')
+let snowPrint: T.Texture | undefined
 export const football = new T.Group(),
   bladder = football,
   panels = new T.Group()
@@ -316,11 +132,12 @@ function shell(close: boolean) {
   const o = mesh(
     g,
     new T.MeshStandardMaterial({
-      map: print.tex,
-      roughness: close ? 1.0 : 0.48,
-      roughnessMap: close ? finish.tex : null,
-      metalness: close ? 0.08 : 0.04,
+      map: print,
+      roughness: close ? 1 : 0.52,
+      roughnessMap: close ? finish : null,
+      metalness: close ? 0.045 : 0.02,
       normalMap: close ? leather : null,
+      normalScale: new T.Vector2(0.82, 0.82),
       vertexColors: true,
     }),
     0,
@@ -333,16 +150,28 @@ function shell(close: boolean) {
 }
 const detailed = shell(true),
   distant = shell(false)
-/** A bright ball for snow. White keeps the print as it is. */
+/** Keep the ink and embroidery legible on the orange winter panels. */
 export function tintBall(hex: number) {
-  for (const o of [detailed, distant]) (o.material as T.MeshStandardMaterial).color.setHex(hex)
+  const map = hex === 0xffffff ? print : (snowPrint ??= panelMap('snow', true))
+  for (const o of [detailed, distant]) (o.material as T.MeshStandardMaterial).map = map
 }
-export function matchBall(p: V, q: T.Quaternion, t: number) {
+const localX = new V(1,0,0)
+const strikeDirection = new V()
+export function matchBall(p: V, q: T.Quaternion, t: number, impulse?: V) {
   const near = camera.position.distanceToSquared(p) < (detail.value === 0 ? 16 : 36)
   detailed.visible = near
   distant.visible = !near
   bladder.position.copy(p)
-  panels.quaternion.copy(q)
-  const c = crush(t)
-  bladder.scale.set(1 - c, 1, 1 + c * 0.58)
+  // Squash along the strike direction, including crosses and headers.
+  // Undo the parent rotation on the print, preserving physical spin.
+  const c = crush(t) * (impulse ? T.MathUtils.clamp(impulse.length() / 24, 0.18, 1) : 1)
+  if (c > 0 && impulse && impulse.lengthSq() > 0.1) {
+    bladder.quaternion.setFromUnitVectors(localX, strikeDirection.copy(impulse).normalize())
+    panels.quaternion.copy(bladder.quaternion).invert().multiply(q)
+  } else {
+    bladder.quaternion.identity()
+    panels.quaternion.copy(q)
+  }
+  const spread = 1 / Math.sqrt(1 - c)
+  bladder.scale.set(1 - c, spread, spread)
 }

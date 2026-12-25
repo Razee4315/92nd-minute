@@ -8,6 +8,7 @@ import { deviceUsed, onDevice } from './device'
 import { guide, guideSection } from './guide'
 import { art, feelPad, graphicsRow, pauseControls, pauseSheet } from './pauseSheet'
 import { icon, keyArt, touchKey } from './touchKeys'
+import { configureTouch, movementStick, touchOptions } from './touchStick'
 import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
 import { clamp, smooth } from './play'
@@ -80,7 +81,7 @@ main.innerHTML = `
  <div class="moveKeys"><span><kbd>↑↓←→</kbd> Move</span><span><kbd>W</kbd> Sprint</span><span><kbd>S</kbd> Pass</span><span><kbd>A</kbd> Lob</span><span><kbd>D</kbd> Hold to shoot</span><span><kbd>Z / C</kbd> Bend</span></div>
  <div id="onPitch">
   <div id="stick"><i></i></div>
-  <div id="touch"><button id="spin" aria-pressed="false" data-curl="0">${icon(keyArt.bend)}<span>Bend</span></button><button id="lob"></button><button id="dash" aria-pressed="false"></button><button id="pass"></button><button id="shoot"></button></div>
+  <div id="touch"><button id="spin" aria-pressed="false" data-curl="0">${icon(keyArt.bend)}<span>Bend</span></button><button id="lob"></button><button id="pass"></button><button id="shoot"></button></div>
  </div>
  <div id="force" hidden><div class="forceHead"><b id="aimLabel"></b><span id="forcePct"></span></div><div class="meter" id="breakMeter"><i id="power"></i><em></em><b id="needle"></b></div></div>
 </div>
@@ -94,9 +95,9 @@ ${pauseSheet([
 ], `
  <div data-view="guide" hidden><p class="scoring">Five attacks, 14 seconds each. The star is you. The ring is who gets your pass.</p>${guideSection('break')}</div>
  <div id="breakRecords" class="challenge-records" data-view="records" hidden></div>
- <div id="options" data-view="options" hidden>${graphicsRow}<div class="row forTouch">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></div></div>`)}`
+ <div id="options" data-view="options" hidden>${graphicsRow}<div class="row forTouch">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></div>${touchOptions}</div>`)}`
+configureTouch(main)
 touchKey('lob', 'Lob', 'lob')
-touchKey('dash', 'Sprint', 'sprint')
 touchKey('pass', 'Pass', 'pass')
 touchKey('shoot', 'Shoot', 'shoot')
 
@@ -176,7 +177,6 @@ let wasSweet = false
 const keys = new Set<string>()
 let stickX = 0,
   stickY = 0,
-  stickId = -1,
   sprint = false
 const setting = $('graphics') as HTMLSelectElement
 let qualitySetting = Number(safeGet('92.quality') ?? -1)
@@ -187,7 +187,6 @@ main.dataset.stick = controlSide.value
 controlSide.onchange = () => {
   audio.select()
   cancel()
-  stickRect = null
   main.dataset.stick = controlSide.value
   safeSet('92.stick', controlSide.value)
 }
@@ -413,6 +412,7 @@ function capture() {
     left: a.left,
     time: a.time,
     active: a.active,
+    passer: a.transfer?.passer ?? a.active,
     travel: a.transfer ? clamp((a.time - a.transfer.start) / a.transfer.duration) : 0,
     ball: a.ball.clone(),
     spin: a.spin.clone(),
@@ -420,13 +420,17 @@ function capture() {
     keeper: a.keeper,
     shot: a.flight,
     celebration: a.celebration,
-    runners: a.runners.map((r) => ({
+    runners: a.runners.map((r, i) => ({
       at: r.pos.clone(),
       bank: r.bank,
       heading: Math.atan2(r.face.x, r.face.z),
       pace: r.velocity.length(),
       cycle: r.cycle,
       kicking: a.time - r.kick,
+      shotLoad: a.active === i && a.charging !== null ? a.power : 0,
+      kickStyle: r.kickStyle,
+      claim: r.claim,
+      claiming: a.time - r.claimAt,
     })),
   }
 }
@@ -469,6 +473,8 @@ function playback(now: number) {
     ...a,
     time: now,
     elapsed: lerp(a.elapsed, b.elapsed),
+    travel: b.travel >= a.travel ? lerp(a.travel, b.travel) : lerp(a.travel, 1),
+    keeper: lerp(a.keeper, b.keeper),
     ball: a.ball.clone().lerp(b.ball, u),
     spin: a.spin.clone().slerp(b.spin, u),
     runners: a.runners.map((r, j) => {
@@ -478,6 +484,9 @@ function playback(now: number) {
         at: r.at.clone().lerp(next.at, u),
         cycle: lerp(r.cycle, next.cycle),
         pace: lerp(r.pace, next.pace),
+        bank: lerp(r.bank, next.bank),
+        shotLoad: lerp(r.shotLoad, next.shotLoad),
+        claiming: r.claim === next.claim ? lerp(r.claiming, next.claiming) : r.claiming,
         kicking:
           Math.abs(r.kicking - next.kicking) < 0.1 ? lerp(r.kicking, next.kicking) : r.kicking,
         heading:
@@ -501,13 +510,13 @@ function kickOff() {
   }
 }
 function pass(lob: boolean) {
-  if (!attempt.ready || attempt.charging !== null) return
+  if (!attempt.canAct || attempt.charging !== null) return
   kickOff()
   attempt.pass(lob)
   haptic(10)
 }
 function charge() {
-  if (attempt.ready) {
+  if (attempt.canAct) {
     kickOff()
     wasSweet = false
     attempt.startCharge()
@@ -733,21 +742,19 @@ $('skip').onclick = () => {
 
 function cancel() {
   keys.clear()
-  stickX = stickY = 0
-  stickId = -1
-  sprint = false
+  movement.clear()
   wasSweet = false
-  attempt.charging = null
-  $('stick').classList.remove('steering', 'aimHint')
-  $('stick').firstElementChild!.removeAttribute('style')
-  $('dash').classList.remove('active')
-  $('dash').setAttribute('aria-pressed', 'false')
+  attempt.cancelInput()
+  $('stick').classList.remove('aimHint')
   $('shoot').classList.remove('charging', 'sweet')
-  for (const id of ['lob', 'pass', 'dash', 'shoot']) $(id).classList.remove('held')
+  for (const id of ['lob', 'pass', 'shoot']) $(id).classList.remove('held')
 }
 
 // On the root, where the shared touch controls look for it.
-const hands = () => (document.documentElement.dataset.hands = deviceUsed())
+const hands = () => {
+  document.documentElement.dataset.hands = deviceUsed()
+  if (deviceUsed() !== 'touch' && stickX * stickX + stickY * stickY > 0) movement.clear()
+}
 onDevice(hands)
 hands()
 const howTo = guide(menu)
@@ -820,7 +827,7 @@ window.addEventListener('minute-pause', () => {
 
 window.onresize = () => {
   resize()
-  stickRect = null
+  movement.clear()
   radarW = radarH = breakMeterW = 0
   dirty = true
   wake()
@@ -861,35 +868,21 @@ window.onkeyup = (e) => {
   if (e.code === 'KeyD' || e.code === 'Space') release()
 }
 const stick = $('stick')
-const stickKnob = stick.firstElementChild as HTMLElement
-let stickRect: DOMRect | null = null
-function steer(e: PointerEvent) {
-  if (e.pointerId !== stickId) return
-  const rect = stickRect ?? (stickRect = stick.getBoundingClientRect())
-  const x = e.clientX - rect.left - rect.width / 2,
-    y = e.clientY - rect.top - rect.height / 2
-  const r = rect.width * 0.33,
-    scale = Math.max(r, Math.hypot(x, y))
-  stickX = x / scale
-  stickY = -y / scale
-  stickKnob.style.transform = 'translate3d(' + stickX * r + 'px,' + -stickY * r + 'px,0)'
-}
-stick.onpointerdown = (e) => {
-  stickId = e.pointerId
-  stickRect = stick.getBoundingClientRect()
-  stick.setPointerCapture(stickId)
-  stick.classList.add('steering')
-  kickOff()
-  steer(e)
-}
-stick.onpointermove = steer
-stick.onlostpointercapture = () => {
-  stickX = stickY = 0
-  stickId = -1
-  stick.classList.remove('steering')
-  stick.firstElementChild!.removeAttribute('style')
-}
-for (const id of ['shoot', 'lob', 'pass', 'dash']) {
+const movement = movementStick(stick,
+  () => {
+    if (attempt.result || menu.open || review >= 0) return false
+    kickOff()
+    return true
+  },
+  (x, y, run) => { stickX = x; stickY = -y; sprint = run },
+  () => haptic(8),
+)
+window.addEventListener('pointerdown', e => {
+  if (!(e.target instanceof HTMLCanvasElement) || e.pointerType === 'mouse' || !attempt.started) return
+  const across = main.dataset.stick === 'right' ? innerWidth - e.clientX : e.clientX
+  if (across < innerWidth * .46 && e.clientY > innerHeight * .3) movement.take(e)
+})
+for (const id of ['shoot', 'lob', 'pass']) {
   const button = $(id)
   let pressX = 0
   let slideApplied = false
@@ -900,11 +893,7 @@ for (const id of ['shoot', 'lob', 'pass', 'dash']) {
     pressX = e.clientX
     slideApplied = false
     if (id === 'shoot') charge()
-    else if (id === 'dash') {
-      sprint = true
-      button.classList.add('active')
-      button.setAttribute('aria-pressed', 'true')
-    } else pass(id === 'lob')
+    else pass(id === 'lob')
   }
   if (id === 'shoot') {
     button.onpointermove = (e) => {
@@ -925,11 +914,6 @@ for (const id of ['shoot', 'lob', 'pass', 'dash']) {
   }
   button.onlostpointercapture = () => {
     button.classList.remove('held')
-    if (id === 'dash') {
-      sprint = false
-      button.classList.remove('active')
-      button.setAttribute('aria-pressed', 'false')
-    }
     if (id === 'shoot') {
       attempt.charging = null
       button.classList.remove('charging', 'sweet')
@@ -968,7 +952,12 @@ function draw(s: Snapshot) {
   const follow = shot ? smooth((elapsed + 0.09) / (shot.event + 0.16)) : 0
   ballGroundTmp.copy(ball).setY(0)
   focus.lerp(ballGroundTmp, follow * 0.92)
-  if (s.travel) focus.lerp(ballGroundTmp, smooth(s.travel * 4))
+  if (s.travel) {
+    // The control marker changes immediately. Let the camera travel with
+    // the ball instead of cutting to the new player's position.
+    focus.copy(runners[s.passer].at).lerp(ballGroundTmp, smooth(s.travel * 4.5))
+    focus.lerp(hero.at, smooth((s.travel - 0.63) / 0.37))
+  }
   const center = focus.z * (0.65 + portrait * 0.19)
   const diagonal = Math.atan2(center, Math.max(14, 105 - focus.x)) * (0.36 + portrait * 0.6)
   const track = 13.8 + portrait * 7
@@ -1204,7 +1193,7 @@ function tick(now: number) {
       const input = {
         right: key('ArrowRight') - key('ArrowLeft') + stickX + pad.right,
         forward: key('ArrowUp') - key('ArrowDown') + stickY + pad.forward,
-        sprint: keys.has('KeyW') || keys.has('ShiftLeft') || sprint || pad.sprint,
+        sprint: keys.has('KeyW') || keys.has('ShiftLeft') || keys.has('ShiftRight') || sprint || pad.sprint,
       }
       if (!attempt.started && Math.abs(input.right) + Math.abs(input.forward) > 0.08) kickOff()
       const foot = Math.floor(attempt.runner.cycle * 2),
@@ -1227,7 +1216,7 @@ function tick(now: number) {
       }
       if (attempt.passes > passesBefore) {
         onPassComplete(!!hadTransfer?.loft)
-        if (hadTransfer?.loft) audio.bounce(7.5, MathUtils.clamp(attempt.ball.z / 18, -0.7, 0.7))
+        audio.touch(MathUtils.clamp(attempt.ball.z / 18, -0.7, 0.7), true)
       }
       if (
         attempt.ready &&

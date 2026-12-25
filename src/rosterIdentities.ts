@@ -195,6 +195,19 @@ export type PlayerLookProfile = {
   armbandAccent: number
 }
 
+/** A single draw, persisted across fixtures, saves and both sets of shirt IDs.
+ * Body colours are in linear space, measured against fabric.webp.
+ */
+export const featuredPlayers = [
+  { name: 'Saqlain', mesh: 'v0', body: [1.01, .97, .94], build: -.56 },
+  { name: 'Saqib', mesh: 'v1', body: [.88, .82, .74], build: -.17 },
+  { name: 'Khurram', mesh: 'v2', body: [.91, .86, .83], build: .21 },
+  { name: 'Anas', mesh: 'v3', body: [.92, .88, .81], build: .34 },
+  { name: 'Sami', mesh: 'v4', body: [.88, .79, .74], build: .26 },
+  { name: 'Ali', mesh: 'v5', body: [.84, .79, .75], build: -.09 },
+] as const
+export type FeaturedPlayer = typeof featuredPlayers[number]
+
 export type PlayerIdentity = {
   club: number
   role: number
@@ -208,6 +221,7 @@ export type PlayerIdentity = {
   position: PositionCode
   reserve: boolean
   look: PlayerLookProfile
+  featured?: FeaturedPlayer
 }
 
 type RawMember = readonly [firstName: string, surname: string, position: PositionCode]
@@ -218,8 +232,7 @@ type RawClubRoster = {
   captainRole: number
 }
 
-// 96 invented players across 6 clubs (11 starters + 5 reserves each), with Muslim names
-// that are common around Skardu. No real player is meant.
+// 90 fictional squad players and the six featured centre forwards.
 const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
   // 0: Skardu
   {
@@ -229,12 +242,12 @@ const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
       ['Ghulam', 'Abbas', 'LB'],
       ['Ghulam', 'Hussain', 'CB'],
       ['Muhammad', 'Karim', 'CB'],
-      ['Fida', 'Ali', 'RB'],
+      ['Fida', 'Hussaini', 'RB'],
       ['Zakir', 'Haidri', 'CM'],
       ['Muhammad', 'Ibrahim', 'DM'],
       ['Hassan', 'Askari', 'CM'],
       ['Kazim', 'Zaidi', 'LW'],
-      ['Ghulam', 'Raza', 'CF'],
+      ['', featuredPlayers[0].name, 'CF'],
       ['Sajjad', 'Jafri', 'RW'],
     ],
     reserves: [
@@ -258,7 +271,7 @@ const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
       ['Ghulam', 'Mustafa', 'DM'],
       ['Muhammad', 'Kazim', 'CM'],
       ['Ghulam', 'Haider', 'LW'],
-      ['Muhammad', 'Musa', 'CF'],
+      ['', featuredPlayers[1].name, 'CF'],
       ['Ahmed', 'Mir', 'RW'],
     ],
     reserves: [
@@ -282,7 +295,7 @@ const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
       ['Muhammad', 'Ilyas', 'DM'],
       ['Shah', 'Nawaz', 'CM'],
       ['Abdul', 'Wahab', 'LW'],
-      ['Muhammad', 'Ishaq', 'CF'],
+      ['', featuredPlayers[2].name, 'CF'],
       ['Abdul', 'Khaliq', 'RW'],
     ],
     reserves: [
@@ -306,7 +319,7 @@ const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
       ['Ali', 'Madad', 'DM'],
       ['Sultan', 'Mahmood', 'CM'],
       ['Rehmat', 'Nazar', 'LW'],
-      ['Shah', 'Zaman', 'CF'],
+      ['', featuredPlayers[3].name, 'CF'],
       ['Ghulam', 'Murad', 'RW'],
     ],
     reserves: [
@@ -330,7 +343,7 @@ const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
       ['Muhammad', 'Aslam', 'DM'],
       ['Haji', 'Qasim', 'CM'],
       ['Ali', 'Asghar', 'LW'],
-      ['Ghulam', 'Sajjad', 'CF'],
+      ['', featuredPlayers[4].name, 'CF'],
       ['Muhammad', 'Shabbir', 'RW'],
     ],
     reserves: [
@@ -354,7 +367,7 @@ const RAW_CLUB_ROSTERS: readonly RawClubRoster[] = [
       ['Muhammad', 'Idrees', 'DM'],
       ['Ali', 'Nazim', 'CM'],
       ['Muhammad', 'Imran', 'LW'],
-      ['Ali', 'Irfan', 'CF'],
+      ['', featuredPlayers[5].name, 'CF'],
       ['Muhammad', 'Tahir', 'RW'],
     ],
     reserves: [
@@ -565,7 +578,7 @@ export type ClubRoster = {
   reserves: readonly PlayerIdentity[]
 }
 
-/** Precomputed fictional rosters for all 6 clubs (home-slot reference looks). */
+/** Precomputed rosters for all six clubs. */
 export const clubRosters: readonly ClubRoster[] = RAW_CLUB_ROSTERS.map((raw, club) => {
   const starters: PlayerIdentity[] = raw.starters.map(([firstName, name, position], role) => {
     const number = HOME_NUMBERS[role]
@@ -576,7 +589,8 @@ export const clubRosters: readonly ClubRoster[] = RAW_CLUB_ROSTERS.map((raw, clu
       number,
       firstName,
       name,
-      fullName: `${firstName} ${name}`,
+      fullName: firstName ? `${firstName} ${name}` : name,
+      featured: position === 'CF' ? featuredPlayers[club] : undefined,
       kitName: name.toUpperCase(),
       position,
       reserve: false,
@@ -637,7 +651,7 @@ export function clubReserves(clubIndex: number): readonly PlayerIdentity[] {
 }
 
 /**
- * Resolve the unique fictional player identity & head-calibrated look for an arena roster slot.
+ * Resolve the unique identity and calibrated fallback look for an arena roster slot.
  * Works identically for positive home IDs (1..23 + reserves 2,6,11,14,17), negative away IDs (-1..-21),
  * and the match official (0).
  */

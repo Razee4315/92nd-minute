@@ -15,11 +15,15 @@ import {
   passes,
   position,
   reaction,
+  R,
   smooth,
   velocity,
   type Player,
 } from './play'
 import { contact, finishCrush, finishPose } from './finish'
+import { gripSurface } from './gripSurface'
+import { receivingSurface } from './reception'
+import { ShotSurface } from './shotSurface'
 import { keeperPose } from './keeper'
 import { animateLive, createLiveState, type GoalkeepingPose, type LivePose } from './liveMotion'
 import { loadMotion, type RigRow as Rig } from './motionLibrary'
@@ -240,12 +244,31 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   root.name = 'player-' + p.id
   const rest = bones.map((b) => b.quaternion.clone())
   const headRestQ = rot(lookup._Head)
+  // In bind space the face looks down +Z. Sweep a regulation ball
+  // towards the brow. Every mesh has its own forehead, hairline and
+  // scale, so a fixed offset from the neck leaves some headers floating.
+  const browCentre = lookup._Head.getWorldPosition(new V())
+  function browDepth(shape: T.BufferGeometry) {
+    const vertices = shape.attributes.position
+    const radius = (R + .001) * 1.821 / p.height
+    let depth = .172
+    for (let i = 0; i < vertices.count; i++) {
+      const x = vertices.getX(i) - browCentre.x
+      const y = vertices.getY(i) - browCentre.y - .2
+      const square = radius * radius - x * x - y * y
+      if (square > 0) depth = Math.max(depth, vertices.getZ(i) - browCentre.z + Math.sqrt(square))
+    }
+    return Math.min(.263, depth)
+  }
+  const stockBrow = browDepth(face)
+  let brow = stockBrow
   const feet = ['_L_', '_R_'].map((s, i) => {
     const foot = lookup[s + 'Foot']
     return {
       s,
       foot,
       q: rot(foot),
+      print: { clearance: 1, heading: 0 },
       ...sole(i, foot, bodyGeo),
       // A boot is 30 centimetres long. Anything much wider looks like a puddle around it.
       occlusion: blob(0.44),
@@ -326,7 +349,18 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     return T.MathUtils.clamp(0.8 * chance + (p.height - 1.82) * 3 + bias, -1, 1)
   }
   setClub(p.id < 0 ? 1 : 0)
-  function setLook({ look, position: place, fullName }: PlayerIdentity, clubSecondary?: string) {
+  let currentHead = head
+  let faceShape = face
+  let request = 0
+  const stockShape = params.slice(28, 33)
+  const stockLight = params[23]
+  function setLook({ look, position: place, fullName, featured }: PlayerIdentity, clubSecondary?: string) {
+    const version = ++request
+    currentHead = head
+    faceShape = face
+    brow = stockBrow
+    params.set(stockShape, 28)
+    params[23] = stockLight
     // Every club has its own men, so the same shirt number is not the same figure everywhere.
     let hash = 0
     for (let i = 0; i < fullName.length; i++) hash = (hash * 31 + fullName.charCodeAt(i)) % 9973
@@ -351,6 +385,30 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     params[20] = look.flush
     params[21] = look.hairSheen
     params[22] = look.beard
+    if (!featured) return
+    const id = featured.mesh
+    // Keep an intact, calibrated fallback until both parts are ready. The
+    // most recent team selection owns the shirt, even on a slow device.
+    return Promise.all([geometry(id + '_head'), texture(id + '_head')]).then(async ([shape, diffuse]) => {
+      await useHead(id, shape, diffuse, faceNormal, .36, .116, bones.indexOf(lookup._MUpperLip))
+      if (request !== version) return
+      currentHead = id
+      faceShape = shape
+      brow = browDepth(shape)
+      const [r,g,b] = featured.body
+      params[3] = pack(r,g,b)
+      params[8] = pack(.19,.071,.042)
+      params[16] = params[17] = pack(1,1,1)
+      params[18] = hue(0x694733)
+      params[20] = .024
+      params[21] = .27
+      params[22] = params[23] = 0
+      // Shape, colour, beard and hairline are already authored for this head.
+      params.fill(0,28,33)
+      params[33] = featured.build
+    }).catch((e) => {
+      console.warn('Using the base head for ' + fullName, e)
+    })
   }
   /** 0 is a clean kit, 1 a full match on a dirt pitch. */
   const setDust = (amount: number) => {
@@ -457,15 +515,21 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     bones,
     parents: Int16Array.from(rig, ([, parent]) => parent),
     inverse,
-    head,
+    get head() { return currentHead },
     params,
     morph,
     blobs: [shade, ...feet.map((f) => f.occlusion)].map((mesh) => ({ mesh })),
   })
   const liveState = createLiveState()
+  // A review camera can see runners outside the original field of view.
+  // Their reconstructed motion must never advance the live gait integrator.
+  let replayState: typeof liveState | undefined
   const pelvisRestX = bones[0].position.x
   const liveRig = {
     player: p,
+    palms: gripSurface(bodyGeo, sk),
+    get brow() { return brow },
+    receiving: receivingSurface(bodyGeo, sk),
     root,
     bones,
     lookup,
@@ -478,7 +542,7 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     clip,
     phaseAt,
   }
-  const animate = (t: number, live?: LivePose) => {
+  const animate = (t: number, live?: LivePose, state = liveState) => {
     // The keeper's weight shift is an offset from bind pose on every frame.
     bones[0].position.x = pelvisRestX
     if (live) {
@@ -497,8 +561,8 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       const approachFinish = freekickApproach
         ? finishPose(t, impactX, -feet[1].level * scale)
         : undefined
-      animateLive(liveRig, liveState, t, live, approachFinish)
-      emote(t, live, 0, liveState.exertion)
+      animateLive(liveRig, state, t, live, approachFinish)
+      emote(t, live, 0, state.exertion)
       return
     }
     const v = velocity(p, t),
@@ -829,17 +893,34 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       lookup[s + 'Finger0'].rotateZ(0.46 * fist)
     }
   }
-  const step = (t: number, live?: LivePose) => {
-    animate(t, live)
+  const deflector = new ShotSurface(root, sk, bodyGeo, () => faceShape)
+  const step = (t: number, live?: LivePose, replay = false) => {
+    const state = replay ? (replayState ??= createLiveState()) : liveState
+    if (replay || !live) deflector.invalidate()
+    const stop = live && !replay ? deflector.atImpact(live.clock) : undefined
+    if (stop && live) {
+      const dx = stop.x - root.position.x, dz = stop.z - root.position.z
+      root.position.copy(stop)
+      for (const foot of feet) {
+        foot.occlusion.position.x += dx
+        foot.occlusion.position.z += dz
+      }
+      shade.position.x += dx
+      shade.position.z += dz
+      state.clock = live.clock
+      state.pos.copy(stop)
+      if (live.watch) state.seen.copy(live.watch)
+    } else animate(t, live, state)
     if (live) {
       // How hard the air pulls at the kit, and where its folds have got to.
       const inAir = live.at.y > 0.15 || Math.abs(live.goalkeeping?.dive ?? 0) > 0.1
-      const pull = Math.min(1, Math.max(liveState.speed / 8, inAir ? 0.6 : 0))
+      const pull = Math.min(1, Math.max(state.speed / 8, inAir ? 0.6 : 0))
       params[34] += (pull - params[34]) * 0.2
       params[35] = (Math.max(0, live.clock || 0) * 11 + Math.abs(p.id) * 1.7) % (Math.PI * 2)
     }
     // A tool holding the inspection mesh reads it straight after posing.
     if (probe) group.updateMatrixWorld(true)
   }
-  return Object.assign(step, { group, setClub, setName, setLook, setDust })
+  const pose = { root, bones, shade, feet, morph, params }
+  return Object.assign(step, { group, pose, deflector, setClub, setName, setLook, setDust, headId: () => currentHead })
 }

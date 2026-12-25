@@ -15,14 +15,64 @@ type Slot = { value: Texture | null }
 export const pitchArt = {
   on: false,
   relief: false,
+  weathered: false,
   uniforms: {
     turfArt: { value: null } as Slot,
     fallMap: { value: null } as Slot,
     powderArt: { value: null } as Slot,
     troddenArt: { value: null } as Slot,
     relief: { value: null } as Slot,
+    traffic: { value: null } as Slot,
+    sward: { value: null } as Slot,
   },
 }
+
+// The broad colours and individual runs are laid out once over the whole
+// ground. The close material has a different scale and bearing to the
+// original surface so the two highest-contrast patterns never tile together.
+export const surfaceLight = `
+ #ifdef WEATHERED
+ {
+   vec2 surfaceUV = uvG / vec2(120., 75.);
+   vec3 fieldWear = texture2D(traffic, surfaceUV).rgb;
+   float beat = fieldWear.b;
+   float earthTone = fieldWear.r - .5;
+   float valley = fieldWear.g - .54;
+   vec3 material = vec3(.474, .502, .53);
+   #ifdef FIBRES
+     material = texture2D(sward, mat2(.934,.357,-.357,.934) * uvG * (1./2.4)).rgb;
+   #endif
+   vec3 used;
+   #ifdef SOIL
+     float gravel = (material.r - .474);
+     float straw = material.b - .53;
+     float mark = beat * (.5 + smoothstep(.1,.65,material.r) * .62);
+     float change = .59 * gravel + .50 * straw + .38 * earthTone - mark * .28;
+     used = diffuseColor.rgb * max(.33, .98 + change);
+     used *= mix(vec3(.75,.85,.93), vec3(1.12,1.04,.92), smoothstep(.07,.92,fieldWear.g));
+     used += vec3(.23,.16,.07) * max(0.,straw - .17);
+     #if !defined(RAIN) && !defined(SNOW)
+       // Moving cloud penumbra is sampled much more coarsely than the turf.
+       #ifdef FIBRES
+         float cloud = textureLod(traffic, .62 * surfaceUV + skyShift, 4.).g;
+         used *= mix(vec3(.77,.82,.91),vec3(1.11,1.08,1.035),smoothstep(.1,.87,cloud));
+       #endif
+     #endif
+   #else
+     float leafTip = material.g - .502;
+     float scuff = beat * (1. - .8 * leafTip);
+     float local = .29 * earthTone + .14 * valley;
+     used = diffuseColor.rgb * max(.44, .98 + .93 * leafTip + local);
+     // Short, bruised grass catches less green light. A few blade tips
+     // catch the banks of lamps in a grazing view.
+     used *= mix(vec3(.90,.96,1.12),vec3(1.48,.81,.7),min(1.,.12 + .79 * scuff));
+     used += vec3(.043,.065,.027) * smoothstep(.18,.46,leafTip);
+   #endif
+   // Chalk should show a little of the grit beneath while staying legible.
+   float tooth = (material.r - .478) * .25 + .06 * earthTone - .145 * beat;
+   diffuseColor.rgb = mix(used, diffuseColor.rgb * (1.+tooth), white);
+ }
+ #endif`
 
 /** Bends the light over blades and stones. Computers at High only. */
 export const pitchRelief = `

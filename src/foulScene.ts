@@ -307,7 +307,9 @@ export function castFoul(m: FoulStart): FoulScene {
     parts[helper.i].touch = iv
     act(helper.i, scene.up + 1, 'pat')
     act(helper.i, scene.up + 2.3, 'clap')
-    look(helper.i, scene.up + 2.2, 'ref')
+    // Finish the shoulder pat looking at the injured player. Only turn
+    // away for the official when there is time for the next exchange.
+    if (c.end > scene.up + 2.95) look(helper.i, scene.up + 2.4, 'ref')
   }
 
   // --- The delegation round the referee --------------------------------------------------------
@@ -501,8 +503,11 @@ export function castFoul(m: FoulStart): FoulScene {
         act(q.i, there + (s > 0 ? 0 : between(0.7, 1.4)), 'talk')
         act(q.i, there + between(2.4, 3.2), s > 0 ? pick(['hips', 'arms', '']) : pick(['wipe', 'talk']))
         for (let t = there; t < c.end; t += between(1.6, 2.8)) {
-          look(q.i, t, r.i)
-          look(q.i, t + between(0.7, 1.2), pick<Look>(['ref', 'spot', io]))
+          // Do not cue another half-turn just as the director cuts away.
+          // Keep drawing the seeded timings so the rest of the cast stays in sync.
+          const back = t + between(0.7, 1.2), subject = pick<Look>(['ref', 'spot', io])
+          if (t < c.end - 0.47) look(q.i, t, r.i)
+          if (back < c.end - 0.47) look(q.i, back, subject)
         }
         if (card) look(q.i, Math.min(c.card, c.red) - 0.1, 'card')
       }
@@ -668,7 +673,8 @@ export function stepFoul(scene: FoulScene, players: Body[], referee: Official, h
     const now = Math.atan2(q.face.x, q.face.z)
     const by = Math.atan2(look.x, look.z) - now
     const turn = Math.atan2(Math.sin(by), Math.cos(by)) * (1 - Math.exp(-h * (walking ? 5 : 4.4)))
-    const yaw = now + cap(turn, -4.2 * h, 4.2 * h)
+    const pivot = h * (walking ? 4.2 : 5.2)
+    const yaw = now + cap(turn, -pivot, pivot)
     q.face.set(Math.sin(yaw), 0, Math.cos(yaw))
   }
 }

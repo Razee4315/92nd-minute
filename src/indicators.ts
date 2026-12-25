@@ -63,8 +63,9 @@ const pointer = mesh(
 pointer.visible = false
 pointer.renderOrder = 4
 
-// Aim arrow ahead of the ball: a bold flat stem and head with a solid ink rim, drawn in one call from
-// world-metre distances so its edges stay even at any camera height. Charging a shot fills it.
+// Project a tapered aiming line and a separate chevron. The dark keyline
+// holds its contrast across the earth, grass and snow. A charged strike
+// fills from the ball out towards the point.
 const groundArrowMat = new T.ShaderMaterial({
   transparent: true,
   depthWrite: false,
@@ -110,21 +111,23 @@ const groundArrowMat = new T.ShaderMaterial({
       float aa = max(fwidth(ax), fwidth(y)) * 0.75 + 0.004;
 
       float yTip = L - 0.11 * boost;
-      float headH = min(L * 0.5, 0.46 * boost);
-      float headW = 0.3 * boost;
+      float headH = min(L * .42, .414 * boost);
+      float headW = .255 * boost;
       float yBase = yTip - headH;
       float head = max((ax * headH + (y - yTip) * headW) / length(vec2(headW, headH)), yBase - y);
-      float stem = max(ax - 0.088 * boost, y - yBase - 0.02);
+      head = max(head, yBase + .185 * boost - ax * .79 - y);
+      float stem = max(ax - (.034 + .045 * yn) * boost, y - yBase + .012);
       float d = min(head, stem);
       float body = 1.0 - smoothstep(-aa, aa, d);
-      float rim = 1.0 - smoothstep(0.052 * boost - aa, 0.052 * boost + aa, d);
+      float rim = 1.0 - smoothstep(.036 * boost - aa, .036 * boost + aa, d);
 
       vec3 col = uColor;
       if (uPower > 0.001) {
         float filled = 1.0 - smoothstep(uPower - 0.02, uPower + 0.02, yn);
         col = mix(mix(uColor, uOutlineColor, 0.62), mix(uChargeColor, uSweetColor, uSweet), filled);
       }
-      float alpha = max(body, rim * 0.92) * smoothstep(0.0, 0.16, yn) * uOpacity;
+      float taper = mix(.36, 1., smoothstep(.02, .76, yn));
+      float alpha = max(body, rim * .88) * smoothstep(.0, .14, yn) * uOpacity * (uPower > .001 ? 1. : taper);
       if (alpha < 0.004) discard;
       gl_FragColor = vec4(mix(uOutlineColor, col, body), alpha);
       #include <colorspace_fragment>
@@ -150,6 +153,7 @@ const circleMat = new T.ShaderMaterial({
     uOpacity: { value: 0.95 },
     uEnergy: { value: 1.0 },
     uPointer: { value: 1.0 },
+    uCheck: { value: 0.0 },
     uStrokeBoost: { value: 1.0 },
   },
   vertexShader: `
@@ -164,6 +168,7 @@ const circleMat = new T.ShaderMaterial({
     uniform float uOpacity;
     uniform float uEnergy;
     uniform float uPointer;
+    uniform float uCheck;
     uniform float uStrokeBoost;
     varying vec2 vUv;
 
@@ -171,26 +176,28 @@ const circleMat = new T.ShaderMaterial({
       vec2 p = (vUv - 0.5) * 2.0;
       float r = length(p);
       float aa = max(fwidth(r), 0.012);
-      float half_ = 0.046 * uStrokeBoost;
+      float half_ = .042 * uStrokeBoost;
       float d = abs(r - 0.62) - half_;
       // Stamina drains evenly from the back of the ring toward the heading.
       float turn = abs(atan(p.x, p.y)) / 3.14159265;
       float ta = aa / 3.14159265 / max(r, 0.2);
       float lit = uEnergy > 0.985 ? 1.0 : 1.0 - smoothstep(uEnergy - ta, uEnergy + ta, turn);
       // Pointer: a small solid triangle clear of the ring.
-      float w = 0.13 * uStrokeBoost;
+      float w = (.13 + .052 * uCheck) * uStrokeBoost;
       float tri = max((abs(p.x) * 0.17 + (p.y - 0.95) * w) / length(vec2(0.17, w)), 0.78 - p.y);
       tri = mix(1.0, tri, uPointer);
       float body = max((1.0 - smoothstep(-aa, aa, d)) * mix(0.0, 1.0, lit), 1.0 - smoothstep(-aa, aa, tri));
       float rim = max(1.0 - smoothstep(0.035 - aa, 0.035 + aa, d), 1.0 - smoothstep(0.035 - aa, 0.035 + aa, tri));
       float alpha = max(body, rim * 0.8) * uOpacity;
       if (alpha < 0.004) discard;
-      gl_FragColor = vec4(mix(vec3(0.007, 0.014, 0.012), uColor, body), alpha);
+      vec3 accent = mix(uColor, vec3(.98,.95,.81),uCheck * (1. - smoothstep(-aa,aa,tri)));
+      gl_FragColor = vec4(mix(vec3(0.007, 0.014, 0.012), accent, body), alpha);
       #include <colorspace_fragment>
     }
   `,
 })
 const circle = mesh(new T.PlaneGeometry(2, 2), circleMat)
+circle.name = 'Controlled player direction'
 circle.visible = false
 circle.renderOrder = 2
 
@@ -686,6 +693,7 @@ export function indicators(
     else ringColor.lerpColors(saffron, weather.value === 'snow' ? ringOnSnow : turquoise, clamp((stamina - 0.35) / 0.2))
     circleMat.uniforms.uEnergy.value = stamina
     circleMat.uniforms.uPointer.value = compactOffBall ? 1 : 0
+    circleMat.uniforms.uCheck.value = options?.checking ? 1 : 0
     circleMat.uniforms.uStrokeBoost.value = strokeBoost
   }
 

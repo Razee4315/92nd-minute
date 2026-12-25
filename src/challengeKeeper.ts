@@ -108,7 +108,7 @@ function planShot(base: number, shot: Shot, scale: number): ShotPlan {
   const gap = meetPos.z - base
   const side = Math.sign(gap) || (base >= 0 ? -1 : 1)
   const saved = shot.result === 'Saved'
-  const wideOrHigh = shot.result === 'Wide' || shot.result === 'Too high'
+  const wideOrHigh = shot.result === 'Wide' || shot.result === 'Too high' || shot.result === 'Short'
 
   const wideMargin = Math.max(0, Math.abs(meetPos.z) - 3.62)
   const highMargin = Math.max(0, shot.height - 2.46)

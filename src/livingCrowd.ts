@@ -17,11 +17,62 @@ export function personCard() {
   return g
 }
 
-export const livingUniforms = { ballSpot: stadiumUniforms.ballSpot }
+// Distribute actual faces without immediate neighbours repeating the same portrait.
+// Recoloured copies of a face must be excluded as well.
+export class Neighbours {
+  private recent: number[] = []
+  constructor(private count: number) {}
+
+  pick(suggestion: number) {
+    let who = suggestion % this.count
+    while (this.recent.includes(who)) who = (who + 5) % this.count
+    this.recent.push(who)
+    if (this.recent.length > 3) this.recent.shift()
+    return who === suggestion % this.count ? suggestion : who
+  }
+}
+
+export const livingUniforms = {
+  ballSpot: stadiumUniforms.ballSpot,
+  scoringClubSide: stadiumUniforms.scoringClubSide,
+  walkoutScarf: stadiumUniforms.walkoutScarf,
+  lateDrama: stadiumUniforms.lateDrama,
+}
 
 export const livingGlsl = `
   uniform vec2 ballSpot;
+  uniform float scoringClubSide, walkoutScarf, lateDrama;
   float dice(float n) { return fract(sin(n * 78.233) * 43758.5453); }
+  // x = standing, y = celebrating, z = dejection, w = height of a hop.
+  // A shot can get either end on its feet. Once it's in, the travelling
+  // support reacts to the identity of the scorer, even after half-time.
+  vec4 react(vec2 at, bool guest, float phase, float nerve) {
+    float delay = abs(at.x - (celebrationEnd > 0. ? 105. : 0.)) * .0055
+      + .051 + .18 * fract(phase * 5.93) + .018 * sin(at.y + at.x * .6);
+    float arrived = smoothstep(delay, delay + .15, goalWave * (1. / 2.55));
+    float yes = (scoringClubSide > 0.) == guest ? 0. : 1.;
+    float goal = roar * arrived;
+    float local = 1. - .46 * smoothstep(18., 104., length(ballSpot - at));
+    float waiting = surge * .72 * local + tension * (.13 + lateDrama * .09);
+    // The goal surge used to override loyalty and trigger the whole ground.
+    waiting *= 1. - smoothstep(.015, .44, roar);
+    float song = walkoutScarf * (.48 + .22 * sin(time * 3. - at.x * .19));
+    float cheer = max(yes * goal, song);
+    float threshold = nerve * .9 + .095;
+    float onFeet = smoothstep(threshold - .092, threshold + .08, max(waiting, cheer));
+    float tempo = mix(10.05, 11.85 + nerve * 2., fract(phase * 3.82));
+    float beat = fract((time - delay) * tempo * .159155 + phase * .53);
+    // A push off the ground, ballistic arc and short grounded beat on landing.
+    float flight = max(0., 1. - pow(abs(beat - .43) / .37, 2.));
+    float jump = flight * smoothstep(.43, .9, cheer) * (.095 + .18 * fract(phase * 1.37));
+    return vec4(onFeet, cheer, goal * (1. - yes), jump);
+  }
+  float riseSize(float up, float base, float row, float loss, float phase) {
+    float sink = loss * (.025 + .066 * fract(phase * 4.81));
+    float rising = 1. - smoothstep(.38, .89, up);
+    float duck = (row > .5 && base < .5 && up > .38 ? .21 * rising : 0.);
+    return 1. - motion * (sink + duck);
+  }
   /** How far a point at height t (0 feet, 1 head) moves along \`right\`, in body heights. */
   float living(float t, float phase, float nerve, vec2 at, vec2 right, float up) {
     // Everyone has their own clock. Weight goes from foot to foot, never twice the same.
@@ -41,16 +92,16 @@ export const livingGlsl = `
   float doing(float base, float up, float phase, float nerve, float roar, float surge) {
     if (base > 3.5) return base;
     float own = phase * 41.7;
-    if (up > .5) {
+    if (up > .38) {
       // After a goal nearly all throw up their arms, and now and then one just stands and looks.
       float pick = dice(floor(time * (.42 + .3 * nerve) + own) + own);
-      if (roar > .18) return pick < .9 ? 1. : 2.;
+      if (roar > .18) return pick < .64 + .26 * roar ? 1. : 2.;
       // A near miss brings them to their feet, and a few cannot hold back their hands.
       return pick < .86 - .2 * surge ? 2. : 1.;
     }
     // In quiet spells one in thirty gets up, stretches or waves for a few seconds.
     float turn = time * (.050 + .035 * nerve) + own, slot = floor(turn);
-    if (dice(slot * 3.7 + own) > .89 && fract(turn) < .3) return dice(slot + own * 2.) > .25 ? 2. : 1.;
+    if (dice(slot * 3.7 + own) > .89 && fract(turn) < .3) return dice(slot + own * 2.) > .18 ? 2. : 1.;
     return base;
   }
   /** Metres that one cell of each row is tall. */

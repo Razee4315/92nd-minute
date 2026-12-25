@@ -23,8 +23,13 @@ for (const shape of Object.keys(formations) as (keyof typeof formations)[]) {
     m.players.filter((p) => !p.role).map((p) => p.number),
     [1, -1],
   )
-  assert.ok(m.players.every((p) => (p.team ? p.pos.x >= 52.5 : p.pos.x <= 52.5)))
+  // The taker alone may stand beyond halfway, facing the short option.
+  assert.ok(m.players.every((p) => p === m.holder || (p.team ? p.pos.x >= 52.5 : p.pos.x <= 52.5)))
+  assert.ok(Math.abs(m.holder.pos.distanceTo(m.ball.p.clone().setY(0)) - 0.56) < 0.001)
+  assert.ok(m.holder.face.dot(m.players[6].pos.clone().sub(m.holder.pos).normalize()) > 0.999)
+  const start = m.holder.pos.clone()
   m.press('pass')
+  assert.ok(m.holder.pos.distanceTo(start) < 0.001, 'no jump when the pass is pressed')
   tick(m, 0.5)
   assert.equal(m.stats[0].completed, 1)
   assert.equal(m.control, 6)
@@ -98,6 +103,14 @@ for (const speed of [12, 29]) {
   m.ball.p.set(103.36, 1.1, 0)
   m.ball.v.set(speed, 0, 0)
   tick(m, 1 / 90)
+  if (speed === 12) {
+    // It has travelled only 13 cm. The soft shot is still in front
+    // of the gloves, whereas the hard one has crossed their plane.
+    assert.equal(m.stats[1].saves, 0)
+    assert.equal(m.owner, -1)
+    tick(m, 1 / 90)
+  }
+  assert.ok(Math.abs(m.players[11].pos.x - m.ball.p.x - .41) < .002)
   assert.equal(m.stats[1].saves, 1)
   assert.equal(m.stats[0].target, 1)
   if (speed > 20) {
@@ -211,6 +224,8 @@ tackle.phase = 'play'
 tackle.owner = 16
 tackle.possession = 1
 tackle.holder.pos.set(52.68, 0, 0)
+tackle.active.pos.set(51.96, 0, 0)
+tackle.active.face.set(1, 0, 0)
 tackle.press('shot')
 tick(tackle, 0.12)
 assert.equal(tackle.owner, tackle.control)
@@ -229,8 +244,7 @@ assert.equal(penalty.restart, 'Penalty')
 assert.equal(penalty.stats[0].fouls, 1)
 for (const charging of [true, false]) {
   const spot = new Match()
-  spot.restart = 'Penalty'
-  spot.ball.p.set(94, R, 0)
+  spot['begin']('Penalty', 0, 94, 0)
   spot.timer = 8.95
   spot.press('pass')
   spot.press('through')
@@ -246,6 +260,8 @@ for (const charging of [true, false]) {
 }
 const offside = new Match()
 offside.phase = 'play'
+offside.holder.pos.set(51.96, 0, 0)
+offside.holder.face.set(1, 0, 0)
 offside.players[8].pos.set(98, 0, 0)
 offside.press('pass', { ...neutral, x: 1 })
 assert.equal(offside.offside.size, 0)
@@ -262,6 +278,7 @@ for (const blocked of [true,false]) {
   attack.phase='play'
   attack.held=1
   attack.holder.pos.set(92,0,0)
+  attack.holder.face.set(1,0,0)
   attack.ball.p.set(92.5,R,0)
   attack.players[13].pos.set(95,0,blocked?0:6)
   tick(attack,1/90)

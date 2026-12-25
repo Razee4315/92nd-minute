@@ -111,6 +111,7 @@ export function evaluateKick(
   out: KickKinematics,
   kickStyle = 0,
   strikeHeight?: number,
+  finish?: 'driven' | 'chip',
 ) {
   // Smooth anticipation & recovery envelope across passes (-0.112s), shots (-0.145s) and punts.
   const entry = smooth((k + 0.148) / 0.088)
@@ -151,7 +152,18 @@ export function evaluateKick(
   // A push pass has a shorter swing. Keep its speed through the ball by
   // shortening the time to full extension as well as the travel.
   const push = kickStyle === 0 && !isKeeper
-  const strikeU = Math.tanh(k / (push ? 0.056 : 0.068))
+  // A different arc length on each side of impact needs a different time
+  // constant. Set both from one instep speed so there is no stop at k=0.
+  const travel = finish === 'chip' ? (k < 0 ? 0.43 : 0.285)
+    : finish === 'driven' ? (k < 0 ? 0.74 : 0.49)
+    : push ? (k < 0 ? 0.49 : 0.36)
+    : kickStyle === 2 ? (k < 0 ? 0.735 : 0.52)
+      : kickStyle === 3 ? (k < 0 ? 0.69 : 0.465)
+        : kickStyle === 4 ? (k < 0 ? 0.65 : 0.195)
+          : k < 0 ? 0.8 : 0.54
+  const speed = finish === 'chip' ? 7.9 : finish === 'driven' ? 14.6
+    : push ? 7.6 : kickStyle === 2 ? 11.2 : kickStyle === 3 ? 11.6 : kickStyle === 4 ? 10.8 : 13.7
+  const strikeU = Math.tanh(k * speed / travel)
   const backPhase = clamp(-strikeU)
   const fwdPhase = clamp(strikeU)
   const load = smooth((-k + 0.008) / 0.138)
@@ -159,8 +171,8 @@ export function evaluateKick(
   // Hip-to-chest whip progression: leads hips just before impact, peaks in follow-through.
   const follow = 0.5 + 0.5 * Math.tanh((k + 0.014) / 0.072)
 
-  const backLift = backPhase * backPhase
-  const followLift = Math.pow(fwdPhase, 1.35)
+  const backLift = kickStyle === 4 ? backPhase * backPhase : Math.pow(backPhase, 2.52)
+  const followLift = Math.pow(smooth(k / (push ? 0.102 : 0.134)), 0.77)
   const plantStep = smooth((k + 0.155) / 0.085)
 
   let swingFwd: number
@@ -176,13 +188,38 @@ export function evaluateKick(
   let hipWhip = 1
   let volleyLift = 0
 
-  if (kickStyle === 1) {
+  if (finish === 'chip') {
+    // A short jab underneath the ball with a quick lift of the toes.
+    // The instep arrives with exactly the loft pose at k = 0.
+    swingFwd = scale * travel * strikeU
+    swingLat = scale * kickSign * (-0.025 + 0.09 * backPhase - 0.055 * followLift)
+    swingY = 0.132 + scale * (0.25 * backLift + 0.32 * smooth(k / 0.084))
+    swingPitch = -0.09 + 0.63 * backLift - 0.53 * fwdPhase
+    swingYaw = kickSign * (0.19 - 0.13 * fwdPhase + 0.09 * backPhase)
+    trunkLean = 0.08
+    trunkPitch = 0.07 - 0.16 * release
+    hipWhip = 0.64
+    dipScale = 0.88
+  } else if (finish === 'driven') {
+    // Punch through low with a locked ankle. Let the knee straighten
+    // and the toe rise only once the ball is well clear of the boot.
+    const unwind = smooth((k - 0.032) / 0.097)
+    swingFwd = scale * (travel * strikeU + 0.085 * unwind)
+    swingLat = scale * kickSign * (-0.025 + 0.105 * backPhase - 0.108 * followLift)
+    swingY = 0.143 + scale * (0.52 * backLift + 0.245 * followLift + 0.214 * unwind)
+    swingPitch = -0.09 + 1.06 * backLift + 0.18 * fwdPhase - 0.23 * unwind
+    swingYaw = kickSign * (0.03 - 0.095 * fwdPhase + 0.12 * backPhase)
+    trunkLean = 0.17
+    trunkPitch = 0.46 - 0.1 * release
+    hipWhip = 1.1
+    dipScale = 1.25
+  } else if (kickStyle === 1) {
     // Lace shot: deeper backswing, stronger plant-side lean, explosive follow-through.
-    swingFwd = scale * (k < 0 ? -0.87 * backPhase : 0.56 * fwdPhase)
-    swingLat = scale * kickSign * (-0.038 + 0.15 * backPhase - 0.175 * fwdPhase)
-    swingY = 0.143 + scale * (0.52 * backLift + 0.52 * followLift)
-    swingPitch = -0.21 + 1.24 * backPhase - 0.19 * fwdPhase
-    swingYaw = kickSign * (0.14 - 0.24 * fwdPhase + 0.06 * backPhase)
+    swingFwd = scale * travel * strikeU
+    swingLat = scale * kickSign * (-0.025 + 0.14 * backPhase - 0.17 * followLift)
+    swingY = 0.143 + scale * (0.61 * backLift + 0.57 * followLift)
+    swingPitch = -0.09 + 1.1 * backLift - 0.21 * fwdPhase
+    swingYaw = kickSign * (0.03 - 0.19 * fwdPhase + 0.16 * backPhase)
     plantFwd = scale * T.MathUtils.lerp(0.08, 0.27, plantStep)
     plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.228, plantStep)
     dipScale = 1.16
@@ -191,11 +228,11 @@ export function evaluateKick(
     hipWhip = 1.24
   } else if (kickStyle === 2) {
     // Loft / cross: slight lean back and sweeping under-ball scoop follow-through.
-    swingFwd = scale * (k < 0 ? -0.78 * backPhase : 0.54 * fwdPhase)
-    swingLat = scale * kickSign * (-0.04 + 0.21 * backPhase - 0.23 * fwdPhase)
-    swingY = 0.132 + scale * (0.44 * backLift + 0.55 * followLift)
-    swingPitch = -0.02 + 1.08 * backPhase - 0.36 * fwdPhase
-    swingYaw = kickSign * (0.36 - 0.38 * fwdPhase + 0.1 * backPhase)
+    swingFwd = scale * travel * strikeU
+    swingLat = scale * kickSign * (-0.025 + 0.18 * backPhase - 0.23 * followLift)
+    swingY = 0.132 + scale * (0.5 * backLift + 0.66 * followLift)
+    swingPitch = -0.09 + 1.02 * backLift - 0.36 * fwdPhase
+    swingYaw = kickSign * (0.19 - 0.38 * fwdPhase + 0.1 * backPhase)
     plantLat = scale * -kickSign * T.MathUtils.lerp(0.15, 0.22, plantStep)
     dipScale = 1.06
     trunkLean = 0.21 + 0.05 * follow
@@ -203,11 +240,11 @@ export function evaluateKick(
     hipWhip = 1.12
   } else if (kickStyle === 3) {
     // Finesse curl: angled whip-around follow-through across the body.
-    swingFwd = scale * (k < 0 ? -0.74 * backPhase : 0.46 * fwdPhase)
-    swingLat = scale * kickSign * (-0.052 + 0.195 * backPhase - 0.295 * fwdPhase)
-    swingY = 0.143 + scale * (0.42 * backLift + 0.47 * followLift)
-    swingPitch = -0.14 + 1.12 * backPhase - 0.22 * fwdPhase
-    swingYaw = kickSign * (0.48 - 0.58 * fwdPhase + 0.12 * backPhase)
+    swingFwd = scale * travel * strikeU
+    swingLat = scale * kickSign * (-0.025 + 0.2 * backPhase - 0.27 * followLift - 0.08 * fwdPhase)
+    swingY = 0.143 + scale * (0.54 * backLift + 0.51 * followLift)
+    swingPitch = -0.09 + 1.05 * backLift - 0.22 * fwdPhase
+    swingYaw = kickSign * (0.32 - 0.53 * fwdPhase + 0.1 * backPhase)
     plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.225, plantStep)
     dipScale = 1.08
     trunkLean = 0.28 + 0.06 * follow
@@ -219,16 +256,15 @@ export function evaluateKick(
     const rawH = strikeHeight !== undefined && Number.isFinite(strikeHeight) ? strikeHeight : 0.45
     const volleyH = T.MathUtils.clamp(rawH, 0.36, 1.35)
     const highRatio = clamp((volleyH - 0.38) / (1.15 - 0.38))
-    const backYDelta = T.MathUtils.lerp(0.14, -0.18, highRatio)
-    const followYDelta = T.MathUtils.lerp(0.24, 0.04, highRatio)
-    const backFwd = T.MathUtils.lerp(-0.62, -0.22, highRatio)
-    const fwdFollow = T.MathUtils.lerp(0.46, 0.16, highRatio)
-    swingFwd = scale * (k < 0 ? backFwd * backPhase : fwdFollow * fwdPhase)
+    const backYDelta = T.MathUtils.lerp(0.12, -0.38, highRatio)
+    const followYDelta = T.MathUtils.lerp(0.32, 0.1, highRatio)
+    swingFwd = scale * travel * strikeU
     // Open the leg on the way back, then return the instep to the ball.
-    swingLat = scale * kickSign * (0.115 + (0.2 + 0.24 * highRatio) * backPhase - 0.16 * fwdPhase)
+    const sweep = Math.tanh(k / 0.059)
+    swingLat = scale * kickSign * (0.115 - (0.18 + 0.128 * highRatio) * sweep)
     swingY = Math.max(0.16 * scale, volleyH + scale * (-0.07 + backYDelta * backLift + followYDelta * followLift))
-    swingPitch = -0.68 + T.MathUtils.lerp(0.92, 0.56, highRatio) * backPhase - 0.2 * fwdPhase
-    swingYaw = kickSign * (-0.27 - 0.16 * fwdPhase + 0.4 * backPhase)
+    swingPitch = -0.68 + T.MathUtils.lerp(1.02, 0.83, highRatio) * backPhase - 0.14 * fwdPhase
+    swingYaw = kickSign * (-0.27 - 0.31 * sweep)
     plantFwd = scale * T.MathUtils.lerp(0.02, 0.12, plantStep)
     plantLat = scale * -kickSign * T.MathUtils.lerp(0.155, 0.23 + 0.025 * highRatio, plantStep)
     dipScale = T.MathUtils.lerp(0.75, 0.58, highRatio)
@@ -238,25 +274,21 @@ export function evaluateKick(
     volleyLift = 0.6 + 0.4 * highRatio
   } else {
     // 0 (default / pass): crisp side-foot open-hip pass (preserves exact contact geometry & speed).
-    swingFwd = scale * (k < 0 ? -0.76 * backPhase : 0.45 * fwdPhase)
-    swingLat = scale * kickSign * (-0.045 + 0.165 * backPhase - 0.155 * fwdPhase)
-    swingY = 0.143 + scale * (0.42 * backLift + 0.43 * followLift)
-    swingPitch = -0.11 + 1.16 * backPhase - 0.24 * fwdPhase
-    swingYaw = kickSign * (0.39 - 0.34 * fwdPhase + 0.08 * backPhase)
+    swingFwd = scale * travel * strikeU
+    swingLat = scale * kickSign * (-0.025 + 0.135 * backPhase - 0.12 * followLift)
+    swingY = 0.143 + scale * (0.28 * backLift + 0.256 * followLift)
+    swingPitch = -0.09 + 0.75 * backLift - 0.14 * fwdPhase
+    swingYaw = kickSign * (0.39 - 0.3 * fwdPhase - 0.1 * backPhase)
   }
 
   if (push) {
-    swingFwd *= 0.83
-    swingY = 0.143 + (swingY - 0.143) * 0.62
-    swingPitch -= 0.26 * backPhase
-    swingYaw += kickSign * 0.16 * (1 - backLift) * (1 - followLift)
     hipWhip = 0.76
     trunkLean *= 0.78
     dipScale = 0.85
   }
   // Fold the knee as the foot descends, before locomotion takes over.
   if (k > 0.095 && kickStyle !== 4) {
-    const recoil = smooth((k - 0.095) / (push ? 0.155 : 0.21))
+    const recoil = smooth((k - 0.095) / (push || finish ? 0.155 : 0.21))
     swingFwd *= 1 - 0.66 * recoil
     swingLat *= 1 - 0.8 * recoil
     swingY += (0.16 - swingY) * recoil
