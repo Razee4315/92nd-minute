@@ -51,6 +51,11 @@ try {
       select.dispatchEvent(new Event('change'))
     }, tier)
     await p.waitForTimeout(2500)
+    if (process.env.PROFILE) {
+      await cdp.send('Profiler.enable')
+      await cdp.send('Profiler.setSamplingInterval', { interval: 200 })
+      await cdp.send('Profiler.start')
+    }
     const scriptBefore = await script()
     const sample = await p.evaluate(async seconds => {
       const { renderer } = await import('/src/stage.ts')
@@ -93,6 +98,14 @@ try {
     }, seconds)
     sample.scriptMs = +(((await script()) - scriptBefore) * 1000 / sample.frames).toFixed(2)
     console.log(JSON.stringify({ground,tier,seconds,...sample}))
+    if (process.env.PROFILE) {
+      // Where the processor's time goes: each function's own share, in microseconds a frame.
+      const { profile } = await cdp.send('Profiler.stop')
+      const own = new Map()
+      const names = new Map(profile.nodes.map((n) => [n.id, n.callFrame.functionName + ' ' + n.callFrame.url.split('/').pop().split('?')[0] + ':' + (n.callFrame.lineNumber + 1)]))
+      profile.samples.forEach((id, i) => own.set(names.get(id), (own.get(names.get(id)) ?? 0) + profile.timeDeltas[i]))
+      for (const [name, us] of [...own].sort((a, b) => b[1] - a[1]).slice(0, 45)) console.log('PROFILE', Math.round(us / sample.frames), name)
+    }
     assert.equal(sample.contextLost,false)
     assert.ok(sample.frames > 1)
     assert.deepEqual(errors, [])
