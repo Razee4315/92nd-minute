@@ -207,6 +207,8 @@ export type ContextHelpers = {
   shapeOf: (team: number) => AIShape
   isOffside: (p: AIPlayer, origin: V) => boolean
   exempt: boolean
+  /** Preference for earlier forward passes in the shortest formats. */
+  attackTempo?: number
 }
 
 function secondDeepestX(players: AIPlayer[], team: number, d: number): number {
@@ -296,7 +298,7 @@ function followPlay(
 
 /** The runner keeps his run for a while instead of handing it to whoever looks best this instant. */
 function pickRunner(
-  mind: Mind, players: AIPlayer[], holder: AIPlayer, team: number, d: number, oppLine: number, dice: Dice,
+  mind: Mind, players: AIPlayer[], holder: AIPlayer, team: number, d: number, oppLine: number, dice: Dice, tempo: number,
 ): number {
   const run = mind.runs[team]
   const was = run.who >= 0 ? players[run.who] : null
@@ -325,7 +327,7 @@ function pickRunner(
   const p = players[id]
   const { direct, width } = mind.style[team]
   run.kind = (['behind', 'short', 'across', 'drag'] as const)[
-    weighted([0.4 + 0.24 * direct, 0.2, 0.22, 0.04 + 0.14 * width], dice.roll())]
+    weighted([0.4 + 0.24 * direct + 0.35 * tempo, 0.2, 0.22, 0.04 + 0.14 * width], dice.roll())]
   run.start = mind.now
   run.go = -1
   run.held = false
@@ -333,6 +335,9 @@ function pickRunner(
     : run.kind === 'short' ? 0.9 + 0.35 * dice.roll()
       : run.kind === 'across' ? 1.2 + 0.4 * dice.roll()
         : 1.6 + 0.6 * dice.roll()
+  // Signal the diagonal run earlier. The runner still checks the
+  // offside line and uses his normal acceleration and stride.
+  run.wait *= 1 - 0.3 * tempo
   run.until = mind.now + run.wait + (run.kind === 'drag' ? 0.5 : 2.5) + 0.7 * dice.roll()
   const away = p.pos.z >= holder.pos.z ? 1 : -1
   if (run.kind === 'short') {
@@ -522,7 +527,7 @@ export function buildTacticalContext(
       // when there is space behind the defense and the carrier is past their own box.
       if (carrierDist < 78 && spaceBehindLine > 9) {
         let bestRunScore = -Infinity
-        if (mind) runner[team] = pickRunner(mind, players, holder, team, d, oppLine, dice!)
+        if (mind) runner[team] = pickRunner(mind, players, holder, team, d, oppLine, dice!, helpers.attackTempo ?? 0)
         else for (const p of players) {
           if (p.sentOff || p.team !== team || p.i === holder.i || p.role < 7) continue
           const ahead = (p.pos.x - holder.pos.x) * d
@@ -1047,7 +1052,12 @@ export function computeOffBallTarget(
       // Keep genuine width on weak side to stretch the back four for diagonal switches!
       const wingSide = p.role === 8 ? -d : d
       const oppositeSide = ballPos.z * wingSide < 0
-      if (oppositeSide) z = wingSide * 25.0
+      if (oppositeSide) {
+        // Offer the early switch, then tuck into the far channel while
+        // the carrier advances. Leave the touchline for an overlap.
+        const tuck = (helpers.attackTempo ?? 0) * smooth((fromGoal - 48) / 21)
+        z = wingSide * (25 - 12 * tuck)
+      }
       x = Math.min(97, x + 3.5)
     } else if (shape === '3-5-2' && (p.role === 4 || p.role === 8)) {
       // Wingbacks hold high width in possession.
@@ -1367,7 +1377,7 @@ export function selectReceiver(
       const pingPongPenalty = r.i === prevPasser && timeSincePass < 4.0 && !wallRun ? 7.5 : 0
       const wallPassBonus = wallRun && forward > 1.5 && laneBlock < 2.2 ? 4.5 : 0
       score +=
-        cap(forward, -12, 24) * 0.24 +
+        cap(forward, -12, 24) * (0.24 + 0.18 * (helpers.attackTempo ?? 0)) +
         wallPassBonus -
         laneBlock -
         receiverPressure * 0.75 -
@@ -1771,16 +1781,16 @@ function finishChoice(
       const depth = x * goalDir.x + z * goalDir.z
       return depth > -0.3 && depth < 6.5 && Math.abs(x * goalDir.z - z * goalDir.x) < 2.3
     })
-    if (clear && keeperOut < 4 && range < 29 &&
+    if (clear && keeperOut < 4 && range < 24 &&
       (pressure > 2.2 || p.vel.dot(goalDir) > 3.6)) return { type: 'hold' }
 
     // Use the actual diagonal range. Decide how far he trusts himself
     // once per possession, then respond to pressure and the sight line.
     // A long shot should come from a good look or an exposed keeper.
     const rushed = smooth((3.1 - pressure) / 2)
-    const trust = 18.5 + 0.64 * (intent.shootFrom - 20) + 4 * (intent.appetite - 0.5)
+    const trust = 21.5 + 0.72 * (intent.shootFrom - 20) + 3.5 * (intent.appetite - 0.5)
     const stretch = 3 * smooth((keeperOut - 3) / 3) + 1.3 * smooth((pressure - 2) / 3)
-    const cost = 2 * rushed + 2.6 * (1 - facing) + (blocked ? 2.4 : 0)
+    const cost = 1.35 * rushed + 1.65 * (1 - facing) + (blocked ? 2.4 : 0)
     if (range > trust + stretch - cost) return null
   }
   const sure = (distToGoal < 11 && wide < 7) || range < intent.shootFrom
@@ -1975,6 +1985,7 @@ export function chooseAIDecision(
   const idea = mind ? mind.ideas[p.team] : null
   const style = mind ? mind.style[p.team] : null
   const line = mind ? secondDeepestX(players, 1 - p.team, helpers.dir(1 - p.team)) : 0
+  const tempo = helpers.attackTempo ?? 0
   // Look up before committing to a speculative strike. A square ball
   // across the box or an onside forward in space is often the finish.
   const range = Math.hypot(distToGoal, p.pos.z)
@@ -2103,7 +2114,7 @@ export function chooseAIDecision(
   // --- OPEN PLAY: 3. INCISIVE THROUGH BALL ---
   // Require composure and avoid blind long balls from own defensive third against a settled block.
   const settledOwnThird = distToGoal > 68 && defendersBehind >= 6
-  if (distToGoal > 15 && distToGoal < 76 && held > 0.56 && !settledOwnThird) {
+  if (distToGoal > 15 && distToGoal < 76 && held > 0.56 - 0.15 * tempo && !settledOwnThird) {
     let bestThroughId = -1
     let bestThroughScore = -Infinity
     const late = mind ? lookedUp(dice!) : 0
@@ -2113,7 +2124,7 @@ export function chooseAIDecision(
     if (run && run.who >= 0 && run.called === p.i) {
       const r = players[run.who]
       // He holds it until his man is level with the last defender, as he sees it. Then it goes, on time or not.
-      if (time - run.calledAt < 2.1 && pressure > 1.2 && seenBeyond(r, line, p.pos.x, d, late) < 0) return { type: 'hold' }
+      if (time - run.calledAt < 2.1 - 0.85 * tempo && pressure > 1.2 && seenBeyond(r, line, p.pos.x, d, late) < 0) return { type: 'hold' }
       run.called = -1
       if (!r.sentOff && r.stun <= 0 && gap(r.pos, p.pos) < 40 && laneDanger(p.pos, r.pos, p.team, players).laneBlock < 9)
         return { type: 'kick', action: 'through', dir: r.pos.clone().sub(p.pos).setY(0).normalize(), power: weight(profile, dice!) + 0.04, targetId: r.i }
@@ -2158,7 +2169,7 @@ export function chooseAIDecision(
     }
     // How sharp his eye is, and how much the side wants it forward.
     const wanted = intent && idea && style
-      ? (profile.throughThreshold - 3 * (style.direct - 0.5) + (idea.kind === 'direct' ? -2 : idea.kind === 'patient' && time < idea.until ? 2.5 : 0)) / intent.vision
+      ? (profile.throughThreshold - 2.5 * tempo - 3 * (style.direct - 0.5) + (idea.kind === 'direct' ? -2 : idea.kind === 'patient' && time < idea.until ? 2.5 : 0)) / intent.vision
       : profile.throughThreshold
     if (bestThroughId >= 0 && bestThroughScore >= wanted) {
       const r = players[bestThroughId]
@@ -2245,7 +2256,7 @@ export function chooseAIDecision(
       !composureHold &&
       (intent.wantsPass ||
         pressure < profile.pressureTrigger * nerve ||
-        held > profile.maxCarryTime * intent.tempo ||
+        held > profile.maxCarryTime * intent.tempo * (1 - 0.25 * tempo) ||
         (frontBlocked && !intent.takesOn && held > 1.25 * intent.tempo))
     if (!mustGive) return { type: 'hold' }
   }
@@ -2322,7 +2333,7 @@ export function chooseAIDecision(
       distToGoal > 16 &&
       (r.pos.x - p.pos.x) * d > 1.5 &&
       gap(r.pos, p.pos) < 19 &&
-      (dice && mind ? dice.roll() < 0.12 + 0.3 * skillOf(p).flair : Math.abs(chance) < 0.28)
+      (dice && mind ? dice.roll() < 0.12 + 0.3 * skillOf(p).flair + 0.23 * tempo : Math.abs(chance) < 0.28)
     return {
       type: 'kick',
       action: 'pass',

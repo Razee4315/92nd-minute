@@ -600,6 +600,8 @@ export class Match {
   private assistTime = -99
   private shotOrigin = new V()
   private shotSpeedMps = 0
+  /** Extra time before the keeper sees the flight past a screening player. */
+  private screenedFor = 0
   private redirected: { by: number; keeper: boolean } | null = null
   private shotType: ShotType = 'normal'
   private shotCurve = 0
@@ -1203,8 +1205,14 @@ export class Match {
       if (next !== this.mentality[team]) this.setMentality(team, next)
     }
   }
+  /** With only one or two minutes per half, teams accept earlier
+   * opportunities to go forward. Movement and tackles keep their pace. */
+  private get attackTempo() {
+    return this.minutes < 6 ? (6 - this.minutes) / 4 : 0
+  }
   private contextHelpers(): ContextHelpers {
     this._helpers.exempt = this.exempt
+    this._helpers.attackTempo = this.attackTempo
     return this._helpers
   }
   substitute(slot: number, number: number) {
@@ -1592,7 +1600,7 @@ export class Match {
    * lastShot stays intact for the dead-ball camera and the match review. */
   private endAttempt() {
     this.redirected = null
-    this.shotSpeedMps = this.shotCurve = 0
+    this.shotSpeedMps = this.shotCurve = this.screenedFor = 0
     this.shotType = 'normal'
     this.shotWasStar = false
     this.shotFromSet = null
@@ -1611,6 +1619,25 @@ export class Match {
     this.offsideCall = { i: p.i, name: p.name, line: this.offsideLine, x: p.pos.x, z: p.pos.z, by, at: this.time }
     const passer = this.prevPasser >= 0 && this.players[this.prevPasser].team === p.team ? this.prevPasser : -1
     this.stop('Offside', 1 - p.team, p.pos.x, p.pos.z, 'offside', p.i, passer, `${p.name}, ${by < 0.3 ? 'by a boot' : `${by.toFixed(1)} m`}`)
+  }
+  /** A player on the sight line hides the boot and first part of the
+   * flight. Measure this at the kick, before the defenders break away.
+   * A second player on the same line does not double the delay. */
+  private sightDelay(shooter: Footballer, from: V) {
+    const keeper = this.players[(1 - shooter.team) * 11]
+    const dx = keeper.pos.x - from.x, dz = keeper.pos.z - from.z
+    const distance = Math.hypot(dx, dz)
+    if (distance < 12) return 0
+    let screen = 0
+    for (const q of this.players) {
+      if (q === shooter || !q.role || q.sentOff || q.fall || q.slide) continue
+      const x = q.pos.x - from.x, z = q.pos.z - from.z
+      const ahead = (x * dx + z * dz) / distance
+      if (ahead < 0.5 || ahead > distance - 1.2) continue
+      const lateral = Math.abs(x * dz - z * dx) / distance
+      screen = Math.max(screen, smooth((0.67 - lateral) / 0.52))
+    }
+    return screen * 0.14
   }
   private computeShotXG(
     shooter: Footballer,
@@ -2449,6 +2476,7 @@ export class Match {
       this.shotCurve = k.curve
       this.shotWasStar = this.star
       this.shotFromSet = k.fromSet ?? null
+      if (!k.fromSet) this.screenedFor = this.sightDelay(this.holder, k.spot)
       this.lastShot = { by: this.owner, at: this.time, end: '', other: -1 }
       this.misread = this.variation ? this.bell() * [0.36, 0.26, 0.16][this.difficulty] : 0
       this.guess = 0
@@ -4177,7 +4205,12 @@ export class Match {
           const seen = this.shotFromSet === 'Free kick' && this.shot
             ? smooth((this.time - this.strikeAt - 0.42) / 0.36) : 1
           if (this.shotFromSet === 'Free kick') gkPace = 0.9 + (3 + 12 * profile.keeperWindowDelta) * seen
-          if (dt >= diveWindow && dt < 0.8 + 0.25 * gkLongRange) {
+          // A long flight buys time to read the ball. It shouldn't
+          // also give an immediate, perfect side-step at foot contact.
+          const openStrike = this.shot && !this.shotFromSet && this.shotType !== 'header'
+          const delay = 0.135 + this.screenedFor - profile.keeperWindowDelta
+          const read = openStrike ? 1 - gkLongRange * (1 - smooth((this.flight - delay) / 0.13)) : 1
+          if (dt >= diveWindow && dt < 0.8 + 0.25 * gkLongRange && read > 0.01) {
             const predicted = b.z + dt * this.ball.v.z + 0.5 * effCurveZ * dt * dt * seen * seen + this.misread * smooth((dt - diveWindow) / 0.25)
             // He gathers himself for the side it is going to: the picture needs to know before the dive begins.
             const aside = predicted - p.pos.z
@@ -4185,7 +4218,7 @@ export class Match {
               p.diveDue = dt
               p.diveFull += (cap((aside * -d) / 1.9, -1, 1) - p.diveFull) * Math.min(1, h * 10)
             }
-            target.z += (cap(predicted, -3.35, 3.35) - target.z) * (0.13 + 0.24 * gkLongRange) * seen
+            target.z += (cap(predicted, -3.35, 3.35) - target.z) * (0.13 + (openStrike ? 0.12 : 0.24) * gkLongRange) * seen * read
           }
           // Still on the ground from the last one, all he can do is get a hand to what comes close.
           const up2 = p.recovery < 0 ? 1 : riseAt(Math.abs(p.saveReach), p.recovery)
@@ -6338,8 +6371,10 @@ export class Match {
       const strict = this.scenes && this.difficulty > 0 && !this.auto
       const overdue = !cpu && this.holder.holding && this.held > 8 && !strict
       const busy = !this.holder.role && this.holder.recovery >= 0 && this.holder.recovery < 0.85
-      if (this.dice && !this.holder.holding)
+      if (this.dice && !this.holder.holding) {
         minHold = holdFor(this.holder, minHold, this.players, difficultyProfile(this.difficulty, this.holder.team, this.auto), this.dice)
+        if (cpu && this.holder.role) minHold *= 1 - 0.2 * this.attackTempo
+      }
       // The ball becomes his when it touches him, a moment later than when he first had it in reach.
       if (!this.holder.holding) minHold -= 0.13
       // The count begins once he is on his feet with it.
