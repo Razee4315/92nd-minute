@@ -191,7 +191,7 @@ function lowestStud(body: Body, foot: number, support: V[]) {
 }
 
 export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean,
-  previous: LegFrame, limit: number, support: V[]) {
+  previous: LegFrame, limit: number, support: V[], airborneStrike = false) {
   const hip = leg[j], foot = hip + 2
   const ankleNear = body.pos(foot).distanceToSquared(ball) <= .57 ** 2
   const kneeNear = ball.y > .25 && body.pos(hip + 1).distanceToSquared(ball) < .34 ** 2
@@ -224,6 +224,9 @@ export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball:
       gap = knee
     } else gap = probe(body, patch, ball)
   }
+  // A hard volley already compensates for the compressed football.
+  // Rescue a real miss without undoing that built-in contact depth.
+  if (airborneStrike && gap < .005 && floorLimit === -Infinity) return
   if (floorLimit === -Infinity && (gap > (playing ? .23 : 0) || Math.abs(gap) < .002)) return
   let floor = lowestStud(body, foot, support)
   for (let iteration = 0; iteration < 6; iteration++) {
@@ -444,18 +447,27 @@ export function riseToBall(body: Body, surface: ReceivingSurface, j: number, bal
     // Sliding the hips a little sideways avoids pushing the ankle
     // underground and then unfolding the knee again to clear it.
     const ankle = body.pos(leg[j] + 2)
-    tmp.copy(normal)
-    if (gap * normal.y < 0) tmp.y *= clamp((ankle.y / body.scale - .145) / .095, .08, 1)
     // A high trap can finish on the toes. A low ricochet needs room
     // sideways to let the ball clear the knee while the studs stay put.
     const height = ball.y - body.at.y
     const reach = height > 1.04 && normal.y > .15 ? .115 : .064
     const give = height < .75 && ankle.y < .27 * body.scale ? .115 : .07
-    tmp.multiplyScalar(gap / Math.max(.18, normal.dot(tmp))).clampLength(0, gap < 0 ? give : reach)
-    tmp.multiplyScalar(weight / body.scale)
-    tmp.applyQuaternion(inverse.copy(body.turnQ).conjugate())
-    body.hips.add(tmp)
-    body.moved()
+    let room = (gap < 0 ? give : reach) * weight
+    let distance = gap
+    for (let pass = 0; pass < 3; pass++) {
+      tmp.copy(normal)
+      if (distance * normal.y < 0) tmp.y *= clamp((ankle.y / body.scale - .145) / .095, .08, 1)
+      tmp.multiplyScalar(distance * weight / Math.max(.18, normal.dot(tmp))).clampLength(0, room)
+      room -= tmp.length()
+      tmp.applyQuaternion(inverse.copy(body.turnQ).conjugate())
+      body.hips.addScaledVector(tmp, 1 / body.scale)
+      body.moved()
+      // On a bent knee the nearest triangle can change as the hips
+      // move. Clear any remaining overlap within the same travel budget.
+      if (gap >= 0 || weight < .95 || room < .001 || pass === 2) break
+      distance = probe(body, patch, ball)
+      if (distance >= -.001) break
+    }
     body.reach(planted, supporting, pole)
     body.setWorld(foot, orientation)
   }

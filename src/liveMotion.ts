@@ -3007,6 +3007,13 @@ export function animateLive(
       }
     }
     if (recovery >= 0 || drive > 0.01 || tossing > 0.01) meeting = 0
+    if (live.holding && s.caught >= 0 && s.caught < .4 && s.catchHeight < .41 &&
+        s.diveSize <= .14 && dived < .08 && drive <= .01 && tossing <= .01) {
+      // Keep the wrists with the ball as it leaves the turf. A short
+      // recovery changes the goalkeeper's balance, not his grip.
+      s.saveAt.subVectors(live.ballTarget ?? live.watch, live.at)
+      meeting = toGloves = 1 - smooth((s.caught - .29) / .11)
+    }
     if (live.saveContact && recovery < 0) {
       // At a parry the outgoing velocity is already away from the keeper.
       // Keep the target on the actual sweep intersection for this frame.
@@ -3085,7 +3092,7 @@ export function animateLive(
   }
   const scoop = Math.max(runningScoop, 1 - smooth((s.saveAt.y - .25) / .39)) * (1 - dived) *
     Math.max(toGloves, live.holding && s.caught >= 0 ? 1 - smooth(s.caught / .18) : 0)
-  if (scoop > .01 && s.caught < .18) {
+  if (scoop > .01 && s.caught < .35) {
     const target = aux.copy(live.at).add(s.saveAt)
     const reach = Math.min(target.distanceTo(body.pos(arm[0] + 1)), target.distanceTo(body.pos(arm[1] + 1)))
     const low = cap(reach - (body.upper + body.fore) * scale - .107, 0, .19) * scoop
@@ -3386,7 +3393,7 @@ export function animateLive(
     // A pass hit from chest height can be at the very end of the
     // leg's arc. Match the ball to the outer toe after the IK pass.
     if (contactArc && Math.abs(k) < .001 && live.watch && live.watch.y > .8 && rig.receiving && dt > 0)
-      seatBoot(body, rig.receiving, j, live.watch, true, limb, 40 * dt, feet[j].support)
+      seatBoot(body, rig.receiving, j, live.watch, true, limb, 40 * dt, feet[j].support, true)
     if (dt > 0 && !jumped && dt < 0.06 && !contactArc) {
       const maxTurn = 40 * dt
       const threshold = Math.cos(maxTurn * .5)
@@ -4269,7 +4276,9 @@ function keep(
   }
   s.expect = jumped ? 0 : s.expect + ((soon < 0.32 ? 1 - smooth(soon / 0.32) : 0) - s.expect) * ease(dt, 0.04)
   const held = s.caught >= 0 && s.diveSize < 0.3 ? 1 - smooth((s.caught - 1.05) / 0.35) : 0
-  const lowGather = (1 - smooth((s.catchHeight - .35) / .31)) * smooth((s.expect - .25) / .4)
+  const stayLow = live.holding && live.watch && s.diveSize <= .14 && s.caught < .36
+    ? (1 - smooth((live.watch.y - .24) / .54)) * (1 - smooth((s.caught - .23) / .13)) : 0
+  const lowGather = (1 - smooth((s.catchHeight - .35) / .31)) * Math.max(stayLow, smooth((s.expect - .25) / .4))
   const w = Math.max(held, s.caught < 0 ? s.expect : 0) * Math.max(calm, lowGather) * share * (1 - full)
   if (w > 0.002) {
     const at = s.catchHeight / scale

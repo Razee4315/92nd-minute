@@ -4529,13 +4529,16 @@ export class Match {
             this.distance(1 - p.team, b.x) <= 16.5 &&
             Math.abs(b.z) <= 20.16
           ) {
-            const reach = rushing ? 1 : 0.76
-            if (!rushing && p.recovery < 0) {
+            const reach = rushing ? .82 : .76
+            if (p.recovery < 0) {
               // Start getting down before the ball arrives. A sprinting
               // player covers more than the entire reach in 0.16 s.
               // Use the carrier's movement between boot touches, but
               // check the *actual* ball again before closing the gloves.
-              const lead = smotherSeconds + 0.5 * h
+              // Start early enough that the ball is still in front of
+              // his shoulders at the bottom of the crouch. A manual
+              // rush changes his closing speed, never his arm length.
+              const lead = smotherSeconds + (rushing ? .02 : .044) + 0.5 * h
               const dx = b.x - p.pos.x + (this.holder.vel.x - p.vel.x) * lead
               const dz = b.z - p.pos.z + (this.holder.vel.z - p.vel.z) * lead
               const committed = this.time - this.wentDown[p.team] < 0.28
