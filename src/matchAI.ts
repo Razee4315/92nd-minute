@@ -943,6 +943,14 @@ export function computeOffBallTarget(
   // Some sides defend higher up than others, and a back line steps out when the ball goes back.
   const style = mind ? mind.style[p.team] : null
   const lift = style && !own ? 5 * (style.press - 0.5) : 0
+  // A compact midfield makes the early press viable, at the cost of
+  // space for a diagonal run behind it. Drop back as the attack enters
+  // the defensive third. A side set to counter keeps its deeper block.
+  const direct = helpers.attackTempo === 1
+  if (direct && !own && mentality !== 'counter' && p.role <= 7) {
+    const push = p.role <= 4 ? 12 : 5
+    x += push * smooth((fromGoal - 22) / 24) * (mentality === 'press' ? 0.55 : 1)
+  }
   const stepOut = mind && !own && fromGoal > 30 && time - mind.step[p.team] < 1.2 ? 2.5 : 0
   x = cap(x + depth + lift, 5, 98)
 
@@ -1056,7 +1064,7 @@ export function computeOffBallTarget(
         // Offer the early switch, then tuck into the far channel while
         // the carrier advances. Leave the touchline for an overlap.
         const tuck = (helpers.attackTempo ?? 0) * smooth((fromGoal - 48) / 21)
-        z = wingSide * (25 - 12 * tuck)
+        z = wingSide * (25 - (direct ? 16 : 12) * tuck)
       }
       x = Math.min(97, x + 3.5)
     } else if (shape === '3-5-2' && (p.role === 4 || p.role === 8)) {
@@ -1074,6 +1082,16 @@ export function computeOffBallTarget(
       x = Math.min(97.5, x + 7)
     }
 
+    if (direct && holder && p.role >= 7 && fromGoal > 46 && mentality !== 'counter') {
+      // A second runner attacks the far channel while the first draws
+      // his marker toward the ball. Check the last line below.
+      const side = Math.sign(holder.pos.z || -z || 1)
+      if (z * side < 0 && Math.abs(z) < 23) {
+        const arrive = smooth((fromGoal - 46) / 24)
+        z = MathUtils.lerp(z, -side * 6, arrive)
+        x = Math.min(97, x + 8 * arrive)
+      }
+    }
     if (mind && holder && p.role > 7) {
       // Forwards play on the shoulder of the last man, so that there is somebody to run in behind.
       const last = Math.min(d > 0 ? oppLineX : 105 - oppLineX, fromGoal + 40)
@@ -2108,6 +2126,24 @@ export function chooseAIDecision(
       const r = players[bestCrossTarget]
       const crossDir = r.pos.clone().sub(p.pos).setY(0).normalize()
       return { type: 'kick', action: 'lob', dir: crossDir, power: dice && mind ? 0.6 + 0.14 * dice.roll() : 0.66, targetId: bestCrossTarget }
+    }
+  }
+
+  // In a one-minute half an unmarked runner is worth releasing now.
+  // A checked run gets the ball to feet. A forward already moving
+  // beyond the midfield line gets space to run onto the pass.
+  if (intent && tempo === 1 && held > 0.2 && distToGoal > 25 && distToGoal < 79) {
+    const id = pickMate(p, players, helpers, dice!, 3.5, 2.5, (q, dist, toGoal, forward) => {
+      if (q.role < 5 || forward < 8 || dist > 31 || Math.abs(q.pos.z) > 24 ||
+          Math.hypot(toGoal, q.pos.z) > range - 7) return -Infinity
+      return 0.32 * forward + 0.6 * q.vel.x * d - 0.11 * Math.abs(q.pos.z)
+    })
+    if (id >= 0) {
+      const runner = players[id]
+      const through = runner.vel.x * d > 2.7 && helpers.distance(p.team, runner.pos.x) > 13
+      const play = playTo(p, runner, through ? 'through' : 'pass', weight(profile, dice!) + 0.04)
+      play.giveAndGo = !through && p.role >= 6 && gap(runner.pos, p.pos) < 20
+      return play
     }
   }
 

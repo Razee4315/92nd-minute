@@ -1252,6 +1252,10 @@ export class Match {
     for (const p of this.players) {
       if (p.sentOff) continue
       let [x, z] = this.base(p)
+      // The two-minute sides start closer to midfield. Preserve the
+      // formation, centre-circle clearance and the two kickoff players.
+      if (this.minutes === 2 && p.role && x < 40)
+        x += x < 27 ? 11 : 5
       if (p.team === team && p.role === 9) {
         x = 51.96
         z = 0
@@ -6150,7 +6154,27 @@ export class Match {
   private get promising() {
     if (!this.scenes) return false
     const p = this.holder
-    return p ? p.role > 0 && this.distance(p.team, p.pos.x) < 24 : this.time < this.cornerUntil
+    if (p) return p.role > 0 && this.distance(p.team, p.pos.x) < 24
+    if (this.time < this.cornerUntil) return true
+    // The carrier has released the final pass. While it is in flight
+    // there is no holder, so keep the same grace period for a playable
+    // delivery into the box. A later pass cannot start a new period.
+    const target = this.players[this.target], spot = this.passSpot
+    const over = this.elapsed - this.halfEnd
+    if (!this.intendedPass || !spot || !target?.role || target.sentOff ||
+        target.team !== this.kickerTeam || this.offside.has(target.i) ||
+        (this.lastDelivery !== 'pass' && this.lastDelivery !== 'through') ||
+        this.time - this.strikeAt < over - 1e-6) return false
+    const depth = this.distance(target.team, spot.x)
+    if (depth < 0 || depth > 16.5 || Math.abs(spot.z) > 20.16) return false
+    const { p: ball, v } = this.ball
+    const dx = spot.x - ball.x, dz = spot.z - ball.z
+    const speed = Math.hypot(v.x, v.z), toward = dx * v.x + dz * v.z
+    if (toward <= 0 || speed < 2 || ball.y > 1.5 || v.y > 4) return false
+    const arrival = toward / (speed * speed)
+    const miss = Math.abs(dx * v.z - dz * v.x) / speed
+    return arrival <= Math.min(1.2, 3 - over) && miss < 1.2 &&
+      gap(target.pos, spot) < 1.8 + 7 * arrival && target.stun < arrival + 0.2
   }
   private checkTime() {
     if (this.elapsed < this.halfEnd) return false
@@ -6349,6 +6373,7 @@ export class Match {
       let minHold: number
       if (this.holder.holding) {
         minHold = this.scenes ? 1.9 + 0.9 * Math.abs(wobble(this.strikeAt * 1.7, this.holder.i)) : this.fullLength ? 1.85 : 1.65
+        if (this.minutes === 2 && cpu) minHold *= 0.62
       } else if (this.fullLength) {
         minHold = fullLengthHoldDelay(
           this.holder,

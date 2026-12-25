@@ -163,4 +163,149 @@ for (const goalZ of [-2.9, 2.9]) for (const z of [-7, 0, 7]) for (const hz of [3
   assert.ok(Math.abs(m.hit.y - 1.3) < 0.33)
   cases++
 }
+// A grounded final ball struck before time can reach an onside
+// forward. Both halves share the same upper limit for the entire move.
+for (const half of [1, 2]) {
+  const d = half === 1 ? 1 : -1
+  const end = half === 1 ? 'interval' : 'full'
+  const x = (depth: number) => (d > 0 ? 105 : 0) - d * depth
+  const finalBall = () => {
+    const m = new Match(2)
+    m.half = half
+    m.scenes = true
+    m.addedMinutes = 1
+    m.phase = 'play'
+    m.time = 80
+    m.elapsed = m.halfEnd - 0.005
+    m.owner = -1
+    m.lastTouch = 6
+    m.possession = m['kickerTeam'] = 0
+    m.target = m.control = 9
+    m['intendedPass'] = true
+    m['prevPasser'] = 6
+    m.stats[0].passes = 1
+    m['flight'] = 0.24
+    m.strikeAt = m['lastPassTime'] = m.time - m['flight']
+    m.lastDelivery = 'through'
+    for (const q of m.players) q.pos.set(52.5, 0, q.i - 10)
+    m.active.pos.set(x(10), 0, 0)
+    m.active.face.set(-d, 0, 0)
+    m.ball.p.set(x(17), R, 0)
+    m.ball.v.set(14 * d, 0, 0)
+    m['passSpot'] = new V(x(10), 0, 0)
+    return m
+  }
+  const chance = finalBall()
+  for (let i = 0; i < 60 && chance.owner < 0 && chance.phase === 'play'; i++) chance.tick(1 / 60)
+  assert.equal(chance.owner, 9)
+  assert.equal(chance.phase, 'play')
+  assert.equal(chance.stats[0].completed, 1)
+  chance.press('shot')
+  chance.release()
+  for (let i = 0; i < 120 && chance.phase === 'play'; i++) chance.tick(1 / 60)
+  assert.equal(chance.stats[0].goals, 1)
+  cases++
+  const waited = finalBall()
+  waited.lastDelivery = 'pass'
+  waited.tick(1 / 60)
+  assert.equal(waited.phase, 'play')
+  for (let i = 0; i < 190 && waited.phase === 'play'; i++) waited.tick(1 / 60)
+  assert.equal(waited.phase, end)
+  assert.ok(waited.elapsed <= waited.halfEnd + 3.02)
+  cases++
+  for (const scenario of ['offside', 'midfield', 'lob', 'moving away', 'no runner', 'late', 'expired']) {
+    const m = finalBall()
+    if (scenario === 'offside') m.offside.add(m.target)
+    if (scenario === 'midfield') m['passSpot']!.x = x(21)
+    if (scenario === 'lob') m.lastDelivery = 'lob'
+    if (scenario === 'moving away') m.ball.v.x *= -1
+    if (scenario === 'no runner') m.active.pos.z = -21
+    if (scenario === 'late') m.elapsed = m.halfEnd + 0.5
+    if (scenario === 'expired') {
+      m.elapsed = m.halfEnd + 2.9
+      m.strikeAt -= 3
+    }
+    m.tick(1 / 60)
+    assert.equal(m.phase, end, scenario)
+    cases++
+  }
+}
+
+// Controlled shooting at 60 Hz through the same press, placement and
+// release path as a human player. Aim at both corners, retain a
+// real keeper and optionally add a defender who can also make a block.
+// npm run test:scoring -- --range runs all 360 shots.
+const fullRange = process.argv.includes('--range')
+const finishes = [
+  ['tap', 0.05, 0, -1, 'normal'],
+  ['placed-low', 0.76, 3.05, 0.5, 'normal'],
+  ['placed-high', 0.76, 3.05, 2.02, 'normal'],
+  ['driven', 0.8, 3.05, 0.42, 'driven'],
+  ['curl', 0.72, 3.05, 1.95, 'finesse'],
+] as const
+const results = []
+for (const screen of fullRange ? [false, true] : [false]) {
+  for (const depth of fullRange ? [12, 16, 19, 22, 25, 28] : [19, 22]) {
+    for (const z of [0, 7, -7]) for (const side of [1, -1]) {
+      for (const [kind, power, az, ay, style] of finishes) {
+        if (!fullRange && kind !== 'tap' && kind !== 'driven') continue
+        const m = new Match(4, 1, '4-3-3', false, false, 15.412 + z + 0.2 * depth + side)
+        m.phase = 'play'
+        m.time = 7
+        m.owner = m.lastTouch = m.control = 9
+        m.possession = 0
+        m.held = 0.9
+        const p = m.holder, keeper = m.players[11]
+        for (const q of m.players) {
+          q.pos.set(45, 0, q.team ? 28 : -28)
+          q.vel.setScalar(0)
+          if (q.role && q !== p) q.stun = 8
+        }
+        p.pos.set(105 - depth, 0, z)
+        p.face.set(depth, 0, -z).normalize()
+        keeper.pos.set(103.35, 0, z * 0.2)
+        keeper.face.set(-depth, 0, z).normalize()
+        keeper.height = 1.2
+        m.ball.p.copy(p.pos).addScaledVector(p.face, 0.51).setY(R)
+        m.ball.v.setScalar(0)
+        if (screen) {
+          const q = m.players[15]
+          q.pos.set(p.pos.x + depth * 0.38, 0, z * 0.62 + keeper.pos.z * 0.38)
+          q.stun = 0
+        }
+        m.press('shot', neutral, style)
+        m.charge = m.time - power * chargeSeconds
+        if (az) m.placeShot(az * side, ay)
+        m.release()
+        for (let i = 0; i < 140 && m.phase === 'play'; i++) {
+          m.tick(1 / 60, neutral)
+          if (m.lastShot.end === 'save' || m.lastShot.end === 'block') break
+        }
+        const outcome = m.stats[0].goals ? 'goal' : m.lastShot.end || 'other'
+        assert.equal(m.stats[0].shots, 1)
+        assert.equal(m.stats[0].goals, m.scoreLog.length)
+        assert.ok(Number.isFinite(m.ball.p.lengthSq()))
+        results.push({ depth, screen, kind, outcome })
+        cases++
+      }
+    }
+  }
+}
+// A good drive can beat the keeper beyond the box. A routine finish
+// from that distance remains a save. No particular score is required.
+const edge = results.filter(r => !r.screen && r.depth >= 19 && r.depth <= 22)
+assert.ok(edge.some(r => r.kind === 'driven' && r.outcome === 'goal'))
+assert.ok(edge.some(r => r.kind === 'tap' && r.outcome === 'save'))
+assert.ok(edge.some(r => r.kind === 'driven' && r.outcome === 'save'))
+if (fullRange) {
+  const table = []
+  for (const screen of [false, true]) for (const depth of [12, 16, 19, 22, 25, 28]) {
+    const group = results.filter(r => r.screen === screen && r.depth === depth)
+    const count = (value: string) => group.filter(r => r.outcome === value).length
+    table.push({ screen, depth, shots: group.length, goals: count('goal'), saves: count('save'), blocks: count('block') })
+  }
+  assert.equal(results.length, 360)
+  assert.ok(results.some(r => r.screen && r.outcome === 'block'))
+  console.table(table)
+}
 console.log(cases, 'scoring checks passed')
