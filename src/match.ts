@@ -667,7 +667,8 @@ export class Match {
     const aim = this.headAim(p, _headDir)
     const to = Math.atan2(aim.x, aim.z)
     const open = Math.atan2(Math.sin(from - to), Math.cos(from - to))
-    const yaw = to + cap(open * 0.55, -1.22, 1.22)
+    // Half-way between the two, and never so far from the ball that it would come over his shoulder.
+    const yaw = to + Math.sign(open) * Math.max(Math.abs(open) * 0.55, Math.abs(open) - 1.15)
     const x = spotX - Math.sin(yaw) * browAhead, z = spotZ - Math.cos(yaw) * browAhead
     const need = Math.hypot(x - p.pos.x - p.vel.x * when, z - p.pos.z - p.vel.z * when)
     const late = when < 0.09

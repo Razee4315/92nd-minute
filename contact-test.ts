@@ -49,6 +49,7 @@ function watch(m: Match, i: number, from: number, high: number, input = neutral)
 const seen: Seen[] = []
 let missed = 0
 let tried = 0
+const none: Record<string, string> = {}
 for (const kind of ['asked', 'run', 'computer', 'defender'] as const) for (let k = 0; k < 12; k++) for (const high of [1.75, 1.95, 2.1]) {
   const m = setup()
   const d = m.dir(0)
@@ -75,13 +76,18 @@ for (const kind of ['asked', 'run', 'computer', 'defender'] as const) for (let k
   }
   tried++
   const s = watch(m, i, from, high, kind === 'run' ? { ...neutral, x: side * 0.6 } : neutral)
-  if (!s) missed++
+  if (!s) {
+    missed++
+    const key = `${kind} ${high}`
+    none[key] = (none[key] ?? '') + ' ' + Math.round((from * 180) / Math.PI)
+  }
   else seen.push(s)
 }
 const worst = (f: (s: Seen) => number) => seen.reduce((a, b) => (f(b) > f(a) ? b : a))
 const back = worst((s) => -s.ahead), spin = worst((s) => s.turn), wide = worst((s) => s.gap)
 const tell = (s: Seen) => `from ${Math.round((s.from * 180) / Math.PI)} degrees at ${s.high} m: ${s.ahead.toFixed(2)} ahead, ${s.gap.toFixed(2)} m away, turning ${s.turn.toFixed(1)} rad/s, ball at ${s.y.toFixed(2)} m`
 console.log(`${seen.length} of ${tried} headed. Least in front: ${tell(back)}. Widest: ${tell(wide)}. Fastest turn: ${tell(spin)}`)
+if (missed) console.log('Never headed:', none)
 assert.ok(missed < tried * 0.12, `${missed} of ${tried} balls at head height were never headed`)
 assert.ok(back.ahead > 0.4, `Headed with the back of the head: ${tell(back)}`)
 assert.ok(wide.gap < 0.6, `Headed without touching it: ${tell(wide)}`)
