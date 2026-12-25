@@ -8,7 +8,7 @@ import { Quaternion as Q, Vector3 as V } from 'three'
 import { decodeMotion } from './src/motionLibrary'
 import { animateLive, createLiveState, type LivePose, type LiveRig } from './src/liveMotion'
 import { Match, neutral, type Footballer } from './src/match'
-import { playerHeight, players, smooth } from './src/play'
+import { playerHeight, players, slideDuration, smooth } from './src/play'
 
 const packed = fs.readFileSync('public/players/motion.bin')
 const motion = decodeMotion(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength) as ArrayBuffer)
@@ -115,6 +115,16 @@ const lob = (m: Match, x: number, z: number, far: number, high: number, seconds:
   m.control = m.target = i
   m.ball.p.set(x + m.dir(0) * 0.3, 0.6, z - far)
   m.ball.v.set(0, (high - 0.6) / seconds + 4.905 * seconds, (far - 0.3) / seconds)
+}
+/** The shortest way between two straight pieces of him, each from joint to joint. */
+const between = (a: V, b: V, c: V, d: V) => {
+  const along = d.clone().sub(c)
+  let best = 9
+  for (let i = 0; i <= 20; i++) {
+    const p = a.clone().lerp(b, i / 20), u = T.MathUtils.clamp(p.clone().sub(c).dot(along) / along.lengthSq(), 0, 1)
+    best = Math.min(best, p.distanceTo(c.clone().addScaledVector(along, u)))
+  }
+  return best
 }
 const seen: string[] = []
 const cm = (v: number) => (v * 100).toFixed(0)
@@ -248,9 +258,9 @@ for (const up of [0.2, 0.55, 0.75, 0.9]) for (const aside of [-0.25, 0.1, 0.3]) 
   assert.ok(gap < 0.08, `A shot at ${m.ball.p.y.toFixed(2)} m, ${aside} aside, is blocked ${cm(gap)} cm from his leg`)
 }
 // --- A slide: the sole is on the ball when it is won. ---
-for (const away of [2.6, 3.2]) for (const aside of [-0.25, 0.05, 0.3]) {
+for (const who of [6, 9]) for (const away of [2.6, 3.2]) for (const aside of [-0.25, 0.05, 0.3]) {
   const m = setup(), d = m.dir(0)
-  const q = place(m.players[20], 60, 0, -d, 0), p = place(m.players[6], 60 - d * away, aside, d, 0)
+  const q = place(m.players[20], 60, 0, -d, 0), p = place(m.players[who], 60 - d * away, aside, d, 0)
   p.vel.set(d * 6, 0, 0)
   m.owner = m.lastTouch = q.i
   m.possession = 1
@@ -265,19 +275,41 @@ for (const away of [2.6, 3.2]) for (const aside of [-0.25, 0.05, 0.3]) {
   assert.ok(gap < 0.1, `The ball is won ${cm(gap)} cm from the sliding boot, ${away} m away and ${aside} aside`)
   // On the way up something of him is always on the turf under his weight, and he comes up over a knee and not out of a squat.
   const size = playerHeight(p.number) / 1.821
-  let up = 0
+  const joints = ['Pelvis', 'L_Calf', 'R_Calf', 'L_Foot', 'R_Foot', 'L_Toe0', 'R_Toe0']
+  let up = 0, last = joints.map((n) => body.at(n).sub(p.pos)), stood = p.pos.clone(), boots = 9, shins = 9, slip = 0, fastest = 0
   for (let k = 0; k < 40 && up < 0.8 * size; k++) {
     m.tick(h, neutral)
     body.step(pose(m, p))
     const hips = body.at('Pelvis')
     up = hips.y
+    if (p.slide < slideDuration - 0.3) {
+      // The one boot goes past the other and not through it, and so do the shins.
+      boots = Math.min(boots, between(body.at('L_Foot'), body.at('L_Toe0'), body.at('R_Foot'), body.at('R_Toe0')))
+      shins = Math.min(shins, between(body.at('L_Calf'), body.at('L_Foot'), body.at('R_Calf'), body.at('R_Foot')))
+      const moved = p.pos.clone().sub(stood)
+      joints.forEach((n, i) => {
+        const by = body.at(n).sub(p.pos).sub(last[i])
+        fastest = Math.max(fastest, by.length() / h)
+        // He comes up off both boots, and neither of them slides from under him.
+        if (i > 4 && up > 0.52 * size && up < 0.7 * size) slip = Math.max(slip, by.add(moved).setY(0).length() / h)
+      })
+    }
+    last = joints.map((n) => body.at(n).sub(p.pos))
+    stood = p.pos.clone()
     const sides = ['L_', 'R_'].map((s) => ({ hand: body.at(s + 'Hand').y, knee: body.at(s + 'Calf').y, toe: body.at(s + 'Toe0'), boot: body.at(s + 'Foot') }))
-    if (up < 0.18 * size || up > 0.6 * size) continue
     const hand = Math.min(...sides.map((s) => s.hand)), knee = Math.min(...sides.map((s) => s.knee))
+    const toes = Math.max(...sides.map((s) => s.toe.y))
+    if (up > 0.45 * size && up < 0.7 * size) assert.ok(hand < 0.13 || toes < 0.04 * size, `He comes up on one leg: hips at ${cm(up)} cm, a hand at ${cm(hand)} and a boot at ${cm(toes)}`)
+    if (up < 0.18 * size || up > 0.6 * size) continue
     const under = sides.some((s) => s.toe.y < 0.04 && Math.hypot(s.boot.x - hips.x, s.boot.z - hips.z) < 0.36)
-    assert.ok(hand < 0.13 || under, `Getting up he sits in the air: hips at ${cm(up)} cm, a hand at ${cm(hand)} cm and no boot under him`)
+    assert.ok(hand < 0.13 || knee < 0.13 || under, `Getting up he sits in the air: hips at ${cm(up)} cm, a hand at ${cm(hand)} cm, a knee at ${cm(knee)} cm and no boot under him`)
     assert.ok(knee < 0.34, `He squats with both knees up, at ${cm(knee)} cm, hips at ${cm(up)} cm`)
   }
+  seen.push(`up with boots ${cm(boots)} and shins ${cm(shins)} apart, ${fastest.toFixed(1)} m/s`)
+  assert.ok(boots > 0.09, `Getting up one boot goes through the other: ${cm(boots)} cm apart, ${away} m away and ${aside} aside`)
+  assert.ok(shins > 0.12, `Getting up one shin goes through the other: ${cm(shins)} cm apart`)
+  assert.ok(slip < 0.3, `A boot he comes up on slides at ${slip.toFixed(1)} m/s`)
+  assert.ok(fastest < 12, `Getting up a leg jumps at ${fastest.toFixed(1)} m/s`)
   assert.ok(up >= 0.8 * size, `Two thirds of a second after the slide his hips are at ${cm(up)} cm`)
 }
 // --- Thrown out by the goalkeeper: it leaves his hand where the hand is. ---

@@ -2139,7 +2139,7 @@ export function animateLive(
       const sweep = smooth((upAt - 0.13) / 0.135)
       if (near) {
         // On the knee the sole is upright. It comes down as he does the leg straighter.
-        turned(mix(0.05, 1.15 - 0.35 * smooth((upAt - 0.28) / 0.12), sweep), heading + side * mix(-0.9, 0.12, sweep), q, -side * 1.25 * (1 - sweep))
+        turned(mix(0.05, 1.05 - 0.27 * smooth((upAt - 0.28) / 0.12), sweep), heading + side * mix(-0.9, 0.12, sweep), q, -side * 1.25 * (1 - sweep))
         o.curl = sweep * w
         aux3.copy(feet[j].toe.position).multiplyScalar(scale).applyQuaternion(qAux)
       } else turned(-0.5 * (1 - smooth((upAt - 0.02) / 0.08)), heading + side * 0.14, q)
