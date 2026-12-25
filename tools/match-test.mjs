@@ -1,5 +1,6 @@
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -46,7 +47,7 @@ try {
   await el('resume').click()
   assert.equal(await p.locator('canvas').count(), 0)
   await el('playMatch').click()
-  await el('duration').selectOption('2')
+  await choose(p, 'duration', '2')
   await snap('club-selection')
   await el('next').click()
   await p.locator('[data-shape="4-4-2"]').click()
@@ -128,14 +129,15 @@ try {
   await el('resume').waitFor()
   assert.equal(await p.evaluate(() => getFixture().time), moment)
   await el('manage').click()
-  await el('shape').selectOption('3-5-2')
+  await p.locator('#shape + .segments').getByText('3-5-2').click()
+  assert.equal(await p.evaluate(() => getFixture().shape), '3-5-2')
   await p.locator('#lineup button').nth(4).click()
   const selectedName = await p.evaluate(() => getFixture().players[5].name)
   const details = await el('playerDetails').innerText()
   assert.ok(details.includes(' ' + selectedName + ' · ') && details.includes('% stamina'), details)
-  await el('reserve').selectOption('14')
+  await choose(p, 'reserve', '14')
   const reserveName = await p.evaluate(() => getFixture().bench.find((r) => r.number === 14).name)
-  assert.ok((await p.locator('#reserve option:checked').innerText()).endsWith(' ' + reserveName))
+  assert.ok((await el('reserveName').innerText()).trim().endsWith(' ' + reserveName))
   await el('replace').click()
   assert.equal(await p.evaluate(() => getFixture().changes.get(5)), 14)
   await snap('team')
@@ -185,9 +187,17 @@ try {
   await fastForward()
   await el('summary').waitFor()
   await snap('half')
+  // There is a match to lose here, so leaving asks first, and Escape opens the pause list.
+  await el('exit').click()
+  assert.ok(await el('leave').isVisible())
+  await el('resume').click()
+  await p.keyboard.press('Escape')
+  assert.equal(await el('menuTitle').innerText(), 'Half time')
+  await el('close').click()
+  assert.ok(await el('summary').isVisible())
   await el('halfTeam').click()
   await p.locator('#lineup button').nth(8).click()
-  await el('reserve').selectOption('11')
+  await choose(p, 'reserve', '11')
   await el('replace').click()
   assert.equal(await p.evaluate(() => getFixture().players[9].number), 11)
   assert.equal(await el('subToast').evaluate(node => node.hidden), true)
@@ -205,41 +215,58 @@ try {
   assert.equal(await p.evaluate(() => getFixture().players[9].number), 10)
   await el('skip').click()
   await p.setViewportSize({ width: 390, height: 844 })
+  // The buttons on the glass come back with the first touch.
+  assert.equal(await el('pass').isVisible(), false)
+  await p.touchscreen.tap(300, 170)
   await snap('phone-match')
   await el('pass').tap()
   await p.waitForFunction(() => getFixture().stats[0].completed > 0)
+  const cdp = await p.context().newCDPSession(p)
+  const finger = {
+    down: (x, y) => cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+    move: (x, y) => cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] }),
+    up: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+    cancel: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }),
+  }
   const stick = await el('stick').boundingBox()
   // The stick centres under the thumb wherever it lands; the push is what counts.
-  await p.mouse.move(stick.x + stick.width / 2, stick.y + stick.height / 2)
-  await p.mouse.down()
-  await p.mouse.move(stick.x + stick.width * 0.85, stick.y + stick.height / 2)
+  await finger.down(stick.x + stick.width / 2, stick.y + stick.height / 2)
+  await finger.move(stick.x + stick.width * 0.85, stick.y + stick.height / 2)
   await p.waitForFunction(() => getFixture().active.vel.x > 3)
-  await p.mouse.up()
+  await finger.up()
   const pass = await el('pass').boundingBox()
   assert.ok(Math.abs(pass.width - pass.height) < 1, 'Pass should have a circular hit area')
-  await p.mouse.move(pass.x + pass.width / 2, pass.y + pass.height / 2)
-  await p.mouse.down()
-  await p.mouse.move(pass.x + pass.width / 2 + 28, pass.y + pass.height / 2 - 63)
+  await finger.down(pass.x + pass.width / 2, pass.y + pass.height / 2)
+  await finger.move(pass.x + pass.width / 2 + 28, pass.y + pass.height / 2 - 63)
   await p.waitForFunction(() => document.querySelector('#strength small').textContent.startsWith('MANUAL PASS'))
-  await p.mouse.up()
+  await finger.up()
   const flight = await p.evaluate(() => getFixture().pending.velocity.toArray())
   assert.ok(flight[0] > 0 && flight[2] < -1.5 * flight[0], 'Pass follows the thumb off the button')
   await p.evaluate(() => getFixture().begin('Penalty', 0, 94, 0))
   await el('pass').waitFor({state: 'hidden'})
   const shoot = await el('shoot').boundingBox()
-  await p.mouse.move(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2)
-  await p.mouse.down()
+  await finger.down(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2)
   // Sliding sideways off the button bends a dead ball, without moving the place it is aimed at.
   const straight = await p.evaluate(() => getFixture().manualAim.curve ?? 0)
-  await p.mouse.move(shoot.x + shoot.width / 2 - 48, shoot.y + shoot.height / 2)
+  await finger.move(shoot.x + shoot.width / 2 - 48, shoot.y + shoot.height / 2)
   await p.waitForFunction((curve) => Math.abs((getFixture().manualAim.curve ?? 0) - curve) > 0.5, straight)
-  await el('shoot').dispatchEvent('pointercancel', {pointerId: 1})
-  await p.mouse.up()
+  await finger.cancel()
   assert.deepEqual(await p.evaluate(() => {
     const m = getFixture()
     return [m.charge, m.spin, m.stats[0].shots]
   }), [-1, 0, 0])
+  // A foul is when a change is wanted, so the team can be reached from its scene as well.
+  await p.evaluate(async () => {
+    const { castFoul } = await import(performance.getEntriesByType('resource').map((r) => r.name).find((n) => n.includes('/src/foulScene.ts')))
+    const m = getFixture()
+    m.phase = 'play'
+    m.pending = null
+    m.owner = -1
+    m.restart = 'Free kick'
+    m.incident = castFoul({ players: m.players, referee: m.referee, offender: 17, victim: 8, card: null, seed: 1, late: 0.5, margin: 0 })
+  })
   await el('pause').tap()
+  assert.ok(await el('manage').isEnabled())
   await el('manage').tap()
   await snap('phone-team')
   await el('resume').tap()

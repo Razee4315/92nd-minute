@@ -138,6 +138,10 @@ try {
     await page.waitForFunction(() => fixture().owner === -1)
     assert.ok(await page.locator('#strength').isHidden())
   }
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+  const finger = (type, x, y) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
   for (const [width, height] of [
     [844, 390],
     [390, 844],
@@ -145,21 +149,22 @@ try {
     await page.setViewportSize({ width, height })
     await page.evaluate(() => fixture().begin('Corner', 0, 104.7, 33.67))
     await page.waitForFunction(() => document.querySelector('#shoot').textContent === 'Cross')
+    // The buttons on the glass come with the first touch.
+    await finger('touchStart', width * 0.6, height * 0.35)
+    await finger('touchEnd')
     const stick = await page.locator('#stick').boundingBox()
     const before = await aim()
-    await page.mouse.move(stick.x + stick.width / 2, stick.y + stick.height / 2)
-    await page.mouse.down()
-    await page.mouse.move(stick.x + stick.width * 0.37, stick.y + stick.height * 0.36)
+    await finger('touchStart', stick.x + stick.width / 2, stick.y + stick.height / 2)
+    await finger('touchMove', stick.x + stick.width * 0.37, stick.y + stick.height * 0.36)
     // Pushing the stick up sends the target away, so the cross needs more pace.
     await page.waitForFunction(a => fixture().manualAim.speed > a.speed && fixture().manualAim.x < a.x, before)
-    await page.mouse.up()
+    await finger('touchEnd')
     const box = await page.locator('#shoot').boundingBox()
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
+    await finger('touchStart', box.x + box.width / 2, box.y + box.height / 2)
     await page.locator('#strength.passing').waitFor()
     await page.waitForTimeout(250)
     await snap('touch-cross' + width)
-    await page.mouse.up()
+    await finger('touchEnd')
     await page.waitForFunction(() => fixture().owner === -1)
   }
   await page.setViewportSize({ width: 1200, height: 675 })
