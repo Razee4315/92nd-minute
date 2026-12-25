@@ -38,6 +38,10 @@ try {
   await p.waitForFunction(() => getFixture().phase === 'play', null, {timeout:60000})
   const seconds = Number(process.env.SAMPLE_SECONDS ?? 15)
   assert.ok(Number.isFinite(seconds) && seconds >= 1)
+  // Script time tells the processor's share from the graphics chip's.
+  const cdp = await p.context().newCDPSession(p)
+  await cdp.send('Performance.enable')
+  const script = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'ScriptDuration').value
   const tiers = (process.env.GRAPHICS_TIERS ?? '0,1,2').split(',')
   for (const tier of tiers) {
     assert.ok(['0','1','2','-1'].includes(tier))
@@ -47,6 +51,7 @@ try {
       select.dispatchEvent(new Event('change'))
     }, tier)
     await p.waitForTimeout(2500)
+    const scriptBefore = await script()
     const sample = await p.evaluate(async seconds => {
       const { renderer } = await import('/src/stage.ts')
       const info = renderer.info
@@ -86,6 +91,7 @@ try {
         contextLost:renderer.getContext().isContextLost(),
       }
     }, seconds)
+    sample.scriptMs = +(((await script()) - scriptBefore) * 1000 / sample.frames).toFixed(2)
     console.log(JSON.stringify({ground,tier,seconds,...sample}))
     assert.equal(sample.contextLost,false)
     assert.ok(sample.frames > 1)
