@@ -144,8 +144,10 @@ const ROSTER_HEADS: Record<number, HeadId> = {
   11: 'm019',
   14: 'm300',
   17: 'm021',
-  // Match official
+  // Match officials: the referee, then the assistants on the far and the near line
   0: 'm010',
+  100: 'm026',
+  102: 'm001',
 }
 
 export function rosterHead(rosterId: number): HeadId {
@@ -612,6 +614,19 @@ export const officialIdentity: PlayerIdentity = {
   reserve: false,
   look: buildLook(rosterHead(0), 'REF:0:AhmedNadeem', 0, false, false, true),
 }
+
+// Two more invented people. Their numbers are never printed; they pick a head and a set of habits.
+export const assistantIdentities: readonly PlayerIdentity[] = ([
+  [100, 'Muhammad', 'Bilal'],
+  [102, 'Ghulam', 'Qurban'],
+] as const).map(([number, firstName, name]) => ({
+  ...officialIdentity,
+  number,
+  firstName,
+  name,
+  fullName: `${firstName} ${name}`,
+  look: buildLook(rosterHead(number), `REF:${number}:${firstName}${name}`, 0, false, false, true),
+}))
 
 export function clubStarterNames(clubIndex: number): string[] {
   return clubRosters[clampClub(clubIndex)].starters.map((p) => p.name)

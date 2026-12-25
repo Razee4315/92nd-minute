@@ -1,6 +1,7 @@
 // Every football action in the real match, from the side, the front and behind, with the gap between
 // the ball and the nearest part of the body measured at every step.
 //   node tools/action-strips.mjs <folder> [run,pass,...] [frames for each]
+// handsidle, handsrun and handshold are close-ups of the right hand, from outside, in front and behind.
 // Needs the dev server (MATCH_URL). MOTION=<file> looks at another motion.bin, VIEWS=side keeps to one view.
 // A gap below zero means the ball is inside a leg, a boot, a glove or the head.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -60,7 +61,7 @@ try {
   await page.evaluate(() => { window.requestAnimationFrame = () => 0 })
   await page.waitForTimeout(250)
   const all = ['run', 'sprintturn', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'volley', 'tackle', 'slide', 'header', 'headerrun', 'headerlow',
-    'receive', 'thigh', 'chest', 'throwin', 'dive', 'divelow', 'divehigh', 'catch', 'punt', 'throw']
+    'receive', 'thigh', 'chest', 'throwin', 'dive', 'divelow', 'divehigh', 'catch', 'punt', 'throw', 'handsidle', 'handsrun', 'handshold']
   for (const name of only ? only.split(',') : all) {
     const out = await page.evaluate(async ([name, count, views]) => {
       const find = (file) => import(performance.getEntriesByType('resource').map((r) => r.name).find((n) => n.includes(`/src/${file}.ts`)))
@@ -180,6 +181,9 @@ try {
         catch: save(0.3, 1.3),
         punt: [hold, () => ({}), 'kick', (i) => i === 20 && m.press('lob', { ...neutral, x: d })],
         throw: [hold, () => ({}), 'distribute', (i) => i === 20 && m.press('pass', { ...neutral, x: d })],
+        handsidle: [() => own(9, 60, 0), () => ({}), 60],
+        handsrun: [() => own(9, 60, 0, d * 5, 0), () => ({ x: d }), 40],
+        handshold: [hold, () => ({}), 40],
       }
       const plan = acts[name]
       if (!plan) return { text: `no action called ${name}` }
@@ -238,8 +242,18 @@ try {
           const high = ['header', 'headerrun', 'headerlow', 'throwin', 'chest', 'divehigh'].includes(name)
           camera.fov = high ? 44 : 36
           camera.near = 0.05
-          camera.position.set(q.pos.x + fx * along - fz * across, high ? 1.6 : 0.95, q.pos.z + fz * along + fx * across)
-          camera.lookAt(q.pos.x + fx * 0.2, high ? 1.38 : 0.86, q.pos.z + fz * 0.2)
+          if (name.startsWith('hands')) {
+            // Seventy centimetres from the middle of the hand, a little above it.
+            const { group } = byNumber.get(q.number)
+            const palm = at(group, 'R_Hand').lerp(at(group, 'R_Finger2'), 0.9)
+            const [ahead, out] = { side: [0.2, 0.67], front: [0.62, 0.32], back: [-0.62, 0.32] }[v]
+            camera.fov = 30
+            camera.position.set(palm.x + fx * ahead - fz * out, palm.y + 0.08, palm.z + fz * ahead + fx * out)
+            camera.lookAt(palm)
+          } else {
+            camera.position.set(q.pos.x + fx * along - fz * across, high ? 1.6 : 0.95, q.pos.z + fz * along + fx * across)
+            camera.lookAt(q.pos.x + fx * 0.2, high ? 1.38 : 0.86, q.pos.z + fz * 0.2)
+          }
           camera.updateProjectionMatrix()
           hide()
           renderer.render(scene, camera)

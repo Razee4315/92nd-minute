@@ -12,6 +12,7 @@ import {
 } from './src/liveMotion'
 import { createKickKinematics, evaluateKick, dominantFoot, shareForearmTwist, softClampReach } from './src/motionHelpers'
 import { expression } from './src/expressions'
+import { riseAt, riseSeconds } from './src/captured'
 import { Match } from './src/match'
 import { players, slideDuration, smooth, throwCenter, throwLoad } from './src/play'
 
@@ -1035,6 +1036,20 @@ function buildRig(playerId: number) {
               recovery: t > 0.67 ? (t - 0.67) / 0.83 : -1,
             },
           }))
+    // The same as the match plays them: planned, held on the ground, and up through a knee.
+    for (const id of [1, -1])
+      for (const side of [-1, 1])
+        for (const height of [0.1, 1, 2])
+          play(id, `planned dive ${height}`, 2.2, (t) => {
+            const recovery = t > 0.62 ? Math.min(1, (t - 0.62) / riseSeconds(1)) : -1
+            return {
+              seed: height + side,
+              goalkeeping: {
+                dive: side * (t < 0.6 ? Math.exp((t - 0.6) / 0.115) : 1 - riseAt(1, Math.max(0, recovery))),
+                height, recovery, due: t < 0.6 ? 0.6 - t : 9, full: t < 0.6 ? side : 0,
+              },
+            }
+          })
     for (const { id } of players)
       for (const perform of ['crouch', 'sit', 'kneel', 'knees', 'lift'] as const)
         play(id, perform, 1.2, (t) => ({ perform, performTime: t }))
@@ -1108,6 +1123,23 @@ function buildRig(playerId: number) {
     }
     if (process.env.V) console.log(worst.toFixed(1), where)
     assert.ok(worst < 30, `Pose jumps between actions: ${worst.toFixed(1)} rad/s, ${where}`)
+  }
+
+  // Arms swing at a jog as well as at a sprint, instead of being carried.
+  {
+    const a = buildRig(9)
+    const at = new V(20, 0, 0)
+    let front = -9
+    let back = 9
+    for (let i = 0; i < 180; i++) {
+      at.x += 3 * dt
+      a.step({ at, heading: Math.PI / 2, clock: i * dt, idle: 0, pace: 3 })
+      if (i < 60) continue
+      const ahead = a.pos('L_Hand').x - a.pos('L_UpperArm').x
+      front = Math.max(front, ahead)
+      back = Math.min(back, ahead)
+    }
+    assert.ok(front - back > 0.2, `Arms are carried, not swung: ${(front - back).toFixed(2)} m at a jog`)
   }
 
   // Rewind determinism: jumping backward resets LiveState cleanly to match fresh state

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { mobileGpu, renderer } from './stage'
+import { mobileGpu, modestGpu, renderer } from './stage'
 
 // Baked light, skies, pitch surfaces and relief from tools/gpu/looks. Which files
 // were shipped is known when the game is built, so a missing one simply means that
@@ -65,14 +65,15 @@ function once(file: string, make: () => Promise<Art>) {
 }
 
 /** A picture whose top row is v = 0. */
-export const picture = (file: string, colour: boolean, repeat: boolean) =>
+export const picture = (file: string, colour: boolean, repeat: boolean, upright = false) =>
   once(file, async () => {
     const image = await readImage(file)
     const texture = new T.Texture(image)
     texture.flipY = false
     texture.colorSpace = colour ? T.SRGBColorSpace : T.NoColorSpace
     if (repeat) texture.wrapS = texture.wrapT = T.RepeatWrapping
-    texture.anisotropy = mobileGpu ? 2 : hd ? 8 : 4
+    // Pitch pictures repeat and are seen almost edge-on. People always face the camera.
+    texture.anisotropy = upright ? 1 : mobileGpu ? 2 : repeat && !modestGpu ? 16 : hd || repeat ? 8 : 4
     await takeTurn(() => {
       texture.needsUpdate = true
       renderer.initTexture(texture)
@@ -127,7 +128,7 @@ export const planes = (file: string, repeat: boolean) =>
           minFilter: repeat ? T.LinearMipmapLinearFilter : T.LinearFilter,
           wrapS: repeat ? T.RepeatWrapping : T.ClampToEdgeWrapping,
           wrapT: repeat ? T.RepeatWrapping : T.ClampToEdgeWrapping,
-          anisotropy: repeat && !mobileGpu ? 4 : 1,
+          anisotropy: repeat && !mobileGpu ? (modestGpu ? 4 : 8) : 1,
         })
         packer.uniforms.stack.value = stack
         packer.uniforms.rows.value = height
@@ -161,7 +162,7 @@ export function slot(file: string, colour: boolean, standIn: T.Texture) {
       const mine = ++turn
       uniform.value = standIn
       if (!on || !has(file)) return
-      const art = await picture(file, colour, false)
+      const art = await picture(file, colour, false, true)
       if (art && mine === turn) uniform.value = art.texture
     },
   }

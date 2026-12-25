@@ -312,25 +312,30 @@ export function createHeaderKinematics(): HeaderKinematics {
 }
 
 /**
- * A header on its clock, contact at 0: knees load (-0.42..-0.26), he leaves the ground, the trunk
- * bends back like a bow while he rises, whips forward through the ball, and the knees take the
- * landing (+0.28..+0.5). `jumpArc` runs from 0 to 1 and back; how high that is depends on the ball.
+ * A header on its clock, contact at 0, for a jump of `up` metres. Gravity sets the length of the
+ * flight, so a small hop is short and a big leap hangs. He sinks at the knees, drives up and leaves
+ * the grass at full speed, and the knees take the landing. The trunk keeps its own time whatever the
+ * jump: bent back like a bow on the way up, and at its fastest forwards as the ball meets the brow.
+ * `jumpArc` runs from 0 to 1 and back.
  */
-export function evaluateHeader(h: number | undefined, out: HeaderKinematics) {
-  if (h === undefined || !Number.isFinite(h) || h <= -0.42 || h >= 0.52) {
+export function evaluateHeader(h: number | undefined, out: HeaderKinematics, up = 0.4) {
+  const rise = Math.max(0.16, Math.min(0.33, Math.sqrt((2 * Math.max(0, up)) / 9.81)))
+  if (h === undefined || !Number.isFinite(h) || h <= -rise - 0.24 || h >= rise + 0.34) {
     out.env = out.jumpArc = out.crouch = out.landAbsorb = out.windBack = out.snap = out.tuck = 0
     return
   }
-  const env = smooth((h + 0.42) / 0.09) * (1 - smooth((h - 0.38) / 0.14))
-  const norm = h < 0 ? clamp(1 + h / 0.27) : clamp(1 - h / 0.31)
-  const softEdge = smooth((h + 0.27) / 0.05) * smooth((0.31 - h) / 0.05)
-  const jumpArc = norm * (2 - norm) * softEdge
+  const env = smooth((h + rise + 0.24) / 0.09) * (1 - smooth((h - rise - 0.2) / 0.14))
+  const left = rise - Math.abs(h)
+  const jumpArc = left > 0 ? (1 - (h / rise) ** 2) * smooth(left / 0.03) : 0
+  // The push grows until the boots leave, and the landing is hardest at first touch.
+  const drive = clamp((h + rise + 0.13) / 0.13)
+  const land = clamp((h - rise) / 0.13)
   out.env = env
   out.jumpArc = jumpArc
-  out.crouch = smooth((h + 0.42) / 0.1) * (1 - smooth((h + 0.29) / 0.09)) * env
-  out.landAbsorb = smooth((h - 0.27) / 0.06) * (1 - smooth((h - 0.35) / 0.15)) * env
-  out.windBack = smooth((h + 0.27) / 0.12) * (1 - smooth((h + 0.055) / 0.055)) * env
-  out.snap = smooth((h + 0.05) / 0.055) * (1 - smooth((h - 0.1) / 0.16)) * env
+  out.crouch = smooth((h + rise + 0.24) / 0.12) * (1 - drive * drive) * env
+  out.landAbsorb = land * (2 - land) * (1 - smooth((h - rise - 0.13) / 0.2)) * env
+  out.windBack = smooth((h + 0.28) / 0.14) * (1 - smooth((h + 0.07) / 0.085)) * env
+  out.snap = smooth((h + 0.055) / 0.11) * (1 - smooth((h - 0.12) / 0.18)) * env
   out.tuck = jumpArc * env
 }
 

@@ -29,9 +29,10 @@ import {
 } from './match'
 import { cardUp } from './foulScene'
 import type { Frame, Angle } from './matchView'
+import type { DeadBall } from './deadBall'
 import type { ReplayAngle } from './cameraRig'
 import type { ClipAnalysis } from './replayMotion'
-import { controller, hasGamepad, onGamepadConnect } from './pad'
+import { controller, hasGamepad, onGamepadConnect, rumble } from './pad'
 import { FrameBudget, FramePacer } from './frameBudget'
 import * as audio from './gameAudio'
 import * as commentary from './commentary'
@@ -76,7 +77,7 @@ main.innerHTML = `
 ${lobby}
 <div id="onPitch" hidden>
  <span id="carrierName"></span>
- <section id="notice" hidden><b></b><span></span></section>
+ <section id="notice" hidden><i id="keeperClock" hidden></i><b></b><span></span></section>
  <section id="coach" hidden role="status"><span></span><button id="coachOff">Hide tips</button></section>
  <div id="subToast" hidden role="status" aria-live="polite"></div>
  <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>${icon('M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 2v6M12 16v6M2 12h6M16 12h6')}</div>
@@ -168,14 +169,16 @@ const setup = fixture(main)
 const flight = aimControls(main)
 const diveZones = penaltyOverlay($('onPitch'), () => haptic(8))
 let pitch: typeof import('./pitch')
+let sight: typeof import('./matchView')
 let loading: Promise<void> | undefined
 let starting = false
 let recovering = false
 function prepare() {
   if (!loading)
-    loading = import('./pitch')
-      .then((module) => {
+    loading = Promise.all([import('./pitch'), import('./matchView')])
+      .then(([module, view]) => {
         pitch = module
+        sight = view
         // The player's choice counts even when it could not be stored, or was made while this loaded.
         pitch.setFlashes(lightning.checked)
         graphicsSetting()
@@ -230,6 +233,7 @@ const shortcutsEl = $('shortcuts')
 const noticeEl = $('notice')
 const noticeLeadEl = noticeEl.querySelector('b')!
 const noticeMoreEl = noticeEl.querySelector('span')!
+const keeperClockEl = $('keeperClock')
 const subToastEl = $('subToast')
 const strengthEl = $('strength')
 const strengthLabelEl = strengthEl.querySelector('small')!
@@ -255,8 +259,8 @@ const defaultTargetFps = isMobile ? 60 : 0
 let targetFps = defaultTargetFps
 const pacer = new FramePacer()
 let thermalLevel = 'nominal'
-const FIXED_DT = 1 / 60
-let accumulator = 0
+// Time not yet played. Only a screen faster than 200 Hz ever leaves any.
+let owed = 0
 let rafId = 0
 // Reading innerWidth after a style change forces a layout, so the HUD keeps its own copy.
 let viewW = innerWidth,
@@ -318,10 +322,17 @@ function haptic(pattern: number | number[]) {
     /* Ignore unsupported or blocked haptics. */
   }
 }
+/** The same moment in the hands: the phone buzzes, the controller shakes. */
+function thud(pattern: number | number[], strong: number, weak: number, ms: number) {
+  if (prefersReduced.matches) return
+  haptic(pattern)
+  if (hasPad) rumble(strong, weak, ms)
+}
 const aimPoint = new V()
 const spreadPoint = new V()
 const held = new Set<string>()
 let m = new Match(),
+  hasPad = false,
   home = true,
   summary = false,
   sprint = false,
@@ -335,6 +346,7 @@ let m = new Match(),
   padDriven = false,
   padShield = false,
   padStrike = false
+m.scenes = true
 let prev = performance.now(),
   clock = 0,
   conserve = false,
@@ -342,6 +354,8 @@ let prev = performance.now(),
   angle: Angle = 'Broadcast'
 let frames: Frame[] = [],
   lastGoal: Frame[] = [],
+  // The play before the last restart, kept so that it can still be looked at again.
+  lastPlay: Frame[] = [],
   review = -1,
   reviewIndex = 0,
   reviewFromGoal = false,
@@ -353,11 +367,20 @@ let frames: Frame[] = [],
   pendingReplayAngle: ReplayAngle | null = null,
   reviewAuto = false,
   reviewPass = 1,
+  // The angles this clip is shown from, one after the other, and the second it is all about.
+  reviewPlan: ReplayAngle[] = [],
+  reviewPeak = -1,
+  reviewShooter = -1,
+  reviewGoal = false,
+  reviewFrom = 0,
+  lastSecondAngle: ReplayAngle | '' = '',
   reviewClipInfo: ClipAnalysis | null = null,
   reviewGoalSounded = false,
   wipeTimer = 0,
   wipeSwapTimer = 0,
   wipePending = false,
+  // The boards are crossing on the way into a replay or out of it. Nothing else may start meanwhile.
+  wiping = false,
   scorePulseTimer = 0,
   lastScoreKey = -1,
   wasAddedVisible = false,
@@ -374,11 +397,20 @@ const pendingSubLog = new Map<number, { outName: string; inName: string; inNumbe
 let toast = '',
   until = 0,
   previousTip = ''
-const live = () => intro < 0 && finale < 0 && !home && !summary && !menu.open && review < 0 && m.live
-const status = (text: string) => {
+/** The match itself is on screen. */
+const onPitch = () => intro < 0 && finale < 0 && !home && !summary && !menu.open && review < 0 && !wiping
+const live = () => onPitch() && m.live
+const status = (text: string, seconds = 1.35) => {
   toast = text
-  until = clock + 1.35
+  until = clock + seconds
 }
+/** The last chance that came to nothing, for a replay when the ball goes dead. */
+type Chance = { kind: 'miss' | 'post' | 'save'; score: number; by: number; keeper: number; from: number; at: number; x: number }
+let chance: Chance | null = null
+// One chance in two at most is shown again, however good they are.
+let shownLast = false
+let lastAdded = 0
+let lastSecond = 0
 const budget = new FrameBudget()
 function autoQuality() {
   const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
@@ -574,7 +606,7 @@ function clearReplayWipe() {
     clearTimeout(wipeSwapTimer)
     wipeSwapTimer = 0
   }
-  wipePending = false
+  wipePending = wiping = false
   pendingReplayAngle = null
   replayWipeEl.classList.remove('active')
   replayWipeEl.hidden = true
@@ -595,7 +627,7 @@ function triggerReplayWipe(onMidpoint?: () => void) {
     wipeSwapTimer = setTimeout(() => {
       wipeSwapTimer = 0
       wipePending = false
-      if (review >= 0) onMidpoint()
+      if (review >= 0 || wiping) onMidpoint()
     }, 115) as unknown as number
   }
   wipeTimer = setTimeout(() => {
@@ -603,6 +635,18 @@ function triggerReplayWipe(onMidpoint?: () => void) {
     replayWipeEl.classList.remove('active')
     replayWipeEl.hidden = true
   }, 360) as unknown as number
+}
+/** Goes into a replay, or back to the match, behind the painted boards. */
+function wipeTo(change: () => void) {
+  if (prefersReduced.matches) {
+    change()
+    return
+  }
+  triggerReplayWipe(() => {
+    wiping = false
+    change()
+  })
+  wiping = true
 }
 function clearScorePulse() {
   if (scorePulseTimer) {
@@ -712,6 +756,7 @@ function clear() {
   settleStick()
 }
 function layout() {
+  // A dead ball is not a scene to watch: the notice, the map and the buttons all stay.
   const watching = intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal' || !!m.incident
   $('formationBoard').hidden = intro < 0 || intro < pitch.lineupTime
   $('highlight').removeAttribute('data-card')
@@ -759,7 +804,7 @@ function toMenu(page = 0) {
   lastScoreKey = -1
   wasAddedVisible = false
   setGoalBanner(null, null)
-  accumulator = 0
+  forget()
   returnToPause = false
   home = true
   intro = finale = -1
@@ -768,8 +813,6 @@ function toMenu(page = 0) {
   review = -1
   reviewAuto = false
   reviewClipInfo = null
-  lastGoal = []
-  frames = []
   if (menu.open) closeMenu()
   audio.intensity(0)
   pitch?.setScoringClub?.(null)
@@ -777,6 +820,17 @@ function toMenu(page = 0) {
   flow.open(page)
   layout()
   suspendIfIdle()
+}
+/** Nothing from the match before is shown or said again. */
+function forget() {
+  owed = 0
+  lastGoal = []
+  lastPlay = []
+  frames = []
+  chance = null
+  shownLast = false
+  lastAdded = 0
+  audio.goalSide(true)
 }
 async function start() {
   if (starting) return
@@ -819,7 +873,7 @@ async function start() {
   lastScoreKey = 0
   wasAddedVisible = false
   setGoalBanner(null, null)
-  accumulator = 0
+  forget()
   clubs = setup.clubs
   m = new Match(
     flow.league.current?.minutes ?? +select('duration').value,
@@ -829,6 +883,7 @@ async function start() {
     setup.away,
     Math.random() * Math.PI * 2,
   )
+  m.scenes = true
   const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
   const sky = flow.league.current ? flow.league.weather : (select('weather').value as Weather)
   m.surface = surfaceOf(ground === 'skardu', sky)
@@ -855,8 +910,6 @@ async function start() {
   review = -1
   reviewAuto = false
   reviewClipInfo = null
-  lastGoal = []
-  frames = []
   previousTip = ''
   until = 0
   intro = prefersReduced.matches ? -1 : 0
@@ -918,13 +971,14 @@ function show(next: View) {
 function openMenu(first: View) {
   if (menu.open) return
   clear()
-  accumulator = 0
+  owed = 0
   firstView = first
   $('pauseStats').textContent = home
     ? ''
     : clubs[0] + ' ' + m.stats[0].goals + ' – ' + m.stats[1].goals + ' ' + clubs[1]
-  $('manage').hidden = intro >= 0 || !m.live || review >= 0
-  $('recent').hidden = home || summary || !m.live || review >= 0 || frames.length < 3
+  const playing = m.live || !!m.dead
+  $('manage').hidden = intro >= 0 || !playing || review >= 0
+  $('recent').hidden = home || summary || !playing || review >= 0 || justNow().length < 3
   show(first)
   menu.showModal()
   // A closed dialog cannot be scrolled, so a long page is put back to its top here.
@@ -1050,7 +1104,7 @@ menu.oncancel = (e) => {
 }
 menu.onclose = () => {
   prev = performance.now()
-  accumulator = 0
+  owed = 0
   reviewDirty = true
   audio.quiet(document.hidden)
   wake()
@@ -1074,7 +1128,7 @@ function finish() {
     report()
     return
   }
-  accumulator = 0
+  owed = 0
   clear()
   clearReplayWipe()
   setGoalBanner(null, null)
@@ -1091,7 +1145,7 @@ function breakScene(kind: 'off' | 'on') {
     if (kind === 'off') report()
     return
   }
-  accumulator = 0
+  owed = 0
   clear()
   clearReplayWipe()
   setGoalBanner(null, null)
@@ -1104,7 +1158,7 @@ function breakScene(kind: 'off' | 'on') {
 }
 function report() {
   summary = true
-  accumulator = 0
+  owed = 0
   clear()
   clearReplayWipe()
   layout()
@@ -1225,7 +1279,9 @@ function proceed() {
     wasAddedVisible = false
     addedEl.classList.remove('reveal')
     frames = []
-    accumulator = 0
+    lastPlay = []
+    chance = null
+    lastAdded = owed = 0
     summary = false
     layout()
     wake()
@@ -1259,11 +1315,7 @@ $('freeze').onclick = () => freeze(!reviewPaused)
 function updateReplayBug(liveSpeed?: number) {
   if (reviewAuto) {
     const speedText = (liveSpeed ?? reviewRate).toFixed(2) + '×'
-    const label =
-      reviewPass === 1
-        ? `Main camera, ${speedText}`
-        : `${REPLAY_BUG_LABELS[reviewAngle]}, ${speedText}`
-    setText(replayCamTagEl, label)
+    setText(replayCamTagEl, `${REPLAY_BUG_LABELS[reviewAngle]}, ${speedText}`)
   } else {
     setText(replayCamTagEl, REPLAY_BUG_LABELS[reviewAngle])
   }
@@ -1313,37 +1365,71 @@ function seekReplay(value: number) {
 scrub.oninput = () => seekReplay(scrub.valueAsNumber)
 $('recent').onclick = () => {
   closeMenu()
-  replay(false, undefined, true)
+  replay('paused')
 }
-function replay(fromGoal = false, corner?: Frame[], recent = false) {
-  if (review >= 0 || home || menu.open || intro >= 0 || finale >= 0 || m.incident) return
-  clip = recent ? frames : corner ?? lastGoal
-  if (clip.length < 2) return
+/** The play going on now, or the one before the ball went dead. */
+const justNow = () => (frames.length > 2 ? frames : lastPlay)
+/** The angles of a goal, first to last. The second is never the one the goal before it had. */
+function goalAngles(): ReplayAngle[] {
+  const meta = m.lastGoalMeta
+  const far = meta?.distanceM ?? 18
+  const fits: ReplayAngle[] =
+    meta?.shotType === 'header' ? ['StrikerLow', 'GoalNet'] : far >= 23 ? ['BehindGoal', 'StrikerLow'] : far <= 13 ? ['GoalNet', 'BehindGoal'] : ['BehindGoal', 'GoalNet', 'StrikerLow']
+  const fresh = fits.filter((a) => a !== lastSecondAngle)
+  const second = fresh[Math.floor(Math.random() * fresh.length)]
+  lastSecondAngle = second
+  // The very best are worth a third look.
+  if (meta && ['STAR STRIKE', 'TOP BINS', 'SCREAMER'].includes(meta.badge))
+    return second === 'GoalNet' ? ['Director', 'GoalNet', 'BehindGoal'] : ['Director', second, 'GoalNet']
+  return Math.random() < 0.3 && second !== 'StrikerLow' ? ['StrikerLow', second] : ['Director', second]
+}
+/** 'goal' goes on to the kick-off, 'again' looks at that goal once more, 'paused' ends back in the menu. */
+type ReplayKind = 'goal' | 'again' | 'chance' | 'last' | 'paused'
+function replay(kind: ReplayKind) {
+  if (!onPitch() && !summary) return
+  if (review >= 0 || wiping || menu.open || home || m.incident) return
+  const seen = kind === 'chance' ? chance : null
+  const next = kind === 'last' || kind === 'paused' ? justNow()
+    : seen ? justNow().filter((f) => f.time > seen.from - 1.3 && f.time < seen.at + 0.5) : lastGoal
+  if (next.length < 3) return
   clear()
-  clearReplayWipe()
-  accumulator = 0
-  reviewSide = recent || corner ? m.dir(m.possession) : clip.at(-1)!.side
-  returnToPause = recent
-  reviewRate = corner ? 0.76 : 0.55
+  if (kind === 'goal' || kind === 'chance') wipeTo(() => showClip(kind, next, seen))
+  else {
+    clearReplayWipe()
+    showClip(kind, next, seen)
+  }
+}
+function showClip(kind: ReplayKind, next: Frame[], seen: Chance | null) {
+  clip = next
+  owed = 0
+  reviewGoal = kind === 'goal' || kind === 'again'
+  // Possession has often changed hands since, so the end where it happened decides.
+  const end = clip.at(-1)!.ball.x - 52.5
+  reviewSide = reviewGoal ? clip.at(-1)!.side : seen ? (seen.x > 52.5 ? 1 : -1) : Math.abs(end) > 15 ? Math.sign(end) : m.dir(m.possession)
+  returnToPause = kind === 'paused'
+  reviewRate = seen ? 0.8 : 0.55
+  reviewFrom = clock
   freeze(false)
   scrub.value = '0'
   $('reviewRate').textContent = reviewRate + '×'
   reviewIndex = 0
   review = clip[0].time
-  reviewFromGoal = fromGoal
+  reviewFromGoal = kind === 'goal'
   reviewPass = 1
   reviewGoalSounded = false
   reviewClipInfo = pitch?.analyzeClip ? pitch.analyzeClip(clip) : null
-  const isGoalReplay = !corner && !recent
-  reviewAuto =
-    isGoalReplay && !prefersReduced.matches && reviewClipInfo !== null && reviewClipInfo.tGoal >= 0
-  setReplayAngle('Director', false)
-  if (reviewAuto && reviewClipInfo && pitch.replaySpeedAt) {
-    updateReplayBug(pitch.replaySpeedAt(review, reviewClipInfo.tStrike, reviewClipInfo.tGoal, reviewRate))
-  }
+  reviewPeak = seen ? seen.at : reviewClipInfo?.tGoal ?? -1
+  reviewShooter = seen ? seen.by : reviewClipInfo?.scorer ?? -1
+  reviewAuto = (reviewGoal || !!seen) && !prefersReduced.matches && reviewClipInfo !== null && reviewPeak >= 0
+  const either = (a: ReplayAngle, b: ReplayAngle) => (Math.random() < 0.5 ? a : b)
+  reviewPlan = !reviewAuto ? ['Director']
+    : !seen ? goalAngles()
+    : [seen.kind === 'post' ? 'GoalNet' : seen.kind === 'save' ? either('BehindGoal', 'StrikerLow') : either('BehindGoal', 'Director')]
+  setReplayAngle(reviewPlan[0], false)
+  if (reviewAuto) updateReplayBug(replayPace())
   const t0 = clip[0].time
   const span = Math.max(0.001, clip.at(-1)!.time - t0)
-  const showMarkers = !recent && !corner && reviewClipInfo !== null
+  const showMarkers = reviewGoal && reviewClipInfo !== null
   if (showMarkers && reviewClipInfo && reviewClipInfo.tStrike >= t0 && reviewClipInfo.tStrike <= t0 + span) {
     const strikeFrac = Math.min(1, Math.max(0, (reviewClipInfo.tStrike - t0) / span))
     markStrikeEl.hidden = false
@@ -1361,10 +1447,11 @@ function replay(fromGoal = false, corner?: Frame[], recent = false) {
   audio.intensity(0.18)
   summary = false
   layout()
-  if (corner) {
-    caption('Corner replay', clubs[m.possession])
+  if (seen) {
+    const about = m.players[seen.kind === 'save' ? seen.keeper : seen.by]
+    caption(seen.kind === 'post' ? 'Off the post' : seen.kind === 'save' ? 'Great save' : 'So close', about.name + ', ' + clubs[about.team])
     setGoalBanner(null, null)
-  } else if (recent) {
+  } else if (!reviewGoal) {
     caption('Instant replay', 'Last play')
     setGoalBanner(null, null)
   } else {
@@ -1374,9 +1461,46 @@ function replay(fromGoal = false, corner?: Frame[], recent = false) {
   }
   wake()
 }
-function skip() {
-  accumulator = 0
+/** How fast the clip runs just now: slow through the strike and what came of it. */
+function replayPace() {
+  return reviewAuto && reviewClipInfo && pitch.replaySpeedAt
+    ? pitch.replaySpeedAt(review, reviewClipInfo.tStrike, reviewPeak, reviewRate)
+    : reviewRate
+}
+/** Any button moves a dead ball along, once there has been time to see why. That press does nothing else. */
+function hurry() {
+  for (const k of hurryKeys) held.delete(k)
+  padStrike = false
+  if (!m.dead || m.dead.age <= 0.6) return
+  chance = null
+  const before = m.phase
+  m.skipDead()
+  if (m.phase === before) return
+  sounds()
+  if (m.phase === 'full') finish()
+  else if (m.phase === 'interval') breakScene('off')
+}
+/** `tap` is a key or a controller button, which may have been meant for the play just gone. The Skip button never is. */
+function skip(tap = false) {
+  if (wiping) return
+  if (tap && review >= 0 && clock - reviewFrom < 0.5) return
+  if (tap && review < 0 && m.phase === 'goal') {
+    if (m.timer < 1.1) return
+    if (!prefersReduced.matches && lastGoal.length > 2) {
+      replay('goal')
+      return
+    }
+  }
+  // Back to the match behind the boards, as it came. The menu and the results open at once.
+  if (review >= 0 && !returnToPause && m.phase !== 'full' && m.phase !== 'interval') {
+    wipeTo(leaveScene)
+    return
+  }
   clearReplayWipe()
+  leaveScene()
+}
+function leaveScene() {
+  owed = 0
   setGoalBanner(null, null)
   if (intro >= 0) {
     intro = -1
@@ -1419,6 +1543,7 @@ function skip() {
     m.resumeGoal()
     sounds()
     frames = []
+    lastPlay = lastGoal
   }
   // Watching a goal again from the results must not celebrate the win twice.
   if (m.phase === 'full') {
@@ -1434,8 +1559,8 @@ function skip() {
     pause()
   }
 }
-$('skip').onclick = skip
-$('again').onclick = () => replay()
+$('skip').onclick = () => skip()
+$('again').onclick = () => replay('again')
 function currentShotStyle(): ShotStyle {
   if (held.has('KeyQ') || padFinesse) return 'finesse'
   if (held.has('KeyC') || padDriven) return 'driven'
@@ -1553,11 +1678,14 @@ let feltStrike = -9, feltImpact = -9
 function feel() {
   if (m.strikeAt !== feltStrike) {
     feltStrike = m.strikeAt
-    if (m.time - feltStrike < 0.2 && m.players[m.lastTouch]?.team === 0 && !m.auto) haptic(m.lastStrikePower > 0.6 ? 20 : 9)
+    if (m.time - feltStrike < 0.2 && m.players[m.lastTouch]?.team === 0 && !m.auto) {
+      const hard = m.lastStrikePower > 0.6
+      thud(hard ? 20 : 9, hard ? 0.25 : 0, hard ? 0.55 : 0.2, hard ? 90 : 45)
+    }
   }
   if (m.impactAt !== feltImpact) {
     feltImpact = m.impactAt
-    if (m.time - feltImpact < 0.2 && !m.auto) haptic(Math.round(10 + 22 * m.impactPower))
+    if (m.time - feltImpact < 0.2 && !m.auto) thud(Math.round(10 + 22 * m.impactPower), 0.3 + 0.4 * m.impactPower, 0.3, 120)
   }
 }
 
@@ -1571,6 +1699,7 @@ function releasePass(source: string) {
   cancelPass()
 }
 
+const hurryKeys = new Set(['Enter', 'Space', 'KeyD', 'KeyS', 'KeyA', 'KeyE', 'KeyQ'])
 function action(k: string, source = k) {
   if (menu.open || starting) return
   if (home && k === 'Escape' && flow.page) {
@@ -1586,7 +1715,7 @@ function action(k: string, source = k) {
     return
   }
   if (k === 'KeyR' && !home && finale < 0) {
-    replay(m.phase === 'goal')
+    replay(m.phase === 'goal' ? 'goal' : summary ? 'again' : 'last')
     return
   }
   if (k === 'Enter' || k === 'Space') {
@@ -1599,9 +1728,14 @@ function action(k: string, source = k) {
       return
     }
     if (intro >= 0 || finale >= 0 || review >= 0 || m.phase === 'goal' || m.incident) {
-      skip()
+      skip(true)
       return
     }
+  }
+  if (m.dead && onPitch()) {
+    if (k === 'KeyV') changeCamera()
+    else if (hurryKeys.has(k)) hurry()
+    return
   }
   if (!live()) return
   if (m.duel?.nudge(k)) return
@@ -1766,7 +1900,8 @@ function steer(e: PointerEvent) {
   stickKnob.style.transform = 'translate3d(' + x * shown + 'px,' + y * shown + 'px,0)'
 }
 function takeStick(e: PointerEvent) {
-  if (stickId !== -1 || !live()) return
+  // The thumb may settle while the ball is dead, ready for what comes next.
+  if (stickId !== -1 || !(live() || (m.dead && onPitch()))) return
   if (!stickRect) stickRect = stick.getBoundingClientRect()
   if (!stickRect.width) return
   stickId = e.pointerId
@@ -1778,9 +1913,11 @@ function takeStick(e: PointerEvent) {
 stick.onpointerdown = takeStick
 // Anywhere low on the stick's side of the pitch will do. A dead ball keeps the pitch for aiming.
 window.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'mouse' || m.manualAim || !(e.target instanceof HTMLCanvasElement)) return
+  if (m.manualAim || !(e.target instanceof HTMLCanvasElement)) return
   const across = main.dataset.stick === 'right' ? innerWidth - e.clientX : e.clientX
-  if (across < innerWidth * 0.46 && e.clientY > innerHeight * 0.3) takeStick(e)
+  if (e.pointerType !== 'mouse' && across < innerWidth * 0.46 && e.clientY > innerHeight * 0.3) takeStick(e)
+  // A tap anywhere else gets on with it.
+  else if (m.dead && onPitch()) hurry()
 })
 stick.onpointermove = steer
 stick.onlostpointercapture = (e) => {
@@ -1798,7 +1935,12 @@ for (const [id, key] of [
   let pressY = 0, pressX = 0, size = 64
   el.onpointerdown = (e) => {
     e.preventDefault()
-    if (!live() || contacts.has(id)) return
+    const waiting = m.dead && onPitch()
+    if (waiting && id !== 'dash') {
+      hurry()
+      return
+    }
+    if (!(live() || waiting) || contacts.has(id)) return
     contacts.set(id, e.pointerId)
     el.classList.add('held')
     el.setPointerCapture(e.pointerId)
@@ -1863,7 +2005,6 @@ function score() {
 let nextMap = 0
 // Time since the tips were last looked at.
 let coachDt = 0
-let hasPad = false
 const touching = matchMedia('(any-pointer: coarse)')
 function setText(node: Element, value: string) {
   if (node.textContent !== value) node.textContent = value
@@ -1874,11 +2015,17 @@ function ballPan(ballX: number): number {
 }
 function hud(point: { x: number; y: number }) {
   setText(periodEl, m.half + 'H')
-  const mm = Math.floor(m.clock / 60),
-    ss = Math.floor(m.clock % 60)
+  // The clock runs on past the ninety, with what was added beside it.
+  const shown = m.clock + m.stoppageSeconds
+  const mm = Math.floor(shown / 60),
+    ss = Math.floor(shown % 60)
   const clockText = String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0')
   setText(clockEl, clockText)
-  const addedMins = m.stoppageSeconds >= 10 ? Math.max(1, Math.ceil(m.stoppageSeconds / 60)) : 0
+  if (m.addedMinutes !== lastAdded) {
+    lastAdded = m.addedMinutes
+    if (lastAdded) status(lastAdded + (lastAdded > 1 ? ' minutes' : ' minute') + ' added', 3.5)
+  }
+  const addedMins = m.addedMinutes || (m.stoppageSeconds >= 10 ? Math.max(1, Math.ceil(m.stoppageSeconds / 60)) : 0)
   const showAdded = addedMins > 0
   addedEl.hidden = !showAdded
   if (showAdded) {
@@ -1898,7 +2045,8 @@ function hud(point: { x: number; y: number }) {
     lastScoreKey = scoreKey
   }
   setText(scorelineEl, score())
-  if (!m.live) return
+  const { dead } = m
+  if (!m.live && !dead) return
   const p = m.active
   const mx = Math.round(point.x * 2) * 0.5
   const my = Math.round(point.y * 2) * 0.5
@@ -1907,7 +2055,7 @@ function hud(point: { x: number; y: number }) {
     lastMarkerY = my
     markerEl.style.transform = 'translate3d(' + mx + 'px,' + my + 'px,0) translate(-50%,-100%)'
   }
-  markerEl.hidden = point.x < 0 || point.x > viewW
+  markerEl.hidden = !!dead || point.x < 0 || point.x > viewW
   setText(carrierName, p.name)
   carrierName.hidden = markerEl.hidden || my < 92 || mx < 40 || mx > viewW - 40
   const nameSpot = 'translate3d(' + mx + 'px,' + (my - 20) + 'px,0) translate(-50%,-100%)'
@@ -1943,7 +2091,8 @@ function hud(point: { x: number; y: number }) {
       ? 'W Sprint|S Pass|A Lob|E Through|D Shoot|T Tactics'
       : 'D Tackle, hold to chase|A Slide|Q Switch|E Keeper out|C Contain'
   shortcutsEl.classList.toggle('quiet', m.time > 75 && m.phase === 'play' && !hands && !head)
-  if (tip !== previousTip) {
+  // The buttons wait for the restart itself before they change their names.
+  if (tip !== previousTip && !dead) {
     previousTip = tip
     shortcutsEl.innerHTML = tip
       .split('|')
@@ -2007,17 +2156,37 @@ function hud(point: { x: number; y: number }) {
           : m.restart === 'Free kick'
             ? 'Pass or shoot'
             : hasPad ? 'Press the left button to start' : touching.matches ? 'Tap Pass to start' : 'Press S to start'
-  const lead = m.keeperAI || (hands && m.held < 3)
+  // Offside is about the man who strayed, so his club leads. Every other restart is about who takes it.
+  const strayed = m.restart === 'Offside' && (dead || restart) ? m.offsideCall : null
+  const lead = m.keeperAI || hands
     ? clubs[m.possession]
-    : restart || facing
-      ? m.restart + ', ' + clubs[m.possession]
-      : clock < until
-        ? toast
-        : ''
-  const more = hands ? 'Your keeper: move, then throw, roll or kick' : m.keeperAI ? 'Keeper has the ball' : facing ? (facing.choice
+    : strayed
+      ? 'Offside, ' + clubs[m.players[strayed.i].team]
+      : dead
+        ? dead.kind + ', ' + clubs[dead.team]
+        : restart || facing
+          ? m.restart + ', ' + clubs[m.possession]
+          : clock < until
+            ? toast
+            : ''
+  const more = hands ? 'Move, then throw, roll or kick' : m.keeperAI ? (m.holder?.holding && !offence ? 'Keeper has it, drop off and mark up' : 'Keeper has the ball') : facing ? (facing.choice
     ? 'Diving ' + diveName(facing.choice).toLowerCase()
     : hasPad ? 'Pick your dive with the stick' : touching.matches ? 'Tap where to dive' : 'Pick your dive with the arrow keys')
-    : restart ? (offence ? instruction : m.reason) : ''
+    : strayed && (dead || !offence) ? strayed.name + (strayed.by < 0.3 ? ', by a boot' : ', ahead by ' + strayed.by.toFixed(1) + ' m')
+      : dead ? dead.reason : restart ? (offence ? instruction : m.reason) : ''
+  // Eight seconds in his hands is all he gets. The last five are counted.
+  const second = hands && m.handsFor > 3 ? Math.max(1, Math.ceil(8 - m.handsFor)) : 0
+  if (second !== lastSecond) {
+    lastSecond = second
+    keeperClockEl.hidden = !second
+    if (second) setText(keeperClockEl, String(second))
+    keeperClockEl.classList.toggle('last', second < 4)
+    if (second && second < 4) {
+      haptic(8)
+      audio.countDown()
+    }
+  }
+  if (second) keeperClockEl.style.setProperty('--left', ((8 - m.handsFor) / 5).toFixed(2))
   noticeEl.classList.toggle('keeper', m.keeperAI || hands)
   noticeEl.hidden = !lead
   setText(noticeLeadEl, lead)
@@ -2025,7 +2194,7 @@ function hud(point: { x: number; y: number }) {
   const aiming = m.charge >= 0
   const attacking = m.holder ? m.holder.team === 0 : m.possession === 0
   if (coach.on && m.stats[0].shots > 0) coach.did('shoot')
-  const advice = m.phase === 'play' && !hands && !aiming && !delivery && !m.keeperAI
+  const advice = m.phase === 'play' && !dead && !hands && !aiming && !delivery && !m.keeperAI
     ? coach.step(coachDt, hasPad ? 'pad' : touching.matches ? 'touch' : 'keys', attacking, m.dir(0) > 0 ? 105 - m.ball.p.x : m.ball.p.x, m.active.vel.lengthSq() > 4 && (sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0 || keyX !== 0 || keyZ !== 0))
     : ''
   coachDt = 0
@@ -2109,7 +2278,12 @@ function sounds() {
     Math.abs(m.stats[0].goals - m.stats[1].goals) <= 1
       ? Math.min(1, Math.max(0.25, (m.clock - 5100) / 300))
       : 0
-  const energy = m.phase === 'goal' ? 1 : calm ? 0.06 : Math.max(0.02, 0.75 - d / 34)
+  const energy = m.phase === 'goal' ? 1 : m.dead ? 0.22 : calm ? 0.06 : Math.max(0.02, 0.75 - d / 34)
+  // Whose chance it was decides whether the ground groans or breathes out.
+  const homeTeam = Number(m.away)
+  const ours = m.lastShot.by >= 0 && m.time - m.lastShot.at < 4
+    ? m.players[m.lastShot.by].team === homeTeam
+    : (m.ball.p.x > 52.5) === (m.dir(homeTeam) > 0)
   audio.intensity(energy, pan, lateDrama)
   pitch?.setLateDrama?.(lateDrama)
   // Half a gait cycle is one footfall of whoever has the ball, or of the player being steered.
@@ -2117,7 +2291,7 @@ function sounds() {
   const beat = runner ? runner.i * 2 + Math.floor(runner.cycle * 2) : 0
   if (runner && beat !== stride) {
     stride = beat
-    if (m.phase === 'play' && !m.incident && !runner.slide) audio.step(Math.hypot(runner.vel.x, runner.vel.z), pan)
+    if (m.phase === 'play' && !m.incident && !m.dead && !runner.slide) audio.step(Math.hypot(runner.vel.x, runner.vel.z), pan)
   }
   if (m.clock > 4500) audio.prepareCues(!!flow.league.current)
   for (const k of m.tickSounds) {
@@ -2125,7 +2299,6 @@ function sounds() {
       case 'kick': {
         const spd = m.lastKickSpeed || m.ball.v.length()
         audio.kick(spd, pan)
-        if (spd >= 24) haptic(18)
         break
       }
       case 'pass':
@@ -2140,23 +2313,33 @@ function sounds() {
       case 'bounce':
         audio.bounce(m.lastBounceSpeed || m.lastImpactSpeed || Math.abs(m.ball.v.y), pan)
         break
-      case 'nearmiss':
-        audio.nearMiss(m.lastNearMissCloseness > 0 ? m.lastNearMissCloseness : 0.75, pan)
+      case 'nearmiss': {
+        const close = m.lastNearMissCloseness > 0 ? m.lastNearMissCloseness : 0.75
+        audio.nearMiss(close, pan, ours)
+        rise(close)
+        note('miss', close)
         break
+      }
       case 'scuff':
         audio.scuff(pan)
         break
       case 'save':
-        audio.save((m.lastSaveSpeed || m.lastImpactSpeed) > 18, pan)
+        note('save', saved(pan, !ours))
         break
       case 'post':
-        audio.post(pan)
-        haptic([24, 30, 18])
+        audio.post(pan, false, ours)
+        thud([24, 30, 18], 0.8, 0.6, 160)
+        sight.jolt(0.85)
+        rise(1)
+        note('post', 1)
         break
       case 'goal':
+        audio.goalSide(m.scoreLog.at(-1)?.team === homeTeam)
         audio.outcome(true, false, pan)
         if (m.scoreLog.at(-1)?.team === 0) audio.cue('sting', 0.4)
-        haptic([35, 40, 55])
+        thud([35, 40, 55], 1, 1, 350)
+        sight.jolt(1)
+        chance = null
         break
       case 'half':
         audio.whistle(2)
@@ -2184,6 +2367,45 @@ function sounds() {
   commentary.follow(m, matchKits)
   m.tickSounds.length = 0
 }
+/** The stand behind that goal is on its feet. In the town ground all who rise are cheering, so a little less there. */
+function rise(strength: number) {
+  sight.gasp(Math.min(strength, audio.currentGround() === 'night' ? 0.8 : 1), m.ball.p.x)
+}
+/** Sound and stands for a save, and how good it was. */
+function saved(pan: number, home: boolean) {
+  const big = (m.lastSaveSpeed || m.lastImpactSpeed) > 18
+  audio.save(big, pan, home)
+  rise(big ? 0.8 : 0.4)
+  const keeper = m.players[m.lastShot.other]
+  const stretched = keeper && Math.max(Math.abs(keeper.dive), Math.abs(keeper.saveReach)) > 0.42
+  return Math.min(1, Math.max(0, (m.lastSaveSpeed - 13) / 12) + (stretched ? 0.35 : 0) + (m.saveKind === 'tip' ? 0.4 : 0))
+}
+/** Remember the best thing about this attack, in case it ends there. */
+function note(kind: Chance['kind'], score: number) {
+  const { by, at, other } = m.lastShot
+  if (by < 0 || m.time - at > 3.5 || (chance && m.time - chance.at < 3 && chance.score > score)) return
+  chance = { kind, score, by, keeper: other >= 0 ? other : (1 - m.players[by].team) * 11, from: at, at: m.time, x: m.ball.p.x }
+}
+/** The ball has gone dead. What was being aimed is gone with it, and the ground has its say. */
+function stopped({ cause, kind, team, by }: DeadBall) {
+  cancelPass()
+  m.spin = 0
+  const homeTeam = Number(m.away)
+  const his = m.players[by]?.team === homeTeam
+  if (cause === 'wide') {
+    audio.crowd('wide', his)
+    rise(0.35)
+  } else if (cause === 'offside') audio.crowd('offside', his)
+  else if (cause === 'block') audio.crowd('block', !his)
+  else if (cause === 'line' && kind === 'Corner') audio.crowd('corner', team === homeTeam)
+  else if (cause === 'side') audio.crowd('throw', team === homeTeam)
+}
+/** Is the chance that has just gone worth another look? Only good ones, and never two running. */
+function worthAnother({ from }: DeadBall) {
+  if (!chance || prefersReduced.matches || from - chance.at > 3 || chance.score < 0.6) return false
+  shownLast = !shownLast
+  return shownLast
+}
 let spareFrame: Frame | undefined
 let replayFrame: Frame | undefined
 function play(dt: number) {
@@ -2192,24 +2414,27 @@ function play(dt: number) {
   m.duel?.steer(sx + axisX, -sz - axisY)
   turnPass((Number(held.has('KeyL')) - Number(held.has('KeyJ'))) * 2.65 * dt)
   const before = m.phase,
-    incident = m.incident,
+    { incident, dead } = m,
     keys = input()
-  accumulator += dt
-  if (accumulator >= FIXED_DT - 0.001 && accumulator < FIXED_DT) accumulator = FIXED_DT
-  let steps = 0
-  while (accumulator >= FIXED_DT && steps < 3) {
-    m.tick(FIXED_DT, keys)
-    validatePass()
-    accumulator -= FIXED_DT
-    steps++
+  // The match moves by exactly the time this picture stands for, so that on a screen of any speed nothing
+  // stops and jumps. Long frames are cut into steps near a sixtieth.
+  owed += dt
+  if (owed >= 1 / 200) {
+    const span = Math.min(owed, 1 / 15)
+    const steps = Math.max(1, Math.round(span * 60))
+    for (let i = 0; i < steps; i++) {
+      m.tick(span / steps, keys)
+      validatePass()
+    }
+    owed = 0
   }
-  if (accumulator > FIXED_DT * 2) accumulator = 0
   if (before !== m.phase) steerFlight(0)
   checkExecutedSubs()
   if (m.incident !== incident) {
     clear()
     setGoalBanner(null, null)
     layout()
+    if (m.incident && m.restart === 'Penalty') rise(0.9)
   }
   if (m.incident) {
     const { offender, card, age } = m.incident
@@ -2227,21 +2452,18 @@ function play(dt: number) {
     )
   }
   sounds()
+  if (m.dead && m.dead !== dead) stopped(m.dead)
   if (before !== m.phase) {
     if (m.phase === 'interval' || m.phase === 'full') {
       if (m.phase === 'full') finish()
       else breakScene('off')
       return
     }
-    if (
-      m.phase === 'restart' &&
-      m.restart === 'Corner' &&
-      !prefersReduced.matches &&
-      frames.length > 1
-    ) {
-      const corner = frames.filter((f) => f.time > m.time - 2.6)
-      if (corner.length > 1) {
-        replay(false, corner)
+    if (m.phase === 'restart' && dead && worthAnother(dead)) {
+      replay('chance')
+      // The boards cross the last picture of the play, not the first one of the restart.
+      if (wiping) {
+        lastPlay = frames
         frames = []
         return
       }
@@ -2255,10 +2477,13 @@ function play(dt: number) {
       pitch.setScoringClub(row.team === Number(m.away) ? 0 : 1)
     }
   }
-  if (m.phase === 'restart' && frames.length) frames = []
+  if (m.phase === 'restart' && frames.length) {
+    if (frames.length > 2) lastPlay = frames
+    frames = []
+  }
   const s = pitch.capture(m, spareFrame)
   spareFrame = s
-  if ((m.phase === 'play' && !m.incident) || (m.phase === 'goal' && m.timer < 1.15)) {
+  if ((m.phase === 'play' && !m.incident && (!m.dead || m.dead.age < 0.5)) || (m.phase === 'goal' && m.timer < 1.15)) {
     if (!frames.length || s.time - frames.at(-1)!.time > 1 / 32) {
       frames.push(s)
       spareFrame = undefined
@@ -2273,9 +2498,9 @@ function play(dt: number) {
   hud(
     pitch.drawMatch(m, s, angle, passDirection(keys), false, 'Director', clubCodes, goalBanner, -1, undefined, preview),
   )
-  if (m.phase === 'goal' && m.timer > 3.12) {
-    if (prefersReduced.matches || lastGoal.length < 2) skip()
-    else replay(true)
+  if (m.phase === 'goal' && m.timer > sight.goalSceneLength(sight.goalVersion(m))) {
+    if (prefersReduced.matches || lastGoal.length < 3) skip()
+    else replay('goal')
   }
 }
 // Keep native focus visible so keyboard, controller and touch agree on the
@@ -2368,7 +2593,7 @@ function tick(now: number) {
       padFinesse = padDriven = padShield = padStrike = false
     }
     if (!usingMenu && review >= 0) {
-      if (pad.press(0) || pad.press(1)) skip()
+      if (pad.press(0) || pad.press(1)) skip(true)
       else if (pad.press(2)) freeze(!reviewPaused)
       else if (pad.press(3)) $('reviewRate').click()
       else if (pad.press(4)) cycleReplayAngle(-1)
@@ -2396,9 +2621,9 @@ function tick(now: number) {
       if (pad.release(2)) releasePass('pad2')
       if (pad.press(3)) action('KeyA', 'pad3')
       if (pad.release(3)) releasePass('pad3')
-      if (pad.press(1) && live()) {
-        held.add('KeyE')
-        action('KeyE')
+      if (pad.press(1)) {
+        if (live()) held.add('KeyE')
+        if (live() || m.dead) action('KeyE')
       }
       if (pad.release(1)) held.delete('KeyE')
     }
@@ -2429,10 +2654,7 @@ function tick(now: number) {
       } else if (finale >= pitch.finaleLength(champions)) skip()
       else pitch.fullTime(m, finale, champions)
     } else if (review >= 0) {
-      const stepRate =
-        reviewAuto && reviewClipInfo && pitch.replaySpeedAt
-          ? pitch.replaySpeedAt(review, reviewClipInfo.tStrike, reviewClipInfo.tGoal, reviewRate)
-          : reviewRate
+      const stepRate = replayPace()
       if (reviewAuto && !wipePending) updateReplayBug(stepRate)
       if (!reviewPaused && !wipePending) review += dt * stepRate
       while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) {
@@ -2452,27 +2674,23 @@ function tick(now: number) {
       }
       const end = clip.at(-1)!.time
       if (!reviewPaused && !wipePending && review >= end) {
-        if (reviewAuto && reviewPass === 1 && reviewClipInfo) {
-          reviewPass = 2
+        if (reviewAuto && reviewPass < reviewPlan.length && reviewClipInfo) {
+          const nextAngle = reviewPlan[reviewPass++]
           review = end
-          const closeRange = (m.lastGoalMeta?.distanceM ?? 18) <= 13
-          const pass2Angle: ReplayAngle = closeRange ? 'GoalNet' : 'BehindGoal'
           const strikeBase =
             reviewClipInfo.tStrike >= 0 ? reviewClipInfo.tStrike : reviewClipInfo.tGoal - 0.8
           const targetTime = Math.max(clip[0].time, Math.min(end - 0.4, strikeBase - 0.65))
           triggerReplayWipe(() => {
             if (review < 0 || !clip.length) return
-            setReplayAngle(pass2Angle, false)
+            // A third look is a slower one.
+            if (reviewPass > 2) reviewRate = 0.42
+            setReplayAngle(nextAngle, false)
             review = targetTime
             reviewIndex = 0
             while (reviewIndex < clip.length - 2 && clip[reviewIndex + 1].time < review) reviewIndex++
             reviewGoalSounded = clip[reviewIndex].goal >= 0
             audio.intensity(0.18)
-            if (reviewClipInfo && pitch.replaySpeedAt) {
-              updateReplayBug(
-                pitch.replaySpeedAt(review, reviewClipInfo.tStrike, reviewClipInfo.tGoal, reviewRate),
-              )
-            }
+            updateReplayBug(replayPace())
             reviewDirty = true
             wake()
           })
@@ -2498,11 +2716,11 @@ function tick(now: number) {
           reviewAngle,
           clubCodes,
           replayBanner,
-          reviewClipInfo?.scorer ?? -1,
+          reviewShooter,
           reviewClipInfo?.goalZ,
         )
       }
-    } else if (!summary) {
+    } else if (!summary && !wiping) {
       if (mode < 0 && !conserve && (targetFps === 0 || targetFps >= 55) && budget.step(elapsed)) {
         if (!pitch.easeResolution()) {
           conserve = pitch.quality === 0

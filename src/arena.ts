@@ -49,11 +49,13 @@ import {
   type ChallengeKeeperContext,
 } from './challengeKeeper'
 import {
+  assistantIdentities,
   headToneHex,
   identityForRosterSlot,
   officialIdentity,
   rosterHead,
 } from './rosterIdentities'
+import { enlist } from './officials'
 
 matchNight.value = true
 resurface()
@@ -179,6 +181,24 @@ const refHead = rosterHead(0)
 export const referee = await athlete({ ...players[0], id: 0, height: 1.83 }, refHead, headToneHex(refHead))
 referee.setLook(officialIdentity)
 referee.group.visible = false
+// Two assistants run the lines, but only where there are lines to run.
+if (fullMatch)
+  enlist(
+    await Promise.all(
+      assistantIdentities.map(async (identity, i) => {
+        const man = { ...players[0], id: 0, height: i ? 1.76 : 1.8 }
+        const head = rosterHead(identity.number)
+        const actor = await athlete(man, head, headToneHex(head))
+        actor.setLook(identity)
+        // Number 0 got him the referee's kit. A number of his own gives him habits of his own.
+        man.id = identity.number
+        actor.group.visible = false
+        return actor
+      }),
+    ),
+    scene,
+    camera,
+  )
 const card = new T.Mesh(
   new T.BoxGeometry(0.137, 0.003, 0.091),
   new T.MeshStandardMaterial({ roughness: 0.55 }),
@@ -251,6 +271,8 @@ lights[1].color.setHex(0xbfdeff)
 lights[1].intensity = 1.94
 lights[2].intensity = 0.87
 scene.fog = new T.FogExp2(0x213459, 0.0055)
+// Colour and strength for each ground and sky come from setGround. It is found there as the one
+// light that is not in `lights`.
 const rim = new T.DirectionalLight(0x94ceff, 0.86)
 rim.position.set(25, 9, 1)
 rim.visible = !mobileGpu
@@ -287,6 +309,12 @@ export function easeResolution() {
   sharpness -= 0.17
   resize()
   return true
+}
+/** A slow spell must not leave the picture soft for the rest of the day. */
+export function restoreResolution() {
+  if (sharpness === 1) return
+  sharpness = 1
+  resize()
 }
 export function resize() {
   const cap = mobileGpu

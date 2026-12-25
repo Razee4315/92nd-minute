@@ -5,7 +5,7 @@ import type { Phase } from './match'
 import { cardUp, foulCues, foulShot, foulShotKind, foulShotStart, type Card } from './foulScene'
 import type { Frame } from './replayMotion'
 import { penaltyShot } from './penaltyDuel'
-import type { DeadBall } from './deadBall'
+import { deadShot, type DeadBall } from './deadBall'
 
 export type Angle = 'Broadcast' | 'Close' | 'Wide'
 export type ReplayAngle = 'Director' | 'GoalNet' | 'BehindGoal' | 'StrikerLow' | 'TacticalHigh'
@@ -16,7 +16,7 @@ export const REPLAY_ANGLES: readonly ReplayAngle[] = [
   'StrikerLow',
   'TacticalHigh',
 ]
-export type CameraMode = Angle | 'foul' | 'goal' | 'save' | 'replay'
+export type CameraMode = Angle | 'foul' | 'dead' | 'goal' | 'save' | 'replay'
 
 export type CameraIncident = {
   offender: number
@@ -50,6 +50,17 @@ export type CameraInput = {
   incident: CameraIncident | null
   /** The moments after the ball went dead: see deadShot. */
   dead?: DeadBall | null
+  /** The assistant whose flag has decided it. */
+  flag?: V
+  /** Which set of pictures this goal gets: see goalView. */
+  goalVersion?: number
+  /** Blows the gantry feels: match time and strength, 0 to 1, of a strike, a tackle, and the frame or the net. */
+  strikeAt?: number
+  strikePower?: number
+  impactAt?: number
+  impactPower?: number
+  joltAt?: number
+  joltPower?: number
   /** A penalty the player faces or takes gets its own view, held until the kick is decided. */
   penalty?: 'save' | 'score'
   saveReach?: number
@@ -82,6 +93,25 @@ export type Spring3D = {
 }
 
 const cap = T.MathUtils.clamp
+
+/** How much closer the gantry comes at the goal line. Smaller men are lost there; too close hides the cut-back. */
+const boxCloseUp = 0.13
+
+// A goal is not always told the same way. 0 stays with the scorer, 1 goes on to the keeper he has beaten,
+// 2 follows from down on the turf, 3 opens on the men chasing him.
+const goalSeconds = [3.12, 4, 3.4, 3.9]
+export const goalVersions = goalSeconds.length
+export const goalSceneLength = (version = 0) => goalSeconds[version] ?? goalSeconds[0]
+export type GoalView = 'scorer' | 'keeper' | 'low' | 'chase'
+export function goalView(version: number, goal: number): GoalView {
+  if (version === 1 && goal > 2.05) return 'keeper'
+  if (version === 2) return 'low'
+  if (version === 3 && goal < 1.75) return 'chase'
+  return 'scorer'
+}
+
+/** What is left of a blow after `age` seconds: a short, stiff wobble. */
+const tremor = (age: number) => (age < 0 || age > 0.35 ? 0 : Math.exp(-age * 14) * Math.sin(age * 69))
 
 function rampCoefficients(wdt: number, e: number): [number, number] {
   if (wdt < 1e-3) {
@@ -262,6 +292,12 @@ export type CameraRigState = {
   foulSide: number
   /** Where the lens stands from its subject in this shot, chosen once at the cut. */
   foulFrom: V
+  /** The dead ball being shown, whether it is worth a close-up, and the last close-up there was. */
+  deadFrom: number
+  deadPlain: boolean
+  closeUpAt: number
+  closeUpMan: number
+  goalView: GoalView
   saveSide: number
   replaySide: number
   // Live gantry state (springs)
@@ -302,6 +338,11 @@ export function createCameraRig(): CameraRigState {
     foulPhase: -1,
     foulSide: 1,
     foulFrom: new V(),
+    deadFrom: -1,
+    deadPlain: false,
+    closeUpAt: -Infinity,
+    closeUpMan: -1,
+    goalView: 'scorer',
     saveSide: 1,
     replaySide: -1,
     pitch: { x: 52.5, y: 0, z: 0, vx: 0, vy: 0, vz: 0 },
@@ -341,6 +382,9 @@ export function resetCameraRig(rig: CameraRigState) {
   rig.inputYaw = 0
   rig.foulPhase = -1
   rig.foulSide = 1
+  rig.deadFrom = -1
+  rig.closeUpAt = -Infinity
+  rig.closeUpMan = -1
   rig.saveSide = 1
   rig.replaySide = -1
 }
@@ -359,15 +403,10 @@ function fitPoint(eye: V, focus: V, aspect: number, x: number, y: number, z: num
   return T.MathUtils.radToDeg(2 * Math.atan2(Math.max(Math.abs(across) / aspect, Math.abs(up)), depth * 0.78))
 }
 
-function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, portrait: number) {
-  const { eye, focus } = rig.out
-  const { ball, time } = input.frame
-  const { restart, angle } = input
-  const d = input.ownerTeamDir || (ball.x < 52.5 ? 1 : -1)
-  const side = Math.sign(ball.z) || 1
+/** Sets eye and focus for a restart at this place, and gives the angle of view, or 0 when it has none of its own. */
+function restartView(eye: V, focus: V, restart: string, angle: Angle, x: number, z: number, d: number, aspect: number, portrait: number) {
+  const side = Math.sign(z) || 1
   const scale = (angle === 'Close' ? 0.9 : angle === 'Wide' ? 1.22 : 1) + portrait * 0.22
-  const x = ball.x
-  const z = ball.z
   let fov = 44 + portrait * 10
   const wideDelivery = restart === 'Free kick' && Math.abs(z) > 8 &&
     (d > 0 ? 105 - x : x) < Math.abs(z) * 0.9
@@ -423,15 +462,96 @@ function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, p
         fitPoint(eye, focus, aspect, goalX, 2.44, 3.66),
       )
     }
-  } else return
+  } else return 0
+  return Math.max(fov, fitPoint(eye, focus, aspect, x, 0, z), fitPoint(eye, focus, aspect, x - d * 0.6, 2.1, z))
+}
 
-  rig.out.fov = Math.max(fov, fitPoint(eye, focus, aspect, x, 0, z),
-    fitPoint(eye, focus, aspect, x - d * 0.6, 2.1, z))
+function frameRestart(rig: CameraRigState, input: CameraInput, aspect: number, portrait: number) {
+  const { eye, focus } = rig.out
+  const { ball, time } = input.frame
+  const d = input.ownerTeamDir || (ball.x < 52.5 ? 1 : -1)
+  const fov = restartView(eye, focus, input.restart, input.angle, ball.x, ball.z, d, aspect, portrait)
+  if (!fov) return
+  rig.out.fov = fov
   rig.restartEye.copy(eye)
   rig.restartFocus.copy(focus)
   rig.restartSpot.copy(ball)
   rig.restartFov = rig.out.fov
   rig.releaseAt = time
+}
+
+/**
+ * Turns the lens round its subject to where nobody stands, or is about to walk, in the way, and keeps that
+ * bearing in rig.foulFrom. `base` is the side it is best seen from and `wanted` how far off that it may be;
+ * `front` takes a side view instead. a and b are in the picture on purpose; -1 is the referee, -2 nobody.
+ */
+function clearView(
+  rig: CameraRigState, s: Frame, focus: V, reach: number, base: number, wanted: number, front: boolean,
+  a: number, b: number, age: number, parts?: CameraIncident['parts'], goals = false,
+) {
+  const ref = s.official.at
+  let best = Infinity
+  for (let i = 0; i < 24; i++) {
+    const angle = base + (i / 24) * Math.PI * 2
+    const off = Math.abs(Math.atan2(Math.sin(angle - base), Math.cos(angle - base)))
+    const x = Math.sin(angle), z = Math.cos(angle)
+    let cost = front ? 0.5 * Math.min(off, Math.PI - off) : 1.5 * Math.abs(off - wanted)
+    // Stay in the ground, and out of the low sun where there is a choice.
+    const lensX = focus.x + x * reach, lensZ = focus.z + z * reach
+    const edge = insidePerimeterMargin(lensX, lensZ)
+    if (edge < 0.04) cost += 5 + 20 * (0.04 - edge)
+    // Never through a goal.
+    if (goals && Math.abs(lensZ) < 5.5 && (lensX < 0.6 || lensX > 104.4)) cost += 6
+    for (let k = -1; k < s.runners.length; k++) {
+      if (k === a || k === b) continue
+      const at = k < 0 ? ref : s.runners[k].at
+      if (k >= 0 && s.runners[k].sentOff) continue
+      const along = (at.x - focus.x) * x + (at.z - focus.z) * z
+      const aside = Math.abs((at.x - focus.x) * z - (at.z - focus.z) * x)
+      if (along > 0.7 && along < reach + 0.6 && aside < 0.75) cost += (0.75 - aside) * (along > reach * 0.55 ? 9 : 7)
+      const marks = k < 0 ? undefined : parts?.[k]?.marks
+      if (!marks) continue
+      for (const mark of marks) {
+        if (mark.t < age - 2 || mark.t > age + 2.6) continue
+        const ahead = (mark.x - focus.x) * x + (mark.z - focus.z) * z
+        const beside = Math.abs((mark.x - focus.x) * z - (mark.z - focus.z) * x)
+        if (ahead > 0.7 && ahead < reach + 0.6 && beside < 0.85) cost += (0.85 - beside) * (ahead > reach * 0.55 ? 6 : 4.5)
+      }
+    }
+    if (cost < best) {
+      best = cost
+      rig.foulFrom.set(x, 0, z)
+    }
+  }
+}
+/** Somebody walking by must not fill the lens: lean out of his way. */
+function leanOut(rig: CameraRigState, s: Frame, eye: V) {
+  for (let k = -1; k < s.runners.length; k++) {
+    const at = k < 0 ? s.official.at : s.runners[k].at
+    if (k >= 0 && s.runners[k].sentOff) continue
+    const dx = eye.x - at.x, dz = eye.z - at.z
+    const d = Math.hypot(dx, dz)
+    if (d > 1.7 || d < 1e-3) continue
+    const side = dx * rig.foulFrom.z - dz * rig.foulFrom.x < 0 ? -1 : 1
+    eye.x += side * rig.foulFrom.z * (1.7 - d)
+    eye.z -= side * rig.foulFrom.x * (1.7 - d)
+  }
+}
+/** Cut to this picture, or drift on towards it. */
+function settleCut(rig: CameraRigState, cut: boolean, fov: number, step: number, eyeRate: number, focusRate: number, fovRate: number) {
+  const { eye, focus } = rig.out
+  if (cut) {
+    snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
+    snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
+    snapSpring1D(rig.cutFov, fov)
+  } else {
+    stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, eyeRate, step)
+    stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, focusRate, step)
+    stepSpring1D(rig.cutFov, fov, fovRate, step)
+  }
+  eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
+  focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
+  rig.out.fov = rig.cutFov.x
 }
 
 export function updateCameraRig(rig: CameraRigState, input: CameraInput): CameraOutput {
@@ -446,6 +566,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
   const foul = !input.replay ? input.incident : null
   const ownerRunner = s.owner >= 0 ? s.runners[s.owner] : undefined
   const dramaticSave = input.saveReach === undefined || Math.abs(input.saveReach) > 0.42
+  // One short look at him. Then the pitch again: there are men to pick up before he lets it go.
   const save =
     !input.replay &&
     !reduced &&
@@ -453,8 +574,20 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     input.phase === 'play' &&
     input.keeperAI &&
     input.held > 0.12 &&
+    input.held < 1.15 &&
     dramaticSave &&
-    Boolean(ownerRunner?.holding || input.pendingPunt)
+    !input.pendingPunt &&
+    Boolean(ownerRunner?.holding)
+
+  const dead = !input.replay ? input.dead ?? null : null
+  const deadCut = dead && !reduced ? deadShot(dead) : null
+  if (dead && dead.from !== rig.deadFrom) {
+    rig.deadFrom = dead.from
+    // A shot that was never close does not earn a second face within a few seconds.
+    const since = time - rig.closeUpAt
+    rig.deadPlain = dead.cause === 'wide' && since >= 0 && since < (dead.by === rig.closeUpMan ? 30 : 14)
+  }
+  const closeUp = deadCut && deadCut.kind !== 'follow' && !rig.deadPlain && !(deadCut.man >= 0 && s.runners[deadCut.man].sentOff) ? deadCut : null
 
   const mode: CameraMode =
     foul && !reduced
@@ -463,9 +596,11 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
         ? 'goal'
         : input.replay
           ? 'replay'
-          : save
-            ? 'save'
-            : input.angle
+          : closeUp
+            ? 'dead'
+            : save
+              ? 'save'
+              : input.angle
 
   // Detect time rewind, rematch reset, or large pause gap cleanly.
   const rawDt = rig.lastTime === -Infinity ? 0 : time - rig.lastTime
@@ -483,6 +618,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
   rig.inputYaw = 0
   if (timeReset || reduced || !isLiveAngle(mode)) rig.releaseAt = -Infinity
   if (timeReset || !isLiveAngle(mode)) rig.penaltyUntil = -Infinity
+  if (timeReset) rig.closeUpAt = -Infinity
 
   if (mode === 'foul' && foul) {
     const card = (foul.card ?? null) as Card
@@ -549,70 +685,64 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       if (tmpA.lengthSq() < 0.01) tmpA.set(0, 0, 1)
       const base = Math.atan2(tmpA.x, tmpA.z)
       const wanted = kind === 'impact' ? 0 : kind === 'walk' ? 0.4 : kind === 'card' ? 0.75 : kind === 'offender' ? 0.55 : kind === 'wide' ? 1.45 : 0.95
-      let best = Infinity
-      for (let i = 0; i < 24; i++) {
-        const angle = base + (i / 24) * Math.PI * 2
-        const off = Math.abs(Math.atan2(Math.sin(angle - base), Math.cos(angle - base)))
-        const x = Math.sin(angle), z = Math.cos(angle)
-        let cost = kind === 'impact' ? 0.5 * Math.min(off, Math.PI - off) : 1.5 * Math.abs(off - wanted)
-        // Stay in the ground, and out of the low sun where there is a choice.
-        const edge = insidePerimeterMargin(focus.x + x * reach, focus.z + z * reach)
-        if (edge < 0.04) cost += 5 + 20 * (0.04 - edge)
-        for (let k = -1; k < s.runners.length; k++) {
-          if (k === foul.offender || (kind === 'impact' || kind === 'victim' ? k === foul.victim : k < 0)) continue
-          const at = k < 0 ? ref : s.runners[k].at
-          if (k >= 0 && s.runners[k].sentOff) continue
-          const along = (at.x - focus.x) * x + (at.z - focus.z) * z
-          const aside = Math.abs((at.x - focus.x) * z - (at.z - focus.z) * x)
-          if (along > 0.7 && along < reach + 0.6 && aside < 0.75) cost += (0.75 - aside) * (along > reach * 0.55 ? 9 : 7)
-          const marks = k < 0 ? undefined : foul.parts?.[k]?.marks
-          if (!marks) continue
-          for (const mark of marks) {
-            if (mark.t < foul.age - 2 || mark.t > foul.age + 2.6) continue
-            const ahead = (mark.x - focus.x) * x + (mark.z - focus.z) * z
-            const beside = Math.abs((mark.x - focus.x) * z - (mark.z - focus.z) * x)
-            if (ahead > 0.7 && ahead < reach + 0.6 && beside < 0.85) cost += (0.85 - beside) * (ahead > reach * 0.55 ? 6 : 4.5)
-          }
-        }
-        if (cost < best) {
-          best = cost
-          rig.foulFrom.set(x, 0, z)
-        }
-      }
+      clearView(rig, s, focus, reach, base, wanted, kind === 'impact',
+        foul.offender, kind === 'impact' || kind === 'victim' ? foul.victim : -1, foul.age, foul.parts)
     }
     // A slow push in, never a swing.
     const near = reach * (1 - 0.075 * smooth(since / 3.4))
     eye.copy(focus).addScaledVector(rig.foulFrom, near).setY(high)
-    // Somebody walking by must not fill the lens: lean out of his way.
-    for (let k = -1; k < s.runners.length; k++) {
-      const at = k < 0 ? ref : s.runners[k].at
-      if (k >= 0 && s.runners[k].sentOff) continue
-      const dx = eye.x - at.x, dz = eye.z - at.z
-      const d = Math.hypot(dx, dz)
-      if (d > 1.7 || d < 1e-3) continue
-      const side = dx * rig.foulFrom.z - dz * rig.foulFrom.x < 0 ? -1 : 1
-      eye.x += side * rig.foulFrom.z * (1.7 - d)
-      eye.z -= side * rig.foulFrom.x * (1.7 - d)
-    }
+    leanOut(rig, s, eye)
     clampInsideStadiumPerimeter(eye)
 
     rig.foulPhase = shot
-    if (cut) {
-      snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
-      snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
-      snapSpring1D(rig.cutFov, desiredFov)
-    } else {
-      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 4.5, step)
-      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 5.5, step)
-      stepSpring1D(rig.cutFov, desiredFov, 5, step)
-    }
-    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
-    focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
-    out.fov = rig.cutFov.x
+    settleCut(rig, cut, desiredFov, step, 4.5, 5.5, 5)
     out.near = 0.2
     out.aperture = kind === 'impact' || kind === 'wide' ? 0.85 : cardUp(card, foul.age) ? 2.1 : 1.7
+  } else if (mode === 'dead' && dead && closeUp) {
+    // The man it is about, the keeper who stopped it, or the flag.
+    const { kind, man, since, n } = closeUp
+    const cut = rig.priorMode !== 'dead' || rig.foulPhase !== n || timeReset
+    const who = man >= 0 ? s.runners[man] : undefined
+    let reach = 4.4
+    let high = 1.5
+    let desiredFov = 27
+    if (kind === 'flag' || !who) {
+      // Up to the top of the flag, with the stand behind him.
+      focus.copy(input.flag ?? s.official.at).setY(1.62)
+      reach = 5.8
+      high = 1.35
+      desiredFov = 31
+      tmpA.set((52.5 - focus.x) * 0.25, 0, -focus.z)
+    } else {
+      // A keeper may still be on his way up.
+      const up = kind === 'keeper' ? smooth((who.height - 0.3) / 0.6) : 1
+      focus.copy(who.at).setY(T.MathUtils.lerp(0.62, 1.32, up))
+      if (kind === 'keeper') {
+        reach = 5
+        high = 1.3
+        desiredFov = 30
+      }
+      tmpA.set(Math.sin(who.heading), 0, Math.cos(who.heading))
+    }
+    reach *= 1 + portrait * 0.3
+    desiredFov += portrait * 13
+    if (cut) {
+      if (tmpA.lengthSq() < 0.01) tmpA.set(0, 0, 1)
+      clearView(rig, s, focus, reach, Math.atan2(tmpA.x, tmpA.z), kind === 'flag' ? 0.3 : 0.5, false, man >= 0 ? man : -2, man >= 0 ? man : -2, dead.age, dead.parts, true)
+    }
+    eye.copy(focus).addScaledVector(rig.foulFrom, reach * (1 - 0.075 * smooth(since / 2.6))).setY(high)
+    leanOut(rig, s, eye)
+    clampInsideStadiumPerimeter(eye)
+    rig.foulPhase = n
+    rig.closeUpAt = time
+    rig.closeUpMan = man
+    settleCut(rig, cut, desiredFov, step, 4.5, 6, 5)
+    out.near = 0.2
+    out.aperture = 2.2
   } else if (mode === 'goal') {
-    const cut = rig.priorMode !== 'goal' || timeReset
+    const view = goalView(input.goalVersion ?? 0, goal)
+    const cut = rig.priorMode !== 'goal' || rig.goalView !== view || timeReset
+    rig.goalView = view
     const run = input.celebrationRun
     const runLen = Math.hypot(run.x, run.z)
     const rx = runLen > 1e-4 ? run.x / runLen : -s.side
@@ -621,31 +751,42 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     const acrossX = rz
     const acrossZ = -rx
     const progress = smooth((goal - 0.65) / 2.2)
-    const reach = 5.75 + 0.7 * progress + portrait * 0.75
-    const lateral = (0.55 - 0.9 * progress) * (hero.at.z > 0 ? -1 : 1)
-    eye.set(
-      hero.at.x + rx * reach + acrossX * lateral,
-      1.32 + 0.08 * progress,
-      hero.at.z + rz * reach + acrossZ * lateral,
-    )
-    clampInsideStadiumPerimeter(eye)
+    const inward = hero.at.z > 0 ? -1 : 1
+    let reach = 5.75 + 0.7 * progress + portrait * 0.75
+    let lateral = (0.55 - 0.9 * progress) * inward
+    let high = 1.32 + 0.08 * progress
+    let desiredFov = 26 + portrait * 15
     focus.set(hero.at.x + rx * 0.35, 1.06, hero.at.z + rz * 0.35)
-    const desiredFov = 26 + portrait * 15
-
-    if (cut) {
-      snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
-      snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
-      snapSpring1D(rig.cutFov, desiredFov)
-    } else {
-      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 8.5, step)
-      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 12.5, step)
-      stepSpring1D(rig.cutFov, desiredFov, 7, step)
+    if (view === 'low') {
+      // Looking up at him from the turf, with the stand over his shoulder.
+      reach = 7.2 - 0.9 * progress + portrait * 0.9
+      lateral = -1.7 * inward
+      high = 0.48
+      focus.y = 1.16
+      desiredFov = 27 + portrait * 15
+    } else if (view === 'chase') {
+      // From further off, to see them all come after him.
+      reach = 12.5 + portrait * 1.5
+      lateral = 2.4 * inward
+      high = 2.9
+      desiredFov = 31 + portrait * 15
     }
-    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
-    focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
-    out.fov = rig.cutFov.x
+    if (view === 'keeper') {
+      const beaten = s.runners[s.scorer < 11 ? 11 : 0]
+      const up = smooth((beaten.height - 0.3) / 0.6)
+      focus.copy(beaten.at).setY(T.MathUtils.lerp(0.55, 1.12, up))
+      reach = 5 * (1 + portrait * 0.3)
+      if (cut) clearView(rig, s, focus, reach, Math.atan2(-(s.side || 1), 0), 0.55, false, s.scorer < 11 ? 11 : 0, -2, 0, undefined, true)
+      eye.copy(focus).addScaledVector(rig.foulFrom, reach * (1 - 0.08 * smooth((goal - 2.05) / 1.9))).setY(1.12)
+      leanOut(rig, s, eye)
+      desiredFov = 29 + portrait * 13
+    } else
+      eye.set(hero.at.x + rx * reach + acrossX * lateral, high, hero.at.z + rz * reach + acrossZ * lateral)
+    clampInsideStadiumPerimeter(eye)
+
+    settleCut(rig, cut, desiredFov, step, 8.5, 12.5, 7)
     out.near = 0.2
-    out.aperture = 5.8
+    out.aperture = view === 'scorer' ? 5.8 : 3.4
   } else if (mode === 'save') {
     const cut = rig.priorMode !== 'save' || timeReset
     const keeper = ownerRunner ?? s.runners[0]
@@ -665,20 +806,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       keeper.at.z + reach * rig.saveSide * 0.72,
     )
     clampInsideStadiumPerimeter(eye)
-    const desiredFov = 31 + portrait * 14
-
-    if (cut) {
-      snapSpring3D(rig.cutEye, eye.x, eye.y, eye.z)
-      snapSpring3D(rig.cutFocus, focus.x, focus.y, focus.z)
-      snapSpring1D(rig.cutFov, desiredFov)
-    } else {
-      stepSpring3D(rig.cutEye, eye.x, eye.y, eye.z, 9.5, step)
-      stepSpring3D(rig.cutFocus, focus.x, focus.y, focus.z, 11.5, step)
-      stepSpring1D(rig.cutFov, desiredFov, 8, step)
-    }
-    eye.set(rig.cutEye.x, rig.cutEye.y, rig.cutEye.z)
-    focus.set(rig.cutFocus.x, rig.cutFocus.y, rig.cutFocus.z)
-    out.fov = rig.cutFov.x
+    settleCut(rig, cut, 31 + portrait * 14, step, 9.5, 11.5, 8)
     out.near = 0.2
     out.aperture = 1.6
   } else if (mode === 'replay') {
@@ -997,11 +1125,20 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
         rawLeadX += input.ownerTeamDir * (12 - portrait * 5) * open
         contextZoom *= 1 + 0.2 * open
       }
-      // Subtle attacking-box pull toward the goalmouth so striker, keeper, and posts frame together.
-      if (!choosing && boxDepth > 0.01 && Math.abs(anchorZ) < 24) {
+      // Theirs has it: open up the same way, so that both sides are seen dropping off for his kick.
+      const waiting = Boolean(ownerRunner?.holding) && input.keeperAI && input.ownerTeamDir !== input.attackDir0
+      if (waiting) {
+        const open = smooth((input.held - 0.75) / 0.6)
+        rawLeadX += input.ownerTeamDir * (9 - portrait * 4) * open
+        contextZoom *= 1 + 0.12 * open
+      }
+      // Attacking-box pull toward the goalmouth: closer, with striker, keeper and posts still in one picture.
+      if (!choosing && !waiting && boxDepth > 0.01 && Math.abs(anchorZ) < 24) {
         const goalDir = anchorX > 52.5 ? 1 : -1
-        rawLeadX += goalDir * boxDepth * (1.25 - portrait * 0.45)
-        contextZoom *= 1 - (reduced ? 0 : 0.035 * boxDepth)
+        rawLeadX += goalDir * boxDepth * (2.2 - portrait * 0.9)
+        // A cross still opens the view, so only a ball near the ground brings us in.
+        if (!reduced && input.angle !== 'Wide')
+          contextZoom *= 1 - boxCloseUp * boxDepth * (1 - 0.6 * portrait) * (1 - smooth((ball.y - 1.4) / 5.4))
       }
       // Shot charging: keep goalmouth and crosshair comfortably inside the viewport.
       if (input.charge >= 0) {
@@ -1033,7 +1170,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     let desiredZoom = baseScale * contextZoom * (1 + 0.72 * portrait) * (1 - 0.15 * ultraWide)
     const desiredFocusY = 0.75 + aerial * 1.6
     const desiredFov =
-      35.5 + portrait * 14.5 + ultraWide * 0.4 - (reduced ? 0 : (s.shot ? 1.4 : 0.8 * boxDepth))
+      35.5 + portrait * 14.5 + ultraWide * 0.4 - (reduced ? 0 : (s.shot ? 1.4 : (input.angle === 'Wide' ? 0.8 : 1.6) * boxDepth))
 
     if (aiming > 0) {
       // The place being aimed at has to be on screen: slide toward the goal, and only then pull back.
@@ -1082,7 +1219,8 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
       stepSpring3D(rig.pitch, targetX, 0, targetZ, pitchOmega, step)
 
       // Smooth angle-switch and dynamic context zoom/elevation.
-      stepSpring1D(rig.zoom, desiredZoom, 7.6, step)
+      // Out at once, in slowly, or the picture pumps as the ball goes in and out of the area.
+      stepSpring1D(rig.zoom, desiredZoom, desiredZoom < rig.zoom.x ? 3.2 : 7.6, step)
       stepSpring1D(rig.focusY, desiredFocusY, 6.2, step)
       stepSpring1D(rig.fov, desiredFov, 6.8, step)
       stepSpring1D(rig.swing, swing, swing ? 6.4 : 3.4, step)
@@ -1108,6 +1246,31 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(rig.fov.x) / 2) * lost))
     out.near = 0.35
     out.aperture = 0.64
+
+    if (!reduced && !inRestart) {
+      // The gantry takes a hard strike, a crunching tackle, the frame and the net. A few pixels, and gone.
+      const strength = input.strikePower ?? 0
+      const blow =
+        (strength > 0.55 ? 0.1 * strength * strength * tremor(time - (input.strikeAt ?? -9)) : 0) +
+        0.15 * (input.impactPower ?? 0) * tremor(time - (input.impactAt ?? -9)) +
+        0.24 * (input.joltPower ?? 0) * tremor(time - (input.joltAt ?? -9))
+      if (blow) {
+        focus.y += blow * (1 - 0.5 * portrait)
+        focus.x += blow * 0.5 * (s.velocity.x < 0 ? -1 : 1) * (1 - 0.5 * portrait)
+      }
+    }
+    if (dead && !reduced && !closeUp && (dead.kind === 'Throw-in' || dead.kind === 'Corner')) {
+      // Glide to where the restart will be seen from, so that there is no cut when it is set.
+      const ease = smooth(1 - (dead.length - dead.age) / 1.1)
+      const view = ease > 0
+        ? restartView(tmpA, tmpB, dead.kind, input.angle, dead.x, dead.z, dead.team ? -input.attackDir0 : input.attackDir0, aspect, portrait)
+        : 0
+      if (view) {
+        eye.lerp(tmpA, ease)
+        focus.lerp(tmpB, ease)
+        out.fov = T.MathUtils.lerp(out.fov, view, ease)
+      }
+    }
 
     // Keep the live springs tracking underneath the shot, then ease back to the selected angle.
     if (inRestart) {
@@ -1149,13 +1312,13 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     }
   }
 
-  // Preserve foul-to-restart crossfade timing.
-  if (rig.priorMode === 'foul' && !foul && input.phase === 'restart') rig.restartAt = time
+  // Preserve foul-to-restart crossfade timing. A close-up after a dead ball ends the same way.
+  if ((rig.priorMode === 'foul' || rig.priorMode === 'dead') && !foul && input.phase === 'restart') rig.restartAt = time
   if (time < rig.restartAt || input.phase !== 'restart') rig.restartAt = -Infinity
 
   rig.wasRestart = input.phase === 'restart'
   rig.priorMode = mode
-  if (mode !== 'foul') rig.foulPhase = -1
+  if (mode !== 'foul' && mode !== 'dead') rig.foulPhase = -1
 
   out.mode = mode
   out.fade = reduced

@@ -1,5 +1,6 @@
 import { dominantFoot } from './motionHelpers'
-import { teams } from './clubs'
+import { squadCharacters, type Character, type Line } from './character'
+import { teams, type ClubStyle } from './clubs'
 import { crest, shirtSvg } from './crests'
 import { honoursKey, levels, readHonours } from './league'
 import { formations, numbers, type Match } from './match'
@@ -40,6 +41,20 @@ function readClubHonours(): number[] {
 }
 
 const squads = teams.map((_, i) => clubStarterNames(i))
+const lineOf = (role: number): Line => (role === 0 ? 'G' : role < 5 ? 'D' : role < 8 ? 'M' : 'F')
+/** Every player's character, the eleven first and then the bench. A man keeps his wherever he is played. */
+const characters = teams.map((team, i) =>
+  squadCharacters(
+    team.name,
+    squads[i].map((name, role) => ({ name, number: numbers[0][role], line: lineOf(role) })),
+    clubReserves(i).map((r) => ({ name: r.name, number: r.number, line: r.position.startsWith('F') ? 'F' : r.position.startsWith('M') ? 'M' : 'D' })),
+  ),
+)
+/** His own copy for this match, with the form he is in today. */
+function today(c: Character): Character {
+  const form = () => 1 + 0.024 * (Math.random() + Math.random() + Math.random() - 1.5)
+  return { ...c, technique: c.technique * form(), finishing: c.finishing * form(), base: null, traits: { ...c.traits } }
+}
 
 export function fixture(root: HTMLElement) {
   const selects = Array.from(root.querySelectorAll<HTMLSelectElement>('.club select'))
@@ -168,9 +183,14 @@ export function fixture(root: HTMLElement) {
         const role = p.team ? p.role : order[p.role]
         p.number = numbers[p.team][role]
         p.kickFoot = dominantFoot(p.number)
-        p.name = squads[p.team === 0 ? userClub : rivalClub][role]
+        const club = p.team === 0 ? userClub : rivalClub
+        p.name = squads[club][role]
+        Object.assign(p, { skill: today(characters[club][role]) })
       }
-      m.bench = clubReserves(userClub).map((r) => ({ number: r.number, name: r.name }))
+      m.bench = clubReserves(userClub).map((r, k) => ({ number: r.number, name: r.name, skill: today(characters[userClub][11 + k]) }))
+      // The other side plays the way its club is known for.
+      const styled = m as Match & { dress?: (team: number, style: ClubStyle) => void }
+      styled.dress?.(1, teams[rivalClub].style)
     },
     lineup(m: Match) {
       const team = teams[picked[side]]

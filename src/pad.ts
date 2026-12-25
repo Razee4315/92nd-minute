@@ -39,6 +39,20 @@ export function hasGamepad() {
   )
 }
 
+let activePad: Gamepad | null = null
+/** Shakes the controller in the player's hands. Strengths 0 to 1: the heavy motor, then the light one. */
+export function rumble(strong: number, weak: number, ms: number) {
+  try {
+    const shake = activePad?.vibrationActuator?.playEffect('dual-rumble', {
+      duration: ms, strongMagnitude: strong, weakMagnitude: weak,
+    })
+    // Some controllers say no a moment later. It is only a shake.
+    shake?.catch(() => {})
+  } catch {
+    /* No motors in this one. */
+  }
+}
+
 export type PadState = {
   readonly connected: boolean
   readonly forward: number
@@ -89,6 +103,7 @@ export function controller(): PadState {
       }
     }
   }
+  activePad = pad
   const tmp = prev
   prev = curr
   curr = tmp

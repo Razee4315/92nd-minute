@@ -89,6 +89,8 @@ export class Gait {
   private pullTo = 0
   private window: [number, number] = [-0.2, 0.2]
   private clipStride = 1.3
+  /** A goalkeeper, whose feet close and open but never pass each other. */
+  private square = false
 
   constructor(id: number) {
     const { live } = motionLibrary()
@@ -166,7 +168,9 @@ export class Gait {
     else if (!this.standing && this.stand < 0.005) this.stand = 0
 
     const side = Math.abs(Math.sin(this.slant))
-    const reach = naturalStride(speed) * (1 - 0.42 * side) * (this.gear < 0 ? 0.72 : 1) * scale
+    // Side steps are short and quick. Only at a run is there room to cross over.
+    const quick = 0.13 * (1 - ramp((speed - 3.2) / 1.2)) + (this.square ? 0.05 : 0)
+    const reach = naturalStride(speed) * (1 - (0.42 + quick) * side) * (this.gear < 0 ? 0.72 : 1) * scale
     let rate = speed / reach
     if (follow) rate = 0.62 + 0.536 * Math.sqrt(speed)
     this.rate += (rate - this.rate) * ease(dt, 0.09)
@@ -257,13 +261,14 @@ export class Gait {
 
   /**
    * Work out where both boots belong. `body` holds the plain stride pose; `shift` moves the feet
-   * out from under a leaning player.
+   * out from under a leaning player. `square` keeps a goalkeeper's feet from ever crossing.
    */
   feet(
     body: Body, dt: number, speed: number, at: V, dir: V, left: V, heading: number, travel: V,
     scale: number, restFoot: Q[], restToe: V[], level: number, support: V[][],
-    shift: V, ground: number, spread: number, alert: number, twist: number,
+    shift: V, ground: number, spread: number, alert: number, twist: number, square = false,
   ) {
+    this.square = square
     const resync = this.resync
     this.resync = false
     const stretch = speed / Math.max(0.2, this.rate) / (this.clipStride * scale)
@@ -273,6 +278,9 @@ export class Gait {
     const s0 = Math.max(other[0], -0.4 * half)
     const s1 = Math.min(other[1], 0.52 * half)
     const strafe = Math.abs(Math.sin(this.slant))
+    const across = travel.dot(left)
+    const sideways = ramp((Math.abs(across) - 0.3) / 0.4)
+    const shuffle = sideways * (1 - ramp((speed - (square ? 4.4 : 3.3)) / 1.1))
     if (this.standing) this.restless -= dt
     const fidget = this.standing && this.restless < 0 && speed < 0.12
     if (fidget) this.restless = 5 + 6 * hash(this.seed * 97, Math.floor(at.x + at.z + this.phase * 7))
@@ -299,7 +307,7 @@ export class Gait {
         let run = fwd * stretch
         const most = 0.62 * scale
         if (Math.abs(run) > most * 0.7) run = Math.sign(run) * (most * 0.7 + most * 0.3 * Math.tanh((Math.abs(run) - most * 0.7) / (most * 0.3)))
-        const wide = lat + side * (spread + 0.075 * strafe) * scale
+        const wide = lat + side * (spread + (0.075 + 0.05 * ramp(speed / 3)) * strafe) * scale
         toe.copy(at).addScaledVector(left, wide)
           .addScaledVector(travel, run * this.gear)
         o.q.copy(body.rot(foot))
@@ -330,6 +338,10 @@ export class Gait {
       if (this.standing) yaw = homeYaw
       toe.add(shift)
       toe.y = 0
+      // The leading leg of a side step lets go before the body has gone right over it.
+      const early = shuffle > 0.01 && !this.standing && !Number.isNaN(b.shown.x)
+        ? shuffle * ramp((0.04 - (side * ((b.shown.x - at.x) * left.x + (b.shown.z - at.z) * left.z)) / scale) / 0.12) : 0
+      down *= 1 - early
       if (Number.isNaN(b.shown.x)) {
         b.shown.copy(toe)
         b.shownYaw = yaw
@@ -387,7 +399,7 @@ export class Gait {
         b.off.subVectors(b.shown, toe)
         b.offYaw = wrapAngle(b.shownYaw - yaw)
       } else {
-        const carries = age > s0 && age < s1 && free < 0.3 && ground < 0.02
+        const carries = age > s0 && age < s1 && free < 0.3 && ground < 0.02 && early < 0.5
         if (carries) {
           if (!b.locked) {
             b.locked = true
@@ -412,6 +424,7 @@ export class Gait {
           const keep = free > 0.3 ? 1 : 1 - ease(dt, 0.06)
           b.off.multiplyScalar(keep)
           b.offYaw *= keep
+          if (sideways > 0.01 && free < 0.3) this.apart(j, side, dir, left, shuffle, sideways - shuffle, Math.sign(across), scale)
         }
         b.shown.copy(toe).add(b.off)
         b.shownYaw = yaw + b.offYaw
@@ -435,6 +448,28 @@ export class Gait {
       if (Math.abs(footYaw + b.offYaw * 0.5) > 1e-3) o.pole.applyQuaternion(spin.setFromAxisAngle(up, footYaw + b.offYaw * 0.5))
       if (this.stand > 0) o.pole.lerp(home.set(Math.sin(b.shownYaw), 0, Math.cos(b.shownYaw)), this.stand)
     }
+  }
+
+  /**
+   * Keep a swinging boot off the leg it passes. In a side step it closes up to the other boot and
+   * stops there; at a run it may cross, the trailing leg in front and the leading one behind.
+   */
+  private apart(j: number, side: number, dir: V, left: V, shuffle: number, cross: number, way: number, scale: number) {
+    const b = this.boots[j]
+    if (Number.isNaN(this.boots[1 - j].shown.x)) return
+    // Ankle to ankle: that is where the shins meet.
+    const mate = this.steps[1 - j].ankle
+    const x = toe.x + rel.x + b.off.x - mate.x
+    const z = toe.z + rel.z + b.off.z - mate.z
+    const gap = side * (x * left.x + z * left.z)
+    const ahead = x * dir.x + z * dir.z
+    const room = (this.square ? 0.21 : 0.17) * scale * (1 - 0.4 * ramp(Math.abs(ahead) / (0.35 * scale)))
+    if (gap < room) b.off.addScaledVector(left, side * (room - gap) * shuffle)
+    if (cross < 0.01) return
+    const clear = 0.2 * scale * cross * Math.max(0, Math.min(1, (0.24 * scale - gap) / (0.2 * scale)))
+    if (Math.abs(ahead) >= clear) return
+    const front = Math.abs(ahead) > 0.04 * scale ? Math.sign(ahead) : side === way ? -1 : 1
+    b.off.addScaledVector(dir, front * clear - ahead)
   }
 }
 

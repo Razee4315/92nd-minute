@@ -193,6 +193,32 @@ body:has(.match) canvas {
   justify-content: flex-start;
   max-width: min(56vw, 460px);
 }
+/* The last five of the keeper's eight seconds, running out round the edge. */
+#keeperClock {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -3px 0;
+  border-radius: 50%;
+  color: var(--ink);
+  background:
+    radial-gradient(circle, var(--tone) 0 10px, #0000 10.5px),
+    conic-gradient(var(--tone) calc(var(--left, 1) * 1turn), #ffffff38 0);
+  --tone: var(--saffron);
+  font-size: 15px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+#keeperClock[hidden] {
+  display: none;
+}
+#keeperClock.last {
+  --tone: var(--heart);
+  color: var(--limewash);
+}
 
 /* Power */
 #strength {

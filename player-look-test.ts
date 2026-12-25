@@ -183,4 +183,11 @@ const wLight = [0.5, 0.5, 0.5, 0.5]
 expression(wLight, 10, 0, { at: new V(), heading: 0, clock: 3, idle: 0, pace: 6, light: true })
 assert.deepEqual(wLight, [0, 0, 0, 0])
 
+// 7. The pieces of three.js that stage.ts and playerShaders.ts rewrite. A newer version may word
+// them differently, and then the whole picture would quietly be wrong.
+const pieces = T.ShaderChunk
+assert.equal(pieces.tonemapping_pars_fragment.split('vec3 CustomToneMapping( vec3 color ) { return color; }').length, 2)
+assert.ok(pieces.shadowmap_pars_fragment.includes('interleavedGradientNoise( gl_FragCoord.xy ) * PI2'))
+assert.equal(pieces.normal_fragment_maps.split('mapN.xy *= normalScale;').length, 2)
+
 console.log('Player identities (96 club + 1 official), skin calibration, head variety and facial sculpts passed')

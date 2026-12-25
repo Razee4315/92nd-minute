@@ -82,6 +82,9 @@ export const stadiumMood = {
   cardActive: false,
   cardPulse: 0,
   cardAngle: -Math.PI / 2,
+  gaspPulse: 0,
+  gaspHold: 0,
+  gaspAngle: 0,
   tension: 0.14,
   surge: 0,
   roar: 0,
@@ -164,6 +167,19 @@ export function notifyCardEvent(color: 'yellow' | 'red' | null) {
     stadiumMood.cardAngle = Math.atan2(stadiumMood.ballZ, stadiumMood.ballX - 52.5)
   }
   stadiumMood.cardActive = active
+}
+
+/** The stand behind a goal rises and stays up: a post, a great save, a shot just wide. 0 to 1. */
+export function gasp(strength: number, x: number) {
+  const m = stadiumMood
+  if (strength < m.gaspPulse * 0.8) return
+  m.gaspPulse = clamp(strength)
+  m.gaspHold = 0.9
+  m.gaspAngle = x > 52.5 ? 0 : Math.PI
+  m.flashBurst = Math.max(m.flashBurst, 0.5 * strength)
+}
+export function calmStands() {
+  stadiumMood.gaspPulse = stadiumMood.gaspHold = 0
 }
 
 export function updateBallTelemetry(p: T.Vector3, t: number, held = false) {
@@ -385,7 +401,14 @@ export function stepAtmosphere(
     targetTension = Math.max(targetTension, 0.42 * m.cardPulse)
     targetSurge = Math.max(targetSurge, 0.52 * m.cardPulse)
     targetFlash = Math.max(targetFlash, 0.65 * m.cardPulse)
+  } else if (m.gaspPulse > 0.02) {
+    // The ball is dead already, but nobody sits down the moment a chance is gone.
+    if (m.gaspPulse > 0.3) targetAngle = m.gaspAngle
+    targetTension = Math.max(targetTension, 0.5 * m.gaspPulse)
+    targetSurge = Math.max(targetSurge, 0.95 * m.gaspPulse)
   }
+  if (m.gaspHold > 0) m.gaspHold -= dt
+  else if (m.gaspPulse) m.gaspPulse = m.gaspPulse < 0.02 ? 0 : m.gaspPulse * Math.exp(-dt * 1.5)
 
   // Smooth exponential envelopes (fast attack, natural football decay).
   const roarRate = targetRoar > m.roar ? 11.0 : 2.1

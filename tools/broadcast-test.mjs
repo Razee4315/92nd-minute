@@ -170,11 +170,20 @@ try {
     m.ball.p.set(99, 0.11, 10)
     m.ball.v.set(9, 0, 1)
   })
-  await page.waitForFunction(() => reviewing())
-  assert.equal(await el('highlight').locator('small').textContent(), 'Corner replay')
+  // The ball goes dead first: play waits, the notice says why, and the buttons stay under the thumbs.
+  await page.waitForFunction(() => fixture().dead?.kind === 'Corner')
+  await page.waitForFunction(() => document.querySelector('#notice b').textContent.startsWith('Corner, '))
+  assert.equal(await page.evaluate(() => fixture().phase + document.querySelector('#onPitch').hidden), 'playfalse')
   await snap('corner')
-  await page.waitForFunction(() => !reviewing())
+  // Any button gets on with it. That press takes nothing, and a harmless corner is not shown again.
+  await page.waitForFunction(() => {
+    const m = fixture()
+    if (!m.dead || m.dead.age < 0.7) return false
+    document.querySelector('#pass').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, bubbles: true }))
+    return !m.dead && m.phase === 'restart' && m.owner >= 0 && !m.pending
+  })
   assert.equal(await page.evaluate(() => fixture().restart), 'Corner')
+  assert.equal(await page.evaluate(() => reviewing()), false)
   await el('flightControls').waitFor()
   await page.waitForFunction(() => document.querySelector('#shoot').textContent === 'Cross')
   await checkVisible(['shoot', 'pass', 'stick', 'lift', 'pace'])
@@ -206,9 +215,37 @@ try {
   )
   await snap('keeper')
   await page.waitForFunction(() => !fixture().holder?.holding)
+  // A shot just wide is worth another look, but no more than one chance in two gets it.
+  let shown = 0
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => {
+      const m = fixture()
+      m.phase = 'play'
+      m.pending = m.dead = null
+      m.owner = m.target = -1
+      m.lastTouch = 9
+      m.shot = true
+      m.lastShot = { by: 9, at: m.time, end: '', other: -1 }
+      const right = m.dir(0) > 0
+      for (const q of m.players) q.pos.x = right ? Math.min(q.pos.x, 90) : Math.max(q.pos.x, 15)
+      m.ball.p.set(right ? 103.4 : 1.6, 1, 4.2)
+      m.ball.v.set(right ? 24 : -24, 0, 0.4)
+    })
+    await page.waitForFunction(() => fixture().dead?.cause === 'near')
+    await page.waitForFunction(() => reviewing() || fixture().phase === 'restart')
+    // The boards take a moment to cross before the clip is up.
+    await page.waitForTimeout(400)
+    if (!(await page.evaluate(() => reviewing()))) continue
+    shown++
+    assert.equal(await el('highlight').locator('small').textContent(), 'So close')
+    await snap('so-close')
+    await page.waitForFunction(() => !reviewing())
+    assert.equal(await page.evaluate(() => fixture().restart), 'Goal kick')
+  }
+  assert.equal(shown, 1)
   assert.deepEqual(errors, [])
   console.log(
-    'Mobile fixtures, away kickoff, ceremony, touch targets, discipline, corner replay and keeper distribution passed.',
+    'Mobile fixtures, away kickoff, ceremony, touch targets, discipline, dead balls, chance replay and keeper distribution passed.',
   )
 } finally {
   await browser.close()

@@ -9,7 +9,12 @@ import {
   stepBallPhysics,
   type SpinState,
 } from './src/matchPhysics'
-import { difficultyProfile } from './src/matchAI'
+import {
+  drawIdea, intentOf, mindOf, readGame, restartWait, squadCharacters, traitsOf, type Dice, type Line,
+} from './src/character'
+import { teams } from './src/clubs'
+import { chooseAIDecision, difficultyProfile, standOff, tackleCall } from './src/matchAI'
+import { clubStarterNames } from './src/rosterIdentities'
 import { fullLengthHoldDelay } from './src/fullLength'
 
 // A direct sprint calls for a quick outlet. A runner tracking across the
@@ -421,7 +426,8 @@ for (const hz of [90, 120]) {
   let wideTicks = 0
   let playTicks = 0
   let lastPendingAt = -1
-  for (let i = 0; i < 6 * 60 * 60 && m.phase !== 'full'; i++) {
+  // Restarts are no longer all taken after the same pause, so the whole match may need a little longer.
+  for (let i = 0; i < 8 * 60 * 60 && m.phase !== 'full'; i++) {
     if (m.phase === 'interval') m.secondHalf()
     if (m.phase === 'goal') m.resumeGoal()
     if (m.pending && m.pending.at !== lastPendingAt) {
@@ -454,6 +460,162 @@ for (const hz of [90, 120]) {
   assert.ok(longFouls <= 4, `Expected disciplined 90-min foul rate (<=4 in 3 min), got ${longFouls}`)
 }
 
+// 13. A computer side with dice does not always do the same thing, and without them it does exactly what it did
+const diceOf = (seed: number): Dice => {
+  let a = seed * 7919
+  const roll = () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  return { roll, bell: () => (roll() + roll() + roll() - 1.5) * 2 }
+}
+{
+  const scene = () => {
+    const m = new Match()
+    m.phase = 'play'
+    return m
+  }
+  const decide = (m: Match, i: number, dice?: Dice, variation = 1) =>
+    chooseAIDecision(m.players[i], null, 1, false, 0.3, m.players, difficultyProfile(1, 1, false), m['contextHelpers'](), -1, 99, 5, 600, variation, dice)
+
+  const front = scene()
+  for (const p of front.players) if (p.role) p.pos.set(70, 0, p.i - 10)
+  front.players[0].pos.set(1.2, 0, 0)
+  front.players[20].pos.set(14, 0, 2)
+  assert.deepEqual(decide(front, 20, diceOf(3), 0), decide(front, 20), 'a match without variation ignores the dice')
+
+  let shots = 0, onGoal = 0, left = 0, low = 0, high = 0, styled = 0
+  for (let k = 1; k <= 500; k++) {
+    const choice = decide(front, 20, diceOf(k))
+    if (choice.type !== 'kick' || choice.action !== 'shot') continue
+    shots++
+    const height = choice.height ?? 1
+    if (Math.abs(choice.aim!) < 3.55 && height < 2.33) onGoal++
+    if (choice.aim! < 0) left++
+    if (height < 0.6) low++
+    if (height > 1.4) high++
+    if (choice.shotStyle !== 'normal') styled++
+  }
+  assert.ok(shots > 300, `an open chance is mostly taken: ${shots} of 500`)
+  assert.ok(onGoal / shots > 0.6 && onGoal / shots < 0.92, `some of them miss: ${onGoal} of ${shots} on goal`)
+  assert.ok(left / shots > 0.3 && left / shots < 0.7, `both corners are used: ${left} of ${shots}`)
+  assert.ok(low / shots > 0.15 && high / shots > 0.08, `low ones ${low}, high ones ${high} of ${shots}`)
+  assert.ok(styled / shots > 0.05 && styled / shots < 0.5, `${styled} of ${shots} with a flourish`)
+
+  // The same picture in midfield does not always give the same pass.
+  const middle = scene()
+  middle.players[17].pos.set(62, 0, 0)
+  middle.players[9].pos.set(59.6, 0, 0.8)
+  const chosen = new Set<number>()
+  for (let k = 1; k <= 80; k++) {
+    const dice = diceOf(k)
+    drawIdea(mindOf(dice), 1, dice)
+    const choice = decide(middle, 17, dice)
+    if (choice.type === 'kick' && choice.targetId !== undefined) chosen.add(choice.targetId)
+  }
+  assert.ok(chosen.size >= 3, `the ball goes to different men: ${[...chosen]}`)
+
+  // Possessions differ in their idea, and the men on the ball in what they mean to do.
+  const kinds = new Set<string>()
+  const routes = new Set<string>()
+  for (let k = 1; k <= 80; k++) {
+    const dice = diceOf(k)
+    const mind = mindOf(dice)
+    drawIdea(mind, 1, dice)
+    kinds.add(mind.ideas[1].kind)
+    const intent = intentOf(mind, middle.players[17], difficultyProfile(1, 1, false), dice)
+    routes.add(intent.route)
+    assert.ok(intent.shootFrom >= 10 && intent.shootFrom <= 27 && intent.tempo > 0.5 && intent.tempo < 1.7)
+    assert.equal(intentOf(mind, middle.players[17], difficultyProfile(1, 1, false), dice), intent, 'he does not change his mind while he has it')
+  }
+  assert.equal(kinds.size, 5)
+  assert.equal(routes.size, 3)
+}
+
+// 14. Defenders pick their moment, sooner the better they are
+{
+  const m = new Match()
+  const holder = m.players[9], defender = m.players[13]
+  holder.pos.set(50, 0, 0)
+  defender.pos.set(51.25, 0, 0)
+  const ball = new V(50.45, R, 0)
+  const waits = [0, 1, 2].map((level) => {
+    let total = 0
+    for (let k = 1; k <= 60; k++) {
+      const dice = diceOf(k)
+      const profile = difficultyProfile(level, 1, false)
+      let t = 0
+      while (tackleCall(defender, holder, ball, 0.9, profile, 10 + t, dice) !== 'stand' && t < 3) t += 1 / 60
+      assert.ok(t < 1.5, 'nobody waits for ever')
+      total += t
+    }
+    return total / 60
+  })
+  assert.ok(waits[0] > waits[1] && waits[1] > waits[2] && waits[2] > 0.1, `waits ${waits.map((t) => t.toFixed(2))}`)
+}
+
+// 15. Nobody crowds a goalkeeper who has the ball in his hands
+{
+  const m = new Match()
+  const keeper = m.players[0]
+  keeper.pos.set(6, 0, 1)
+  for (const p of m.players) {
+    if (p.team === 0 || !p.role) continue
+    p.pos.set(4 + p.role, 0, p.role * 3 - 16)
+    const stay = p.pos.clone()
+    const first = standOff(p, keeper, stay, 0.05, 1, m.players)
+    if (Math.hypot(p.pos.x - 6, p.pos.z - 1) > 3) assert.ok(first < 0.6 && stay.distanceTo(p.pos) < 0.01, 'it takes him a moment')
+    const target = p.pos.clone()
+    const urgency = standOff(p, keeper, target, 1, 1, m.players)
+    assert.ok(target.x > 20.4, `player ${p.i} leaves the area: ${target.x.toFixed(1)} m from the line`)
+    assert.ok(target.distanceTo(keeper.pos) > 9.4 && urgency > 1)
+    if (p.i !== 20) assert.ok(target.x > 26.9 || Math.abs(target.z - keeper.pos.z) > 4.9, 'and clears the way for the kick')
+  }
+}
+
+// 16. Players of a club are different men, clubs are equally good, and a side reads the score
+{
+  const line = (role: number): Line => (role === 0 ? 'G' : role < 5 ? 'D' : role < 8 ? 'M' : 'F')
+  for (const [i, team] of teams.entries()) {
+    const men = clubStarterNames(i).map((name, role) => ({ name, number: role + 1, line: line(role) }))
+    const squad = squadCharacters(team.name, men)
+    assert.deepEqual(squad, squadCharacters(team.name, men), 'the same man every time')
+    const field = squad.slice(1)
+    for (const gift of ['pace', 'strength', 'technique', 'finishing', 'heading'] as const) {
+      const mean = field.reduce((sum, c) => sum + c[gift], 0) / field.length
+      assert.ok(Math.abs(mean - 1) < 0.01, `${team.name} ${gift} averages ${mean.toFixed(3)}`)
+    }
+    assert.ok(field.every((c) => Math.abs(c.pace - 1) <= 0.0351 && c.word && c.flair >= 0 && c.flair <= 1))
+    assert.ok(Math.max(...field.map((c) => c.finishing)) - Math.min(...field.map((c) => c.finishing)) > 0.03)
+    const quick = field.reduce((a, b) => (a.pace > b.pace ? a : b))
+    assert.ok(traitsOf(9, '4-3-3', quick).pace > traitsOf(9, '4-3-3').pace)
+    assert.equal(traitsOf(9, '4-3-3', quick), traitsOf(9, '4-3-3', quick), 'worked out once')
+  }
+
+  const state = { mine: 0, theirs: 2, clock: 5000, men: 11, rivals: 11, difficulty: 1, now: 'balanced' as const }
+  const dice = diceOf(5)
+  assert.equal(readGame(1, state), 'balanced', 'without dice nothing changes')
+  assert.equal(readGame(1, state, dice), 'press')
+  assert.equal(readGame(1, { ...state, now: 'press', theirs: 0, clock: 5200 }, dice), 'press', 'not twice in eight minutes')
+  assert.notEqual(readGame(1, { ...state, difficulty: 0 }, diceOf(5)), 'press')
+  assert.equal(readGame(1, { ...state, mine: 1, theirs: 0 }, diceOf(5)), 'counter')
+
+  const wait = (mine: number, theirs: number) => {
+    let sum = 0
+    for (let k = 1; k <= 60; k++) {
+      const d = diceOf(k)
+      readGame(1, { ...state, mine, theirs, clock: 5300 }, d)
+      sum += restartWait('Goal kick', 1, false, d)
+    }
+    return sum / 60
+  }
+  assert.equal(restartWait('Kick-off', 1, false), 1.14)
+  assert.equal(restartWait('Throw-in', 1, false), 1.55)
+  assert.ok(wait(0, 1) < wait(1, 1) && wait(1, 1) < wait(1, 0), 'a side that is losing hurries, one that is winning does not')
+}
+
 console.log(
-  'Close control, shielding, directional first touch, Magnus spin, circular woodwork, through balls, headers, smart AI runs, difficulty fairness and full match variety passed',
+  'Close control, shielding, directional first touch, Magnus spin, circular woodwork, through balls, headers, smart AI runs, difficulty fairness, full match variety, different ideas, different men and a keeper left in peace passed',
 )

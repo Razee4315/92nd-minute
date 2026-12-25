@@ -2,6 +2,8 @@ import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { clamp, smooth } from './play'
 import { sampleShot, type Shot } from './freekick'
+import { diveStretch, diveThrown, gloveHeight, riseAt, riseSeconds } from './captured'
+import { motionLibrary } from './motionLibrary'
 import type { LivePose } from './athlete'
 
 const X_LINE = 104.52
@@ -52,8 +54,18 @@ function headingToward(fromX: number, fromZ: number, toX: number, toZ: number, m
   return BASE_HEADING + delta
 }
 
+/** The dives are captured, not coded. Then gloves, crouch and landing go by the shared numbers in captured.ts. */
+const capturedDives = () => Boolean(motionLibrary()?.live.save_mid)
+
+/** Pose height that puts the gloves of a dive this big at `y`. */
+function poseHeight(y: number, dive: number) {
+  const none = gloveHeight(0, dive)
+  return T.MathUtils.clamp((y - none) / Math.max(0.1, gloveHeight(1, dive) - none), 0.16, 2.42)
+}
+
 // Mirrors liveMotion.ts goalkeeper arm/torso extension so gloves meet the contact Z cleanly.
 function lateralGloveReach(diveMag: number, targetHeight: number, atY: number, scale: number) {
+  if (capturedDives()) return diveStretch(poseHeight(targetHeight, diveMag)) * diveThrown(diveMag)
   const gkReach = diveMag * (1.25 - 0.25 * diveMag)
   const relH = T.MathUtils.clamp(targetHeight - atY, 0.1, 2.55)
   const gkLow = 1 - smooth((relH - 0.35) / 0.55)
@@ -240,6 +252,8 @@ export function solveChallengeKeeper(
     ? 0.95 + 0.045 * Math.sin(liveClock * 1.45)
     : T.MathUtils.lerp(1.03, 0.78, threat) + 0.03 * Math.sin(liveClock * 1.8)
   let recovery = -1
+  let due = 9
+  let full = 0
   let defeat = 0
   let heading = headingToward(x, z, ballPos.x, ballPos.z, setPiece ? 0.34 : 0.42)
   let analyticalSpeed: number | undefined
@@ -312,6 +326,11 @@ export function solveChallengeKeeper(
         const preTilt = plan.wideMiss ? 0 : Math.min(0.12, plan.peakDive * 0.16) * smooth((stepU - 0.55) / 0.45)
         const diveCurve = 0.35 * smooth(diveU) + 0.65 * (1 - (1 - diveU) ** 2.4)
         dive = plan.side * T.MathUtils.lerp(preTilt, plan.peakDive, diveCurve)
+        if (plan.peakDive > 0.2 && t > plan.react * 0.6) {
+          // He knows where he is going, so he is seen to sink and step before he pushes off.
+          due = meet - t
+          full = plan.side * plan.peakDive
+        }
 
         // Airborne arc peaks right at contact (diveU = 1), never negative.
         const takeoffArc = plan.peakLift * Math.sin(Math.PI * Math.pow(diveU, 0.82) * 0.52)
@@ -320,7 +339,8 @@ export function solveChallengeKeeper(
         // Target glove height transitions from loaded crouch to exact ball contact height.
         const loadHeight = T.MathUtils.lerp(0.86, 0.64, setLoad)
         const heightTrack = smooth((t - plan.react * 0.5) / Math.max(0.14, meet - plan.react * 0.5))
-        height = T.MathUtils.lerp(loadHeight, plan.targetGloveY, heightTrack)
+        const poseY = capturedDives() ? poseHeight(plan.targetGloveY, plan.peakDive) : plan.targetGloveY
+        height = T.MathUtils.lerp(loadHeight, poseY, heightTrack)
 
         // Square chest slightly toward the line during full dives so arms extend cleanly along Z.
         const ballHeading = headingToward(x, z, ballPos.x, ballPos.z, 0.38)
@@ -348,19 +368,20 @@ export function solveChallengeKeeper(
         y = Math.max(0, plan.peakLift * (1 - landU * landU))
 
         if (plan.peakDive >= 0.36) {
-          // Grounded landing -> palm brace push-up -> rise back onto feet.
-          const recStart = 0.08
-          const recDuration = 0.44 + 0.58 * plan.peakDive
+          // Comes down, lies there for a moment and gets up through a knee, on the same clock as in a match.
+          const recStart = 0.02
+          const recDuration = riseSeconds(plan.peakDive)
           const recRaw = (after - recStart) / recDuration
+          const reached = capturedDives() ? poseHeight(plan.targetGloveY, plan.peakDive) : plan.targetGloveY
           if (recRaw < 0) {
             recovery = -1
             dive = plan.side * plan.peakDive
-            height = plan.targetGloveY
+            height = reached
           } else if (recRaw < 1) {
             recovery = recRaw
-            const land = smooth(recovery / 0.38) * smooth((plan.peakDive - 0.3) / 0.48)
-            const rise = smooth((recovery - 0.24) / 0.76)
-            height = T.MathUtils.lerp(T.MathUtils.lerp(plan.targetGloveY, 0.29, land), 0.96, rise)
+            const land = smooth((recovery * recDuration) / 0.36) * smooth((plan.peakDive - 0.3) / 0.48)
+            const rise = riseAt(plan.peakDive, recovery)
+            height = T.MathUtils.lerp(T.MathUtils.lerp(reached, 0.29, land), 0.96, rise)
             dive = plan.side * plan.peakDive * (1 - rise)
           } else {
             recovery = -1
@@ -429,6 +450,8 @@ export function solveChallengeKeeper(
       dive: T.MathUtils.clamp(dive, -1, 1),
       height: T.MathUtils.clamp(height, 0.16, 2.55),
       recovery,
+      due,
+      full,
     },
   }
 }

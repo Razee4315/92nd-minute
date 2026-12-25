@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { flat as pixel, has, planes, readBytes, readImage, readJson } from './looks'
-import { mobileGpu, renderer } from './stage'
+import { mobileGpu, renderer, weakPhone } from './stage'
 import { stadiumUniforms } from './stadiumAtmosphere'
 
 // Everything solid at the outdoor grounds goes through one builder and one
@@ -32,6 +32,32 @@ export const airGlsl = `
     return mix(haze, color, exp(-d * d));
   }
 `
+
+/**
+ * People and trees are cut out of pictures. A plain cut is a hard step that flickers whenever the
+ * camera moves, so where the screen takes several samples to a pixel the outline is spread over
+ * them. `softEdges` in stage.ts says whether it does.
+ */
+export const outlineGlsl = `
+  uniform float softEdges;
+  float outline(float a) {
+    float edge = clamp((a - .5) / max(fwidth(a), .02) + .5, 0., 1.);
+    if (softEdges > .5 ? edge < .02 : a < .5) discard;
+    return softEdges > .5 ? edge : 1.;
+  }
+`
+/**
+ * The colour is written as it is. The canvas keeps its own alpha, or the page would show through.
+ * Asked for when a material is made: stage.ts and this file need each other while they load.
+ */
+export const softCutout = (): T.MaterialParameters => weakPhone ? {} : {
+  alphaToCoverage: true,
+  blending: T.CustomBlending,
+  blendSrc: T.OneFactor,
+  blendDst: T.ZeroFactor,
+  blendSrcAlpha: T.ZeroFactor,
+  blendDstAlpha: T.OneFactor,
+}
 
 /** Slices of the surface array, in the order tools/art/build-world.py stacks them. */
 export const Layer = {

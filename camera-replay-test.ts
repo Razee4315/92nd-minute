@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import { Vector3 as V } from 'three'
+import { castDead, deadShot, type DeadCause } from './src/deadBall'
 import { chargeSeconds, Match, neutral } from './src/match'
 import { foulCues, foulShot } from './src/foulScene'
 import { R, slideDuration } from './src/play'
 import { createEmptyFrame, interpolateFrame, type Frame } from './src/replayMotion'
 import {
   createCameraRig,
+  goalSceneLength,
+  goalVersions,
+  goalView,
   resetCameraRig,
   snapShadowTarget,
   stepSpring1D,
@@ -800,7 +804,155 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
     }
   }
 
-  // 5d. Reduced motion preserves live broadcast framing and fade = 1
+  // 5d. The look at their keeper is over before he plays the ball, and the pitch is back
+  {
+    const m = new Match()
+    m.phase = 'play'
+    const rig = createCameraRig()
+    const f = createEmptyFrame(22)
+    f.owner = 11
+    f.runners[11].holding = true
+    f.runners[11].at.set(100, 0, 2)
+    f.ball.set(99.6, 1.14, 2)
+    const at = (held: number, extra: Partial<CameraInput> = {}) => {
+      f.time = 30 + held
+      return updateCameraRig(rig, makeInput(m, f, { phase: 'play', keeperAI: true, held, ownerTeamDir: -1, ...extra })).mode
+    }
+    assert.equal(at(0.6), 'save')
+    assert.equal(at(0.9, { pendingPunt: true }), 'Broadcast')
+    assert.equal(at(1.3), 'Broadcast')
+  }
+
+  // 5e. The ball is dead: the gantry stays on, or cuts to the right man, inside the ground and with him in the picture
+  for (const aspect of [16 / 9, 390 / 844, 844 / 390])
+    for (const cause of ['side', 'wide', 'near', 'post', 'save', 'offside'] as DeadCause[])
+      for (let seed = 0; seed < 5; seed++) {
+        const label = `${cause}/${seed}/${aspect.toFixed(2)}`
+        const m = new Match()
+        const x = 90 + seed * 2.6
+        m.players[9].pos.set(x, 0, -9 + seed * 6)
+        m.players[9].face.set(1, 0, 0)
+        m.players[11].pos.set(103, 0, 1)
+        const dead = castDead({
+          players: m.players, referee: m.referee, kind: cause === 'side' ? 'Throw-in' : cause === 'offside' ? 'Offside' : cause === 'save' ? 'Corner' : 'Goal kick',
+          team: cause === 'save' ? 0 : 1, x: cause === 'side' ? 70 : 99.5, z: cause === 'side' ? 34 : 6, reason: '', taker: 12, cause, by: 9, other: 11,
+          from: 20, dir: -1, seed: seed * 3.7, heat: 0.4,
+        })
+        const flag = new V(88, 0, seed % 2 ? 35.1 : -35.1)
+        const rig = createCameraRig()
+        const f = createEmptyFrame(22)
+        captureFromMatch(m, f)
+        f.owner = -1
+        let cuts = 0
+        let last: V | null = null
+        let n = -1
+        for (dead.age = 0; dead.age < dead.length; dead.age += 1 / 60) {
+          f.time = 20 + dead.age
+          f.ball.set(106, R, 5 + dead.age)
+          const shot = deadShot(dead)
+          const out = updateCameraRig(rig, makeInput(m, f, { aspect, phase: 'play', restart: dead.kind, live: false, dead, flag }))
+          assert.equal(out.mode, shot.kind === 'follow' ? 'Broadcast' : 'dead', label)
+          if (shot.kind === 'follow') continue
+          assert.ok(Math.abs(out.eye.z) <= 36.5 && out.eye.x >= -3.6 && out.eye.x <= 108.6, label + ' left the ground')
+          const about = shot.kind === 'flag' ? flag : f.runners[shot.man].at
+          for (const y of [0.75, 1.75]) {
+            const ndc = projectPoint(out.eye, out.focus, out.fov, aspect, out.near, about.clone().setY(y))
+            assert.ok(Math.abs(ndc.x) < 0.6 && Math.abs(ndc.y) < 0.9 && ndc.z < 1, `${label} lost him at ${dead.age.toFixed(2)}: ${ndc.toArray()}`)
+          }
+          if (shot.n !== n) cuts++
+          else assert.ok(out.eye.distanceTo(last!) < 0.1, label + ' jumped inside a shot')
+          n = shot.n
+          last = out.eye.clone()
+        }
+        assert.ok(cause === 'side' ? !cuts : cause === 'wide' ? cuts < 2 : cuts > 0 && cuts < 3, `${label} has ${cuts} cuts`)
+        // Whoever prefers less motion keeps the same view throughout.
+        dead.age = 1.2
+        assert.equal(updateCameraRig(createCameraRig(), makeInput(m, f, { reducedMotion: true, phase: 'play', dead })).mode, 'Broadcast')
+      }
+
+  // 5f. A throw-in is reached without a cut: the gantry has glided to its place by the time it is set
+  {
+    const m = new Match()
+    const dead = castDead({
+      players: m.players, referee: m.referee, kind: 'Throw-in', team: 0, x: 60, z: 34, reason: '', taker: 2, cause: 'side', by: 16, other: -1, from: 5, dir: 1, seed: 2, heat: 0,
+    })
+    const rig = createCameraRig()
+    const f = createEmptyFrame(22)
+    f.owner = -1
+    let last = new V()
+    for (dead.age = 0; dead.age < dead.length; dead.age += 1 / 60) {
+      f.time = 5 + dead.age
+      f.ball.set(60, R, 34 + dead.age)
+      const out = updateCameraRig(rig, makeInput(m, f, { phase: 'play', restart: 'Throw-in', live: false, dead }))
+      if (dead.age) assert.ok(out.eye.distanceTo(last) < 0.6, `Glide jumped ${out.eye.distanceTo(last).toFixed(2)} m`)
+      last = out.eye.clone()
+    }
+    f.time += 1 / 60
+    f.owner = 2
+    f.ball.set(60, 2, 34)
+    const set = updateCameraRig(rig, makeInput(m, f, { phase: 'restart', restart: 'Throw-in', ownerTeamDir: 1 }))
+    assert.ok(set.eye.distanceTo(last) < 0.6, `Restart cut by ${set.eye.distanceTo(last).toFixed(2)} m`)
+    assert.equal(set.fade, 1)
+  }
+
+  // 5g. Every way of showing a goal keeps its man in the picture, on a wide screen and an upright phone
+  for (const aspect of [16 / 9, 390 / 844])
+    for (let version = 0; version < goalVersions; version++)
+      for (const side of [1, -1]) {
+        const m = new Match()
+        const rig = createCameraRig()
+        const f = createEmptyFrame(22)
+        const run = new V(-side * 0.57, 0, 0.82)
+        f.scorer = 9
+        f.side = side
+        f.ball.set(52.5 + side * 54, R, 0)
+        f.runners[11].at.set(52.5 + side * 50, 0, -1)
+        f.runners[11].height = 1
+        let seen = ''
+        for (let t = 0.57; t < goalSceneLength(version); t += 1 / 60) {
+          f.time = 60 + t
+          f.goal = t
+          f.runners[9].at.copy(run).multiplyScalar(6.2 * Math.min(t, 2.6)).add(new V(52.5 + side * 42, 0, 2))
+          const out = updateCameraRig(rig, makeInput(m, f, { phase: 'goal', aspect, celebrationRun: run, goalVersion: version }))
+          assert.equal(out.mode, 'goal')
+          assert.ok(Math.abs(out.eye.z) <= 36.5 && out.eye.x >= -3.6 && out.eye.x <= 108.6)
+          const view = goalView(version, t)
+          seen += view[0]
+          const man = f.runners[view === 'keeper' ? 11 : 9].at
+          for (const y of [0.7, 1.7]) {
+            const ndc = projectPoint(out.eye, out.focus, out.fov, aspect, out.near, man.clone().setY(y))
+            assert.ok(Math.abs(ndc.x) < 0.9 && Math.abs(ndc.y) < 0.95 && ndc.z < 1, `${view} at ${t.toFixed(2)} on ${aspect.toFixed(2)}: ${ndc.toArray()}`)
+          }
+        }
+        assert.equal(new Set(seen).size, version === 1 || version === 3 ? 2 : 1)
+      }
+
+  // 5h. The blow of a hard shot moves the picture a little and leaves nothing behind
+  {
+    const look = (strikeAt: number, reducedMotion = false) => {
+      const m = new Match()
+      m.phase = 'play'
+      const rig = createCameraRig()
+      const f = createEmptyFrame(22)
+      f.ball.set(60, R, 0)
+      f.owner = -1
+      let most = 0
+      const still = new V()
+      for (let i = 0; i < 60; i++) {
+        f.time = 10 + i / 60
+        const { focus } = updateCameraRig(rig, makeInput(m, f, { phase: 'play', reducedMotion, strikeAt, strikePower: 1 }))
+        if (!i) still.copy(focus)
+        most = Math.max(most, focus.distanceTo(still))
+        if (i === 59) assert.ok(focus.distanceTo(still) < 1e-6, 'The picture did not settle')
+      }
+      return most
+    }
+    const felt = look(10.2)
+    assert.ok(felt > 0.02 && felt < 0.15, `Shaken by ${felt.toFixed(3)} m`)
+    assert.ok(look(10.2, true) < 1e-6)
+  }
+
+  // 5i. Reduced motion preserves live broadcast framing and fade = 1
   {
     const m = new Match()
     const rig = createCameraRig()

@@ -7,7 +7,7 @@ import { diveStretch, diveThrown, gloveAhead, gloveHeight } from './captured'
 /** A dive as the player sees it from behind the goal: -1 left, 0 centre, 1 right. */
 export type Dive = { side: -1 | 0 | 1; high: boolean }
 type Side = Dive['side']
-type Keeper = { pos: V; vel: V; face: V; dive: number; height: number }
+type Keeper = { pos: V; vel: V; face: V; dive: number; height: number; diveDue?: number; diveFull?: number }
 type Glove = { z: number; y: number }
 
 const cap = MathUtils.clamp
@@ -202,6 +202,8 @@ export class PenaltyDuel {
     p.pos.z = mix(this.from, this.full.z, u)
     p.dive = this.full.dive * u
     p.height = mix(1, this.full.height, u)
+    p.diveDue = Math.max(0, this.struckAt + this.diveTime - time)
+    p.diveFull = this.full.dive
     p.vel.set(0, 0, (p.pos.z - before) * 20 * (1 - smooth(Math.abs(p.dive) / 0.3)))
     p.face.set(this.d, 0, 0)
   }

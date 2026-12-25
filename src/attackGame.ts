@@ -6,7 +6,8 @@ import { wordmark } from './brand'
 import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
 import { clamp, smooth } from './play'
-import { camera, modestGpu, moveLights } from './stage'
+import { setGround } from './ground'
+import { autoQuality, camera, mobileGpu, moveLights } from './stage'
 import { render, quality } from './lens'
 import { Attack } from './attack'
 import {
@@ -95,10 +96,7 @@ main.innerHTML = `
 const dots = Array.from(document.querySelectorAll<HTMLElement>('#radar i'))
 const menu = $('menu') as HTMLDialogElement
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const isMobile =
-  matchMedia('(any-pointer: coarse)').matches ||
-  /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
-const defaultTargetFps = isMobile ? 60 : 0
+const defaultTargetFps = mobileGpu ? 60 : 0
 let targetFps = defaultTargetFps
 const pacer = new FramePacer()
 let thermalLevel = 'nominal'
@@ -186,12 +184,6 @@ controlSide.onchange = () => {
   main.dataset.stick = controlSide.value
   safeSet('92.stick', controlSide.value)
 }
-function autoQuality() {
-  const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
-  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-  const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  return limited ? 0 : phone || modestGpu ? 1 : 2
-}
 function applyThermal(level: string) {
   thermalLevel = level
   let changed = false
@@ -242,7 +234,15 @@ window.addEventListener('minute-thermal', (e: Event) => {
       : detail?.level ?? (e as Event & { level?: string }).level
   if (typeof level === 'string') applyThermal(level)
 })
+// The same floodlit ground as a full match, with its crowd, its light and its grass.
+setGround('night')
 graphics(qualitySetting < 0 ? autoQuality() : qualitySetting)
+// The pictures of the crowd arrive one after another. A scene that waits for the player would
+// otherwise keep showing the empty seats it started with.
+for (const wait of [1500, 4000, 9000]) setTimeout(() => {
+  dirty = true
+  wake()
+}, wait)
 {
   const initialThermal = (window as Window & { __minuteThermal?: { level?: string } })
     .__minuteThermal?.level

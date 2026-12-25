@@ -87,9 +87,10 @@ jobs:
           - { name: keeper, run: 'node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12' }
           - { name: keeper2, run: 'node tools/action-strips.mjs shots/keeper2 dive,divelow,divehigh 22' }
           - { name: heads, run: 'node tools/action-strips.mjs shots/heads header,headerrun,headerlow,chest,thigh,receive 12' }
-          - { name: duels, run: 'node tools/action-strips.mjs shots/duels tackle,slide,throwin,sprintturn,run 12' }
-          - { name: kicks, run: 'node tools/action-strips.mjs shots/kicks pass,cross,shot,finesse,driven,volley 12' }
-          - { name: scenes, run: 'node tools/scene-strips.mjs shots/scenes' }
+          - { name: duels, run: 'node tools/action-strips.mjs shots/duels tackle,slide,throwin,sprintturn,run,shot,volley,cross 12' }
+          - { name: hands, run: 'node tools/action-strips.mjs shots/hands handsidle,handsrun,handshold 8' }
+          - { name: scenes, run: 'node tools/scene-strips.mjs shots/scenes out,wide,near,save,offside,keeperhold,goal 3' }
+          - { name: scenes-tall, run: 'SIZE=390x844 node tools/scene-strips.mjs shots/scenes-tall wide,save,offside 2' }
           - { name: suite, run: npm run test:browser -- menu match broadcast league }
           - { name: suite2, run: npm run test:browser -- ground pose attack kick }
           - { name: speed, run: 'MATCH_GROUND=skardu node tools/frame-test.mjs' }

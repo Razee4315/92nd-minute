@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { daylight, lights, mobileGpu, nightStands, renderer, resurface, scene, skylight, soil, weather } from './stage'
+import { daylight, glow, lights, mobileGpu, nightStands, renderer, resurface, scene, skylight, soil, weather } from './stage'
 import { backdrop, hangSky, skyFiles } from './karakoram'
 import { flat, has, keepOnly, picture, planes, readImage, readJson } from './looks'
 import { buildTown } from './skarduBuildings'
@@ -15,9 +15,22 @@ import { readPuddles } from './powder'
 import type { Weather } from './weather'
 import { pitchArt, pitchLight } from './weatherPitch'
 import { dressWeather } from './weatherView'
+import { skyRim } from './playerShaders'
+
+/** The low blue light from the right that arena.ts adds. Only a night match wants it as it is. */
+let side: T.DirectionalLight | undefined
+/** How much of that light is left, and the light of the sky along the outline of every player. */
+const edges: Record<'night' | Weather, { side: [color: number, intensity: number]; sky: [number, number, number]; glow: number }> = {
+  night: { side: [0x94ceff, 0.86], sky: [0.55, 0.66, 0.85], glow: 0.22 },
+  sunny: { side: [0xcfe0f6, 0.22], sky: [0.6, 0.56, 0.48], glow: 0.12 },
+  rain: { side: [0xcfe0f6, 0.1], sky: [0.3, 0.33, 0.38], glow: 0.16 },
+  snow: { side: [0xcfe0f6, 0.1], sky: [0.3, 0.33, 0.38], glow: 0.06 },
+}
 
 // Arena finishes setting up the floodlights after its asynchronous model load.
 function captureStadium() {
+  // Only its numbers may change: adding or removing a light would compile every material again.
+  side = scene.children.find((o): o is T.DirectionalLight => o instanceof T.DirectionalLight && !lights.includes(o))
   return {
     sky: skylight.color.clone(),
     earth: skylight.groundColor.clone(),
@@ -320,6 +333,12 @@ export function setGround(id: string, kind: Weather = 'sunny') {
     if (kind !== 'sunny') nightAir(kind)
     if (kind === 'snow') skylight.intensity = 0.72
   }
+  const edge = edges[outside ? kind : 'night']
+  side?.color.setHex(edge.side[0])
+  if (side) side.intensity = edge.side[1]
+  skyRim.value.setRGB(...edge.sky)
+  // Wet turf glitters at night as well, and a white pitch must not haze over.
+  glow.value = kind === 'snow' ? edges.snow.glow : edge.glow
   if (outdoors) outdoors.visible = outside !== null
   backdrop.grey.value = kind === 'sunny' ? 0 : 1
   pitchLight.mirror.value.setHex(outside ? 0xa9b6c1 : 0x2c3945)

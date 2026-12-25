@@ -1,13 +1,37 @@
 import * as T from 'three'
-import { camera, scene, renderer, lights, detail, mobileGpu, resurface, throttleShadows } from './stage'
+import {
+  camera, scene, renderer, lights, detail, glow, gradeGlsl, mobileGpu, modestGpu, resurface, softEdges, throttleShadows, weakPhone,
+} from './stage'
 import { lawn, stadium, type NetHit } from './stadium'
 import { stepWeather } from './weatherView'
 
-const maxSamples = Math.min(2, renderer.capabilities.maxSamples || 0)
+// Light is kept well above white until the grade, so lamps, clouds and white shirts in the sun
+// still differ from each other, and night stands do not break into bands. The packed format is
+// as small as the plain one and goes to whoever is short of memory speed.
+const packedLight = (mobileGpu || modestGpu) && renderer.extensions.has('EXT_color_buffer_float')
+const halfLight =
+  renderer.extensions.has('EXT_color_buffer_float') || (!mobileGpu && renderer.extensions.has('EXT_color_buffer_half_float'))
+const maxSamples = (() => {
+  const wanted = Math.min(mobileGpu || modestGpu ? 2 : 4, renderer.capabilities.maxSamples || 0)
+  if (!halfLight || !wanted) return wanted
+  // Not every driver smooths edges in these formats, so ask for this one.
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const known = gl.getInternalformatParameter(gl.RENDERBUFFER, packedLight ? gl.R11F_G11F_B10F : gl.RGBA16F, gl.SAMPLES) as Int32Array | null
+  return Math.min(wanted, known?.[0] ?? 0)
+})()
 const output = new T.WebGLRenderTarget(1, 1, {
+  format: packedLight ? T.RGBFormat : T.RGBAFormat,
+  type: packedLight ? T.UnsignedInt101111Type : halfLight ? T.HalfFloatType : T.UnsignedByteType,
   depthTexture: new T.DepthTexture(1, 1),
   samples: maxSamples,
 })
+/** Lamps glow on High. The small copies of the picture that this needs are made by the graphics card. */
+const glows = halfLight && !mobileGpu
+function shrinkable(on: boolean) {
+  output.texture.generateMipmaps = on
+  output.texture.minFilter = on ? T.LinearMipmapLinearFilter : T.LinearFilter
+}
+shrinkable(glows)
 const screen = new T.Scene(),
   ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
 const uniforms = {
@@ -20,6 +44,8 @@ const uniforms = {
   motion: { value: new T.Vector2() },
   film: { value: new T.Vector4(0, 1, 0, 0) },
   depthParams: { value: new T.Vector3(15, 300, 299.95) },
+  smoothEdges: { value: 0 },
+  glow: { value: 0 },
 }
 screen.add(
   new T.Mesh(
@@ -32,60 +58,89 @@ screen.add(
  varying vec2 coord;
  uniform sampler2D colorMap,depthMap;
  uniform vec2 pixel,motion;
- uniform float detail, mobile, focus; uniform vec4 film; uniform vec3 depthParams;
- float depth(vec2 p){
-   float z=textureLod(depthMap,p,0.).x;
-   return depthParams.x/(depthParams.y-z*depthParams.z);
+ uniform float detail, mobile, focus, smoothEdges, glow; uniform vec4 film; uniform vec3 depthParams;
+ ${gradeGlsl}
+ float raw(vec2 p){return textureLod(depthMap,p,0.).x;}
+ // A single glint must not grow into a disc when it is out of focus.
+ vec3 seen(vec2 p){return min(textureLod(colorMap,p,0.).rgb,vec3(8.));}
+ float lum(vec3 c){float l=dot(c,vec3(.299,.587,.114));return l/(1.+l);}
+ // Where the picture has only one sample to a pixel: finds the way an edge runs and
+ // blends along it. Open grass and sky leave after five looks.
+ vec3 smoothed(vec2 p){
+   vec3 here=seen(p);
+   float a=lum(seen(p+pixel*vec2(-1.,-1.))),b=lum(seen(p+pixel*vec2(1.,-1.)));
+   float c=lum(seen(p+pixel*vec2(-1.,1.))),e=lum(seen(p+pixel*vec2(1.,1.))),o=lum(here);
+   float lo=min(o,min(min(a,b),min(c,e))),hi=max(o,max(max(a,b),max(c,e)));
+   if(hi-lo<max(.03,hi*.11))return here;
+   vec2 along=vec2(-((a+b)-(c+e)),(a+c)-(b+e));
+   float scale=1./(min(abs(along.x),abs(along.y))+max((a+b+c+e)*.03125,.0078));
+   along=clamp(along*scale,-6.,6.)*pixel;
+   vec3 near=.5*(seen(p-along*.16667)+seen(p+along*.16667));
+   vec3 wide=near*.5+.25*(seen(p-along*.5)+seen(p+along*.5));
+   float w=lum(wide);
+   return w<lo||w>hi?near:wide;
+ }
+ // Four looks between the pixels of a small copy, so its squares never show.
+ vec3 small(float level){
+   vec2 o=pixel*exp2(level)*.5;
+   return .25*(textureLod(colorMap,coord+o,level).rgb+textureLod(colorMap,coord-o,level).rgb
+     +textureLod(colorMap,coord+vec2(o.x,-o.y),level).rgb+textureLod(colorMap,coord+vec2(-o.x,o.y),level).rgb);
  }
  void main(){
    if(abs(coord.y-.5)>.5-film.x){gl_FragColor=vec4(0.,0.,0.,1.);return;}
    // Live performance mode keeps the same colour grade without reading depth
    // or neighbouring pixels. Cutscenes still use depth of field.
    bool fast=detail<.5 && film.z<1. && dot(motion,motion)<.0025;
-   float d=fast?focus:depth(coord);
+   float z0=fast?1.:raw(coord);
+   float d=fast?focus:depthParams.x/(depthParams.y-z0*depthParams.z);
    float blur=clamp(abs(1.-focus/d)*2.7-.76,0.,3.6);
    if(film.z>0.)blur=clamp(abs(1.-focus/d)*film.z-.8,0.,11.);
    blur*=min(1.,1./(900.*max(pixel.x,pixel.y)));
-   vec3 rgb=texture2D(colorMap,coord).rgb*2.;
-   float occ=0.;
-   bool heavyDof=film.z>5. && blur>.7;
-   int taps=fast?0:mobile>.5
-     ?(detail<.5?4:(detail<1.5?(heavyDof?8:4):(heavyDof?16:6)))
-     :(detail<.5?4:(heavyDof?(detail>1.5?24:12):8));
-   int ssaoTaps=mobile>.5?(detail<1.5?4:6):8;
-   float occScale=mobile>.5?(detail<1.5?.11:.0733):(detail<.5?.11:.055);
    bool stationary=blur<.05 && dot(motion,motion)<.0025;
-   float invTaps=taps>0?1./float(taps):0.;
-   float invTapsM1=taps>1?1./float(taps-1):0.;
+   vec3 rgb=stationary&&smoothEdges>.5?smoothed(coord):seen(coord);
    // Incremental 2.4 rad rotation avoids per-tap sin/cos on mobile GPUs.
    const float kCos=-0.7373937155412454;
    const float kSin=0.675463180551151;
-   vec2 dir=vec2(1.,0.);
-   for(int i=0;i<taps;i++){
-     float f=float(i);
-     if(i<ssaoTaps){
-       vec2 offset=pixel*dir*(2.+f);
-       float diff=d-depth(coord+offset);
-       occ+=smoothstep(.018,.14,diff)*(1.-smoothstep(.18,.76,diff));
+   if(!stationary){
+     bool heavyDof=film.z>5. && blur>.7;
+     int taps=mobile>.5
+       ?(detail<.5?4:(detail<1.5?(heavyDof?8:4):(heavyDof?16:6)))
+       :(detail<.5?4:(heavyDof?(detail>1.5?24:12):8));
+     float invTaps=1./float(taps),invTapsM1=1./float(taps-1);
+     vec2 dir=vec2(1.,0.);
+     rgb*=2.;
+     for(int i=0;i<taps;i++){
+       float f=float(i);
+       rgb+=seen(coord+pixel*(dir*blur*sqrt((f+.5)*invTaps)+motion*(f*invTapsM1-.5)));
+       dir=vec2(dir.x*kCos-dir.y*kSin,dir.x*kSin+dir.y*kCos);
      }
-     if(!stationary){
-       vec2 tapUv=coord+pixel*(dir*blur*sqrt((f+.5)*invTaps)+motion*(f*invTapsM1-.5));
-       rgb+=textureLod(colorMap,tapUv,0.).rgb;
+     rgb/=float(taps)+2.;
+   }
+   // Shade where surfaces meet. Each pair of looks lies on opposite sides, and on anything flat
+   // the two cancel out exactly, so the open pitch stays clean however steeply it is seen.
+   if(detail>.5 && z0<.9999){
+     int pairs=mobile>.5?(detail<1.5?2:3):4;
+     float metres=d*d*depthParams.z/depthParams.x;
+     float occ=0.;
+     vec2 way=vec2(1.,0.);
+     for(int i=0;i<pairs;i++){
+       vec2 o=pixel*way*(2.+2.2*float(i));
+       float bend=(2.*z0-raw(coord+o)-raw(coord-o))*metres;
+       occ+=smoothstep(.03,.20,bend)*(1.-smoothstep(.5,1.4,bend));
+       way=vec2(way.x*kCos-way.y*kSin,way.x*kSin+way.y*kCos);
      }
-     dir=vec2(dir.x*kCos-dir.y*kSin,dir.x*kSin+dir.y*kCos);
+     rgb*=1.-occ*(.52/float(pairs))*(1.-smoothstep(55.,100.,d));
    }
-   rgb*=(1.-occ*occScale)/(stationary?2.:float(taps)+2.);
-   if(film.z>0.){
-     rgb=mix(vec3(dot(rgb,vec3(.22,.69,.09))),rgb,.92)*vec3(1.02,.94,.93);
-     rgb+=vec3(.001,.004,.009)*(1.-smoothstep(.0,.08,rgb.g));
-     rgb*=.81;
+   // Only what is brighter than white spills over.
+   if(glow>0.){
+     vec3 spill=small(3.)*.45+small(4.5)*.33+small(6.)*.22;
+     rgb+=glow*clamp(spill-.85,0.,4.)*vec3(1.,.97,.92);
    }
-   rgb=mix(vec3(dot(rgb,vec3(.22,.69,.09))),rgb,.93);
-   rgb*=vec3(1.025,1.019,1.045)*(1.14-.75*dot(coord-.5,coord-.5));
-   rgb=max(vec3(0.),1.035*rgb-.002);
-   rgb=rgb*(2.51*rgb+.03)/(rgb*(2.43*rgb+.59)+.14);
+   rgb=matchGrade(rgb*(1.02-.55*dot(coord-.5,coord-.5)));
    gl_FragColor=vec4(rgb*film.y,1.);
    #include <colorspace_fragment>
+   // Half a step of noise keeps the evening sky from showing steps.
+   gl_FragColor.rgb+=(fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))))-.5)/255.;
  }`,
     }),
   ),
@@ -130,9 +185,10 @@ export function level(q: number) {
   lights[0].shadow.map?.dispose()
   lights[0].shadow.map = null
   shadowDirty = true
-  const nextSamples = q === 2 ? maxSamples : 0
-  if (output.samples !== nextSamples) {
+  const nextSamples = q === 2 ? maxSamples : 0, shrinks = q === 2 && glows
+  if (output.samples !== nextSamples || output.texture.generateMipmaps !== shrinks) {
     output.samples = nextSamples
+    shrinkable(shrinks)
     output.dispose()
   }
 }
@@ -140,7 +196,7 @@ export function level(q: number) {
 export function warm() {
   const tone = renderer.toneMapping
   if (quality === 0 || (mobileGpu && quality === 1)) {
-    renderer.toneMapping = T.ACESFilmicToneMapping
+    renderer.toneMapping = T.CustomToneMapping
     renderer.compile(scene, camera)
   }
   renderer.toneMapping = T.NoToneMapping
@@ -150,6 +206,8 @@ export function warm() {
   renderer.compile(screen, ortho)
   renderer.toneMapping = tone
 }
+/** Whether the browser really gave the canvas several samples to a pixel. */
+const smoothScreen = Boolean(renderer.getContext().getContextAttributes()?.antialias)
 const a = new T.Vector3(),
   b = new T.Vector3()
 export function render(
@@ -173,8 +231,10 @@ export function render(
     (quality === 0 || (mobileGpu && quality === 1 && aperture < 1.8 && velSq < 1e-4))
   if (direct) {
     syncShadows(point, bars)
-    renderer.toneMapping = T.ACESFilmicToneMapping
-    renderer.toneMappingExposure = film ? 0.92 : 1
+    // The same colours as the shader above, only without its darker corners.
+    renderer.toneMapping = T.CustomToneMapping
+    renderer.toneMappingExposure = 1
+    softEdges.value = smoothScreen ? 1 : 0
     renderer.render(scene, camera)
     return
   }
@@ -184,6 +244,9 @@ export function render(
   renderer.toneMapping = T.NoToneMapping
   renderer.toneMappingExposure = 1
   if (output.width !== w || output.height !== h) output.setSize(w, h)
+  softEdges.value = output.samples > 0 && !weakPhone ? 1 : 0
+  uniforms.smoothEdges.value = quality > 0 && output.samples === 0 ? 1 : 0
+  uniforms.glow.value = output.texture.generateMipmaps ? glow.value : 0
   uniforms.film.value.set(bars, fade, aperture, 0)
   uniforms.pixel.value.set(1 / w, 1 / h)
   uniforms.depthParams.value.set(camera.near * camera.far, camera.far, camera.far - camera.near)

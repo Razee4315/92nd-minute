@@ -97,11 +97,15 @@ export function expression(
   const joyful = act === 'raise' || act === 'pump' || act === 'jump' || act === 'lift' || act === 'circle' || act === 'hug' || act === 'beckon'
   // What a gesture says, the face says too.
   const zeal = live?.zeal ?? 1
+  // It cannot be true: brows up, mouth open, no blinking. It passes, and what is left is only sore.
+  const aghast = act === 'headsave' || act === 'watchshot'
+    ? acted * (1 - 0.65 * smooth(live?.performTime ?? 0, act === 'watchshot' ? 1.2 : 0.9, 2.4)) * Math.min(1.1, zeal) : 0
+  const furious = act === 'rage' ? acted * (1 - 0.5 * smooth(live?.performTime ?? 0, 1.1, 2.4)) * zeal : 0
   const pleading = act === 'plead' || act === 'innocent' || act === 'help' ? acted : 0
-  const cross = act === 'gotball' || act === 'demand' || act === 'spot' || act === 'no' || act === 'waveback' || act === 'pull' ? acted * zeal : 0
+  const cross = act === 'gotball' || act === 'demand' || act === 'spot' || act === 'no' || act === 'waveback' || act === 'pull' ? acted * zeal : 0.9 * furious
   const speaking = Math.max(pleading, cross, act === 'talk' || act === 'call' || act === 'pat' || act === 'beckon' ? 0.7 * acted : 0)
-  const kindly = act === 'pat' || act === 'shake' || act === 'clap' ? acted : 0
-  const beaten = act === 'head' || act === 'crouch' || act === 'sit' || act === 'kneel' || act === 'knees'
+  const kindly = act === 'pat' || act === 'shake' || act === 'clap' || act === 'clapfor' ? acted : 0
+  const beaten = act === 'head' || act === 'crouch' || act === 'sit' || act === 'kneel' || act === 'knees' || act === 'doubled' || act === 'turnaway'
   const cheer = filmCheer || Math.max(smooth(live?.celebrate ?? 0, 0, 0.28), joyful ? acted : 0)
   const heroCheer = live?.lead ? cheer : 0
   const fall = live?.fall ?? 0
@@ -123,7 +127,8 @@ export function expression(
       ? bell(headerT / 0.14) * smooth(headerT, -0.24, -0.14) * (1 - smooth(headerT, 0.22, 0.36))
       : 0
   const gkDive = Math.abs(live?.goalkeeping?.dive ?? 0)
-  const gkFocus = live?.goalkeeping ? smooth(gkDive, 0.05, 0.52) : 0
+  // Set for the shot, he is all eyes before he moves.
+  const gkFocus = live?.goalkeeping ? Math.max(smooth(gkDive, 0.05, 0.52), 0.42 * (1 - smooth(live.goalkeeping.due ?? 9, 0.25, 0.7))) : 0
   const gkHold = live?.holding ? 1 : 0
   const wallBrace = live?.wall ? 0.34 + 0.52 * cap(live.load ?? 0, 0, 1) : 0
   const wallSquint = live?.wall ? smooth(live.load ?? 0, 0.18, 0.85) : 0
@@ -136,7 +141,11 @@ export function expression(
   const shieldGrit = cap(live?.shield ?? 0, 0, 1) * 0.54
   const frust = cap(live?.frustrated ?? 0, 0, 1)
   const relief = cap(live?.relief ?? 0, 0, 1)
+  // A keeper who has just kept it out roars at everybody.
+  const roar = live?.goalkeeping ? relief : 0
   const defeat = Math.max(cap(live?.defeat ?? 0, 0, 1), beaten ? acted : 0)
+  // Some take a goal against them in silence, some let the others hear it.
+  const bitter = live?.defeat && live.seed !== undefined ? cap(live.defeat, 0, 1) * smooth(Math.sin(id * 3.17 + live.seed * 2.3), 0.35, 0.75) : 0
 
   const effort = Math.max(
     pain,
@@ -163,7 +172,7 @@ export function expression(
   const anthemBreath = 0.72 + 0.28 * Math.sin(time * 2.1 + id * 2.31)
   const protest = r === 'protest' || r === 'warn' || r === 'dismiss'
   const surprise = r === 'appeal' || r === 'disbelief'
-  const shock = r === 'disbelief' ? onset : 0
+  const shock = Math.max(r === 'disbelief' ? onset : 0, aghast)
   const talk = protest || surprise || r === 'calm'
   // Separate the first objection from a quieter reply, with a breath between.
   const first = 1 - smooth(age, 0.68, 1.05)
@@ -206,14 +215,18 @@ export function expression(
     cheer * (0.68 + 0.28 * Math.sin(phase * 6) + 0.18 * heroCheer),
     frust * (0.34 + 0.18 * breath),
     relief * (0.26 + 0.14 * breath),
+    roar * (0.7 + 0.2 * breath),
     defeat * (0.14 + 0.12 * breath),
-    shock * (0.42 * first + 0.18),
+    bitter * burst * (0.18 + 0.6 * speech),
+    furious * (0.42 + 0.4 * burst * speech),
+    aghast * (0.46 + 0.08 * breath),
+    r === 'disbelief' ? onset * (0.42 * first + 0.18) : 0,
     talk ? onset * (0.05 + phrase * (0.1 + speech * volume)) : 0,
     speaking * (0.06 + burst * (0.12 + 0.72 * speech)),
   )
   const smileW =
     cheer * (1.02 + 0.13 * heroCheer) +
-    0.24 * relief +
+    0.24 * relief * (1 - 1.4 * roar) +
     0.09 * singing * (0.6 + 0.4 * temper) -
     0.44 * pain -
     0.46 * defeat -
@@ -231,7 +244,10 @@ export function expression(
     0.56 * effort +
     0.18 * gkHold +
     0.52 * frust +
-    0.24 * defeat -
+    0.24 * defeat +
+    0.4 * bitter -
+    0.72 * aghast +
+    0.6 * roar -
     0.18 * relief +
     0.22 * cheer -
     0.12 * heroCheer +

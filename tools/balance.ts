@@ -72,22 +72,33 @@ if (what === 'shots') {
   const table: Record<string, number>[] = []
   for (const level of [0, 1, 2]) {
     let goals = 0, shots = 0, target = 0, saves = 0, headers = 0, longest = 0
-    const count = 14
+    let passes = 0, completed = 0, offsides = 0, fouls = 0, corners = 0, posts = 0, turnovers = 0
+    const count = 24
     for (let k = 0; k < count; k++) {
       const m = new Match(4, level, '4-3-3', false, false, k * 0.73 + 0.1)
       m.auto = true
-      let run = 0
-      for (let i = 0; i < 60 * 300 && m.phase !== 'full'; i++) {
+      let run = 0, had = -1
+      for (let i = 0; i < 60 * 480 && m.phase !== 'full'; i++) {
         if (m.phase === 'interval') m.secondHalf()
         m.tick(h, neutral)
         if (m.tickSounds.includes('header')) { headers++; longest = Math.max(longest, ++run) }
         if (m.owner >= 0 || m.phase !== 'play' || m.ball.p.y < 0.2) run = 0
+        if (m.tickSounds.includes('post')) posts++
+        if (m.phase !== 'play') had = -1
+        else if (m.owner >= 0) {
+          const team = m.players[m.owner].team
+          if (had >= 0 && had !== team) turnovers++
+          had = team
+        }
         m.tickSounds.length = 0
       }
-      for (const s of m.stats) { goals += s.goals; shots += s.shots; target += s.target; saves += s.saves }
+      for (const s of m.stats) { goals += s.goals; shots += s.shots; target += s.target; saves += s.saves
+        passes += s.passes; completed += s.completed; offsides += s.offsides; fouls += s.fouls; corners += s.corners }
     }
     table.push({ level, matches: count, 'goals a match': +(goals / count).toFixed(2), 'shots a match': +(shots / count).toFixed(1),
-      'on target %': Math.round((100 * target) / shots), 'saves a match': +(saves / count).toFixed(1), headers, 'headers in a row': longest })
+      'on target %': Math.round((100 * target) / shots), 'saves a match': +(saves / count).toFixed(1), headers, 'headers in a row': longest,
+      'passes a match': Math.round(passes / count), 'pass %': Math.round((100 * completed) / Math.max(1, passes)), 'lost in play': +(turnovers / count).toFixed(1),
+      'offsides': +(offsides / count).toFixed(1), 'fouls': +(fouls / count).toFixed(1), 'corners': +(corners / count).toFixed(1), 'off the frame': +(posts / count).toFixed(2) })
   }
   console.table(table)
 }

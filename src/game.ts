@@ -8,7 +8,8 @@ import { controller, hasGamepad, onGamepadConnect } from './pad'
 import { Contest, modes, type Mode } from './contest'
 import { simulate, chargeAt, sweet, sampleShot, type Aim, type Shot } from './freekick'
 import { drawGame, resize, graphics, pitchPoint, screen, applySavedKits } from './arena'
-import { modestGpu } from './stage'
+import { setGround } from './ground'
+import { autoQuality, mobileGpu } from './stage'
 import { quality } from './lens'
 import * as audio from './gameAudio'
 import {
@@ -137,10 +138,7 @@ let dirty = true,
   lastDraw = 0,
   wasSweet = false
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const isMobile =
-  matchMedia('(any-pointer: coarse)').matches ||
-  /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
-const defaultTargetFps = isMobile ? 60 : 0
+const defaultTargetFps = mobileGpu ? 60 : 0
 let targetFps = defaultTargetFps
 const pacer = new FramePacer()
 let thermalLevel = 'nominal'
@@ -166,13 +164,6 @@ function setText(el: Element, value: string) {
 }
 const settings = $('graphics') as HTMLSelectElement
 settings.value = safeGet('92.quality') ?? '-1'
-
-function autoQuality() {
-  const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
-  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-  const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  return limited ? 0 : phone || modestGpu ? 1 : 2
-}
 
 function applyThermal(level: string) {
   thermalLevel = level
@@ -253,7 +244,15 @@ function applyQuality() {
   wake()
 }
 settings.onchange = applyQuality
+// The same floodlit ground as a full match, with its crowd, its light and its grass.
+setGround('night')
 applyQuality()
+// The pictures of the crowd arrive one after another. A scene that waits for the player would
+// otherwise keep showing the empty seats it started with.
+for (const wait of [1500, 4000, 9000]) setTimeout(() => {
+  dirty = true
+  wake()
+}, wait)
 {
   const initialThermal = (window as Window & { __minuteThermal?: { level?: string } })
     .__minuteThermal?.level

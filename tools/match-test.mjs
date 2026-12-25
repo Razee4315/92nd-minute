@@ -162,12 +162,15 @@ try {
   )
   await snap('replay')
   await el('skip').click()
+  // The painted boards cross on the way out of a replay, and the kick-off is behind them.
+  await p.waitForFunction(() => getFixture().phase === 'restart')
   assert.equal(await el('scoreline').innerText(), '1 – 0')
+  // Beyond anything the referee can add, and the wait for an attack to end.
   const fastForward = () =>
     p.evaluate(() => {
       const m = getFixture()
       m.phase = 'play'
-      m.elapsed = m.minutes * 30 - 0.02
+      m.elapsed = m.minutes * 34 + 4
     })
   await fastForward()
   await el('summary').waitFor()
