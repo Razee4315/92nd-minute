@@ -1,1 +1,0 @@
-import './drawn-contact-test'
