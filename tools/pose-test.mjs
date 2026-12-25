@@ -108,7 +108,8 @@ try {
         for (const [index, pose] of [
           { reaction: 'disbelief', reactionTime: 1 },
           { reaction: 'hurt', reactionTime: 0.6 },
-          { celebrate: 2.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
+          // The picture stays on the net for a second first, so the hand is at his ear a second later. See cheerLater.
+          { celebrate: 3.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
           { anthem: 1 },
           { wall: true },
           { throwing: -0.3 },
