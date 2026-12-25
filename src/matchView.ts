@@ -141,7 +141,10 @@ const cachedNumbers: number[] = []
 const cachedActors: ((typeof squad)[number] | undefined)[] = []
 const wasLight = new Uint8Array(32)
 // Dirt picked up by sliding and falling, on top of what everyone gathers over a match.
-const grime = new Float32Array(32)
+// By number, so that it stays with the man through the break and does not pass to whoever comes on for him.
+const grime = new Map<number, number>()
+/** How far the match had gone when each man came on. */
+const cameOn = new Map<number, number>()
 let lastGrimeTime = -1
 // When the keeper who has just been beaten was back on his feet, or -1.
 let beatenSince = -1
@@ -223,6 +226,12 @@ const camInput: CameraInput = {
   replayAngle: 'Director',
 }
 
+/** Fresh kits, before a match and never in the middle of one. */
+export function cleanKits() {
+  grime.clear()
+  cameOn.clear()
+  for (const actor of squad) actor.setDust(0)
+}
 export function resetPitchEffects() {
   resetIndicators()
   spot.visible = false
@@ -233,14 +242,12 @@ export function resetPitchEffects() {
   grass()
   resetCameraRig(rig)
   wasLight.fill(0)
-  grime.fill(0)
   lastGrimeTime = -1
   beatenSince = picturedGoal = goalPictures = -1
   joltAt = -9
   joltPower = joltDue = 0
   lastManLine.visible = strayLine.visible = false
   calmStands()
-  for (const actor of squad) actor.setDust(0)
   latchedSaveOwner = -1
   latchedSaveHeld = 0
   latchedSaveReach = 0
@@ -411,6 +418,9 @@ function keepApart({ runners, time, owner }: Frame, on: number) {
         if ((i < 11) !== (j < 11)) {
           meetRival(i, j, d2)
           meetRival(j, i, d2)
+          // Robbed, he goes past the leg that is still stretched out, on the side he is stumbling to anyway.
+          if (a.tackle > 0.02 && b.stagger > 0.01) clearLegs(a, b, asideWant[j], 0.7)
+          else if (b.tackle > 0.02 && a.stagger > 0.01) clearLegs(b, a, asideWant[i], 0.7)
         }
         // After a header both come down with their trunks bent forward, and that takes more room.
         const aloft = Math.abs(a.header) < 0.6 && Math.abs(b.header) < 0.6
@@ -435,20 +445,20 @@ function keepApart({ runners, time, owner }: Frame, on: number) {
       }
     }
   for (let i = 0; i < runners.length; i++) {
-    aside[i].lerp(asideWant[i].clampLength(0, 0.4), blend)
+    aside[i].lerp(asideWant[i].clampLength(0, 0.5), blend)
     if (aside[i].lengthSq() < 1e-6) aside[i].set(0, 0, 0)
     drawAt[i].copy(runners[i].at).add(aside[i])
   }
 }
 type Runner = Frame['runners'][number]
 /** Moves `man` off the line from a slider's hips to his boot, by as much as he stands inside it. */
-function clearLegs(slider: Runner, man: Runner, want: V) {
+function clearLegs(slider: Runner, man: Runner, want: V, wide = 0.46) {
   const fx = Math.sin(slider.heading), fz = Math.cos(slider.heading)
   const x = man.at.x - slider.at.x, z = man.at.z - slider.at.z
   const along = cap(x * fx + z * fz, -0.35, 0.85)
   let nx = x - fx * along, nz = z - fz * along
   let d = Math.hypot(nx, nz)
-  if (d > 0.46) return
+  if (d > wide) return
   if (d < 0.03) {
     // Right on the line: to the side he is running to anyway.
     const side = man.vel.x * fz - man.vel.z * fx < 0 ? -1 : 1
@@ -456,7 +466,7 @@ function clearLegs(slider: Runner, man: Runner, want: V) {
     nz = -fx * side
     d = 1
   }
-  const by = Math.min(0.4, 0.46 - (d === 1 ? 0 : d))
+  const by = Math.min(0.5, wide - (d === 1 ? 0 : d))
   want.x += (nx / d) * by
   want.z += (nz / d) * by
 }
@@ -632,6 +642,7 @@ export function drawMatch(
       cachedActors[i] = actor
     }
 
+    if (!replay && !cameOn.has(r.number)) cameOn.set(r.number, cameOn.size < 22 ? 0 : worn)
     boxTest.center.set(r.at.x, 1, r.at.z)
     const visible = frustum.intersectsSphere(boxTest)
     actor.group.visible = visible
@@ -726,8 +737,9 @@ export function drawMatch(
     wasLight[i] = isLight ? 1 : 0
 
     if (feel[m.surface].soil) {
-      if (!replay && grimeStep > 0 && (r.slide > 0 || r.fall > 0)) grime[i] = Math.min(0.55, grime[i] + grimeStep * 0.35)
-      actor.setDust(Math.min(0.95, 0.12 + 0.4 * worn + grime[i]))
+      const dirt = grime.get(r.number) ?? 0
+      if (!replay && grimeStep > 0 && (r.slide > 0 || r.fall > 0)) grime.set(r.number, Math.min(0.55, dirt + grimeStep * 0.35))
+      actor.setDust(Math.min(0.95, 0.12 + 0.4 * Math.max(0, worn - (cameOn.get(r.number) ?? 0)) + dirt))
     }
 
     livePose.at = drawAt[i]

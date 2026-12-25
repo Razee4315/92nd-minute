@@ -835,6 +835,16 @@ async function start() {
     }
     $('loadPitch').hidden = true
   }
+  const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
+  const sky = flow.league.current ? flow.league.weather : (select('weather').value as Weather)
+  pitch.setGround(ground, sky)
+  // The walk-out opens on the whole ground: people, mountains and trees, and never on bare walls.
+  const art = pitch.artReady(4000)
+  if (art) {
+    $('loadPitch').hidden = false
+    await art
+    $('loadPitch').hidden = true
+  }
   starting = false
   const [ours, theirs] = setup.kits
   matchKits = [ours, theirs]
@@ -874,15 +884,13 @@ async function start() {
     Math.random() * Math.PI * 2,
   )
   m.scenes = true
-  const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
-  const sky = flow.league.current ? flow.league.weather : (select('weather').value as Weather)
   m.surface = surfaceOf(ground === 'skardu', sky)
-  pitch.setGround(ground, sky)
   audio.ground(ground as audio.Ground)
   audio.setWeather(sky)
   pitch.warm()
   pitch.setKits(ours, theirs, m.away)
   pitch.resetPitchEffects()
+  pitch.cleanKits()
   pitch.setScoringClub?.(null)
   pitch.setLateDrama?.(0)
   const homeCodeKit = m.away ? theirs : ours

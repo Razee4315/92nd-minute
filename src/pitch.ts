@@ -1,5 +1,5 @@
 // Keep the WebGL context, rigs and stadium out of the initial menu download.
-export { capture, drawMatch, interpolate, cameraFocusX, cameraInputYaw, resetPitchEffects } from './matchView'
+export { capture, drawMatch, interpolate, cameraFocusX, cameraInputYaw, cleanKits, resetPitchEffects } from './matchView'
 export { analyzeClip, replaySpeedAt } from './replayMotion'
 export { REPLAY_ANGLES, type ReplayAngle } from './cameraRig'
 export { updateJumbotron, setScoringClub, setLateDrama } from './stadium'
@@ -10,5 +10,6 @@ export { graphics, easeResolution, resize, screen, setKits } from './arena'
 export { quality, warm } from './lens'
 export { autoQuality, camera, mobileGpu, modestGpu } from './stage'
 export { setGround } from './ground'
+export { artReady } from './skarduKit'
 export { flashes, setFlashes, stepStorm, thunderDelay } from './lightning'
 export { byNumber } from './arena'

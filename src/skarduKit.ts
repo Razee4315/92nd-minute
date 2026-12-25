@@ -96,7 +96,20 @@ export function makeRandom(seed: number) {
 
 export const worldFile = (name: string) => `./world/${name}${mobileGpu ? '-m' : ''}.webp`
 
-const bitmaps = new T.ImageBitmapLoader().setOptions({
+const art = new T.LoadingManager()
+let fetching = false
+let arrived: (() => void)[] = []
+art.onStart = () => { fetching = true }
+art.onLoad = () => {
+  fetching = false
+  for (const go of arrived) go()
+  arrived = []
+}
+/** Settles once every picture of the ground has come, or after `most` milliseconds. Undefined when nothing is on its way. */
+export const artReady = (most: number) =>
+  fetching ? Promise.race([new Promise<void>((go) => arrived.push(go)), new Promise<void>((go) => setTimeout(go, most))]) : undefined
+
+const bitmaps = new T.ImageBitmapLoader(art).setOptions({
   imageOrientation: 'none',
   premultiplyAlpha: 'none',
   colorSpaceConversion: 'none',
@@ -172,7 +185,10 @@ function surfaceArray() {
     uniform.value = array
   }
   const load = () => {
-    if (facades()) readImage('world/surfaces4.webp').then(use, () => console.warn('World art missing: surfaces4'))
+    if (facades()) {
+      art.itemStart('surfaces4')
+      readImage('world/surfaces4.webp').then(use, () => console.warn('World art missing: surfaces4')).finally(() => art.itemEnd('surfaces4'))
+    }
     else bitmaps.load(worldFile('surfaces'), use)
   }
   load()

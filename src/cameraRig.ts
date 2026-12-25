@@ -462,12 +462,12 @@ function restartView(eye: V, focus: V, restart: string, angle: Angle, x: number,
       fov = Math.max(fov, fitPoint(eye, focus, aspect, x - end * 8, 0, -side * 4))
     }
   } else if (restart === 'Throw-in') {
-    // Over his shoulder on the near side and facing him on the far one, low enough that he is a man
-    // and not a mark on the line, with the short outlet and a runner in front of him.
+    // Over his shoulder on the near side. Facing him on the far one, from high enough to see where the ball
+    // will come down and who is there for it.
     const forward = cap(x + d * 4, 5, 100) - x
     fov = 34 + portrait * 16
-    eye.set(x - forward * 0.9, (side > 0 ? 8.5 : 9.5) * scale, side > 0 ? 44 : -14)
-    focus.set(x + forward * 0.65, 0.9, side * 29)
+    eye.set(x - forward * 0.9, (side > 0 ? 8.5 : 14) * scale, side > 0 ? 44 : 6)
+    focus.set(x + forward * 0.65, 0.9, side > 0 ? 29 : -22)
     fov = Math.max(fov, fitPoint(eye, focus, aspect, cap(x + d * 6, 3, 102), 1, side * 28))
   } else if (restart === 'Goal kick' || restart === 'Free kick') {
     const goalKick = restart === 'Goal kick'
@@ -1276,6 +1276,12 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     eye.set(px + (52.5 - px) * gantryParallax + rig.swing.x, high * zScale + 5.2 * portrait, pz * 0.9 + back * zScale)
     const wanted = Math.hypot(eye.y, eye.z - pz)
     clampGantryInBowl(eye, input.open)
+    if (input.open) {
+      // By the near touchline of the open ground the lens goes up and in over the people on the steps.
+      const near = smooth((pz - 20) / 11) * (1 - portrait)
+      eye.y += 4 * near
+      eye.z -= 6 * near
+    }
     // The stand stops the gantry when play comes to the near side. Open the lens by as much as the
     // camera could not move back, so the pitch does not seem to shrink there.
     const lost = cap(wanted / Math.max(1, Math.hypot(eye.y, eye.z - pz)), 1, 1.6)
