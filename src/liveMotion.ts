@@ -2142,7 +2142,7 @@ export function animateLive(
       // On his way again the back leg comes through first and the front one pushes.
       const w = upW * (near ? 1 - smooth((upAt - 0.38) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
       const at = near ? backDown : frontDown
-      const sweep = smooth((upAt - 0.13) / 0.135)
+      const sweep = smooth((upAt - 0.12) / 0.145)
       if (near) {
         // On the knee the sole is upright. It comes down as he does the leg straighter.
         turned(mix(0.05, 1.05 - 0.27 * smooth((upAt - 0.28) / 0.12), sweep), heading + side * mix(-0.9, 0.12, sweep), q, -side * 1.25 * (1 - sweep))
