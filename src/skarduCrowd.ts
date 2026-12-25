@@ -104,7 +104,8 @@ function crowdMaterial() {
         float sway = motion * (2. * living(corner.y, phase, nerve, spot.xz, right.xz, up) + up * sin(beat * .5) * .07 * corner.y);
         // Lean back a little so high cameras never see a flattened crowd.
         vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-        vec3 lean = normalize(mix(vec3(0., 1., 0.), camUp, .42));
+        // A man sitting on a wall stays upright: leaning back, his shins would go into it and leave the shoes behind.
+        vec3 lean = normalize(mix(vec3(0., 1., 0.), camUp, .42 * (1. - perched * (1. - up))));
         // Nobody may stand in front of a lens that sits inside the crowd.
         float clear = step(3.2, length(cameraPosition - spot.xyz - vec3(0., 1., 0.)));
         vec3 p = feet + (right * (corner.x + sway) * tall * .5 + lean * corner.y * tall + vec3(0., lift, 0.)) * clear;

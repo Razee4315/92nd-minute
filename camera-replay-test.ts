@@ -557,6 +557,13 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
               assert.ok(Math.abs(ndc.x) < 0.94 && Math.abs(ndc.y) < 0.9 && ndc.z < 1,
                 label + ' lost subject ' + ndc.toArray())
             }
+            if (restart === 'Throw-in' && side < 0 && angle === 'Broadcast' && aspect > 1) {
+              // He has to see where he is throwing to.
+              for (const [along, z] of [[4, -14], [15.3, -21], [-15.3, -21]]) {
+                const lands = projectPoint(shot.eye, shot.focus, shot.fov, aspect, shot.near, new V(start.x + along * d, 0, z))
+                assert.ok(Math.abs(lands.x) < 0.95 && Math.abs(lands.y) < 0.95, label + ' cannot see the target ' + along + ' ' + lands.toArray())
+              }
+            }
             input.phase = 'play'
             f.owner = -1
             f.velocity.subVectors(target, start).setY(0).divideScalar(1.5)

@@ -53,6 +53,10 @@ export class Stage {
   point: [number, number] = [0, 0]
   /** What a hand reaches for: a shoulder, or another hand. */
   touch: V | undefined
+  /** The same for his right hand, where the two of them have different places to go. */
+  touch2: V | undefined
+  /** Metres he is off the ground in a hop. */
+  air = 0
   /** How big his gestures are. */
   zeal = 1
   constructor(readonly body: Body) {}
@@ -272,16 +276,21 @@ export function cheerArms(s: Stage, c: Cheer, side: number, restInverse: Q) {
   // Dealt out in turn, so that the men beside each other never do the same.
   const kind = (Math.abs(Math.round(id)) * 2) % 5
   const beat = 0.5 + 0.5 * Math.sin(t * (6 + hash(id, 22)) + id)
-  // Once he pulls up, the captured cheers take over from these running signals.
-  const free = w * (1 - close) * c.running
+  // Once he pulls up, the captured cheers take over from these running signals. Nobody runs far with his arms
+  // up: he shows it for a moment, runs on with his arms, and shows it again, each in his own time.
+  const round = 1.5 + 0.6 * hash(id, 23)
+  const shown = (t + round * hash(id, 26)) % round
+  const free = w * (1 - close) * c.running * smooth(shown / 0.18) * (1 - smooth((shown - 0.62 - 0.25 * hash(id, 27)) / 0.25))
+  // One arm at least goes on running a little.
+  const pumping = strong ? 1 : 0.72
   if (kind === 0) {
-    s.arm(side, 0.55, 0.85 + 0.2 * beat, 0.25, 0.12, 1, 0.12, free)
+    s.arm(side, 0.55, 0.75 + 0.35 * beat, 0.25, 0.12, 1, 0.12, free * pumping)
     s.fist[j] = Math.max(s.fist[j], free)
   } else if (kind === 1 && strong) {
     s.arm(side, 0.45, -0.1 + 0.95 * beat, 0.5, -0.05, 1, 0.45 - 0.4 * beat, free)
     s.fist[j] = Math.max(s.fist[j], free)
   } else if (kind === 2) {
-    s.arm(side, 0.95, 0.12 + 0.1 * beat, 0.05, 0.9, 0.3, 0.1, free)
+    s.arm(side, 0.95, 0.05 + 0.25 * beat, 0.05, 0.85, 0.3 + 0.2 * beat, 0.1, free * pumping)
     s.spread[j] = free
   } else if (kind === 3) {
     s.arm(side, 0.5, -0.4 + 0.2 * beat, 0.5 - 0.2 * beat, -0.25, 0.75, 0.6 - 0.2 * beat, free)
@@ -807,7 +816,18 @@ export function performArms(s: Stage, kind: Performance, time: number, w: number
       embrace(s, side, w, beat)
       break
     case 'circle':
-      s.arm(side, 0.96, 0.05, 0.22, 0.86, 0.06, 0.32, w)
+      {
+        // An arm round the neck of the man on either side, elbows bent and hanging. Where nobody stands it rests.
+        const to = side > 0 ? s.touch : s.touch2
+        if (!to) {
+          resting(s, side, w)
+          break
+        }
+        goal.copy(to).addScaledVector(up, s.air + (side > 0 ? 0.03 : -0.07))
+        s.hand(side, goal, 0.2, -0.3, -0.9, w)
+        s.face(side, 0.75, -0.55, -0.2, -0.2, -1, 0.35, w * 0.85)
+        s.spread[j] = 0.3 * w
+      }
       break
     case 'shake':
       if (side < 0) {

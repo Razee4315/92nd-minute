@@ -864,15 +864,20 @@ export class Match {
     z = ballZ - second.headZ
     second.headYaw = Math.atan2(x, z)
   }
+  /** The stick is meant for this man. Still held from the pass before, it belongs to that pass until it turns or is let go. */
   private get steered() {
-    return Math.hypot(this.lastInput.x, this.lastInput.z) > 0.16
+    return this.stickFree && Math.hypot(this.lastInput.x, this.lastInput.z) > 0.16
   }
   /** The stick moves while he gets ready for a header nobody asked for: he goes where the stick says. In the last moment he is in the air. */
   private callOff(p: Footballer) {
     if (p.headAt - this.time < 0.15 || !this.yours(p) || !this.steered || this.wantsHeader(p)) return
     const rival = p.headRival >= 0 ? this.players[p.headRival] : null
     if (rival) {
-      // The other man has the ball to himself.
+      // The other man has the ball to himself. Going up second he had a place beside it, so he looks for a better one.
+      if (rival.headLost) {
+        rival.headAt = -9
+        rival.header = -5
+      }
       rival.headRival = -1
       rival.headLost = false
     }
@@ -1321,10 +1326,12 @@ export class Match {
         : kind === 'Corner'
           ? unit(-d * 0.38, -Math.sign(z))
           : v(d, 0)
-    const runUp = kind === 'Goal kick' ? 1.88 : kind === 'Free kick' ? 1.58 : kind === 'Corner' ? 1.25 : 0.54
+    const runUp = kind === 'Goal kick' ? 1.88 : kind === 'Free kick' ? 1.58 : kind === 'Corner' ? 1.25 : kind === 'Penalty' && !team && !this.auto ? 1.5 : 0.54
     this.place(this.holder, x - runUp * facing.x, z - runUp * facing.z)
     // Set up on the field side of the flag, leaving a clear path to the ball.
     if (kind === 'Corner') this.holder.pos.x -= d * 1.05
+    // At your own penalty he waits a step to the side as well, so that the ball and the way to the goal are free to see.
+    if (kind === 'Penalty' && !team && !this.auto) this.holder.pos.z += (dominantFoot(this.holder.number) ? -d : d) * 0.95
     this.holder.face.copy(facing)
     if (kind === 'Throw-in') {
       this.holder.pos.z = Math.sign(z) * 34.02
@@ -2168,11 +2175,11 @@ export class Match {
       this.stats[p.team].passes++
     }
     const facing = velocity.clone().setY(0).normalize()
-    const approach = set === 'Corner' || set === 'Goal kick' || set === 'Free kick' || this.duel
+    const approach = set === 'Corner' || set === 'Goal kick' || set === 'Free kick' || (set === 'Penalty' && !p.team && !this.auto) || this.duel
       ? {
           start: p.pos.clone(),
           plant: spot.clone().setY(0).addScaledVector(facing, -0.56),
-          duration: this.duel ? runUpSeconds : set === 'Goal kick' ? 0.45 : set === 'Free kick' ? 0.39 : 0.34,
+          duration: this.duel ? runUpSeconds : set === 'Goal kick' ? 0.45 : set === 'Free kick' ? 0.39 : set === 'Penalty' ? 0.45 : 0.34,
         }
       : undefined
     if (set && !throwIn && !approach) p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
@@ -2550,7 +2557,7 @@ export class Match {
       const lift = part === 'chest' ? 0.8 : 0.6
       this.ball.v.y = lift
       this.touchDrag = 0
-      this.touchGap = 0.54
+      this.touchGap = 0.62
       this.touch(p, _touchDir, (lift + Math.sqrt(lift * lift + 19.62 * Math.max(0.05, incomingHeight - 0.2))) / 9.81, this.touchKick)
       return
     }
@@ -2970,7 +2977,8 @@ export class Match {
     const travel =
       (p.pos.x + p.face.x * endReach - sx) * p.face.x + (p.pos.z + p.face.z * endReach - sz) * p.face.z
     // A ball is met by the sole, so it has to be right in front of it. To the side a boot has some width.
-    const contact = (at: V, radius: number, leg = 0, front = radius) => {
+    // `back` is how far behind the sole there is still a leg to meet it.
+    const contact = (at: V, radius: number, leg = 0, front = radius, back = 0) => {
       const dx = at.x - sx
       const dz = at.z - sz
       const along = dx * p.face.x + dz * p.face.z
@@ -2978,15 +2986,23 @@ export class Match {
       const square = radius * radius - off * off
       if (square < 0) return Infinity
       const offset = Math.min(front, Math.sqrt(square))
-      return along + offset >= 0 && along - offset <= travel ? Math.max(0, along - offset) : Infinity
+      return along + offset >= -back && along - offset <= travel ? Math.max(0, along - offset) : Infinity
     }
     const b = this.ball
-    // Nor is it won before the leg is out.
-    let first = b.p.y < 0.52 && age + h > 0.16 && this.holder?.team !== p.team ? contact(b.p, 0.3, (legWas + p.slideAside) / 2, 0.18) : Infinity
+    const leg = (legWas + p.slideAside) / 2
+    const ballX = b.p.x - p.pos.x, ballZ = b.p.z - p.pos.z
+    const ahead = ballX * p.face.x + ballZ * p.face.z
+    const winnable = b.p.y < 0.52 && this.holder?.team !== p.team
+    // Nor is it won before the leg is out, unless it is so near that he slides right into it. Once it is there, the shin
+    // stops a ball as well as the sole does.
+    let first = winnable && (age + h > 0.16 || ahead < 0.4) ? contact(b.p, 0.3, leg, 0.18, startReach + 0.15) : Infinity
+    // Going for a ball that is in front of him, he gets there before he gets to a man behind it.
+    const due = winnable && ahead > -0.1 && Math.abs(ballX * p.face.z - ballZ * p.face.x - leg) < 0.3
     let victim: Footballer | undefined
     for (const q of this.players) {
       if (q.sentOff || q.team === p.team || q.fall || q.slide) continue
       const hit = contact(q.pos, 0.38)
+      if (due && (q.pos.x - p.pos.x) * p.face.x + (q.pos.z - p.pos.z) * p.face.z > ahead) continue
       if (hit < first) {
         first = hit
         victim = q
@@ -3605,7 +3621,7 @@ export class Match {
       // Still holding means contain. Only a tap commits to the challenge.
       const containing = input.chase && this.time > this.tackleOrderAt + 0.22
       if (this.time > this.tackleOrder || this.holder?.team === 0 || containing) this.tackleOrder = -1
-      else if (this.holder && !this.pending && this.time >= this.blockedUntil && gap(this.active.pos, b) < 1.95) {
+      else if (this.holder && !this.swinging && this.time >= this.blockedUntil && gap(this.active.pos, b) < 1.95) {
         this.tackleOrder = -1
         this.challenge(this.active, false, this.tackleDirection(input, false))
       }
@@ -5513,7 +5529,8 @@ export class Match {
         return
       }
     }
-    if (this.flight > 1.75 && vel.length() < 8) {
+    // The pass has come to nothing. An order for the loose ball itself still stands.
+    if (this.flight > 1.75 && vel.length() < 8 && (this.target >= 0 || this.passSpot || this.shot)) {
       this.cancelInput()
       this.target = -1
       this.passSpot = null

@@ -229,7 +229,7 @@ try {
       // Added minutes make the score wider, and Pause still has to be there.
       const added = document.querySelector('#added'), was = [added.hidden, added.textContent]
       added.hidden = false
-      added.textContent = '+3â€²'
+      added.textContent = '+3\u2032'
       const pause = document.querySelector('#pause').getBoundingClientRect()
       if (pause.right > innerWidth - 8) out.push('Pause leaves the screen, ' + Math.round(pause.right))
       ;[added.hidden, added.textContent] = was

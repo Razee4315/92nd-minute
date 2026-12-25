@@ -842,7 +842,7 @@ async function start() {
   pitch.setGround(ground, sky)
   // The crowd, the mountains and the earth are pictures of their own. The first look at a ground is not a bare one,
   // and a picture that never comes keeps nobody waiting for long.
-  const art = pitch.worldArrived(4000)
+  const art = pitch.artReady(4000)
   if (art) {
     $('loadPitch').hidden = false
     await art
@@ -893,6 +893,7 @@ async function start() {
   pitch.warm()
   pitch.setKits(ours, theirs, m.away)
   pitch.resetPitchEffects()
+  pitch.cleanKits()
   pitch.setScoringClub?.(null)
   pitch.setLateDrama?.(0)
   const homeCodeKit = m.away ? theirs : ours

@@ -5,7 +5,7 @@ import { camera, moveLights, scene } from './stage'
 import { quality, render } from './lens'
 import { smooth, R } from './play'
 import { indicators } from './indicators'
-import { resetPitchEffects } from './matchView'
+import { cleanKits, resetPitchEffects } from './matchView'
 import type { LivePose, Performance } from './liveMotion'
 import { stageAssistant } from './officials'
 import { evening, luck, pick } from './tonight'
@@ -61,7 +61,10 @@ let flip = 1
 export function walkout(m: Match, time: number) {
   if (m !== lastWalkoutMatch || time < lastWalkoutTime || time - lastWalkoutTime > 1.5) {
     resetPitchEffects()
-    if (m !== lastWalkoutMatch) restoreResolution()
+    if (m !== lastWalkoutMatch) {
+      restoreResolution()
+      cleanKits()
+    }
     night = evening(m)
     flip = luck(night, 0, 80) < 0.5 ? 1 : -1
   }

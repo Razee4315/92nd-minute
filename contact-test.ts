@@ -214,6 +214,54 @@ const free = (m: Match, i: number, p: V, v: V, meant = true) => {
     assert.equal(m.lastTouch, 9)
     assert.ok(t.ahead > 0.15 && t.far < (slide ? 1.32 : 1.12), `Won before the boot is there: ${all.at(-1)}`)
   }
+  // A slide at a ball close in front of him wins it too, and the man behind the ball is not a foul.
+  for (const away of [0.7, 0.9, 1.1, 1.4, 1.8, 2.1]) for (const run of [0, 3, 6]) for (const come of [0, 3]) {
+    const m = setup(), p = m.players[9], q = m.players[17]
+    q.pos.set(60, 0, 0)
+    q.face.set(-1, 0, 0)
+    p.pos.set(59.4 - away, 0, 0.05)
+    p.face.set(1, 0, 0)
+    p.vel.set(run, 0, 0)
+    m.owner = m.lastTouch = 17
+    m.possession = 1
+    m.control = 9
+    m.switchTime = 9
+    m.ball.p.set(59.4, 0.11, 0)
+    for (let k = 0; k < 40 && m.lastTouch !== 9 && !m.incident; k++) {
+      q.stun = 1
+      q.vel.set(0, 0, 0)
+      if (!k) m.press('lob', { ...neutral, x: 1 })
+      // He brings it towards the tackle.
+      q.pos.set(60 - come * k * h, 0, 0)
+      m.ball.p.set(q.pos.x - 0.6, 0.11, 0)
+      m.tick(h, { ...neutral, x: 1 })
+    }
+    const name = `Slide from ${away} m at ${run} m/s, he comes at ${come}`
+    assert.ok(!m.incident, `${name}: a foul`)
+    // From a standing start the longest ones do not get there.
+    if (away < 1.5 || run) assert.equal(m.lastTouch, 9, `${name}: the ball is missed`)
+  }
+  // From behind, the man comes before the ball.
+  {
+    const m = setup(), p = m.players[9], q = m.players[17]
+    q.pos.set(60, 0, 0)
+    q.face.set(1, 0, 0)
+    p.pos.set(58.4, 0, 0)
+    p.face.set(1, 0, 0)
+    p.vel.set(6, 0, 0)
+    m.owner = m.lastTouch = 17
+    m.possession = 1
+    m.control = 9
+    m.switchTime = 9
+    m.ball.p.set(60.6, 0.11, 0)
+    for (let k = 0; k < 40 && !m.incident; k++) {
+      q.stun = 1
+      q.vel.set(0, 0, 0)
+      if (!k) m.press('lob', { ...neutral, x: 1 })
+      m.tick(h, { ...neutral, x: 1 })
+    }
+    assert.ok(m.incident, 'through the back of him is still a foul')
+  }
   console.log('Touches: ' + all.join(' | '))
 }
 

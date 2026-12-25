@@ -240,7 +240,7 @@ for (const charging of [true, false]) {
   assert.equal(spot.stats[0].passes, 0)
   assert.equal(spot.stats[0].shots, charging ? 0 : 1)
   if (charging) spot.release()
-  tick(spot, 0.2)
+  tick(spot, 0.5)
   assert.equal(spot.stats[0].shots, 1)
   assert.ok(spot.ball.v.x > 0, 'a penalty travels toward goal')
 }

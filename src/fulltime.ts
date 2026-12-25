@@ -4,9 +4,10 @@ import type { Footballer, Match } from './match'
 import { squad, byNumber, referee, gameBall, showCard } from './arena'
 import { camera, moveLights, scene } from './stage'
 import { quality, render } from './lens'
-import { smooth, R } from './play'
+import { playerHeight, smooth, R } from './play'
 import { indicators } from './indicators'
 import { resetPitchEffects } from './matchView'
+import { hopBeat } from './liveMotion'
 import type { LivePose, Performance } from './liveMotion'
 import { glance, liftCue, passing } from './gestures'
 import { stageAssistant } from './officials'
@@ -91,6 +92,10 @@ let grief: Performance = 'crouch'
 let friend: Footballer | undefined
 /** One man from each side who shake hands in front of the officials. */
 let hello: (Footballer | undefined)[] = []
+/** The winners in the order they stand in, and the shoulders on either side of one of them. */
+const ringed: Footballer[] = []
+const shoulders = [new V(), new V()]
+const besideMe = new V()
 const loserAt = new V(), meet = new V(), beside = new V(), touch = new V()
 /** Which way along z the camera stands from the beaten man. */
 let toward = 1
@@ -191,6 +196,27 @@ function trophy() {
   return cup
 }
 
+/** Where the man on place `seat` stands: in the ring, or shoulder to shoulder before the stand. */
+function placeOf(seat: number, count: number, time: number, out: V) {
+  if (style) return out.set(ring.x + (seat - (count - 1) / 2) * (style === 1 ? 0.64 : 1.18), 0, ring.z - strolled(time))
+  const angle = (seat / Math.max(1, count)) * Math.PI * 2 + 0.3
+  // Close enough for an arm round the next man.
+  const wide = Math.max(1, count * 0.117)
+  return out.set(ring.x + Math.sin(angle) * wide, 0, ring.z + Math.cos(angle) * wide)
+}
+const setOff = (p: Footballer) => (p === star ? gatherAt : gatherAt - 1.1) + 0.6 * luck(night, p.i, 88)
+/** The near shoulder of whoever stands on that place, seen from `from`, or nothing while he is still on his way. */
+function shoulderOf(seat: number, count: number, time: number, from: V, inward: number, out: V) {
+  const p = ringed[style ? seat : (seat + count) % count]
+  if (!p || count < 3) return
+  placeOf(style ? seat : (seat + count) % count, count, time, out)
+  start.copy(p.pos)
+  if (time < setOff(p) + Math.max(0.6, start.distanceTo(out) / 5.4 + 0.5) - 0.1) return
+  besideMe.subVectors(from, out).normalize()
+  const tall = playerHeight(p.number) / 1.821
+  return out.addScaledVector(besideMe, 0.06).add(besideMe.set(-Math.sin(inward) * 0.1, 1.45 * tall, -Math.cos(inward) * 0.1))
+}
+
 /** Run from `a` to `b` starting at `begin`: fills `at`, returns speed. */
 function travel(a: V, b: V, time: number, begin: number, quick: number) {
   const far = a.distanceTo(b)
@@ -216,7 +242,8 @@ export function bestMoment(m: Match, champions = false) {
   if (champions) return liftAt + 1.3
   if (style === 2) style = 1
   reel = [[gatherAt, winner < 0 ? 'meet' : winner ? 'beaten' : 'group']]
-  return gatherAt + (winner < 0 ? 1.5 : winner ? 1.9 : 7)
+  // All of them on the ground between two hops of the ring.
+  return winner < 0 ? gatherAt + 1.5 : winner ? gatherAt + 1.9 : Math.ceil((gatherAt + 7) / hopBeat) * hopBeat - 0.1
 }
 
 export function fullTime(m: Match, time: number, champions = false) {
@@ -303,7 +330,9 @@ export function fullTime(m: Match, time: number, champions = false) {
   prize.visible = podium
   for (const actor of squad) actor.group.visible = false
   let place = 0
-  const count = m.players.reduce((n, p) => n + Number(p.team === winner && !p.sentOff && p.role > 0), 0)
+  ringed.length = 0
+  for (const p of m.players) if (p.team === winner && !p.sentOff && p.role > 0) ringed.push(p)
+  const count = ringed.length
   for (const p of m.players) {
     if (p.sentOff) continue
     const actor = byNumber.get(p.number)!
@@ -311,6 +340,7 @@ export function fullTime(m: Match, time: number, champions = false) {
     const late = 0.6 * luck(night, i, 88)
     const own = i + night * 13.7
     let hand: V | undefined
+    let hand2: V | undefined
     let speed = 0
     let heading = Math.atan2(p.face.x, p.face.z)
     let perform: Performance | undefined
@@ -371,11 +401,9 @@ export function fullTime(m: Match, time: number, champions = false) {
           gaze.set(ring.x, t < 0 ? 1.4 : 2.4, ring.z + 0.2)
         }
       } else {
-        const angle = (seat / Math.max(1, count)) * Math.PI * 2 + 0.3
-        const wide = Math.max(1.5, count * 0.155)
-        slot.set(ring.x + Math.sin(angle) * wide, 0, ring.z + Math.cos(angle) * wide)
+        placeOf(seat, count, time, slot)
         // The keeper stays on the far side of the circle, out of the camera's way.
-        if (p.role === 0) slot.set(ring.x + (p.pos.x > ring.x ? 1.6 : -1.6), 0, ring.z - wide - 1.7)
+        if (p.role === 0) slot.set(ring.x + (p.pos.x > ring.x ? 1.6 : -1.6), 0, ring.z - Math.max(1, count * 0.117) - 1.7)
         if (style) {
           // Shoulder to shoulder before the stand, or strung out on the way past it. The keeper has an end.
           const file = (p.role ? seat - (count - 1) / 2 : flip * ((count - 1) / 2 + 1)) * (style === 1 ? 0.64 : 1.18)
@@ -383,7 +411,7 @@ export function fullTime(m: Match, time: number, champions = false) {
         }
         start.copy(p.pos)
         // The man in the close-up sets off when it is over.
-        const go = (p === star ? gatherAt : gatherAt - 1.1) + late
+        const go = setOff(p)
         const run = travel(start, slot, time, go, 5.4)
         speed = run.speed
         const inward = style ? Math.PI + (style === 2 ? 0.3 * Math.sin(own) : 0) : Math.atan2(ring.x - slot.x, ring.z - slot.z)
@@ -403,11 +431,15 @@ export function fullTime(m: Match, time: number, champions = false) {
         } else {
           heading = inward
           // Whoever is first there calls the others in before the circle starts.
-          const ringed = p.role > 0 || style === 1
-          const early = ringed && time < gatherAt + 1.9
-          perform = !ringed ? 'raise' : early ? 'beckon' : 'circle'
-          since = time - gatherAt - (early || !ringed ? 0 : 1.9)
-          if (ringed) since = Math.max(0, Math.min(since, time - run.done + 0.25))
+          const joins = p.role > 0 || style === 1
+          const early = joins && time < gatherAt + 1.9
+          perform = !joins ? 'raise' : early ? 'beckon' : 'circle'
+          since = time - gatherAt - (early || !joins ? 0 : 1.9)
+          if (joins) since = Math.max(0, Math.min(since, time - run.done + 0.25))
+          if (perform === 'circle' && p.role > 0) {
+            hand = shoulderOf(seat - 1, count, time, at, heading, shoulders[0])
+            hand2 = shoulderOf(seat + 1, count, time, at, heading, shoulders[1])
+          }
           if (style) gaze.set(at.x * 0.6 + ring.x * 0.4, 6, at.z - 26)
         }
       }
@@ -467,7 +499,7 @@ export function fullTime(m: Match, time: number, champions = false) {
     actor.group.visible = true
     actor(-1.3, {
       at, clock: time, heading, idle: speed > 0.3 ? 0 : 1, pace: speed, watch: gaze,
-      perform, performTime: since, relaxed: true, touch: hand, zeal: 0.8 + 0.4 * luck(night, i, 101),
+      perform, performTime: since, relaxed: true, touch: hand, touch2: hand2, zeal: 0.8 + 0.4 * luck(night, i, 101),
       light: quality === 0 && eye.distanceToSquared(at) > 140,
     })
     if (podium && p === star) {

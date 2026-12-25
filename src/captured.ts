@@ -113,6 +113,13 @@ export class Captured {
     const clip = motionLibrary().live[name]
     return (clip && reaches.get(clip)?.head.y) ?? 0
   }
+  /** Height of the hips in a clip at `seconds` from its contact, for a body of standard height. */
+  hipsAt(name: string, seconds: number) {
+    const clip = motionLibrary().live[name]
+    if (!clip) return 0
+    const f = MathUtils.clamp(clip.contact + seconds * clip.fps, 0, clip.count - 1), i = Math.min(clip.count - 2, Math.floor(f))
+    return MathUtils.lerp(clip.data[i * rowSize + 1], clip.data[(i + 1) * rowSize + 1], f - i)
+  }
   /** Hold the shares down: a cue that starts in full still takes a few frames to arrive. */
   ease(body: number, legs: number) {
     this.diving *= this.body > 0 ? Math.min(1, body / this.body) : 1

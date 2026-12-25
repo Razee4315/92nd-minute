@@ -39,22 +39,43 @@ function takeTurn<R>(job: () => R): Promise<R> {
   return mine
 }
 
+// How many pictures and files are on their way, so that a match can wait for its ground.
+let coming = 0
+/** Counts a load until it is finished, whichever way it ends. */
+export async function counted<R>(job: () => Promise<R>) {
+  coming++
+  try {
+    return await job()
+  } finally {
+    coming--
+  }
+}
+/** Settles once the people, the earth and the walls are all there, or after `most` milliseconds. Undefined when nothing is on its way. */
+export function artReady(most: number) {
+  if (!coming) return undefined
+  const end = performance.now() + most
+  return (async () => {
+    // One file can ask for the next, so it has to stay quiet for a moment.
+    for (let quiet = 0; quiet < 2 && performance.now() < end; quiet = coming ? 0 : quiet + 1) await new Promise((next) => setTimeout(next, 50))
+  })()
+}
+
 async function read(file: string) {
   const reply = await fetch(url(file))
   if (!reply.ok) throw new Error(`${file} ${reply.status}`)
   return reply
 }
-export const readJson = async <R>(file: string): Promise<R> => (await read(file)).json()
-export const readBytes = async (file: string) => (await read(file)).arrayBuffer()
-export const readImage = async (file: string) =>
-  createImageBitmap(await (await read(file)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+export const readJson = <R>(file: string): Promise<R> => counted(async () => (await read(file)).json())
+export const readBytes = (file: string) => counted(async () => (await read(file)).arrayBuffer())
+export const readImage = (file: string) =>
+  counted(async () => createImageBitmap(await (await read(file)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
 
 export type Art = { texture: T.Texture; dispose(): void }
 const kept = new Map<string, Promise<Art | null>>()
 function once(file: string, make: () => Promise<Art>) {
   let art = kept.get(file)
   if (!art) {
-    art = make().catch((error) => {
+    art = counted(make).catch((error) => {
       kept.delete(file)
       console.warn('Art not used: ' + file, error instanceof Error ? error.message : '')
       return null
