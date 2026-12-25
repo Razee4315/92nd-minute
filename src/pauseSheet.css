@@ -40,7 +40,7 @@
 dialog#menu #formats button {
   margin: 0;
 }
-#options > label {
+#options > .row {
   min-height: 52px;
   border-bottom: 1px solid var(--line);
 }

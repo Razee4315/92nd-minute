@@ -30,7 +30,6 @@
   width: 44px;
   min-height: 44px;
   padding: 0;
-  background: none;
 }
 .choice .choiceNote {
   flex: none;
@@ -277,9 +276,6 @@
   .choice {
     --gap: 10px;
     max-height: calc(100dvh - 8px);
-  }
-  .choice::before {
-    height: 8px;
   }
   .choiceHead {
     padding: 2px 4px 0 16px;

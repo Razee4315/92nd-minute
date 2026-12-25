@@ -28,10 +28,6 @@
   background: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-#match #goals {
-  min-width: 52px;
-  background: var(--green);
-}
 #match .late {
   background: #c62f23;
 }
@@ -149,6 +145,10 @@
 #intro p {
   margin-top: 6px;
 }
+/* A line breaks between the two sentences, never inside one. */
+#intro p span {
+  display: inline-block;
+}
 #introBest {
   display: block;
   margin-top: 3px;
@@ -178,8 +178,12 @@
   font-weight: 600;
   line-height: 1;
 }
+/* A tablet hides the names of keys, but whoever sees this row is using them. */
+.moveKeys kbd {
+  display: inline-grid;
+}
 /* The bar names keys, so a controller does not need it. */
-.attack[data-hands='pad'] .moveKeys,
+:root[data-hands='pad'] .attack .moveKeys,
 .attack[data-learning='true'] #breakObjective {
   visibility: hidden;
 }
@@ -259,16 +263,26 @@
 .attack #stick.aimHint i {
   background: var(--saffron);
 }
+@media (max-height: 540px) and (max-width: 640px) and (min-aspect-ratio: 1/1) {
+  #intro p span:first-child {
+    display: none;
+  }
+}
 @media not all and (any-pointer: coarse) {
   .attack .forTouch {
     display: none !important;
   }
 }
 
-@media (any-pointer: coarse), (max-width: 890px) {
-  .moveKeys {
+:root[data-hands='touch'] .attack .moveKeys {
+  display: none;
+}
+@media (max-width: 620px), (max-height: 480px) {
+  .attack .moveKeys {
     display: none;
   }
+}
+@media (any-pointer: coarse), (max-width: 890px) {
   #radar {
     top: var(--under-bar);
     bottom: auto;
@@ -298,13 +312,16 @@
     margin-left: auto;
   }
 }
+@media (max-width: 1000px) and (min-height: 541px) and (min-aspect-ratio: 1/1) {
+  /* The names of the keys stand on two lines here. */
+  #intro {
+    bottom: calc(4% + 90px);
+  }
+}
 @media (max-width: 760px), (max-height: 540px) {
   #match > b {
     min-width: 56px;
     font-size: 20px;
-  }
-  #match #goals {
-    min-width: 40px;
   }
   #match > div {
     gap: 4px;
@@ -315,24 +332,35 @@
   }
 }
 @media (max-aspect-ratio: 1/1) {
-  /* Above the men, never on them: he should see whom he plays and where the ball is. */
+  /* One line over the crowd. The goal, the keeper and the defenders are what the words are about. */
   .attack #intro {
-    top: calc(var(--under-bar) + 112px);
+    top: calc(var(--under-bar) + 4px);
     bottom: auto;
-    display: grid;
-    gap: 11px;
+    justify-content: space-between;
+    gap: 12px;
     width: calc(100vw - 2 * var(--pad));
-    max-width: 380px;
-    padding: 13px 16px 15px;
+    max-width: 420px;
+    padding: 9px 10px 10px 14px;
   }
   .attack #intro h1 {
-    font-size: 26px;
+    font-size: clamp(18px, 5.6vw, 24px);
   }
   .attack #intro p {
-    margin-top: 5px;
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 1.25;
   }
   .attack #intro button {
-    min-height: 54px;
+    min-width: 104px;
+    min-height: 52px;
+    padding: 0 14px;
+  }
+  #introBest {
+    display: none;
+  }
+  /* Nothing has been scored before the start. */
+  #playHud:has(#intro:not([hidden])) #breakBrief {
+    visibility: hidden;
   }
   #force {
     bottom: calc(max(5dvh, calc(var(--inset-bottom) + 14px)) + 52vw);
@@ -343,6 +371,10 @@
   }
 }
 @media (max-height: 540px) and (min-aspect-ratio: 1/1) {
+  /* Right under the buttons. The thumbs need what is below. */
+  #breakBrief {
+    top: calc(var(--under-bar) + 4px);
+  }
   #breakBrief .challenge-pill em,
   #breakBrief .challenge-streak,
   #breakBrief .challenge-pb small {
@@ -351,10 +383,12 @@
   #radar {
     width: 62px;
   }
+  /* Low, between the stick and the buttons, so that the goal and the men stay in view. */
   #intro {
-    top: calc(var(--under-bar) + 4px);
-    bottom: auto;
+    --key: clamp(48px, min(15.5dvh, 9vw), 78px);
+    bottom: max(4.5dvh, calc(var(--inset-bottom) + 8px));
     gap: 18px;
+    max-width: calc(100vw - 2 * (var(--pad) + 3 * var(--key) + 10px));
     padding: 8px 8px 9px 16px;
   }
   #intro h1 {
@@ -378,8 +412,21 @@
     bottom: 5%;
   }
 }
-@media (max-height: 360px) {
-  #breakBrief .challenge-pb {
+@media (max-height: 540px) and (max-width: 760px) and (min-aspect-ratio: 1/1) {
+  /* Too narrow for the name of the game, which he has just chosen, and on the smallest for all but the clock. */
+  #intro {
+    gap: 10px;
+    padding: 6px 6px 7px 12px;
+  }
+  #intro h1 {
     display: none;
+  }
+  #intro p {
+    margin: 0;
+    font-size: 13px;
+  }
+  #intro button {
+    min-width: 84px;
+    padding: 0 12px;
   }
 }

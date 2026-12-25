@@ -426,7 +426,7 @@
   }
   #leagueClubs button {
     flex-direction: row;
-    min-height: clamp(36px, 12dvh, 52px);
+    min-height: clamp(44px, 12dvh, 52px);
     padding: 2px 4px;
     font-size: 13px;
     font-stretch: 94%;
@@ -463,8 +463,15 @@
     font-size: 12px;
   }
   #leagueReset {
+    position: relative;
     min-height: 34px;
     font-size: 13px;
+  }
+  /* Easy to hit all the same, without reaching into the button above it. */
+  #leagueReset::before {
+    content: '';
+    position: absolute;
+    inset: -2px 0 -8px;
   }
   #rounds {
     gap: 1px;

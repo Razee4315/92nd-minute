@@ -37,7 +37,7 @@ import { FrameBudget, FramePacer } from './frameBudget'
 import * as audio from './gameAudio'
 import * as commentary from './commentary'
 import { surfaceOf, type Weather } from './weather'
-import { choose } from './choice'
+import { choose, closeChoice } from './choice'
 import { deviceUsed, onDevice, useDevice } from './device'
 import { choices, moveFocus } from './focus'
 import { aimKeys, dressed, howToTake, keyBar, say, setPiece, toDive, toStart, type Moment } from './hints'
@@ -130,7 +130,7 @@ ${lobby}
  <div id="substitute">
   <div id="playerDetails" aria-live="polite"></div>
   <div class="row">Coming on<select id="reserve" hidden></select><button id="reserveName"><span></span>${icon('M6 9l6 6 6-6')}</button></div>
-  <button id="replace" class="gold"></button>
+  <button id="replace"></button>
   <p id="changes" aria-live="polite"></p>
  </div>
 </section>
@@ -150,8 +150,8 @@ ${guideHtml}
 <label>Lightning flashes<input id="lightning" type="checkbox"></label></section>
 <section><h3>Credits</h3>
 <a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Match data <img src="./statsbomb.png" alt="StatsBomb" width="132" height="28"></a>
-<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound</a></section></div></div>
-<div class="menuFoot"><button id="quit" hidden>${icon('M14 4H5v16h9M10 12h11m-4-4 4 4-4 4')}Leave match</button><button class="gold" id="resume">Resume</button></div>
+<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music${icon('M8 16L16 8M9 8h7v7')}</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound${icon('M8 16L16 8M9 8h7v7')}</a></section></div></div>
+<div class="menuFoot"><button id="quit" hidden>${icon('M14 4H5v16h9M10 12h11m-4-4 4 4-4 4')}Leave</button><button class="gold" id="resume">Resume</button></div>
 <p class="steerHint" aria-hidden="true"></p></dialog>`
 
 const setup = fixture(main)
@@ -807,6 +807,8 @@ function toMenu(page = 0) {
   audio.intensity(0)
   pitch?.setScoringClub?.(null)
   pitch?.setLateDrama?.(0)
+  // A hidden button cannot take the focus.
+  $('lobby').hidden = false
   flow.open(page)
   layout()
   suspendIfIdle()
@@ -825,6 +827,7 @@ function forget() {
 async function start() {
   if (starting) return
   starting = true
+  closeChoice()
   audio.enable()
   if (!pitch) {
     $('loadPitch').hidden = false
@@ -833,8 +836,18 @@ async function start() {
       starting = false
       return
     }
-    $('loadPitch').hidden = true
   }
+  const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
+  const sky = flow.league.current ? flow.league.weather : (select('weather').value as Weather)
+  pitch.setGround(ground, sky)
+  // The crowd, the mountains and the earth are pictures of their own. The first look at a ground is not a bare one,
+  // and a picture that never comes keeps nobody waiting for long.
+  const art = pitch.worldArrived(4000)
+  if (art) {
+    $('loadPitch').hidden = false
+    await art
+  }
+  $('loadPitch').hidden = true
   starting = false
   const [ours, theirs] = setup.kits
   matchKits = [ours, theirs]
@@ -874,10 +887,7 @@ async function start() {
     Math.random() * Math.PI * 2,
   )
   m.scenes = true
-  const ground = flow.league.current ? leagueGround(setup.pair[0]) : select('ground').value
-  const sky = flow.league.current ? flow.league.weather : (select('weather').value as Weather)
   m.surface = surfaceOf(ground === 'skardu', sky)
-  pitch.setGround(ground, sky)
   audio.ground(ground as audio.Ground)
   audio.setWeather(sky)
   pitch.warm()
@@ -951,7 +961,6 @@ function show(next: View) {
   $('menuTitle').textContent = next === 'team' ? clubs[0] : next === 'pause' && summary ? 'Half time' : views[next][1]
   $('menuBack').hidden = next === firstView || next === 'leave'
   $('quit').hidden = home || (next !== 'pause' && next !== 'leave')
-  $('quit').lastChild!.textContent = next === 'leave' ? 'Leave' : 'Leave match'
   $('quit').classList.toggle('danger', next === 'leave')
   $('resume').textContent = next === 'leave' ? 'Keep playing' : home ? 'Done' : summary ? 'Back to half time' : 'Resume'
   if (next === 'pause') pauseRows()
@@ -1015,9 +1024,12 @@ function menuBack() {
 }
 const pause = () => openMenu('pause')
 let selected = 9
+/** Has he chosen a man or a substitute himself? Until then the page only suggests who is tired. */
+let picked = false
 function openTeam() {
   select('shape').value = m.shape
   $('shape').dispatchEvent(new Event('sync'))
+  picked = false
   selected = m.players
     .slice(1, 11)
     .filter((p) => !p.sentOff)
@@ -1047,6 +1059,7 @@ function teamSheet() {
       if (p.sentOff || p.yellows) el.dataset.booked = p.sentOff ? 'red' : 'yellow'
       el.onclick = () => {
         selected = p.i
+        picked = true
         teamSheet()
         $('lineup')
           .querySelector<HTMLButtonElement>('[aria-pressed=true]')!
@@ -1064,6 +1077,8 @@ function teamSheet() {
   $('reserve').parentElement!.hidden = !available.length || queued
   $('reserveName').firstElementChild!.textContent = select('reserve').selectedOptions[0]?.text ?? ''
   $('replace').hidden = !available.length && !queued
+  // Blue means go on, so it stays with Resume until he is making a change on purpose.
+  $('replace').classList.toggle('gold', picked && !queued)
   $('replace').textContent = queued
     ? 'Cancel change for ' + m.players[selected].name
     : 'Replace ' + m.players[selected].name
@@ -1092,6 +1107,7 @@ $('reserveName').onclick = () => {
     })),
   }, (value) => {
     select('reserve').value = value
+    picked = true
     teamSheet()
   })
 }
@@ -1109,6 +1125,7 @@ $('replace').onclick = () => {
       showSubToast([{ inName, outName }])
     }
   }
+  picked = false
   teamSheet()
 }
 select('shape').onchange = () => {
@@ -1126,6 +1143,8 @@ $('pause').onclick = pause
 $('help').onclick = () => openMenu('guide')
 $('settings').onclick = () => openMenu('settings')
 function closeMenu() {
+  // A list left open inside a closed page would go on blocking everything around it.
+  closeChoice()
   audio.quiet(document.hidden)
   menu.close()
 }
@@ -1383,7 +1402,7 @@ function report() {
   $('continue').textContent = half ? 'Start second half' : leagueResult ? 'League table' : 'Rematch'
   $('halfTeam').hidden = $('halfSettings').hidden = !half
   $('again').hidden = lastGoal.length < 2
-  $('exit').textContent = half ? 'Leave match' : 'Main menu'
+  $('exit').textContent = half ? 'Leave' : 'Main menu'
   if (deviceUsed() !== 'touch') $('continue').focus({ preventScroll: true })
 }
 function proceed() {
@@ -1910,6 +1929,8 @@ function action(k: string, source = k) {
 }
 window.onkeydown = (e) => {
   if (menu.open || e.ctrlKey || e.metaKey || e.altKey) return
+  // An open list answers for itself, wherever the focus is. Back and the arrows find their way to it from here.
+  if (document.querySelector('dialog.choice[open]') && e.code !== 'Escape' && !e.code.startsWith('Arrow')) return
   if (review >= 0) {
     if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault()
@@ -2160,6 +2181,7 @@ function pointAt(lesson: string) {
 function inHand() {
   document.documentElement.dataset.hands = deviceUsed()
   $('flightControls').querySelector('small')!.innerHTML = aimKeys[deviceUsed()]
+  if (!coachEl.hidden && coach.lesson) say(coachText, coach.line(deviceUsed()))
   shownMoment = ''
   stickRect = null
   mapW = mapH = meterW = 0
@@ -2176,6 +2198,8 @@ function ballPan(ballX: number): number {
   const focusX = pitch?.cameraFocusX ? pitch.cameraFocusX() : 52.5
   return Math.max(-0.7, Math.min(0.7, (ballX - focusX) / 28))
 }
+/** The kinds of shot by the names the guide gives them. */
+const shotWords: Record<ShotStyle, string> = { normal: '', finesse: 'Curl, ', driven: 'Low and hard, ', chip: 'Chip, ' }
 function hud(point: { x: number; y: number }) {
   setText(periodEl, m.half + 'H')
   // The clock runs on past the ninety, with what was added beside it.
@@ -2325,7 +2349,7 @@ function hud(point: { x: number; y: number }) {
           : clock < until
             ? toast
             : ''
-  const more = hands ? 'Move, then throw, roll or kick' : m.keeperAI ? (m.holder?.holding && !offence ? 'Keeper has it, drop off and mark up' : 'Keeper has the ball') : facing ? (facing.choice
+  const more = hands ? 'Move, then throw, roll or kick' : m.keeperAI ? (m.holder?.holding && !offence ? 'Their keeper has the ball. Move back and stay near a man.' : 'Keeper has the ball') : facing ? (facing.choice
     ? 'Diving ' + diveName(facing.choice).toLowerCase()
     : toDive[device])
     : strayed && (dead || !offence) ? strayed.name + (strayed.by < 0.3 ? ', by a boot' : ', ahead by ' + strayed.by.toFixed(1) + ' m')
@@ -2402,15 +2426,15 @@ function hud(point: { x: number; y: number }) {
       lastBullY = by
       bullEl.style.transform = 'translate3d(' + bx + 'px,' + by + 'px,0) translate(-50%,-50%)'
     }
-    const styleTag = style !== 'normal' ? style + ', ' : ''
+    const side = m.aim < -0.65 ? 'Far side' : m.aim > 0.65 ? 'Near side' : 'Centre'
     setText(
       strengthLabelEl,
-      styleTag +
-        (m.aim < -0.65 ? 'Far side' : m.aim > 0.65 ? 'Near side' : 'Centre') +
+      shotWords[style] +
+        (style === 'normal' ? side : side.toLowerCase()) +
         ' ' +
         Math.round(100 * m.power) +
         '%' +
-        (m.spin ? ', curling' : ''),
+        (m.spin && style !== 'finesse' ? ', curling' : ''),
     )
     if (meterW === 0) meterW = meterEl.clientWidth
     const powerKey = Math.round(m.power * 200)

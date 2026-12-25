@@ -155,8 +155,14 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
       render()
     }
   })
+  /** A new season starts from the length and difficulty he played last. */
+  function freshDraft() {
+    length.set(String(season?.minutes ?? match.duration.value))
+    level.set(String(season?.difficulty ?? match.difficulty.value))
+  }
   el('leagueReset').onclick = () => {
     choosing = !choosing
+    if (choosing) freshDraft()
     render()
   }
   /** The two clubs and their ground take their places for the next match. */
@@ -178,6 +184,7 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     }
     if (!userFixture(season)) {
       choosing = true
+      freshDraft()
       render()
       return
     }
@@ -193,11 +200,7 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     enter() {
       activeRound = -1
       choosing = !season
-      if (!season) {
-        // The same length and difficulty as he already plays.
-        length.set(match.duration.value)
-        level.set(match.difficulty.value)
-      }
+      if (!season) freshDraft()
       render()
     },
     leave() { activeRound = -1 },

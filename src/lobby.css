@@ -94,6 +94,11 @@
   gap: 8px;
 }
 
+/* A tablet hides the names of keys, but whoever sees this line is using them. */
+#menuHint kbd {
+  display: inline-grid;
+}
+
 @media (max-height: 540px), (max-aspect-ratio: 1/1) {
   #menuHint {
     display: none;
