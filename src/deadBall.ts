@@ -98,7 +98,8 @@ export function castDead(m: DeadStart): DeadBall {
     const grief: Gesture[] = cause === 'post' ? ['doubled', 'headsave', 'head'] : cause === 'save' ? ['headsave', 'clap', 'head', 'turnaway']
       : cause === 'near' ? ['headsave', 'head', 'turnaway', 'doubled'] : ['turnaway', 'no', 'innocent', 'rage', 'head']
     act(by, wait, pick(grief))
-    look(by, 0.9, pick<Look>(['ground', 'crowd', 'spot']))
+    // He keeps his face to where it went, which is also where the lens is.
+    look(by, 0.9, pick<Look>(['ground', 'spot']))
     if (length > 2.6) act(by, wait + between(1.7, 2.1), pick(['hips', '', 'wipe', 'clap']))
     // His friends: one feels it with him, one wanted the pass, one says never mind.
     const friends = near(man.team, man.pos, 26, busy)
@@ -167,7 +168,8 @@ export function castDead(m: DeadStart): DeadBall {
       go(i, i === by ? 0.9 : 0.35, m.x - d * (m.kind === 'Goal kick' ? 1.9 : 0.5), m.z, pace)
       continue
     }
-    const start = i === by ? between(1, 1.4) : between(0.45, 1.2)
+    // The man it is about has nowhere to be until everyone has seen him.
+    const start = i === by && loud.has(cause) ? length - 0.25 : i === by ? between(1, 1.4) : between(0.45, 1.2)
     if (!p.role) {
       if (p.recovery < 0 && Math.abs(p.dive) < 0.05) go(i, start, p.pos.x + (p.pos.x < 52.5 ? 0.8 : -0.8), p.pos.z * 0.6, 1.2)
       continue

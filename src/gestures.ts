@@ -239,7 +239,7 @@ export function cheerArms(s: Stage, c: Cheer, side: number, restInverse: Q) {
     if (cup > 0.001) {
       if (side === (id % 2 ? -1 : 1)) {
         const q = s.headFrame(restInverse)
-        goal.set(side * 0.176, 0.033, -0.021).applyQuaternion(q).multiplyScalar(s.scale).add(s.body.pos(Head))
+        goal.set(side * 0.19, 0.07, -0.01).applyQuaternion(q).multiplyScalar(s.scale).add(s.body.pos(Head))
         s.hand(side, goal, 0.55, -1, 0.39, cup)
         fingers.set(0, 1, 0.12).applyQuaternion(q)
         normal.set(-side, 0, 0).applyQuaternion(q)
