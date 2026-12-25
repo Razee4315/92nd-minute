@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { camera, canvas, renderer, scene } from './stage'
+import { camera, canvas, daylight, lights, renderer, scene, shadowFade, weather } from './stage'
 import { sculpt } from './expressions'
 import {
   PARAMS,
@@ -86,9 +86,30 @@ export type Actor = {
   morph: number[]
   blobs: { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> }[]
 }
-const actors: Actor[] = []
+/** The parts of a body that can lie on the ground, and how much shade each throws right under it. */
+const parts = [
+  { bone: '_Pelvis', strength: 0.55, width: 0.36, spread: 0.5, below: 0.75 },
+  { bone: '_Spine1', strength: 0.55, width: 0.34, spread: 0.5, below: 0.75 },
+  { bone: '_Head', strength: 0.4, width: 0.22, spread: 0.4, below: 0.7 },
+  // A knee comes nearly this low in every stride, so only a kneeling or fallen man counts.
+  { bone: '_L_Calf', strength: 0.4, width: 0.2, spread: 0.4, below: 0.35 },
+  { bone: '_R_Calf', strength: 0.4, width: 0.2, spread: 0.4, below: 0.35 },
+  { bone: '_L_Forearm', strength: 0.3, width: 0.18, spread: 0.4, below: 0.5 },
+  { bone: '_R_Forearm', strength: 0.3, width: 0.18, spread: 0.4, below: 0.5 },
+  { bone: '_L_Hand', strength: 0.3, width: 0.18, spread: 0.4, below: 0.45 },
+  { bone: '_R_Hand', strength: 0.3, width: 0.18, spread: 0.4, below: 0.45 },
+]
+type Drawn = Actor & { lod: number; low: number[]; left: number; right: number; crown: number }
+const actors: Drawn[] = []
 export function addActor(actor: Actor) {
-  actors.push(actor)
+  const find = (name: string) => actor.bones.findIndex((b) => b.name === name)
+  actors.push(Object.assign(actor, {
+    lod: -1,
+    low: parts.map((p) => find(p.bone)),
+    left: find('_L_Foot'),
+    right: find('_R_Foot'),
+    crown: find('_Head'),
+  }))
   if (actors.length > MAX_ROWS) throw new Error('Too many players for the shared rig texture')
 }
 
@@ -229,15 +250,17 @@ export function useHead(
   return headReady.get(name)!
 }
 
-// Soft contact shadows: one under the body and one per foot, all in a single draw.
+// Soft contact shadows, all in a single draw: one under the body, one per foot, one under
+// whatever touches the ground in a fall, and at night the faint streaks of the other pylons.
+const MAX_BLOBS = 400
 const blobGeometry = new T.InstancedBufferGeometry()
 {
   const quad = new T.PlaneGeometry(1, 0.6)
   blobGeometry.setIndex(quad.index)
   blobGeometry.setAttribute('position', quad.getAttribute('position'))
 }
-const blobPlace = new T.InstancedBufferAttribute(new Float32Array(MAX_ROWS * 3 * 4), 4)
-const blobShape = new T.InstancedBufferAttribute(new Float32Array(MAX_ROWS * 3 * 3), 3)
+const blobPlace = new T.InstancedBufferAttribute(new Float32Array(MAX_BLOBS * 4), 4)
+const blobShape = new T.InstancedBufferAttribute(new Float32Array(MAX_BLOBS * 3), 3)
 blobPlace.setUsage(T.DynamicDrawUsage)
 blobShape.setUsage(T.DynamicDrawUsage)
 blobGeometry.setAttribute('aPlace', blobPlace)
@@ -248,22 +271,42 @@ const blobs = new T.Mesh(
   new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    // Darkens what lies under it, so grass stays green and earth stays brown.
+    blending: T.CustomBlending,
+    blendSrc: T.ZeroFactor,
+    blendDst: T.SrcColorFactor,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
     vertexShader: `
-attribute vec4 aPlace; attribute vec3 aShape; varying vec2 vAt; varying float vFade;
+attribute vec4 aPlace; attribute vec3 aShape; varying vec2 vAt; varying float vFade, vStreak;
 void main(){
-  vAt=vec2(position.x,position.y/.6)*2.; vFade=aPlace.w;
+  // Below zero it is a streak, which runs from the feet to the head. Below minus one it is the sun's.
+  vAt=vec2(position.x,position.y/.6)*2.; vFade=abs(aPlace.w); vStreak=aPlace.w<-1.?2.:aPlace.w<0.?1.:0.;
+  if(vStreak>1.5)vFade-=1.;
   vec2 p=position.xy*aShape.xy; float c=cos(aShape.z), s=sin(aShape.z);
   gl_Position=projectionMatrix*viewMatrix*vec4(aPlace.x+c*p.x-s*p.y,aPlace.y,aPlace.z-s*p.x-c*p.y,1.);
 }`,
     fragmentShader: `
-varying vec2 vAt; varying float vFade;
+varying vec2 vAt; varying float vFade, vStreak;
 void main(){
-  float r=length(vAt); if(r>=1.)discard;
-  float a=.84*(1.-smoothstep(.22,1.,r));
-  gl_FragColor=vec4(0.,0.,0.,a*vFade);
+  float a;
+  if(vStreak>1.5){
+    // Legs, shoulders and a head: from across the pitch it passes for the real one.
+    float t=vAt.x*.5+.5;
+    float wide=mix(.34,.86,smoothstep(.12,.66,t))*(1.-.55*smoothstep(.78,.86,t));
+    a=smoothstep(0.,.05,t)*(1.-smoothstep(.9,1.,t))*(1.-smoothstep(wide*.55,wide,abs(vAt.y)))*mix(1.,.8,t);
+  }else if(vStreak>.5){
+    // Narrow and firm at the feet, wide and lost at the head.
+    float t=vAt.x*.5+.5, wide=mix(.45,1.,smoothstep(0.,.55,t));
+    a=smoothstep(0.,.06,t)*(1.-smoothstep(.45,1.,t))*(1.-smoothstep(wide*.25,wide,abs(vAt.y)));
+  }else{
+    float r=dot(vAt,vAt); if(r>=1.)discard;
+    a=pow(1.-r,2.2);
+  }
+  gl_FragColor=vec4(1.-a*vFade*vec3(.72,.68,.60),1.);
+  // On its way straight to the screen the ground already has its final colours.
+  #include <colorspace_fragment>
 }`,
   }),
 )
@@ -339,8 +382,84 @@ export function setPlayerDetail(quality: number, mobile: boolean) {
   lodBias.value = quality === 2 ? 0.7 : quality === 1 ? (mobile ? 1.15 : 1) : 1.6
   for (const list of [bodies, ...heads.values()]) for (const b of list) b.mesh.receiveShadow = quality > 0
   fineShadows = quality > 0 && !mobile
+  streaks = quality > 0
 }
 let fineShadows = true
+let streaks = true
+/** The three pylons without a real shadow. The fourth stands where the light that has one comes from. */
+const pylons = [[126, -54], [-21, -54], [126, 54]] as const
+const step = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+let blob = 0
+function addBlob(x: number, y: number, z: number, strength: number, long: number, wide: number, turn: number) {
+  if (blob >= MAX_BLOBS) return
+  blobPlace.setXYZW(blob, x, y, z, strength)
+  blobShape.setXYZ(blob++, long, wide, turn)
+}
+/** Shade right under hips, chest, head, knees and arms. A man on his feet has none of them low enough. */
+function shadeBody(actor: Drawn) {
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i], o = actor.low[i] * 12
+    if (o < 0) continue
+    const y = Math.max(0, world[o + 7])
+    if (y >= p.below) continue
+    const wide = p.width + p.spread * y
+    addBlob(world[o + 3], 0.007, world[o + 11], p.strength * (1 - step(0.08, p.below, y)), wide, wide / 0.6, 0)
+  }
+}
+/** At a floodlit ground every man stands in a star of shadows. */
+function shadeStar(actor: Drawn, distance: number, power: number) {
+  const { left, right, crown } = actor
+  if (left < 0 || right < 0 || crown < 0) return
+  const x = world[3], z = world[11]
+  // Off the ground his shadows leave him, and lying down they are short.
+  const lift = Math.min(world[left * 12 + 7], world[right * 12 + 7])
+  const tall = Math.max(0.3, world[crown * 12 + 7] + 0.14)
+  const strength = power * (1 - step(0.2, 0.8, lift)) * step(2, 6, distance)
+  if (strength < 0.02) return
+  for (let i = 0; i < pylons.length; i++) {
+    const dx = x - pylons[i][0], dz = z - pylons[i][1], away = Math.hypot(dx, dz)
+    const long = Math.min(3.4, (away * tall) / (38 - tall))
+    if (long < 0.3) continue
+    const ux = dx / away, uz = dz / away
+    addBlob(x + ux * long * 0.5, 0.006, z + uz * long * 0.5, -strength * Math.min(1, Math.max(0.35, 1.25 - away / 150)), long + 0.2, 0.95, Math.atan2(-uz, ux))
+  }
+}
+/** The people beside the pitch are cards, which throw no shadow. x, z and height of each, set with the ground. */
+export const bystanders = { list: [] as (readonly [number, number, number])[] }
+/** The light that has the shadow map: the sun, or the brightest pylon. */
+const sun = lights[0]
+/**
+ * How far a man at x, z has left the box that real shadows are kept for: 0 well inside, 1 outside.
+ * The shader in stage.ts takes the real one away over the same stretch.
+ */
+function outsideShadow(x: number, z: number) {
+  const to = sun.target.position, from = sun.position
+  const ox = from.x - to.x, oz = from.z - to.z, flat = Math.hypot(ox, oz), long = Math.hypot(flat, from.y)
+  const dx = x - to.x, dz = z - to.z
+  const u = Math.abs(dx * oz - dz * ox) / flat
+  // Half way up him, which is where the middle of his shadow comes from.
+  const v = Math.abs((-(dx * ox + dz * oz) / flat) * (from.y / long) + 0.9 * (flat / long))
+  const reach = sun.shadow.camera.right
+  return step(shadowFade[0] * reach, shadowFade[1] * reach, Math.max(u, v))
+}
+function shadeSun(x: number, z: number, tall: number, strength: number) {
+  if (strength < 0.02) return
+  const ox = sun.target.position.x - sun.position.x, oz = sun.target.position.z - sun.position.z
+  const away = Math.hypot(ox, oz), long = (tall * away) / sun.position.y
+  const ux = ox / away, uz = oz / away
+  addBlob(x + ux * long * 0.5, 0.006, z + uz * long * 0.5, -1 - strength, long, 0.95, Math.atan2(-uz, ux))
+}
+/**
+ * The level of detail for a player this many pixels tall. Going to another one takes a little
+ * more than reaching its limit, so nobody at the border flickers between two of them.
+ */
+function levelFor(height: number, was: number) {
+  if (height > 330 * (was < 0 ? 1 : was === 0 ? 0.92 : 1.08)) return 0
+  return height > 105 * (was < 0 ? 1 : was < 2 ? 0.92 : 1.08) ? 1 : 2
+}
 const headLod = new Map<string, number>()
 
 function flush() {
@@ -350,15 +469,26 @@ function flush() {
   headLod.clear()
   const tan = Math.tan((camera.fov * Math.PI) / 360) * lodBias.value
   const pixels = renderer.domElement.height
-  let row = 0,
-    blob = 0
+  const star = !streaks || daylight.value ? 0 : weather.value === 'snow' ? 0.1 : weather.value === 'rain' ? 0.18 : 0.32
+  // What a real shadow takes away here, so that the drawn one is as dark.
+  const dark = weather.value === 'sunny' ? (daylight.value ? 0.78 : 0.4) : 0.3
+  let row = 0
+  blob = 0
+  if (daylight.value)
+    for (const [x, z, tall] of bystanders.list) {
+      shadeSun(x, z, tall, dark)
+      addBlob(x, 0.006, z, 0.5, 0.7, 0.8, 0)
+    }
   for (const actor of actors) {
-    if (!actor.group.visible || !actor.root.visible) continue
+    if (!actor.group.visible || !actor.root.visible) {
+      actor.lod = -1
+      continue
+    }
     writeRow(actor, row)
     const m = placed.elements
     const distance = Math.hypot(m[12] - camera.position.x, m[13] + 0.9 - camera.position.y, m[14] - camera.position.z)
     const height = (0.9 * pixels) / Math.max(0.1, distance * tan)
-    const lod = height > 330 ? 0 : height > 105 ? 1 : 2
+    const lod = (actor.lod = levelFor(height, actor.lod))
     if (bodies.length) put(bodies[lod], row)
     // A head shape uses one level for everyone, chosen by its nearest owner: fewer draws.
     headLod.set(actor.head, Math.min(lod, headLod.get(actor.head) ?? 2))
@@ -367,8 +497,13 @@ function flush() {
       const opacity = mesh.material.opacity
       if (!mesh.visible || opacity < 0.01) continue
       spot.copy(mesh.position).applyMatrix4(actor.group.matrixWorld)
-      blobPlace.setXYZW(blob, spot.x, spot.y, spot.z, opacity)
-      blobShape.setXYZ(blob++, mesh.scale.x, mesh.scale.y, mesh.rotation.z + actor.group.rotation.y)
+      addBlob(spot.x, spot.y, spot.z, opacity, mesh.scale.x, mesh.scale.y, mesh.rotation.z + actor.group.rotation.y)
+    }
+    shadeBody(actor)
+    if (star > 0) shadeStar(actor, distance, star)
+    if (actor.crown >= 0) {
+      const gone = outsideShadow(world[3], world[11])
+      if (gone > 0) shadeSun(world[3], world[11], Math.max(0.3, world[actor.crown * 12 + 7] + 0.14), dark * gone)
     }
     row++
   }

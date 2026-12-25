@@ -277,7 +277,7 @@ export function buildStand(kit: Kit, crowd: Crowd) {
     const y = 1.62 + s * 0.27, rowZ = wall - 0.82 - s * 0.97
     for (let x = left - 1.4; x < right + 1.4; x += 0.4 + random() * 0.1) {
       if (inGate(x) || random() < 0.03) continue
-      if (s === 0 && random() < 0.4) crowd.sit(x, 1.4, wall + 0.04, 4, 0.98)
+      if (s === 0 && random() < 0.4) crowd.sit(x, 1.4, wall + 0.14, 4, 0.98)
       else crowd.stand(x, y, rowZ + random() * 0.3, 0, 0.72 + s * 0.06)
     }
   }

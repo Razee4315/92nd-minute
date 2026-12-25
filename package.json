@@ -1,9 +1,9 @@
 {
   "name": "goal-92",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "",
   "scripts": {
-    "test": "tsx test.ts && tsx game-test.ts && tsx match-test.ts && tsx simulation-test.ts && tsx keeper-test.ts && tsx penalty-test.ts && tsx league-test.ts && tsx challenge-test.ts && tsx gameplay-test.ts && tsx passing-test.ts && tsx indicator-test.ts && tsx player-look-test.ts && tsx motion-test.ts && tsx captured-test.ts && tsx foul-test.ts && tsx camera-replay-test.ts && tsx frame-budget-test.ts && tsx commentary-test.ts && tsx feel-test.ts && tsx control-test.ts && tsx duel-test.ts && tsx weather-test.ts && tsx net-test.ts && tsx storm-test.ts",
+    "test": "tsx test.ts && tsx game-test.ts && tsx match-test.ts && tsx simulation-test.ts && tsx keeper-test.ts && tsx penalty-test.ts && tsx league-test.ts && tsx challenge-test.ts && tsx gameplay-test.ts && tsx passing-test.ts && tsx indicator-test.ts && tsx player-look-test.ts && tsx motion-test.ts && tsx captured-test.ts && tsx foul-test.ts && tsx camera-replay-test.ts && tsx frame-budget-test.ts && tsx commentary-test.ts && tsx feel-test.ts && tsx control-test.ts && tsx duel-test.ts && tsx weather-test.ts && tsx net-test.ts && tsx storm-test.ts && tsx coach-test.ts && tsx deadball-test.ts && tsx contact-test.ts && tsx drawn-contact-test.ts",
     "test:browser": "node tools/browser-tests.mjs",
     "test:endurance": "tsx tools/endurance.ts",
     "tauri": "tauri",

@@ -1,93 +1,159 @@
 /* Home, teams and formation. One picture of our own game, one thing to do on each screen. */
-.match:is([data-page='landing'], [data-page='teams'], [data-page='tactics']) {
+.match[data-page='landing'] {
   --photo: linear-gradient(90deg, #0b1512f2 0%, #0b1512c7 34%, #0b151233 66%, #0b15121a), url('/ui/hero.webp');
   --at: center, 72% 56%;
 }
 .match:is([data-page='teams'], [data-page='tactics']) {
-  --photo: linear-gradient(#0b1512db 0 0), url('/ui/hero.webp');
+  --photo: #1a211e;
 }
 
-/* Home */
+/* Home: one big step, one small one beside it, and three pictures of other things to play. */
 #landing {
-  width: min(100%, 400px, 40vw);
-  min-width: 230px;
+  --go: clamp(230px, 40vw, 400px);
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  width: min(100%, 720px, 52vw);
 }
 #matchTitle {
-  width: clamp(170px, min(20vw, 34dvh), 330px);
-  margin-bottom: clamp(18px, 6dvh, 60px);
+  width: clamp(170px, min(20vw, 30dvh), 300px);
+  margin-bottom: clamp(10px, 4.4dvh, 44px);
 }
-#menuList {
-  display: grid;
-  justify-items: start;
-  gap: clamp(2px, 0.8dvh, 8px);
-}
-#menuList > * {
-  display: grid;
-  justify-items: start;
-  justify-content: start;
-  align-content: center;
-  gap: 3px;
-  width: 100%;
-  min-height: clamp(44px, 8.4dvh, 68px);
-  padding: 4px 18px;
-  border-radius: var(--radius);
-  color: var(--limewash);
-  background: none;
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
+#landing :is(button, a) {
   pointer-events: auto;
 }
-#menuList b {
-  font-size: clamp(19px, min(1.9vw, 3.8dvh), 28px);
-  font-weight: 750;
-  font-stretch: 112%;
-  line-height: 1.1;
-}
-#menuList small {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.2;
-  opacity: 0.78;
-}
-#menuList > :is(:hover, :focus-visible) {
-  background: #f4efe424;
-}
-#menuList > #playMatch {
+#playMatch {
+  justify-content: space-between;
+  width: var(--go);
   min-height: clamp(62px, 13dvh, 104px);
-  margin-bottom: clamp(4px, 1.4dvh, 14px);
+  padding: 6px 20px 8px 18px;
   color: var(--ink);
   background: var(--turquoise);
+  text-align: left;
+}
+#playMatch :is(b, small) {
+  white-space: nowrap;
 }
 #playMatch b {
+  display: block;
   font-size: clamp(25px, min(2.8vw, 5.6dvh), 42px);
   font-weight: 870;
   font-stretch: 122%;
+  line-height: 1.1;
 }
 #playMatch small {
-  opacity: 1;
+  display: block;
+  margin-top: 3px;
+  font-size: 15px;
+  font-weight: 550;
+  font-stretch: 100%;
 }
-#menuList > #playMatch:is(:hover, :focus-visible) {
-  background: #7cd3ec;
+#playMatch svg {
+  width: clamp(26px, 4dvh, 36px);
+  height: clamp(26px, 4dvh, 36px);
+  stroke-width: 2.4;
+}
+#help {
+  justify-content: flex-start;
+  width: var(--go);
+  min-height: clamp(44px, 6.6dvh, 52px);
+  padding: 0 16px 0 18px;
+  background: #14201cd9;
+  box-shadow: inset 0 0 0 1px #f4efe440;
+}
+#help b {
+  white-space: nowrap;
+  font-size: 17px;
+  font-weight: 700;
+}
+#modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  margin-top: clamp(4px, 2.4dvh, 22px);
+}
+/* A tile: the picture of the game mode, its name and one line on a plate. */
+#modes > * {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  justify-items: start;
+  align-items: start;
+  gap: 0;
+  height: clamp(84px, 21.5dvh, 176px);
+  min-height: 0;
+  padding: 0 0 10px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  color: var(--limewash);
+  background: #14201c;
+  line-height: 1.15;
+  text-align: left;
+  transition: background-color 0.14s, transform 0.14s var(--ease);
+}
+#modes > :active {
+  transform: scale(0.975);
+}
+#modes i {
+  align-self: stretch;
+  justify-self: stretch;
+  background: 50% 50% / cover no-repeat #3a4a42;
+}
+#playLeague i {
+  background-image: url('/ui/trophy.webp'), url('/ui/places/skardu-sunny-s.webp');
+  background-position: 50% 18%, 50% 45%;
+  background-size: auto 168%, cover;
+}
+#playKicks i {
+  background-image: url('/ui/places/kick-raw.webp');
+  background-position: 50% 42%;
+}
+#playBreak i {
+  background-image: url('/ui/places/break-raw.webp');
+}
+#modes b {
+  padding: 9px 12px 0;
+  font-size: clamp(16px, 1.35vw, 19px);
+  font-weight: 780;
+  font-stretch: 108%;
+  white-space: nowrap;
+}
+#modes small {
+  padding: 2px 12px 0;
+  font-size: 14px;
+  font-weight: 500;
+  font-stretch: 100%;
+  opacity: 0.8;
+}
+@media (hover: hover) {
+  #playMatch:hover {
+    background: var(--turquoise-lit);
+  }
+  #help:hover,
+  #modes > :hover {
+    background: #2b3a34;
+  }
+  #modes > :hover i {
+    filter: brightness(1.12);
+  }
 }
 
 /* Teams: yours, theirs, and go. */
 #teams {
   display: grid;
   justify-items: center;
-  gap: clamp(12px, 4dvh, 44px);
+  gap: clamp(12px, 4dvh, 40px);
 }
 #choicesMatch {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: clamp(8px, 3vw, 56px);
-  width: min(100%, 1040px);
+  width: min(100%, 1000px);
 }
 #versus {
   font-size: clamp(20px, 2.4vw, 34px);
   font-weight: 700;
-  opacity: 0.6;
 }
 .club {
   display: grid;
@@ -96,59 +162,45 @@
   min-width: 0;
 }
 .clubRole {
-  font-size: 14px;
-  font-weight: 600;
-  opacity: 0.75;
+  font-size: 16px;
+  font-weight: 650;
 }
 .emblem {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(8px, 2.4vw, 40px);
+  gap: clamp(8px, 2.4vw, 36px);
 }
 .emblem button {
   width: 52px;
   min-height: 52px;
   padding: 0;
-  color: var(--limewash);
-  background: #f4efe41f;
 }
-.emblem button:hover {
-  background: #f4efe43d;
+.crest {
+  cursor: pointer;
+  pointer-events: auto;
 }
 .emblem .badge {
-  width: clamp(84px, min(13vw, 30dvh), 220px);
+  width: clamp(84px, min(12vw, 26dvh), 190px);
   height: auto;
 }
 .clubPicker {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 10px;
   max-width: 100%;
-  border-radius: var(--radius);
+  min-height: 0;
+  padding: 8px 14px 9px 18px;
 }
 .clubPicker strong {
-  font-size: clamp(24px, min(3.6vw, 7.4dvh), 56px);
+  font-size: clamp(22px, min(2.7vw, 5.6dvh), 42px);
   font-weight: 870;
-  font-stretch: 122%;
+  font-stretch: 120%;
   line-height: 1.05;
 }
-.clubStar svg {
+.clubPicker .clubStar svg {
   width: 20px;
   height: 20px;
   fill: var(--saffron);
-}
-.club select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-}
-.clubPicker:focus-within {
-  outline: 3px solid var(--turquoise);
-  outline-offset: 5px;
+  stroke: var(--saffron);
 }
 @media (prefers-reduced-motion: no-preference) {
   .club[data-cycle='a'] .crest {
@@ -164,70 +216,102 @@
     from { transform: scale(0.82); opacity: 0.2; }
   }
 }
-/* The settings are one quiet line. What is there already is right for a first match. */
+/* The settings are one line, each with its name. What is there already is right for a first match. */
 #matchSettings {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+  width: min(100%, 860px);
 }
+/* A plate that says what is chosen. The arrow says that it opens. */
 .chip {
-  position: relative;
+  display: grid;
+  grid-template: auto auto / auto minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  justify-items: start;
+  justify-content: stretch;
+  column-gap: 12px;
+  min-width: 0;
+  height: 64px;
+  padding: 6px 12px 6px 6px;
+  text-align: left;
+}
+/* Its sign: the ground itself, or the weather, a clock and bars painted on a tile. */
+.chip i {
+  grid-area: 1 / 1 / 3 / 2;
+  width: 52px;
+  height: 52px;
+}
+.chip i :is(img, svg) {
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+}
+.chip i img {
   display: block;
-  border: 1px solid #f4efe438;
-  border-radius: 99px;
-  background: #f4efe41f;
+  object-fit: cover;
+  object-position: 52% 45%;
 }
-/* A small arrow says that it opens. */
-.chip::after {
-  content: '';
-  position: absolute;
-  top: calc(50% - 5px);
-  right: 16px;
-  width: 7px;
-  height: 7px;
-  border: solid var(--limewash);
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-  opacity: 0.8;
-  pointer-events: none;
+.chip i svg {
+  padding: 20%;
+  background: #f4efe426;
 }
-.chip span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.chip select {
-  min-height: 44px;
-  padding: 0 34px 0 18px;
-  appearance: none;
-  -webkit-appearance: none;
-  border-radius: 99px;
-  color: var(--limewash);
-  background: none;
-  font-size: 16px;
-  font-weight: 650;
-  text-align: center;
-  text-align-last: center;
-  cursor: pointer;
-}
-.chip option {
+.chip i .sun {
   color: var(--ink);
+  background: var(--saffron);
+}
+.chip i .moon {
+  background: #2c4a78;
+}
+.chip i .rain {
+  background: var(--blue);
+}
+.chip i .snow {
+  color: #2f6fa8;
   background: var(--limewash);
 }
-.chip:hover {
-  background: #f4efe43d;
+.chip i .bars {
+  stroke-width: 4.4;
+  stroke-linecap: butt;
 }
-.chip:focus-within {
-  outline: 3px solid var(--turquoise);
-  outline-offset: 2px;
+.chip i .easy {
+  color: var(--good);
+}
+.chip i .normal {
+  color: var(--saffron);
+}
+.chip i .hard {
+  color: var(--bad);
+}
+.chip i .off {
+  opacity: 0.3;
+}
+.chip span {
+  grid-area: 1 / 2;
+  align-self: end;
+  font-size: 14px;
+  font-weight: 550;
+  font-stretch: 100%;
+  line-height: 1.2;
+  opacity: 0.85;
+}
+.chip b {
+  grid-area: 2 / 2;
+  align-self: start;
+  font-size: 18px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.chip > svg {
+  grid-area: 1 / 3 / 3 / 4;
+  width: 20px;
+  height: 20px;
 }
 .go {
   display: grid;
   justify-items: center;
-  gap: 6px;
+  gap: 8px;
   width: min(100%, 380px);
 }
 #lobby :is(#kickNow, #start) {
@@ -236,15 +320,8 @@
   font-size: clamp(20px, 1.9vw, 28px);
 }
 #lobby :is(#next, #resetXI) {
-  min-height: 44px;
-  padding: 0 18px;
-  border: 1px solid #f4efe43d;
-  color: var(--limewash);
-  background: #f4efe414;
-  font-weight: 650;
-}
-#lobby :is(#next, #resetXI):hover {
-  background: #f4efe424;
+  min-height: 46px;
+  padding: 0 20px;
 }
 
 /* Formation */
@@ -269,17 +346,22 @@
   min-height: 52px;
   padding: 0 4px;
   color: var(--limewash);
-  background: #f4efe41f;
+  background: var(--plate);
   font-size: 18px;
   font-weight: 750;
 }
 #formations button:hover {
-  background: #f4efe43d;
+  background: #2b3a34;
 }
 #formations [aria-pressed='true'],
 #formations [aria-pressed='true']:hover {
   color: var(--ink);
   background: var(--limewash);
+}
+#tacticsMatch {
+  margin-top: -4px;
+  font-size: 17px;
+  font-weight: 650;
 }
 #tacticsHint {
   margin: 0;
@@ -369,12 +451,14 @@
 @media (max-aspect-ratio: 1/1) {
   .match[data-page='landing'] {
     /* The photo fills the upper part, so the ball at his feet stays clear of the menu. */
-    --photo: linear-gradient(#0b1512b3, #0b151200 24%, #0b151200 50%, #0b1512 61%), url('/ui/hero.webp') no-repeat #0b1512;
+    --photo: linear-gradient(#0b1512b3, #0b151200 24%, #0b151200 44%, #0b1512 54%), url('/ui/hero.webp') no-repeat #0b1512;
     --at: center, 80% 0;
-    --zoom: cover, auto 62dvh;
+    --zoom: cover, auto 55dvh;
     align-items: safe end;
   }
   #landing {
+    --go: 100%;
+    gap: 8px;
     width: 100%;
   }
   #matchTitle {
@@ -384,45 +468,84 @@
     width: min(33vw, 220px);
     margin: 0;
   }
-  #menuList > * {
-    min-height: clamp(44px, 6.4dvh, 64px);
+  #playMatch {
+    min-height: clamp(62px, 9.4dvh, 92px);
   }
-  #menuList > #playMatch {
-    min-height: clamp(62px, 10dvh, 96px);
+  #modes {
+    gap: 8px;
+    margin-top: 6px;
+  }
+  #modes > * {
+    height: clamp(112px, 21dvh, 230px);
+  }
+  #modes b {
+    padding: 8px 8px 0;
+    font-size: clamp(12.5px, 3.7vw, 20px);
+    font-stretch: 94%;
+  }
+  #modes small {
+    padding: 2px 8px 0;
+    font-size: clamp(12px, 3.3vw, 16px);
+    font-stretch: 94%;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #teams {
+    gap: clamp(12px, 3.4dvh, 40px);
   }
   #matchSettings {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    width: min(100%, 420px);
+    width: min(100%, 460px);
   }
-  .chip select {
-    width: 100%;
+  .chip {
+    column-gap: 9px;
+    height: clamp(56px, 8dvh, 68px);
+    padding: 5px 8px 5px 5px;
+  }
+  .chip i {
+    width: 46px;
+    height: 46px;
+  }
+  .chip b {
+    font-size: 16px;
+    font-stretch: 90%;
   }
   .emblem {
     gap: 4px;
   }
   #choicesMatch {
-    gap: 8px;
+    gap: 6px;
   }
   .emblem button {
-    width: 40px;
+    width: 44px;
     min-height: 48px;
   }
   .emblem .badge {
     width: min(16vw, 116px);
   }
+  .clubPicker {
+    gap: 6px;
+    padding: 7px 8px 8px 12px;
+  }
   .clubPicker strong {
-    font-size: min(7vw, 40px);
+    font-size: min(5.6vw, 34px);
+    font-stretch: 112%;
   }
   #tactics {
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+    gap: 12px;
   }
   #tacticalMenu {
     display: contents;
   }
   #shapeTitle {
     order: 0;
+  }
+  #tacticsMatch {
+    order: 0;
+    margin-top: -6px;
+    font-size: 16px;
   }
   #formations {
     order: 1;
@@ -444,7 +567,7 @@
   #plan {
     width: 100%;
     /* Whatever the phone's height, Kick off stays on the screen. */
-    height: clamp(180px, calc(100dvh - 432px), 560px);
+    height: clamp(180px, calc(100dvh - 460px), 560px);
   }
   /* Shirts follow the width of the phone, so that no name covers the next man. */
   #plan .shirtWrap svg {
@@ -462,43 +585,139 @@
     font-size: 11px;
   }
 }
+/* The narrowest phones: the words matter more than the thumbnail. */
+@media (max-width: 359px) and (max-aspect-ratio: 1/1) {
+  .chip {
+    column-gap: 7px;
+    padding-right: 5px;
+  }
+  .chip i {
+    width: 34px;
+    height: 46px;
+  }
+  .chip i svg {
+    padding: 5px;
+  }
+  .chip b {
+    font-size: 15px;
+    font-stretch: 86%;
+  }
+  .chip > svg {
+    width: 16px;
+  }
+  .emblem {
+    gap: 2px;
+  }
+  .emblem button {
+    width: 38px;
+  }
+  .emblem button::before {
+    inset: 0 -3px;
+  }
+  #help b {
+    font-size: 16px;
+    font-stretch: 98%;
+  }
+  #modes b {
+    font-stretch: 82%;
+  }
+}
+/* Short phones: the pitch needs the room more than the line about the match. */
+@media (max-height: 640px) and (max-aspect-ratio: 1/1) {
+  #tacticsMatch {
+    display: none;
+  }
+  #plan {
+    height: clamp(180px, calc(100dvh - 432px), 560px);
+  }
+}
 @media (max-height: 480px) and (min-aspect-ratio: 1/1) {
   .match[data-scene='menu']:is([data-page='landing'], [data-page='teams'], [data-page='tactics']) {
     padding-top: calc(var(--top) + 6px);
     padding-bottom: calc(var(--inset-bottom) + 8px);
   }
+  #landing {
+    --go: clamp(230px, 40vw, 337px);
+    gap: 7px;
+    width: min(100%, 51vw);
+  }
   #matchTitle {
-    width: 132px;
-    margin-bottom: 8px;
+    width: 124px;
+    margin-bottom: 6px;
   }
-  #menuList {
-    gap: 0;
+  #playMatch {
+    min-height: 60px;
   }
-  #menuList > :not(#playMatch) small {
-    display: none;
+  #playMatch small {
+    margin-top: 1px;
+    font-size: 14px;
+  }
+  #help {
+    min-height: 44px;
+  }
+  #modes {
+    gap: 8px;
+    margin-top: 3px;
+  }
+  #modes > * {
+    height: clamp(72px, 29dvh, 118px);
+    padding-bottom: 7px;
+  }
+  #modes b {
+    padding: 6px 9px 0;
+    font-size: 15px;
+    font-stretch: 100%;
+  }
+  #modes small {
+    padding: 1px 9px 0;
+    font-size: 12.5px;
   }
   #teams {
     gap: 10px;
-    padding-top: 34px;
+    padding-top: 30px;
   }
   .clubRole {
-    display: none;
+    font-size: 13px;
+    line-height: 1.1;
+  }
+  .club {
+    gap: 4px;
   }
   .emblem .badge {
-    width: min(13vw, 27dvh);
+    width: min(11vw, 19dvh);
+  }
+  .clubPicker {
+    padding: 5px 10px 6px 14px;
+  }
+  .clubPicker strong {
+    font-size: 22px;
   }
   /* One row of settings, however small the phone. */
   #matchSettings {
-    flex-wrap: nowrap;
     gap: 6px;
   }
-  .chip select {
-    max-width: 27vw;
-    padding: 0 26px 0 12px;
-    font-size: 14px;
+  .chip {
+    column-gap: 8px;
+    height: 48px;
+    padding: 4px 8px 4px 5px;
   }
-  .chip::after {
-    right: 11px;
+  .chip i {
+    width: 38px;
+    height: 38px;
+  }
+  .chip span {
+    font-size: 12px;
+  }
+  .chip b {
+    font-size: 15px;
+    font-stretch: 98%;
+  }
+  .chip > svg {
+    width: 16px;
+    height: 16px;
+  }
+  #matchSettings {
+    width: min(100%, 720px);
   }
   .go {
     grid-template-columns: 1fr auto;
@@ -508,6 +727,10 @@
   #tactics {
     padding-top: 46px;
     grid-template-columns: minmax(210px, 290px) minmax(0, 1fr);
+  }
+  #tacticsMatch {
+    margin: 0;
+    font-size: 15px;
   }
   #shapeTitle {
     display: none;
@@ -528,7 +751,76 @@
     width: 28px;
   }
 }
-/* The smallest phones held sideways: more pitch, less column. */
+/* Small phones held sideways: the picture is behind the menu already. */
+@media (max-height: 480px) and (max-width: 720px) and (min-aspect-ratio: 1/1) {
+  .chip {
+    column-gap: 6px;
+    padding-right: 4px;
+  }
+  .chip i {
+    width: 28px;
+  }
+  .chip i svg {
+    padding: 3px;
+  }
+  .chip b {
+    font-size: 14px;
+    font-stretch: 84%;
+  }
+  .chip > svg {
+    display: none;
+  }
+  /* The longest fixture fits beside the arrow. */
+  #playMatch {
+    gap: 8px;
+    padding: 6px 12px 8px 14px;
+  }
+  #playMatch > span {
+    min-width: 0;
+  }
+  #playMatch b {
+    font-size: 23px;
+  }
+  #playMatch small {
+    overflow: hidden;
+    font-size: 13px;
+    font-stretch: 80%;
+    text-overflow: ellipsis;
+  }
+  #help {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  #help b {
+    font-size: 14px;
+    font-stretch: 96%;
+  }
+  #modes b {
+    padding: 6px 7px 0;
+    font-size: 13px;
+    font-stretch: 78%;
+  }
+  #modes small {
+    font-size: 12px;
+    padding: 1px 7px 0;
+    font-stretch: 90%;
+  }
+}
+@media (max-height: 340px) and (min-aspect-ratio: 1/1) {
+  #landing {
+    gap: 6px;
+  }
+  #matchTitle {
+    width: 92px;
+    margin-bottom: 2px;
+  }
+  #playMatch {
+    min-height: 54px;
+  }
+  #teams {
+    gap: 6px;
+  }
+}
 @media (max-height: 340px) and (max-width: 640px) and (min-aspect-ratio: 1/1) {
   #tactics {
     grid-template-columns: 196px minmax(0, 1fr);

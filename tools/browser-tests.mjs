@@ -20,6 +20,7 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 4372, strictPort: false, hmr: false, watch: null },
   logLevel: 'error',
 })
+const failed = []
 try {
   await server.listen()
   const url = server.resolvedUrls.local[0]
@@ -30,8 +31,13 @@ try {
       stdio: 'inherit', env: {...process.env, MATCH_URL: url},
     })
     const [status] = await once(child, 'exit')
-    if (status !== 0) throw new Error(`${suite} exited with code ${status}`)
+    // One failure must not hide what the others would have said.
+    if (status !== 0) failed.push(suite)
   }
 } finally {
   await server.close()
+}
+if (failed.length) {
+  console.error('Failed:', failed.join(', '))
+  process.exitCode = 1
 }

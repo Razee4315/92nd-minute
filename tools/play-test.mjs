@@ -1,8 +1,9 @@
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch({
   channel: 'chrome',
-  args: ['--enable-gpu', '--use-angle=d3d11'],
+  args: gpu,
 })
 const errors = []
 try {
@@ -65,6 +66,22 @@ try {
   }
   assert.equal(await el('score').innerText(), '0')
   assert.ok(+(await el('best').innerText()) >= 100)
+  // The press that says Resume is not a kick.
+  await page.evaluate(() => {
+    const pad = { mapping: 'standard', connected: true, axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) }
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] })
+    window.padDown = (on) => { pad.buttons[0].pressed = on }
+  })
+  await el('pause').click()
+  await page.waitForFunction(() => document.activeElement?.id === 'resume')
+  await page.waitForTimeout(100)
+  await page.evaluate(() => window.padDown(true))
+  await el('menu').waitFor({ state: 'hidden' })
+  await page.waitForTimeout(300)
+  assert.equal(await page.locator('#shoot.charging').count(), 0, 'Resume does not start a kick')
+  await page.evaluate(() => window.padDown(false))
+  await page.waitForTimeout(300)
+  assert.equal(await page.locator('.kick').getAttribute('data-phase'), 'aim')
   assert.deepEqual(errors, [])
   console.log('Five shots, aim, curve, pause, replay, audio and restart passed.')
 } finally {

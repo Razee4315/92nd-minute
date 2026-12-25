@@ -12,7 +12,9 @@ import {
 } from './src/liveMotion'
 import { createKickKinematics, evaluateKick, dominantFoot, shareForearmTwist, softClampReach } from './src/motionHelpers'
 import { expression } from './src/expressions'
+import { riseAt, riseSeconds } from './src/captured'
 import { Match } from './src/match'
+import { kneesFrom, kneesTo } from './src/moments'
 import { players, slideDuration, smooth, throwCenter, throwLoad } from './src/play'
 
 const packed = fs.readFileSync(process.env.MOTION_BIN ?? 'public/players/motion.bin')
@@ -259,7 +261,7 @@ function buildRig(playerId: number) {
       const checks: Partial<LivePose>[] = [
         { reaction: 'disbelief', reactionTime: 1 },
         { reaction: 'hurt', reactionTime: 0.6 },
-        { celebrate: 2.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
+        { celebrate: 3.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
         { anthem: 1 },
         { wall: true },
         { throwing: -0.3 },
@@ -835,9 +837,9 @@ function buildRig(playerId: number) {
     let cycle = 0
     let maxVel = 0
     let prevQ: Q[] = []
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 300; i++) {
       const t = i * dt
-      const speed = 6.5 * (1 - Math.max(0, Math.min(1, (t - 2.3) / 0.6)))
+      const speed = 6.5 * (1 - Math.max(0, Math.min(1, (t - 3.2) / 0.6)))
       x -= speed * dt
       cycle += dt * (0.62 + 0.536 * Math.sqrt(speed))
       celeb.step({
@@ -851,7 +853,8 @@ function buildRig(playerId: number) {
         celebrate: t,
         celebrationStyle: style,
       })
-      if (style === 3 && t >= 0.9 && t <= 1.8) {
+      // His own clock starts a quarter of a second after that of the match.
+      if (style === 3 && t >= kneesFrom + 0.15 && t <= kneesTo - 0.3) {
         for (const side of ['L_', 'R_']) {
           const height = celeb.pos(side + 'Calf').y
           assert.ok(height > 0.1 && height < 0.12, `Knee slide lost turf contact at ${t}s: ${height}`)
@@ -1035,9 +1038,25 @@ function buildRig(playerId: number) {
               recovery: t > 0.67 ? (t - 0.67) / 0.83 : -1,
             },
           }))
+    // The same as the match plays them: planned, held on the ground, and up through a knee.
+    for (const id of [1, -1])
+      for (const side of [-1, 1])
+        for (const height of [0.1, 1, 2])
+          play(id, `planned dive ${height}`, 2.2, (t) => {
+            const recovery = t > 0.62 ? Math.min(1, (t - 0.62) / riseSeconds(1)) : -1
+            return {
+              seed: height + side,
+              goalkeeping: {
+                dive: side * (t < 0.6 ? Math.exp((t - 0.6) / 0.115) : 1 - riseAt(1, Math.max(0, recovery))),
+                height, recovery, due: t < 0.6 ? 0.6 - t : 9, full: t < 0.6 ? side : 0,
+              },
+            }
+          })
     for (const { id } of players)
-      for (const perform of ['crouch', 'sit', 'kneel', 'knees', 'lift'] as const)
+      for (const perform of ['crouch', 'sit', 'kneel', 'knees', 'lift', 'helped'] as const)
         play(id, perform, 1.2, (t) => ({ perform, performTime: t }))
+    // The first moment after a slide, with the legs still on their way back.
+    for (const id of [2, 9, 10]) play(id, 'slide', 1.5, (t) => ({ slide: Math.max(0, slideDuration - t), watch: new V(38, 0.11, 6) }))
     assert.ok(deepest > -0.008, `Hand or boot under the turf: ${deepest.toFixed(4)}, ${where}`)
   }
 
@@ -1077,6 +1096,20 @@ function buildRig(playerId: number) {
     assert.ok(slid / planted < limit, `Planted boot slides ${(slid / planted).toFixed(3)} m/s at ${speed} m/s`)
   }
 
+  // A side step closes one boot up to the other, it never puts one leg through the other.
+  for (const speed of [1.5, 2.5, 3.5]) {
+    const a = buildRig(9)
+    const at = new V(20, 0, 0)
+    let nearest = 9
+    for (let i = 0; i < 240; i++) {
+      at.z += speed * dt
+      a.step({ at, heading: Math.PI / 2, clock: i * dt, idle: 0, pace: speed, watch: new V(30, 0.11, at.z) })
+      if (i > 30) nearest = Math.min(nearest, a.pos('L_Foot').distanceTo(a.pos('R_Foot')))
+    }
+    if (process.env.V) console.log('side step', speed, nearest.toFixed(3))
+    assert.ok(nearest > 0.1, `Ankles ${nearest.toFixed(3)} m apart in a side step at ${speed} m/s`)
+  }
+
   // Starting, cutting, stopping and going to ground must flow: no bone may jump between frames.
   {
     const a = buildRig(9)
@@ -1108,6 +1141,42 @@ function buildRig(playerId: number) {
     }
     if (process.env.V) console.log(worst.toFixed(1), where)
     assert.ok(worst < 30, `Pose jumps between actions: ${worst.toFixed(1)} rad/s, ${where}`)
+  }
+
+  // Everybody leans into a run, whoever was captured for it, and the heel comes up behind him.
+  for (const [speed, low, high, heel] of [[3, 5, 13, 0.36], [5, 8, 17, 0.45], [8, 11, 20, 0.5]] as const) for (const id of [2, 7, 9, 10, 17]) {
+    const a = buildRig(id)
+    const at = new V(20, 0, 0)
+    let lean = 0
+    let top = 0
+    for (let i = 0; i < 180; i++) {
+      at.x += speed * dt
+      a.step({ at, heading: Math.PI / 2, clock: i * dt, idle: 0, pace: speed })
+      if (i < 60) continue
+      const hips = a.pos('Pelvis'), neck = a.pos('Neck')
+      lean += (Math.atan2(neck.x - hips.x, neck.y - hips.y) * 180) / Math.PI / 120
+      top = Math.max(top, a.pos('L_Foot').y, a.pos('R_Foot').y)
+    }
+    if (process.env.V) console.log(`#${id} at ${speed} m/s leans ${lean.toFixed(1)}, heel ${top.toFixed(2)}`)
+    assert.ok(lean > low && lean < high, `#${id} leans ${lean.toFixed(1)} degrees at ${speed} m/s`)
+    assert.ok(top > heel * a.rig.scale, `#${id} drags his heels at ${speed} m/s: ${top.toFixed(2)} m`)
+  }
+
+  // Arms swing at a jog as well as at a sprint, instead of being carried.
+  {
+    const a = buildRig(9)
+    const at = new V(20, 0, 0)
+    let front = -9
+    let back = 9
+    for (let i = 0; i < 180; i++) {
+      at.x += 3 * dt
+      a.step({ at, heading: Math.PI / 2, clock: i * dt, idle: 0, pace: 3 })
+      if (i < 60) continue
+      const ahead = a.pos('L_Hand').x - a.pos('L_UpperArm').x
+      front = Math.max(front, ahead)
+      back = Math.min(back, ahead)
+    }
+    assert.ok(front - back > 0.2, `Arms are carried, not swung: ${(front - back).toFixed(2)} m at a jog`)
   }
 
   // Rewind determinism: jumping backward resets LiveState cleanly to match fresh state

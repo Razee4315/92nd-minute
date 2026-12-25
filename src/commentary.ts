@@ -45,7 +45,7 @@ export const rules: Record<string, Rule> = {
   slide: rule(54, 1, 9, 0.7),
   freekick: rule(52, 4, 9, 0.9),
   corner: rule(50, 2.5, 8, 0.75),
-  offside: rule(50, 2, 6),
+  offside: rule(50, 3, 6),
   sub: rule(46, 6, 12),
   'tight.draw': rule(44, 10, 300),
   'tight.one': rule(44, 10, 300),
@@ -282,7 +282,7 @@ const line = (who: Who, event: string | string[], weight: number, gap = 0.25, od
   until: audio.audioTime() + stay,
 })
 
-function say(event: string, reply?: string | string[], replyOdds = 0.4, words?: Line): boolean {
+function say(event: string, reply?: string | string[], replyOdds = 0.4, words?: Line, delay = 0): boolean {
   const r = rules[event]
   if (!audio.canSpeak()) return false
   const now = audio.audioTime()
@@ -292,7 +292,7 @@ function say(event: string, reply?: string | string[], replyOdds = 0.4, words?: 
     restUntil.set(event, now + r.rest * 0.4)
     return false
   }
-  const calls: Call[] = [{ who: 'lead', events: [event], weight: r.weight, gap: 0, until: now + r.fresh }]
+  const calls: Call[] = [{ who: 'lead', events: [event], weight: r.weight, gap: delay, until: now + r.fresh + delay }]
   if (reply)
     calls.push({
       who: 'co', events: Array.isArray(reply) ? reply : [reply],
@@ -333,6 +333,9 @@ let phase = ''
 let half = 1
 let goals = 0
 let incident: Match['incident'] = null
+let dead: Match['dead'] = null
+/** The dead ball has been talked about already, so its restart needs no words. */
+let told = false
 let cards = 0
 let bench = 0
 let possession = 0
@@ -342,6 +345,7 @@ let delivery = ''
 let flying = ''
 let deliveredAt = -10
 let deliveredBy = -1
+let savedAt = -10
 let shotAt = -10
 let shotOpen = false
 let namedAt = -10
@@ -359,13 +363,14 @@ function meet(m: Match) {
   phase = m.phase
   half = m.half
   goals = m.scoreLog.length
-  incident = null
+  incident = dead = null
+  told = false
   bench = m.bench.length
   possession = m.possession
   passes = cards = 0
   shotOpen = saidAdded = saidTight = false
   delivery = flying = ''
-  deliveredAt = shotAt = slideAt = namedAt = -10
+  deliveredAt = shotAt = slideAt = namedAt = savedAt = -10
   dangerSince = -1
   calmSince = 0
   goalAt = -100
@@ -420,7 +425,7 @@ export function follow(m: Match, clubs: readonly [number, number]) {
     } else if (sound === 'save') {
       if (shotOpen) {
         const big = m.lastSaveSpeed > 19
-        if (big) audio.applause(0.8, 0.5)
+        if (big) savedAt = m.time
         say(big ? 'bigsave' : 'save', big ? 'bigsave' : undefined, 0.5)
       }
       shotOpen = false
@@ -453,6 +458,10 @@ export function follow(m: Match, clubs: readonly [number, number]) {
       else say('foul', 'foul', 0.5)
     }
   }
+  if (m.dead !== dead) {
+    dead = m.dead
+    if (dead) stopped(m, dead)
+  }
   if (m.scoreLog.length !== goals) {
     goals = m.scoreLog.length
     shotOpen = false
@@ -467,8 +476,33 @@ export function follow(m: Match, clubs: readonly [number, number]) {
     }
     bench = m.bench.length
   }
-  if (m.phase !== 'play' || m.incident) return
+  // The board goes up a little early, and only in the second half do the words fit.
+  if (m.half === 2 && m.addedMinutes && m.clock > 5380 && !saidAdded) saidAdded = say('added', 'added', 0.6)
+  if (m.phase !== 'play' || m.incident || m.dead) return
   running(m, x, reach)
+}
+
+/** The ball has gone dead. Whatever there is to say about it belongs here, not to the restart that follows. */
+function stopped(m: Match, scene: NonNullable<Match['dead']>) {
+  told = true
+  const { cause, kind } = scene
+  if (cause === 'offside') say('offside', undefined, 0, undefined, 0.35)
+  else if (cause === 'wide') say('wide', 'wide', 0.55)
+  else if (kind === 'Corner') {
+    // A great save speaks for itself.
+    if (m.time - savedAt > 2.5) say('corner', 'corner', 0.35)
+  } else if (cause === 'side' || cause === 'line') {
+    if (outOf(0.4)) chatter(m)
+  }
+  settleDown(m)
+}
+/** Nothing that was being built is still going on. */
+function settleDown(m: Match) {
+  shotOpen = false
+  delivery = flying = ''
+  dangerSince = -1
+  calmSince = m.time
+  passes = 0
 }
 
 function running(m: Match, x: number, reach: number) {
@@ -533,19 +567,18 @@ function changed(m: Match) {
   const before = phase
   phase = m.phase
   if (phase === 'restart') {
-    if (m.restart === 'Goal kick' && shotOpen && m.time - shotAt < 3.2) say('wide', 'wide', 0.55)
-    else if (m.restart === 'Corner') say('corner', 'corner', 0.35)
-    else if (m.restart === 'Penalty') say('penready')
-    else if (m.restart === 'Offside') say('offside')
-    else if (m.restart === 'Free kick') {
+    // What was said while the ball was dead is not said again.
+    const kind = told ? '' : m.restart
+    if (kind === 'Goal kick' && shotOpen && m.time - shotAt < 3.2) say('wide', 'wide', 0.55)
+    else if (kind === 'Corner') say('corner', 'corner', 0.35)
+    else if (kind === 'Penalty') say('penready')
+    else if (kind === 'Offside') say('offside')
+    else if (kind === 'Free kick') {
       const spot = m.dir(m.possession) > 0 ? 105 - m.ball.p.x : m.ball.p.x
       if (Math.hypot(spot, m.ball.p.z) < 31) say('freekick', 'freekick', 0.45)
-    } else if (m.restart === 'Throw-in' || m.restart === 'Goal kick') chatter(m)
-    shotOpen = false
-    delivery = flying = ''
-    dangerSince = -1
-    calmSince = m.time
-    passes = 0
+    } else if (kind === 'Throw-in' || kind === 'Goal kick') chatter(m)
+    told = false
+    settleDown(m)
     warm('lead', next('lead', ['penalty']))
   } else if (phase === 'play' && before === 'restart' && m.restart === 'Kick-off') {
     if (m.half !== half) say('second')

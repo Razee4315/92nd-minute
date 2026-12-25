@@ -1,4 +1,7 @@
 import { MathUtils, Vector3 as V } from 'three'
+import {
+  cornerPick, drawIdea, intentOf, mindOf, skillOf, weighted, type Character, type Dice, type Intent, type Mind, type Move, type Run,
+} from './character'
 import { smooth } from './play'
 import { lateralPerp } from './matchPhysics'
 import {
@@ -23,6 +26,9 @@ const _triCandZ = new Float64Array(5)
 const FB_ROLES_352 = [4, 8] as const
 const FB_ROLES_4 = [1, 4] as const
 
+export { cornerRoutes, holdFor, playLike, readGame, restartWait, traitsOf } from './character'
+export type { Character, Dice } from './character'
+
 export type AIShape = '4-3-3' | '4-4-2' | '3-5-2'
 export type AIAction = 'pass' | 'lob' | 'through' | 'shot'
 export type TacticalMentality = 'counter' | 'balanced' | 'press'
@@ -42,6 +48,9 @@ export type AIPlayer = {
   yellows: number
   holding: boolean
   passRun?: number
+  shield?: number
+  /** What he is good and bad at. Without it he is an average man. */
+  skill?: Character
 }
 
 export type DifficultyProfile = {
@@ -75,6 +84,8 @@ export type DifficultyProfile = {
   tackleGate: number
   /** Aggressiveness threshold for AI slide tackles (higher = rarer). */
   slideGate: number
+  /** Seconds an ordinary defender waits, close to the ball, before he puts his foot in. */
+  tackleWait: number
 }
 
 const ROOKIE_PROFILE: DifficultyProfile = Object.freeze({
@@ -93,6 +104,7 @@ const ROOKIE_PROFILE: DifficultyProfile = Object.freeze({
   maxCarryTime: 2.75,
   tackleGate: -0.18,
   slideGate: 0.97,
+  tackleWait: 0.75,
 })
 
 const REGULAR_PROFILE: DifficultyProfile = Object.freeze({
@@ -111,6 +123,7 @@ const REGULAR_PROFILE: DifficultyProfile = Object.freeze({
   maxCarryTime: 2.95,
   tackleGate: -0.62,
   slideGate: 0.91,
+  tackleWait: 0.42,
 })
 
 /** The computer side on Regular: the same football, played a touch slower and less ruthlessly. */
@@ -120,6 +133,7 @@ const REGULAR_RIVAL: DifficultyProfile = Object.freeze({
   thinkInterval: 0.43,
   tackleReach: 0.86,
   tackleGate: -0.42,
+  tackleWait: 0.5,
   keeperWindowDelta: -0.02,
   shotScatter: 1.65,
   shotRangeBonus: -1.8,
@@ -143,6 +157,7 @@ const PRO_PROFILE: DifficultyProfile = Object.freeze({
   maxCarryTime: 3.15,
   tackleGate: -0.74,
   slideGate: 0.935,
+  tackleWait: 0.32,
 })
 
 /**
@@ -238,6 +253,189 @@ function bestPresser(
   return bestId
 }
 
+// --- Football with ideas: only when the match has dice --------------------------------------------
+
+/** How far beyond the last line a man is, by the law: ahead of the ball, over halfway and past the defender. */
+const strayed = (x: number, line: number, ballX: number, d: number) =>
+  Math.min((x - line) * d, (x - ballX) * d, (x - 52.5) * d)
+
+/**
+ * How far beyond the line a man looks to whoever is about to pass. He looked up a moment ago, so a runner
+ * is seen where he was then, and by the time the ball is struck he is further on. That is how a good run
+ * and a late ball make an offside. `late` is how long ago he looked, in seconds.
+ */
+const seenBeyond = (r: AIPlayer, line: number, ballX: number, d: number, late: number) =>
+  strayed(r.pos.x - r.vel.x * late, line, ballX, d)
+const lookedUp = (dice: Dice) => 0.06 + 0.24 * dice.roll()
+
+/** The line the attackers of a side have to respect: the last defender, the ball or halfway, whichever is furthest. */
+function attackLine(ctx: TacticalContext, team: number, d: number, ballX: number) {
+  const line = ctx.defLineX[1 - team]
+  const last = d > 0 ? Math.max(line, ballX) : Math.min(line, ballX)
+  return (last - 52.5) * d > 0 ? last : 52.5
+}
+
+/** Notices what has changed since the last look: a new spell of possession, a new man on the ball, a line that can step up. */
+function followPlay(
+  mind: Mind, ballVel: V, possession: number, owner: number, holder: AIPlayer | null, helpers: ContextHelpers, dice: Dice,
+) {
+  if (mind.possession !== possession) {
+    mind.possession = possession
+    mind.runs[0].until = mind.runs[1].until = -9
+    mind.runs[0].called = mind.runs[1].called = -1
+    mind.box[0].until = mind.box[1].until = -9
+    if (possession === 0 || possession === 1) drawIdea(mind, possession, dice)
+  }
+  if (owner !== mind.carrier) mind.carrier = -1
+  if (possession !== 0 && possession !== 1) return
+  // The ball goes backwards or its owner turns away: the other back line comes up together.
+  const d = helpers.dir(possession)
+  const back = holder ? holder.vel.x * d < -1.6 && holder.face.x * d < -0.3 : owner < 0 && ballVel.x * d < -6
+  if (back && mind.now - mind.step[1 - possession] > 6) mind.step[1 - possession] = mind.now
+}
+
+/** The runner keeps his run for a while instead of handing it to whoever looks best this instant. */
+function pickRunner(
+  mind: Mind, players: AIPlayer[], holder: AIPlayer, team: number, d: number, oppLine: number, dice: Dice,
+): number {
+  const run = mind.runs[team]
+  const was = run.who >= 0 ? players[run.who] : null
+  if (
+    was && was.team === team && was !== holder && mind.now < run.until && !was.sentOff && was.stun <= 0 &&
+    gap(was.pos, holder.pos) < 44
+  )
+    return run.who
+  let best = -Infinity
+  let id = -1
+  for (const p of players) {
+    if (p.sentOff || p.team !== team || p === holder || p.role < 7 || p.stun > 0) continue
+    const ahead = (p.pos.x - holder.pos.x) * d
+    const dist = gap(p.pos, holder.pos)
+    if (ahead < -4 || dist < 6 || dist > 44) continue
+    const s = (p.role >= 8 ? 5 : 1) + (Math.abs(p.pos.z - holder.pos.z) > 6 ? 4 : 0) - Math.abs(p.pos.x - oppLine) * 0.45 -
+      Math.abs(dist - 19) * 0.14 + 2.5 * dice.bell() - (p.i === run.who ? 4 : 0)
+    if (s > best) {
+      best = s
+      id = p.i
+    }
+  }
+  run.who = id
+  run.called = -1
+  if (id < 0) return -1
+  const p = players[id]
+  const { direct, width } = mind.style[team]
+  run.kind = (['behind', 'short', 'across', 'drag'] as const)[
+    weighted([0.4 + 0.24 * direct, 0.2, 0.22, 0.04 + 0.14 * width], dice.roll())]
+  run.start = mind.now
+  run.go = -1
+  run.held = false
+  run.wait = run.kind === 'behind' ? 0.25 + 0.5 * dice.roll()
+    : run.kind === 'short' ? 0.9 + 0.35 * dice.roll()
+      : run.kind === 'across' ? 1.2 + 0.4 * dice.roll()
+        : 1.6 + 0.6 * dice.roll()
+  run.until = mind.now + run.wait + (run.kind === 'drag' ? 0.5 : 2.5) + 0.7 * dice.roll()
+  const away = p.pos.z >= holder.pos.z ? 1 : -1
+  if (run.kind === 'short') {
+    const near = Math.max(1, gap(p.pos, holder.pos))
+    const come = Math.min(6 + 2 * dice.roll(), near - 5)
+    run.x = p.pos.x + ((holder.pos.x - p.pos.x) / near) * come
+    run.z = p.pos.z + ((holder.pos.z - p.pos.z) / near) * come
+  } else {
+    run.x = p.pos.x
+    run.z = run.kind === 'drag' ? (Math.sign(p.pos.z) || away) * (22 + 4 * dice.roll())
+      : run.kind === 'across' ? cap(p.pos.z - (Math.sign(p.pos.z) || away) * (9 + 4 * dice.roll()), -17, 17)
+        : Math.abs(p.pos.z) > 12 ? cap(p.pos.z * 0.7, -21, 21) : cap(p.pos.z + away * 3.5 + 2 * dice.bell(), -18, 18)
+  }
+  // Most runs are checked in time. Some are level, and now and then somebody has gone too soon.
+  const luck = dice.roll()
+  run.nerve = luck < 0.58 ? -0.5 + 0.55 * dice.roll() : (luck < 0.88 ? 0.6 + 0.7 * dice.roll() : 1.3 + 0.9 * dice.roll()) * (team ? 1 : 0.6)
+  return id
+}
+
+/**
+ * Where a run is now. He waits short of the line and drifts, goes when the man on the ball can see him,
+ * checks if nothing comes, and once the ball is on its way he runs straight through.
+ */
+function runTarget(
+  mind: Mind, p: AIPlayer, holder: AIPlayer | null, line: number, d: number, pending: boolean, players: AIPlayer[],
+  profile: DifficultyProfile, dest: V,
+): number {
+  const run = mind.runs[p.team]
+  const age = mind.now - run.start
+  const played = pending || !holder || run.called === holder.i
+  if (run.go < 0 && age < run.wait && run.kind !== 'behind' && !played) {
+    if (run.kind === 'short') dest.set(run.x, 0, run.z)
+    else dest.set(line - d * (run.kind === 'drag' ? 2.4 : 1.4), 0, run.z)
+    return run.kind === 'across' ? 1.02 : 0.96
+  }
+  if (run.kind === 'drag' && !played) {
+    dest.set(line - d * 1.6, 0, run.z)
+    return 0.84
+  }
+  if (run.go < 0) {
+    // One who came short or went across turns and goes. The others wait to be seen.
+    let ready = played || run.kind !== 'behind' || age > run.wait + 0.9
+    if (!ready && age > run.wait && holder && holder.face.x * d > 0.5) {
+      ready = true
+      for (const q of players)
+        if (q.team !== p.team && q.role && !q.sentOff && gap(q.pos, holder.pos) < 3) ready = false
+    }
+    if (!ready) {
+      // On the last man's shoulder, drifting. If he is short of it he gets there first.
+      dest.set(line - d * 2.4, 0, cap(p.pos.z + (p.pos.z >= run.z ? 2 : -2), -26, 26))
+      return 0.62 + 0.42 * smooth(((line - p.pos.x) * d - 5) / 5)
+    }
+    run.go = mind.now
+  }
+  if (run.kind === 'short') run.z = cap(run.z, -20, 20)
+  if (played) {
+    dest.set(line + d * 9, 0, run.z)
+    return 1.22
+  }
+  // He has to start stopping before he gets there. As a rule the line is dropping back in front of him.
+  const speed = Math.max(0, p.vel.x * d)
+  const over = (p.pos.x - line) * d + (speed * speed) / 60 + 0.06 * speed
+  const nerve = run.nerve > 0 ? run.nerve * (profile.thinkInterval > 0.5 ? 1.3 : profile.thinkInterval < 0.3 ? 0.7 : 1) : run.nerve
+  if (over > nerve) run.held = true
+  if (!run.held) {
+    dest.set(line + d * 3, 0, run.z)
+    return 1.22
+  }
+  dest.set(line - d * 1.5, 0, run.z)
+  return 0.95
+}
+
+/** Four ways of filling the box: [depth, width] of the first, second and third man, width towards the ball. */
+const boxSets = [
+  [7.8, 3.1, 8.6, -4.2, 13.8, -0.8],
+  [5.6, 3.4, 9.4, -4.8, 11.4, 0.2],
+  [6.6, -3.4, 9, -6.2, 12.6, 3.4],
+  [12.4, 3.8, 13.6, -2.6, 9.2, -5.4],
+] as const
+
+/** Who goes where when a cross is on. It is settled once and seen through until the ball has come in. */
+function fillBox(
+  mind: Mind, team: number, side: number, goalX: number, d: number, ids: readonly [number, number, number], dice: Dice, slots: Map<number, V>,
+) {
+  const box = mind.box[team]
+  if (mind.now > box.until) {
+    box.set = Math.floor(dice.roll() * boxSets.length) % boxSets.length
+    box.swap = dice.roll() < 0.4
+    for (let k = 0; k < 6; k++) box.jitter[k] = 0.8 * dice.bell()
+  }
+  // The same three men keep the same three places, even when one overtakes another.
+  const same = mind.now <= box.until && box.who.every((id) => ids.includes(id))
+  box.until = mind.now + 1.6
+  const set = boxSets[box.set]
+  for (let k = 0; k < 3; k++) {
+    const place = box.swap && k < 2 ? 1 - k : k
+    if (!same) box.who[k] = ids[k]
+    box.x[k] = goalX - d * Math.max(4.5, set[place * 2] + box.jitter[place * 2])
+    box.z[k] = side * (set[place * 2 + 1] + box.jitter[place * 2 + 1])
+    if (box.who[k] >= 0) slots.set(box.who[k], v(box.x[k], box.z[k]))
+  }
+}
+
 /**
  * Computes lightweight, frame-coherent tactical assignments for both teams.
  */
@@ -250,6 +448,7 @@ export function buildTacticalContext(
   target: number,
   loose: boolean,
   helpers: ContextHelpers,
+  dice?: Dice,
 ): TacticalContext {
   const d0 = helpers.dir(0)
   const d1 = helpers.dir(1)
@@ -274,6 +473,8 @@ export function buildTacticalContext(
   const boxSlots: [Map<number, V>, Map<number, V>] = [new Map(), new Map()]
 
   const holder = owner >= 0 ? players[owner] : null
+  const mind = dice ? mindOf(dice) : null
+  if (mind) followPlay(mind, ballVel, possession, owner, holder, helpers, dice!)
 
   for (let team = 0; team < 2; team++) {
     const d = team === 0 ? d0 : d1
@@ -321,7 +522,8 @@ export function buildTacticalContext(
       // when there is space behind the defense and the carrier is past their own box.
       if (carrierDist < 78 && spaceBehindLine > 9) {
         let bestRunScore = -Infinity
-        for (const p of players) {
+        if (mind) runner[team] = pickRunner(mind, players, holder, team, d, oppLine, dice!)
+        else for (const p of players) {
           if (p.sentOff || p.team !== team || p.i === holder.i || p.role < 7) continue
           const ahead = (p.pos.x - holder.pos.x) * d
           if (ahead < -4) continue
@@ -418,10 +620,20 @@ export function buildTacticalContext(
           }
         }
         const slots = boxSlots[team]
-        if (a1Id >= 0) slots.set(a1Id, v(goalX - d * 7.8, side * 3.1))
-        if (a2Id >= 0) slots.set(a2Id, v(goalX - d * 8.6, -side * 4.2))
-        if (a3Id >= 0) slots.set(a3Id, v(goalX - d * 13.8, -side * 0.8))
+        if (mind) fillBox(mind, team, side, goalX, d, [a1Id, a2Id, a3Id], dice!, slots)
+        else {
+          if (a1Id >= 0) slots.set(a1Id, v(goalX - d * 7.8, side * 3.1))
+          if (a2Id >= 0) slots.set(a2Id, v(goalX - d * 8.6, -side * 4.2))
+          if (a3Id >= 0) slots.set(a3Id, v(goalX - d * 13.8, -side * 0.8))
+        }
       }
+    } else if (mind && owner < 0 && target >= 0) {
+      // The ball is in the air. Whoever was on his way keeps going.
+      const run = mind.runs[team]
+      if (run.who >= 0 && run.go >= 0 && mind.now < run.until) runner[team] = run.who
+      const box = mind.box[team]
+      if (mind.now < box.until)
+        for (let k = 0; k < 3; k++) if (box.who[k] >= 0) boxSlots[team].set(box.who[k], v(box.x[k], box.z[k]))
     }
   }
 
@@ -438,6 +650,7 @@ function bestTrianglePocket(
   d: number,
   oppLineX: number,
   baseTarget: V,
+  spread = 1,
 ): V {
   const hx = holder.pos.x
   const hz = holder.pos.z
@@ -448,14 +661,14 @@ function bestTrianglePocket(
   const sideSign = pz >= hz ? 1 : -1
 
   // Candidate offsets around the carrier: forward-diagonal, wide-square, and safe recycle pocket.
-  _triCandX[0] = hx + d * 10.5
-  _triCandZ[0] = hz + sideSign * 9.5
-  _triCandX[1] = hx + d * 5.5
-  _triCandZ[1] = hz + sideSign * 12.5
-  _triCandX[2] = hx + d * 13.0
-  _triCandZ[2] = hz - sideSign * 6.5
-  _triCandX[3] = hx - d * 7.5
-  _triCandZ[3] = hz + sideSign * 8.5
+  _triCandX[0] = hx + d * 10.5 * spread
+  _triCandZ[0] = hz + sideSign * 9.5 * spread
+  _triCandX[1] = hx + d * 5.5 * spread
+  _triCandZ[1] = hz + sideSign * 12.5 * spread
+  _triCandX[2] = hx + d * 13.0 * spread
+  _triCandZ[2] = hz - sideSign * 6.5 * spread
+  _triCandX[3] = hx - d * 7.5 * spread
+  _triCandZ[3] = hz + sideSign * 8.5 * spread
   _triCandX[4] = bx
   _triCandZ[4] = bz
 
@@ -532,7 +745,24 @@ export function computeOffBallTarget(
   clock = 0,
   variation = 0,
   mentality: TacticalMentality = 'balanced',
+  dice?: Dice,
 ): { dest: V; urgency: number } {
+  const mind = dice && variation !== 0 ? mindOf(dice) : null
+  if (mind) {
+    mind.now = time
+    // The man making the run. The one the ball is meant for, or who belongs in the box, has other things to do.
+    if (
+      p.role && possession === p.team && p.i === ctx.runner[p.team] && p.i !== targetId &&
+      !((p.passRun ?? 0) > 0) && !ctx.boxSlots[p.team].has(p.i)
+    ) {
+      const way = helpers.dir(p.team)
+      const man = owner >= 0 ? players[owner] : null
+      const dest = new V()
+      const urgency = runTarget(mind, p, man, attackLine(ctx, p.team, way, (man ? man.pos : ballPos).x), way, pending, players, profile, dest)
+      dest.x = cap(dest.x, 6, 99)
+      return { dest, urgency }
+    }
+  }
   if (fullLength && p.role) {
     return fullLengthOffBallTarget(
       p,
@@ -624,10 +854,11 @@ export function computeOffBallTarget(
       const turnDrive =
         holderSpeed > 2.2 && towardOwnGoal > 2.3 ? smooth((towardOwnGoal - 2.3) / 2.0) : 0
       const closeDownDrive = Math.max(sprintDrive, turnDrive)
+      const pressStyle = mind ? 0.2 * (mind.style[p.team].press - 0.5) : 0
       const pressTight =
         mentality === 'balanced'
-          ? profile.pressTightness
-          : cap(profile.pressTightness + (mentality === 'press' ? 0.22 : -0.22), 0.1, 1.15)
+          ? profile.pressTightness + pressStyle
+          : cap(profile.pressTightness + pressStyle + (mentality === 'press' ? 0.22 : -0.22), 0.1, 1.15)
       const pressUrgBoost = mentality === 'press' ? 0.07 : mentality === 'counter' ? -0.05 : 0
       const closeUrgency = 1.04 + 0.08 * pressTight + Math.max(0, pressUrgBoost)
 
@@ -704,7 +935,11 @@ export function computeOffBallTarget(
     : mentality === 'balanced'
       ? cap(0.5 + (fromGoal - 52) * 0.66, -23, 28)
       : cap(0.5 + lineShift + (fromGoal - 52) * 0.66, -28, 35)
-  x = cap(x + depth, 5, 98)
+  // Some sides defend higher up than others, and a back line steps out when the ball goes back.
+  const style = mind ? mind.style[p.team] : null
+  const lift = style && !own ? 5 * (style.press - 0.5) : 0
+  const stepOut = mind && !own && fromGoal > 30 && time - mind.step[p.team] < 1.2 ? 2.5 : 0
+  x = cap(x + depth + lift, 5, 98)
 
   // Horizontal ball-side shift & compact weak-side tuck when defending.
   // Reduced attacking ballZPull (0.18) preserves genuine weak-side width for switches of play.
@@ -714,7 +949,7 @@ export function computeOffBallTarget(
       : 1.0
     : 0.74 - 0.08 * profile.pressTightness
   const ballZPull = own ? 0.18 : 0.38
-  z = cap(z * d * lateralWidth + ballPos.z * ballZPull, -30.5, 30.5)
+  z = cap(z * d * lateralWidth * (style && own ? 1 + 0.16 * (style.width - 0.5) : 1) + ballPos.z * ballZPull, -30.5, 30.5)
 
   // Subtle organic breathing motion so players never look frozen in a rigid grid.
   const breath = Math.sin(time * 0.78 + p.i * 1.7) * 0.9
@@ -754,10 +989,10 @@ export function computeOffBallTarget(
     if (boxSlot) {
       let destX = boxSlot.x
       // Respect offside line until cross is actually struck.
-      if ((destX - 52.5) * d > 0 && (destX - oppLineX) * d > -0.65) {
+      if ((!mind || holder) && (destX - 52.5) * d > 0 && (destX - oppLineX) * d > -0.65) {
         destX = oppLineX - d * 0.75
       }
-      return { dest: v(destX, boxSlot.z), urgency: 1.14 }
+      return { dest: v(destX, boxSlot.z), urgency: mind ? 1.08 + 0.03 * (p.i % 4) : 1.14 }
     }
 
     // 2. Penetrating diagonal run in behind the defensive line!
@@ -792,7 +1027,7 @@ export function computeOffBallTarget(
     // 4. Short triangle passing pockets for supporting midfielders.
     const tris = ctx.triangles[p.team]
     if (holder && tris.length > 0 && (tris[0] === p.i || tris[1] === p.i)) {
-      const pocket = bestTrianglePocket(p, holder, players, d, oppLineX, _baseWorld)
+      const pocket = bestTrianglePocket(p, holder, players, d, oppLineX, _baseWorld, mind ? mind.ideas[p.team].spread : 1)
       const pocketDist = gap(p.pos, pocket)
       return { dest: pocket, urgency: 0.86 + 0.1 * smooth((pocketDist - 3) / 8) }
     }
@@ -829,10 +1064,19 @@ export function computeOffBallTarget(
       x = Math.min(97.5, x + 7)
     }
 
+    if (mind && holder && p.role > 7) {
+      // Forwards play on the shoulder of the last man, so that there is somebody to run in behind.
+      const last = Math.min(d > 0 ? oppLineX : 105 - oppLineX, fromGoal + 40)
+      const spearhead = p.role === 9 || (shape !== '4-3-3' && p.role === 10)
+      if (last > x) x += (last - x) * (spearhead ? 0.8 : 0.4)
+    }
+
     let worldX = d > 0 ? x : 105 - x
     // Global offside discipline for all attacking teammates!
-    if ((worldX - 52.5) * d > 0 && (worldX - oppLineX) * d > -0.85) {
-      worldX = oppLineX - d * 0.95
+    // With ideas of their own the forwards do not all stand on the same line.
+    const shy = mind && p.role > 6 ? Math.max(-0.35, mind.edge[p.i]) : 0
+    if ((worldX - 52.5) * d > 0 && (worldX - oppLineX) * d > -0.85 - shy) {
+      worldX = oppLineX - d * (0.95 + shy)
     }
     const clampedX = cap(worldX, 5, 99)
     const distDest = Math.hypot(clampedX - p.pos.x, z - p.pos.z)
@@ -855,6 +1099,8 @@ export function computeOffBallTarget(
       urgency = 0.72 + 0.12 * smooth((distDest - 3) / 10)
     }
     if (mentality === 'press' && p.role >= 5 && p.role <= 7) urgency = Math.min(1.08, urgency + 0.06)
+    // A forward who is short of the last line gets up there while there is something on.
+    if (mind && holder && p.role > 7) urgency = Math.max(urgency, 0.74 + 0.32 * smooth((d * (clampedX - p.pos.x) - 4) / 8))
     return { dest: v(clampedX, z), urgency }
   }
 
@@ -906,7 +1152,7 @@ export function computeOffBallTarget(
         : mentality === 'counter'
           ? Math.max(5.5, fromGoal - 9.0)
           : Math.max(6.5, fromGoal - 4.5)
-    x = Math.min(x, lineCap)
+    x = Math.min(x + stepOut, lineCap + stepOut)
 
     // In the defensive third, track the closest dangerous opposing forward inside/near the box!
     if (fromGoal < 36) {
@@ -941,6 +1187,9 @@ export function computeOffBallTarget(
     x = 0.72 * x + 0.28 * shieldDepth
     z = cap(z * 0.86 + ballPos.z * 0.14, -24, 24)
   }
+
+  // Somebody has to be there when the ball is won.
+  if (mind && p.role === 9 && fromGoal < 60) x = Math.min(x + 7, Math.max(x, 50))
 
   const defWorldX = d > 0 ? x : 105 - x
   const defZ = cap(z, -29, 29)
@@ -1012,6 +1261,21 @@ export function laneDanger(
   return { laneBlock, receiverPressure, blockerSide }
 }
 
+/** What the idea of the moment makes of a pass to this man, in points of selectReceiver's score. */
+function leaning(mind: Mind, team: number, r: AIPlayer, forward: number) {
+  const idea = mind.ideas[team]
+  const side = cap((r.pos.z / 18) * idea.side, -1, 1)
+  if (idea.kind === 'side') return 2.4 * side
+  if (idea.kind === 'switch') return (mind.now < idea.until ? 2 : -3) * side
+  if (idea.kind === 'direct') return 0.12 * cap(forward, -8, 25)
+  if (idea.kind === 'patient') return mind.now < idea.until ? 1.5 - 0.14 * Math.abs(forward) : 0.1 * cap(forward, -8, 20)
+  return 0
+}
+
+/** How firmly a computer pass is hit. Around the usual 0.6, less sure at the lower levels. */
+const weight = (profile: DifficultyProfile, dice: Dice) =>
+  cap(0.6 + 0.085 * profile.shotScatter * dice.bell(), 0.35, 0.85)
+
 /**
  * Intelligent pass/through/lob receiver selector for both human (including the live white ring!)
  * and CPU decision-making.
@@ -1026,7 +1290,12 @@ export function selectReceiver(
   prevPasser = -1,
   timeSincePass = 99,
   power = 0.65,
+  dice?: Dice,
 ): number {
+  const mind = cpu && dice ? mindOf(dice) : null
+  const line = mind ? secondDeepestX(players, 1 - p.team, helpers.dir(1 - p.team)) : 0
+  const daring = mind ? 0.7 + 0.6 * skillOf(p).risk : 0
+  const late = mind ? lookedUp(dice!) : 0
   let best = -Infinity
   let id = -1
   const d = helpers.dir(p.team)
@@ -1086,7 +1355,13 @@ export function selectReceiver(
       }
     } else {
       const { laneBlock, receiverPressure } = laneDanger(p.pos, r.pos, p.team, players)
-      const offsidePenalty = !helpers.exempt && helpers.isOffside(r, p.pos) ? 65 : 0
+      let offsidePenalty = !helpers.exempt && helpers.isOffside(r, p.pos) ? 65 : 0
+      if (mind) {
+        // The further away he is, the harder it is to see, so a man just beyond the line is sometimes used.
+        if (offsidePenalty) offsidePenalty *= smooth(seenBeyond(r, line, p.pos.x, d, late) / (0.5 + dist / 22))
+        // Of several good passes it is not always the same one.
+        score += leaning(mind, p.team, r, forward) + 2 * daring * dice!.bell()
+      }
       // Discourage instant ping-pong back to the player who just passed to us unless under pressure or running a 1-2!
       const wallRun = (r.passRun ?? 0) > 0
       const pingPongPenalty = r.i === prevPasser && timeSincePass < 4.0 && !wallRun ? 7.5 : 0
@@ -1217,7 +1492,266 @@ export type AIDecision =
       targetId?: number
       giveAndGo?: boolean
       shotStyle?: 'normal' | 'finesse' | 'driven' | 'chip'
+      /** Metres up the goal a shot is meant for. Without it the power decides. It may be over the bar. */
+      height?: number
+      /** For a corner: which of the five runners it is meant for. 4 is the short one. */
+      run?: number
     }
+
+type Kick = Extract<AIDecision, { type: 'kick' }>
+
+/**
+ * A computer shot as a man strikes it: he picks a corner, near or far, low or high, and then misses it by
+ * a distance that grows with the range, the pace he is running at and whoever is on his heels.
+ */
+function strikeAt(
+  p: AIPlayer, goalDir: V, distToGoal: number, pressure: number, gk: AIPlayer | undefined, d: number,
+  profile: DifficultyProfile, dice: Dice, placed: '' | 'Penalty' | 'Free kick' = '',
+): Kick {
+  const skill = skillOf(p)
+  const gkZ = gk ? gk.pos.z : 0
+  const gkOut = gk ? (d > 0 ? 105 - gk.pos.x : gk.pos.x) : 1.5
+  const wide = Math.abs(p.pos.z)
+  const near = Math.sign(p.pos.z) || 1
+  let side: number
+  if (!placed && wide > 5) {
+    // Across the goalkeeper as a rule, but not when he is already leaning that way.
+    side = dice.roll() < (gkZ * near < -0.5 ? 0.4 : 0.28) ? near : -near
+  } else {
+    const free = Math.abs(gkZ) > 0.2 ? -Math.sign(gkZ) : dice.roll() < 0.5 ? -1 : 1
+    side = dice.roll() < 0.7 ? free : -free
+  }
+  const range = Math.hypot(distToGoal, p.pos.z)
+  const rushed = cap((3.4 - pressure) / 2.4, 0, 1)
+  const pace = Math.hypot(p.vel.x, p.vel.z)
+  const sure = profile.shotScatter
+  let error = placed === 'Penalty' ? 0.32 + 0.16 * sure
+    : range * (placed ? 0.03 + 0.03 * sure : 0.036 + 0.036 * sure + 0.05 * rushed + 0.02 * smooth((pace - 5) / 3))
+  // From distance it goes wrong much sooner than from close in.
+  if (!placed) error *= cap(range / 17, 0.45, 1.65)
+  error = cap(error / skill.finishing, 0.25, 4.5)
+  let intended = side * (2.5 + 0.75 * dice.roll())
+  // Straight down the middle has beaten many a goalkeeper who had already gone.
+  if (placed === 'Penalty' && dice.roll() < 0.1) intended = 0.4 * dice.bell()
+
+  const pick = dice.roll()
+  let height = pick < 0.55 ? 0.25 + 0.45 * dice.roll() : pick < 0.82 ? 0.7 + 0.7 * dice.roll() : 1.5 + 0.7 * dice.roll()
+  const [soft, hard] = sure > 1.7 ? [0.56, 0.84] : sure > 1.5 ? [0.57, 0.87] : sure > 1 ? [0.59, 0.9] : [0.6, 0.92]
+  let power = MathUtils.lerp(soft, hard, cap(0.5 + 0.18 * dice.bell() + (range - 14) / 40, 0, 1)) - 0.05 * rushed
+  let spin = 0
+  let shotStyle: Kick['shotStyle'] = 'normal'
+
+  if (placed) {
+    power = MathUtils.lerp(0.55, 0.8, dice.roll())
+    // Over the wall as a rule, now and then under it.
+    if (placed === 'Free kick') {
+      if (dice.roll() < 0.88) height = 1.1 + 1.1 * dice.roll()
+      if (dice.roll() < 0.35 + 0.6 * profile.curlSkill) spin = -side
+    }
+  } else if (range < 10 && dice.roll() < 0.4) {
+    // Close in, the inside of the boot is enough.
+    power = soft + 0.05
+    error *= 0.7
+  } else if (dice.roll() < 0.06 + 0.42 * profile.curlSkill + 0.14 * (skill.flair - 0.5)) {
+    if (gkOut > 2.6 && distToGoal >= 8 && distToGoal <= 17 && wide < 8.5 && pressure > 1.8) {
+      shotStyle = 'chip'
+      power = 0.4 + 0.35 * dice.roll()
+      error *= 0.6
+    } else if (range >= 14.5 && wide >= 4.2) {
+      shotStyle = 'finesse'
+      spin = -near
+      intended = -near * Math.abs(intended)
+      height = 0.6 + 1.5 * dice.roll()
+      power = cap(power, 0.44, 0.82)
+    } else if (range >= 8) {
+      shotStyle = 'driven'
+      height = 0.2 + 0.45 * dice.roll()
+      power = cap(power, 0.5, 0.84)
+    }
+  }
+  if (!spin && !placed && shotStyle === 'normal' && wide > 4.5 && dice.roll() < 0.6 * profile.curlSkill) spin = -near
+  height = cap(height + 0.5 * error * dice.bell(), 0.12, 5)
+  return {
+    type: 'kick', action: 'shot', dir: goalDir, power, spin, shotStyle,
+    aim: cap(intended + error * dice.bell(), -7, 7),
+    // A chip finds its own way over the goalkeeper.
+    height: shotStyle === 'chip' ? undefined : height,
+  }
+}
+
+/** A team-mate who can be reached and has room, scored by `like`, or -1. A little luck decides between equals. */
+function pickMate(
+  p: AIPlayer, players: AIPlayer[], helpers: ContextHelpers, dice: Dice, crowd: number, block: number,
+  like: (r: AIPlayer, dist: number, toGoal: number, forward: number) => number,
+): number {
+  const d = helpers.dir(p.team)
+  let best = -Infinity
+  let id = -1
+  for (const r of players) {
+    if (r.sentOff || r.team !== p.team || r === p || !r.role || r.stun > 0) continue
+    const score = like(r, gap(r.pos, p.pos), helpers.distance(p.team, r.pos.x), (r.pos.x - p.pos.x) * d)
+    if (score === -Infinity || (!helpers.exempt && helpers.isOffside(r, p.pos))) continue
+    const { laneBlock, receiverPressure } = laneDanger(p.pos, r.pos, p.team, players)
+    if (receiverPressure > crowd || laneBlock > block) continue
+    const total = score - receiverPressure - 0.5 * laneBlock + 1.6 * dice.bell()
+    if (total > best) {
+      best = total
+      id = r.i
+    }
+  }
+  return id
+}
+
+/** The man on the ball shows his runner that it is coming. More often than not the defenders see it too, and step up. */
+function callFor(mind: Mind, run: Run, p: AIPlayer, dice: Dice) {
+  run.called = p.i
+  run.calledAt = mind.now
+  run.until = Math.max(run.until, mind.now + 2.6)
+  if (dice.roll() < 0.7) mind.step[1 - p.team] = mind.now
+}
+
+const playTo = (p: AIPlayer, r: AIPlayer, action: AIAction, power: number): Kick => ({
+  type: 'kick', action, dir: r.pos.clone().sub(p.pos).setY(0).normalize(), power, targetId: r.i,
+})
+
+/** Set pieces with some choice in them. */
+function restartChoice(
+  p: AIPlayer, set: string, goalDir: V, distToGoal: number, players: AIPlayer[], gk: AIPlayer | undefined,
+  profile: DifficultyProfile, helpers: ContextHelpers, mind: Mind, dice: Dice,
+): Kick | null {
+  const d = helpers.dir(p.team)
+  const style = mind.style[p.team]
+  const push = mind.push[p.team]
+  const wide = Math.abs(p.pos.z)
+  if (set === 'Penalty') return strikeAt(p, goalDir, distToGoal, 9, gk, d, profile, dice, 'Penalty')
+
+  if (set === 'Corner') {
+    const run = cornerPick(dice)
+    return { type: 'kick', action: run === 4 ? 'pass' : 'lob', dir: goalDir, power: 0.65, run }
+  }
+
+  if (set === 'Kick-off') {
+    const r = dice.roll()
+    if (r < 0.6) return null
+    if (r < 0.93) {
+      // Not always to the same man: another midfielder, or straight back to a centre half.
+      const back = r > 0.81
+      const id = pickMate(p, players, helpers, dice, 3, 3, (q, dist) =>
+        dist < 8 || dist > 29 || q.role === 6 ? -Infinity : (q.role < 5) === back ? 6 : 0)
+      return id < 0 ? null : playTo(p, players[id], 'pass', 0.62)
+    }
+    const id = pickMate(p, players, helpers, dice, 5, 99, (q, dist) => (q.role < 7 || Math.abs(q.pos.z) < 12 ? -Infinity : dist * 0.1))
+    return id < 0 ? null : playTo(p, players[id], 'lob', 0.64)
+  }
+
+  if (set === 'Goal kick') {
+    // Short if somebody is free and the side likes to play, long to one of three otherwise.
+    if (dice.roll() < cap(0.52 - 0.45 * (style.direct - 0.5) + 0.25 * (style.patience - 0.5) - 0.3 * push, 0.08, 0.85)) {
+      const id = pickMate(p, players, helpers, dice, 1.6, 2, (q, dist) => (dist < 9 || dist > 29 ? -Infinity : 5 - Math.abs(dist - 17) * 0.2))
+      if (id >= 0) return playTo(p, players[id], 'pass', 0.62)
+    }
+    const id = pickMate(p, players, helpers, dice, 99, 999, (q, dist) => (q.role < 5 || dist < 28 || dist > 56 ? -Infinity : (q.role > 7 ? 4 : 1) - Math.abs(dist - 40) * 0.12))
+    return id < 0 ? null : playTo(p, players[id], 'lob', 0.62)
+  }
+
+  if (set === 'Throw-in') {
+    const back = dice.roll() < 0.34 - 0.25 * push
+    const line = !back && dice.roll() < 0.16
+    const id = pickMate(p, players, helpers, dice, 5, 99, (q, dist, _toGoal, forward) =>
+      dist < 3.5 || dist > 23 ? -Infinity
+        : 6 - Math.abs(dist - 10) * 0.3 + (back ? -0.35 : 0.22) * cap(forward, -12, 14) + (line && Math.abs(q.pos.z) > 25 && forward > 3 ? 5 : 0))
+    return id < 0 ? null : playTo(p, players[id], 'pass', 0.6)
+  }
+
+  if (set === 'Free kick' || set === 'Offside') {
+    const range = Math.hypot(distToGoal, p.pos.z)
+    const box = () => pickMate(p, players, helpers, dice, 9, 999, (q, dist, toGoal) =>
+      toGoal > 20 || Math.abs(q.pos.z) > 13 || dist < 9 ? -Infinity : 6 - Math.abs(toGoal - 9) * 0.3 - q.pos.z * Math.sign(p.pos.z) * 0.08)
+    if (set === 'Free kick' && range < 26 + profile.shotRangeBonus && wide < 16 && p.role) {
+      const r = dice.roll()
+      if (r < 0.65) return strikeAt(p, goalDir, distToGoal, 9, gk, d, profile, dice, 'Free kick')
+      const id = r < 0.85 ? box() : pickMate(p, players, helpers, dice, 3, 3, (q, dist, _toGoal, forward) =>
+        dist < 4 || dist > 15 || forward < -8 ? -Infinity : 5)
+      return id < 0 ? strikeAt(p, goalDir, distToGoal, 9, gk, d, profile, dice, 'Free kick') : playTo(p, players[id], r < 0.85 ? 'lob' : 'pass', 0.64)
+    }
+    if (range < 42 && dice.roll() < 0.55 + 0.25 * push) {
+      const id = box()
+      if (id >= 0) return playTo(p, players[id], 'lob', 0.62 + 0.08 * dice.roll())
+    }
+    const id = selectReceiver(p, v(d * (0.35 + 0.65 * dice.roll()), 1.6 * dice.roll() - 0.8).normalize(), 'pass', true, players, helpers, -1, 99, 0.65, dice)
+    return id < 0 ? null : playTo(p, players[id], 'pass', weight(profile, dice))
+  }
+  return null
+}
+
+/**
+ * The goalkeeper with the ball: who he gives it to, and how. One in three goes long, more from a direct
+ * side or one that is chasing the game, fewer from a patient one. Otherwise he throws it to somebody
+ * already on his way, finds a full-back, or rolls it to a centre half.
+ */
+function keeperChoice(p: AIPlayer, goalDir: V, players: AIPlayer[], helpers: ContextHelpers, mind: Mind, dice: Dice): Kick {
+  const { direct, patience, width } = mind.style[p.team]
+  const push = mind.push[p.team]
+  const d = helpers.dir(p.team)
+  let pressure = Infinity
+  for (const q of players) if (q.team !== p.team && q.role && !q.sentOff) pressure = Math.min(pressure, gap(q.pos, p.pos))
+  let long = cap(0.35 + 0.45 * (direct - 0.5) - 0.35 * (patience - 0.5) + (push > 0 ? 0.3 : 0.1) * push, 0.1, 0.8)
+  // With the ball at his feet he plays it, unless somebody is coming for him.
+  if (!p.holding) long = pressure < 7 ? 0.7 : 0.6 * long
+  if (dice.roll() >= long) {
+    const kind = weighted([0.2 + 0.25 * direct + 0.2 * Math.max(0, push), 0.3 + 0.3 * width, 0.25 + 0.3 * patience], dice.roll())
+    if (kind === 0) {
+      // Out quickly, while the others are still running back.
+      const id = pickMate(p, players, helpers, dice, 2, 1.5, (q, dist, _toGoal, forward) =>
+        dist < 14 || dist > 31 || forward < 8 || q.vel.x * d < 1.5 ? -Infinity : 3 + 0.1 * forward + 0.5 * q.vel.x * d)
+      if (id >= 0) return playTo(p, players[id], 'pass', 0.7)
+    }
+    const id = pickMate(p, players, helpers, dice, 2.6, 2.4, (q, dist, _toGoal, forward) =>
+      dist < 7 || dist > 31 ? -Infinity
+        : 5 - Math.abs(dist - 17) * 0.12 + forward * 0.05 * (1 + push) + (kind === 2 ? -0.12 : 0.12) * Math.abs(q.pos.z))
+    // Along the floor if he is near, from the shoulder if he is not.
+    if (id >= 0) return playTo(p, players[id], p.holding && gap(players[id].pos, p.pos) < 19 && kind === 2 ? 'through' : 'pass', 0.62)
+  }
+  const far = pickMate(p, players, helpers, dice, 99, 999, (q, dist) => (q.role < 5 || dist < 26 || dist > 58 ? -Infinity : (q.role > 7 ? 4 : 1) - Math.abs(dist - 40) * 0.1))
+  return far < 0 ? { type: 'kick', action: 'lob', dir: goalDir, power: 0.62 } : playTo(p, players[far], 'lob', 0.62)
+}
+
+/** Near goal: shoot, give it to somebody better placed, or carry on. Null means carry on. */
+function finishChoice(
+  p: AIPlayer, goalDir: V, distToGoal: number, pressure: number, blocked: boolean, players: AIPlayer[], gk: AIPlayer | undefined,
+  profile: DifficultyProfile, helpers: ContextHelpers, intent: Intent, dice: Dice,
+): Kick | null {
+  const d = helpers.dir(p.team)
+  const wide = Math.abs(p.pos.z)
+  // At the goal line the angle has gone. Pull it back to somebody arriving.
+  if (distToGoal < 9.5 && wide > 6.5 && wide < 28) {
+    const id = pickMate(p, players, helpers, dice, 4.5, 4, (q, dist, toGoal) =>
+      toGoal < 5 || toGoal > 18 || Math.abs(q.pos.z) > 11 || dist < 4 ? -Infinity : 6 - Math.abs(toGoal - 11) * 0.25)
+    if (id >= 0 && (wide > 10 || dice.roll() < 0.6)) return playTo(p, players[id], 'pass', 0.7)
+  }
+  if (wide > (distToGoal < 12 ? 12.5 : 15.5)) return null
+  const sure = (distToGoal < 11 && wide < 7) || distToGoal < intent.shootFrom
+  const long = !sure && distToGoal < intent.shootFrom + 7 && distToGoal < 31 && wide < 14.5 && p.role > 4
+  if (blocked) {
+    // Through a crowd, sometimes. It may hit anybody.
+    if (!(distToGoal < 23 && wide < 11 && dice.roll() < 0.6 * intent.appetite)) return null
+  } else if (!sure) {
+    // From further out he looks for something better first.
+    if (!long || dice.roll() > (distToGoal < 24 ? 0.95 : 0.55) * intent.appetite) return null
+  } else if ((pressure < 1.8 || wide > 7) && distToGoal < 17) {
+    const id = pickMate(p, players, helpers, dice, 2.4, 1, (q, dist, toGoal) =>
+      dist < 4 || dist > 15 || toGoal > 15 || Math.abs(q.pos.z) > 8 || Math.abs(q.pos.z) > wide + 2 ? -Infinity : 5 - toGoal * 0.2)
+    if (id >= 0 && dice.roll() < 0.45) return playTo(p, players[id], 'pass', 0.68)
+  } else if (pressure > 2.3 && distToGoal > 15.5 && dice.roll() < (distToGoal > 18.5 ? 0.8 : 0.45)) {
+    // With the road open he takes it closer first. Next time he may be too late.
+    const open = !players.some((q) => {
+      const ahead = (q.pos.x - p.pos.x) * d
+      return q.team !== p.team && q.role && !q.sentOff && ahead > 0 && ahead < 5.5 && Math.abs(q.pos.z - p.pos.z * (1 - ahead / distToGoal)) < 2
+    })
+    if (open) return null
+  }
+  return strikeAt(p, goalDir, distToGoal, pressure, gk, d, profile, dice)
+}
 
 /**
  * Evaluates the CPU ball carrier's best tactical play:
@@ -1237,6 +1771,7 @@ export function chooseAIDecision(
   time = 0,
   clock = 0,
   variation = 0,
+  dice?: Dice,
 ): AIDecision {
   if (fullLength) {
     return fullLengthDecision(
@@ -1269,6 +1804,13 @@ export function chooseAIDecision(
     const dd = Math.hypot(dx, dz)
     if (dd < pressure) pressure = dd
     if (dx * d > -1.5) defendersBehind++
+  }
+
+  const mind = dice && variation !== 0 ? mindOf(dice) : null
+  if (mind) mind.now = time
+  if (mind && set) {
+    const choice = restartChoice(p, set, goalDir, distToGoal, players, oppGK, profile, helpers, mind, dice!)
+    if (choice) return choice
   }
 
   // --- SET PIECES ---
@@ -1329,6 +1871,7 @@ export function chooseAIDecision(
   }
 
   // --- GOALKEEPER DISTRIBUTION ---
+  if (!p.role && mind) return keeperChoice(p, goalDir, players, helpers, mind, dice!)
   if (!p.role) {
     // Check if an open short defender/fullback is available for a throw/pass;
     // keep deterministic blend with `chance` so both punts and short throws occur naturally!
@@ -1375,10 +1918,19 @@ export function chooseAIDecision(
   const openShot =
     (!fullLength || (distToGoal < 17 && Math.abs(p.pos.z) < 11 && pressure > 1.7)) && !shotBlocked
 
+  const intent = mind ? intentOf(mind, p, profile, dice!) : null
+  const idea = mind ? mind.ideas[p.team] : null
+  const style = mind ? mind.style[p.team] : null
+  const line = mind ? secondDeepestX(players, 1 - p.team, helpers.dir(1 - p.team)) : 0
+  if (intent) {
+    const finish = finishChoice(p, goalDir, distToGoal, pressure, shotBlocked, players, oppGK, profile, helpers, intent, dice!)
+    if (finish) return finish
+  }
+
   const maxShotDist = 19.5 + profile.shotRangeBonus
   const angleOk = Math.abs(p.pos.z) < (distToGoal < 12 ? 12.5 : 15.5)
 
-  if (openShot && distToGoal < maxShotDist && angleOk) {
+  if (!intent && openShot && distToGoal < maxShotDist && angleOk) {
     // Aim away from the goalkeeper, with realistic scatter from pressure, distance, and difficulty
     // so shots produce a rich mix of goals, dramatic keeper saves, woodwork hits, and near-misses.
     const gkZ = oppGK ? oppGK.pos.z : 0
@@ -1460,7 +2012,7 @@ export function chooseAIDecision(
   }
 
   // --- OPEN PLAY: 2. WIDE CROSS INTO THE BOX ---
-  if (distToGoal < 31 && Math.abs(p.pos.z) > 15 && held > 0.52) {
+  if (distToGoal < (intent ? Math.min(33, intent.crossFrom + 3) : 31) && Math.abs(p.pos.z) > 15 && held > 0.52 && (intent?.route !== 'back' || distToGoal < 10)) {
     let bestCrossTarget = -1
     let bestCrossScore = -Infinity
     for (const r of players) {
@@ -1469,16 +2021,16 @@ export function chooseAIDecision(
       if (rGoal > 19 || Math.abs(r.pos.z) > 12.5) continue
       if (helpers.isOffside(r, p.pos)) continue
       const { receiverPressure } = laneDanger(p.pos, r.pos, p.team, players)
-      const score = 16 - receiverPressure * 0.9 - Math.abs(rGoal - 10) * 0.35
+      const score = 16 - receiverPressure * 0.9 - Math.abs(rGoal - 10) * 0.35 + (dice && mind ? 1.5 * dice.bell() : 0)
       if (score > bestCrossScore) {
         bestCrossScore = score
         bestCrossTarget = r.i
       }
     }
-    if (bestCrossTarget >= 0 && bestCrossScore >= profile.crossThreshold) {
+    if (bestCrossTarget >= 0 && bestCrossScore >= (mind ? Math.min(13.2, profile.crossThreshold) : profile.crossThreshold)) {
       const r = players[bestCrossTarget]
       const crossDir = r.pos.clone().sub(p.pos).setY(0).normalize()
-      return { type: 'kick', action: 'lob', dir: crossDir, power: 0.66, targetId: bestCrossTarget }
+      return { type: 'kick', action: 'lob', dir: crossDir, power: dice && mind ? 0.6 + 0.14 * dice.roll() : 0.66, targetId: bestCrossTarget }
     }
   }
 
@@ -1488,14 +2040,37 @@ export function chooseAIDecision(
   if (distToGoal > 15 && distToGoal < 76 && held > 0.56 && !settledOwnThird) {
     let bestThroughId = -1
     let bestThroughScore = -Infinity
+    const late = mind ? lookedUp(dice!) : 0
+    const run = mind?.runs[p.team]
+    let coming = false
+    let near = false
+    if (run && run.who >= 0 && run.called === p.i) {
+      const r = players[run.who]
+      // He holds it until his man is level with the last defender, as he sees it. Then it goes, on time or not.
+      if (time - run.calledAt < 2.1 && pressure > 1.2 && seenBeyond(r, line, p.pos.x, d, late) < 0) return { type: 'hold' }
+      run.called = -1
+      if (!r.sentOff && r.stun <= 0 && gap(r.pos, p.pos) < 40 && laneDanger(p.pos, r.pos, p.team, players).laneBlock < 9)
+        return { type: 'kick', action: 'through', dir: r.pos.clone().sub(p.pos).setY(0).normalize(), power: weight(profile, dice!) + 0.04, targetId: r.i }
+    }
     for (const r of players) {
       if (r.sentOff || r.team !== p.team || r === p || r.role < 5 || r.stun > 0) continue
       const forward = (r.pos.x - p.pos.x) * d
       const dist = gap(r.pos, p.pos)
-      if (forward < 4.5 || dist < 7 || dist > 38) continue
-      if (helpers.isOffside(r, p.pos)) continue
+      if (forward < (run?.who === r.i ? 3 : 4.5) || dist < 7 || dist > 38) continue
+      // A run that is a boot's length early still looks on from here, and is sometimes played.
+      const beyond = mind ? seenBeyond(r, line, p.pos.x, d, late) : 0
+      const early = Math.max(0, beyond)
+      const doubt = 0.4 + dist / 24
+      if (mind ? early > doubt : helpers.isOffside(r, p.pos)) continue
       const rGoalDist = helpers.distance(p.team, r.pos.x)
       if (rGoalDist < 10) continue
+      const running = run?.who === r.i && run.go >= 0
+      if (running && !run.held && beyond < -3.2 + 2.6 * dice!.roll() && pressure > 1.5 && held < 3 * intent!.tempo) {
+        // He has set off and is not there yet. The ball is worth more in a moment, if it is not too late then.
+        coming = true
+        near = beyond > -8
+        continue
+      }
 
       _runSpot.set(cap(r.pos.x + d * 6.5, 4, 101), 0, cap(r.pos.z, -30, 30))
       const { laneBlock, receiverPressure } = laneDanger(p.pos, _runSpot, p.team, players)
@@ -1508,17 +2083,38 @@ export function chooseAIDecision(
         runningBonus +
         (r.role >= 8 ? 3.5 : 0) -
         laneBlock * 0.95 -
-        receiverPressure * 1.1
+        receiverPressure * 1.1 +
+        (dice && mind ? 1.5 * dice.bell() - 10 * smooth(early / doubt) + (running ? 5 * smooth((beyond + 6) / 4) : 0) : 0)
       if (score > bestThroughScore) {
         bestThroughScore = score
         bestThroughId = r.i
       }
     }
-    if (bestThroughId >= 0 && bestThroughScore >= profile.throughThreshold) {
+    // How sharp his eye is, and how much the side wants it forward.
+    const wanted = intent && idea && style
+      ? (profile.throughThreshold - 3 * (style.direct - 0.5) + (idea.kind === 'direct' ? -2 : idea.kind === 'patient' && time < idea.until ? 2.5 : 0)) / intent.vision
+      : profile.throughThreshold
+    if (bestThroughId >= 0 && bestThroughScore >= wanted) {
       const r = players[bestThroughId]
+      if (run && run.who === r.i && run.go >= 0 && !run.held && pressure > 1.4 && strayed(r.pos.x, line, p.pos.x, d) > -8) {
+        // He lets the run develop. If somebody closes him down meanwhile it goes early.
+        callFor(mind!, run, p, dice!)
+        return { type: 'hold' }
+      }
       const dir = r.pos.clone().sub(p.pos).setY(0).normalize()
-      return { type: 'kick', action: 'through', dir, power: 0.64, targetId: bestThroughId }
+      return { type: 'kick', action: 'through', dir, power: dice && mind ? weight(profile, dice) + 0.04 : 0.64, targetId: bestThroughId }
     }
+    if (coming) {
+      if (near) callFor(mind!, run!, p, dice!)
+      return { type: 'hold' }
+    }
+  }
+
+  // --- INTO THE AREA: somebody in front of goal has lost his marker ---
+  if (mind && distToGoal > 13 && distToGoal < 38 && held > 0.3 && p.role > 3) {
+    const id = pickMate(p, players, helpers, dice!, 3.2, 2.5, (q, dist, toGoal, forward) =>
+      toGoal > 17 || forward < 2 || dist < 5 || dist > 24 || Math.abs(q.pos.z) > 11 ? -Infinity : 6 - 0.15 * toGoal - 0.1 * Math.abs(q.pos.z))
+    if (id >= 0 && dice!.roll() < 0.4 + 0.5 * intent!.appetite) return playTo(p, players[id], 'pass', weight(profile, dice!) + 0.06)
   }
 
   // --- OPEN PLAY: 4. DIAGONAL SWITCH OF PLAY ---
@@ -1527,7 +2123,7 @@ export function chooseAIDecision(
     distToGoal > 24 &&
     distToGoal < 78 &&
     (pressure < 4.8 || held > 1.1) &&
-    Math.abs(chance) < profile.switchVision
+    Math.abs(chance) < profile.switchVision * (idea ? (idea.kind !== 'switch' ? 0.85 : time > idea.until ? 2.2 : 0.3) : 1)
   ) {
     let switchId = -1
     let switchScore = -Infinity
@@ -1572,13 +2168,36 @@ export function chooseAIDecision(
   const inOwnBox = ownGoalDist < 17.5 && Math.abs(p.pos.z) < 21
   const composureHold = held < 0.32 && !inOwnBox && pressure >= 1.6
 
+  // Hurried in front of his own goal, he may simply get rid of it.
+  if (mind && !composureHold && ownGoalDist < 30 && pressure < 2.1 && dice!.roll() < (inOwnBox ? 0.5 : 0.28)) {
+    const id = pickMate(p, players, helpers, dice!, 99, 999, (q, dist) =>
+      q.role < 5 || dist < 24 || dist > 56 ? -Infinity : 3 + 0.08 * Math.abs(q.pos.z) + (q.pos.z * p.pos.z > 0 ? 2 : 0))
+    if (id >= 0) return playTo(p, players[id], 'lob', 0.62 + 0.1 * dice!.roll())
+  }
+
+  // First time, because somebody is already on to him.
+  const atOnce = Boolean(intent?.first) && held < 0.5 && pressure < 2.2
+  if (intent && !atOnce) {
+    // In the middle of beating a man he does not think of passing.
+    if (mind!.move.kind && mind!.move.who === p.i && time < mind!.move.until) return { type: 'hold' }
+    // One who means to take his man on lets him come closer first.
+    const nerve = intent.takesOn && distToGoal < 74 ? 0.52 : 1
+    const mustGive =
+      !composureHold &&
+      (intent.wantsPass ||
+        pressure < profile.pressureTrigger * nerve ||
+        held > profile.maxCarryTime * intent.tempo ||
+        (frontBlocked && !intent.takesOn && held > 1.25 * intent.tempo))
+    if (!mustGive) return { type: 'hold' }
+  }
+
   const mustPass =
     !composureHold &&
     (pressure < profile.pressureTrigger ||
       held > (fullLength ? 3.2 : profile.maxCarryTime) ||
       (frontBlocked && held > 1.25))
 
-  if (!mustPass) {
+  if (!intent && !mustPass) {
     return { type: 'hold' }
   }
 
@@ -1592,9 +2211,18 @@ export function chooseAIDecision(
     distToGoal < 75 &&
     (frontBlocked || Math.abs(chance) < 0.52)
 
+  // The flank the side has in mind for this attack, if it has one.
+  const flank = !idea || idea.kind === 'open' || idea.kind === 'direct' ? 0
+    : idea.kind === 'switch' && time > idea.until ? -idea.side : idea.side
+
   // Encourage using wide channels & lateral circulation against a settled midfield block!
   let passDir: V
-  if (recycle) {
+  if (flank && !recycle && distToGoal > 24) {
+    passDir = idea!.kind === 'patient' && time < idea!.until
+      // Along the line, or back to somebody who can see all of it.
+      ? (dice!.roll() < 0.35 ? v(-d * 0.65, dice!.roll() < 0.5 ? -0.76 : 0.76) : v(d * 0.25, flank * 0.97)).normalize()
+      : v(d * 0.72, flank * 0.7).normalize()
+  } else if (recycle) {
     passDir = v(
       -d * 0.48,
       Math.abs(p.pos.z) > 16 ? -Math.sign(p.pos.z) : Math.sign(chance) || 1,
@@ -1618,7 +2246,14 @@ export function chooseAIDecision(
     helpers,
     prevPasser,
     timeSincePass,
+    0.65,
+    mind ? dice : undefined,
   )
+  if (atOnce && bestId >= 0 && laneDanger(p.pos, players[bestId].pos, p.team, players).laneBlock > 1) {
+    // Nothing on first time, so he takes a touch after all.
+    intent!.first = false
+    return { type: 'hold' }
+  }
   if (bestId >= 0) {
     const r = players[bestId]
     const aiGiveAndGo =
@@ -1628,18 +2263,90 @@ export function chooseAIDecision(
       distToGoal > 16 &&
       (r.pos.x - p.pos.x) * d > 1.5 &&
       gap(r.pos, p.pos) < 19 &&
-      Math.abs(chance) < 0.28
+      (dice && mind ? dice.roll() < 0.12 + 0.3 * skillOf(p).flair : Math.abs(chance) < 0.28)
     return {
       type: 'kick',
       action: 'pass',
       dir: r.pos.clone().sub(p.pos).setY(0).normalize(),
-      power: 0.6,
+      power: dice && mind ? weight(profile, dice) : 0.6,
       targetId: bestId,
       giveAndGo: aiGiveAndGo,
     }
   }
 
   return { type: 'kick', action: 'pass', dir: passDir, power: 0.6 }
+}
+
+/** The move the man on the ball is in the middle of, for the match and for the picture. Empty when he is just running. */
+export function dribbleMove(p: { i: number }, time: number, dice?: Dice): Move['kind'] {
+  const move = dice?.mind?.move
+  return move && move.who === p.i && time < move.until ? move.kind : ''
+}
+
+const _ahead = new V()
+const _turned = new V()
+
+/** Decides, once for each man he comes up against, whether to try something and what. */
+function startMove(mind: Mind, p: AIPlayer, d: number, players: AIPlayer[], intent: Intent, dice: Dice) {
+  const { move, now } = mind
+  if (!intent.takesOn || now - mind.since < 0.35 || (now < move.until + 2 && now >= move.from) || p.stun > 0) return
+  let man: AIPlayer | null = null
+  let nearest = 3.4
+  let close = 0
+  let room = 0
+  for (const q of players) {
+    if (q.team === p.team || q.sentOff || !q.role) continue
+    const dist = gap(q.pos, p.pos)
+    if (dist < 3) close++
+    // Which side has more of them?
+    if (dist < 6) room += q.pos.z > p.pos.z ? -1 : 1
+    if ((q.pos.x - p.pos.x) * d > 0.4 && dist < nearest) {
+      nearest = dist
+      man = q
+    }
+  }
+  if (!man || nearest < 1.7) return
+  const speed = p.vel.length()
+  const r = dice.roll()
+  move.kind = close > 1 && r < 0.6 ? 'shield' : r > 0.8 ? 'shield' : r > 0.58 ? 'fake' : r > 0.33 && speed < 6 ? 'cut' : 'stop'
+  const open = Math.sign(room) || (p.pos.z > man.pos.z ? 1 : -1)
+  move.side = dice.roll() < 0.7 ? open : -open
+  // Never over the touchline.
+  if (Math.abs(p.pos.z) > 27) move.side = -Math.sign(p.pos.z)
+  move.who = p.i
+  move.from = now
+  move.until = now + (move.kind === 'fake' ? 0.68 : move.kind === 'shield' ? 0.7 : 1.02)
+}
+
+/** Turns a direction by an angle towards +z (side 1) or -z (side -1). */
+function turned(dir: V, angle: number, side: number) {
+  const s = side * (dir.x < 0 ? -1 : 1) * Math.sin(angle)
+  const c = Math.cos(angle)
+  return _turned.set(dir.x * c - dir.z * s, 0, dir.z * c + dir.x * s)
+}
+
+/** The steps of a move: where he goes and how fast, as a share of his pace. */
+function moveStep(move: Move, now: number, d: number, dir: V): number {
+  const age = now - move.from
+  if (move.kind === 'cut') {
+    if (age < 0.42) {
+      dir.copy(turned(dir, 1.05, move.side))
+      return 0.95
+    }
+    return 1.1
+  }
+  if (move.kind === 'stop') {
+    // On the ball, and gone again before the other man has stopped.
+    if (age < 0.32) return 0.25
+    dir.copy(turned(dir, 0.26, move.side))
+    return 1.12
+  }
+  if (move.kind === 'fake') {
+    dir.copy(age < 0.18 ? turned(dir, 0.6, -move.side) : turned(dir, 1.13, move.side))
+    return age < 0.18 ? 0.85 : 1.02
+  }
+  dir.set(-d * 0.6, 0, move.side * 0.8)
+  return 0.7
 }
 
 /**
@@ -1659,6 +2366,7 @@ export function computeAIDribbleWish(
   time = 0,
   clock = 0,
   variation = 0,
+  dice?: Dice,
 ): V {
   if (fullLength) {
     return fullLengthDribbleWish(
@@ -1673,10 +2381,21 @@ export function computeAIDribbleWish(
       variation,
     )
   }
+  const mind = dice && variation !== 0 ? mindOf(dice) : null
+  if (mind) mind.now = time
+  const intent = mind ? intentOf(mind, p, profile, dice!) : null
+  const idea = mind ? mind.ideas[p.team] : null
   let targetX = d > 0 ? 105 : 0
   let targetZ = 0
 
-  if (Math.abs(p.pos.z) > 15 && goalDist > 20) {
+  const outside = Math.abs(p.pos.z) > 13
+  if (intent && outside && intent.route !== 'inside' && goalDist > (intent.route === 'back' ? 6.5 : 11)) {
+    // Down the outside: hugging the line, or on to the goal line to pull it back.
+    targetZ = Math.sign(p.pos.z) * (intent.route === 'back' ? (goalDist > 20 ? 23 : 16) : 27)
+    if (intent.route === 'back') targetX -= d * 5
+  } else if (intent && outside && intent.route === 'inside' && goalDist < 34) {
+    targetZ = Math.sign(p.pos.z) * 6
+  } else if (Math.abs(p.pos.z) > 15 && goalDist > 20) {
     // Wingers drive down the touchline channel to stretch the defense and reach crossing territory.
     targetZ = Math.sign(p.pos.z) * 21
   } else if (Math.abs(p.pos.z) > 13 && goalDist <= 20) {
@@ -1695,9 +2414,27 @@ export function computeAIDribbleWish(
       }
     }
     targetZ = leftCount < rightCount ? -12 : 12
+    // With nothing in it he goes where the side wants the attack.
+    if (idea && Math.abs(leftCount - rightCount) < 2) targetZ = 12 * idea.side
   }
 
   const wish = v(targetX - p.pos.x, targetZ - p.pos.z).normalize()
+  let beating = 0
+  if (mind && intent) {
+    const { move } = mind
+    if (move.kind && (move.who !== p.i || time >= move.until)) {
+      // He has turned his back on goal, so the next thing is a pass.
+      if (move.kind === 'shield' && move.who === p.i) intent.wantsPass = true
+      move.kind = ''
+    }
+    if (!move.kind) startMove(mind, p, d, players, intent, dice!)
+    if (move.kind) {
+      beating = moveStep(move, time, d, _ahead.copy(wish))
+      wish.copy(_ahead)
+    }
+  }
+  // In the middle of a move he goes past his man, not away from him.
+  const shy = beating ? 0.35 : 1
 
   // Multi-defender evasion & shielding turn away from tight pressure.
   let minSpace = Infinity
@@ -1710,7 +2447,7 @@ export function computeAIDribbleWish(
     if (dx * d > -1.5) defendersBehind++
     if (space < minSpace) minSpace = space
     if (space < 6.2 && space > 0.05) {
-      const weight = (1 - space / 6.2) * (1.25 + 0.35 * profile.pressTightness)
+      const weight = (1 - space / 6.2) * (1.25 + 0.35 * profile.pressTightness) * shy
       const awayX = -dx / space
       const awayZ = -dz / space
       // Steer around frontal blockers smoothly rather than backpedaling unnecessarily.
@@ -1730,6 +2467,7 @@ export function computeAIDribbleWish(
 
   if (wish.lengthSq() < 1e-4) wish.set(d, 0, 0)
   wish.normalize()
+  if (beating) return wish.multiplyScalar(pace * beating)
 
   // Controlled build-up carry tempo vs energetic surges on open flanks, counters, and final-third drives.
   const settledDefense = defendersBehind >= 5
@@ -1747,7 +2485,90 @@ export function computeAIDribbleWish(
   } else {
     speedScale = 0.9
   }
+  // A patient side walks the ball until it sees something. A direct one never does.
+  if (idea && goalDist > 40 && minSpace > 5.5)
+    speedScale *= idea.kind === 'patient' && time < idea.until ? 0.84 : idea.kind === 'direct' ? 1.1 : 1
   return wish.multiplyScalar(pace * speedScale)
+}
+
+/**
+ * What a computer defender beside the ball does this instant. He makes up his mind when he gets there: some
+ * go in at once, some wait. A ball that runs loose is an invitation, a man shielding it is a reason to wait.
+ * 'lunge' is the rash one, from too far away: challenge() then commits him, and he is beaten if he misses.
+ */
+export function tackleCall(
+  p: AIPlayer, holder: AIPlayer, ball: V, reach: number, profile: DifficultyProfile, time: number, dice: Dice,
+): 'wait' | 'stand' | 'lunge' {
+  const mind = mindOf(dice)
+  const range = gap(p.pos, ball)
+  if (range > 2.7) mind.biteOn[p.i] = -1
+  if (range > 2.3) return 'wait'
+  const { aggression } = skillOf(p)
+  if (mind.biteOn[p.i] !== holder.i) {
+    mind.biteOn[p.i] = holder.i
+    const press = 0.3 * (mind.style[p.team].press - 0.5)
+    mind.biteAt[p.i] = time + cap(profile.tackleWait * (0.5 + dice.roll()) * (1 - press) - 0.35 * (aggression - 0.5) +
+      ((holder.shield ?? 0) > 0.4 ? 0.25 : 0), 0.08, 1.4)
+    mind.early[p.i] = Number(dice.roll() < (aggression > 0.8 ? 0.3 : 0.12))
+  }
+  const exposed = range < gap(holder.pos, p.pos) - 0.05
+  if (exposed && gap(ball, holder.pos) > 0.75) mind.biteAt[p.i] = Math.min(mind.biteAt[p.i], time)
+  if (range < reach && time >= mind.biteAt[p.i]) {
+    // Win or lose, the next time is another decision.
+    mind.biteOn[p.i] = -1
+    return 'stand'
+  }
+  if (mind.early[p.i] && exposed && range > 1.6 && range < 2) {
+    mind.early[p.i] = 0
+    return 'lunge'
+  }
+  return 'wait'
+}
+
+/**
+ * The ball is in a goalkeeper's hands, so there is nothing to win. Everybody turns and gets out of his
+ * area, keeping out of the way of his kick, and one forward stands where the short ball would go.
+ * Moves `target` and returns the urgency. `held` is how long he has had it, `d` the way his side plays.
+ */
+export function standOff(p: AIPlayer, keeper: AIPlayer, target: V, held: number, d: number, players: AIPlayer[]): number {
+  const goal = d > 0 ? 0 : 105
+  const from = Math.abs(p.pos.x - goal)
+  const away = gap(p.pos, keeper.pos)
+  // It takes a moment to see that he has it.
+  if (held < 0.2 + 0.07 * (p.i % 4) && away > 3) {
+    target.set(p.pos.x, 0, p.pos.z)
+    return 0.5
+  }
+  let depth = Math.max(Math.abs(target.x - goal), p.role > 6 ? 20.5 + (2.2 * (10 - p.role)) / 3 : 27)
+  const nine = players[p.team * 11 + 9]
+  let mate: AIPlayer | null = null
+  if (p.i === (nine.sentOff ? p.team * 11 + 10 : nine.i)) {
+    let near = 31
+    for (const q of players) {
+      const dist = gap(q.pos, keeper.pos)
+      if (q.team !== keeper.team || !q.role || q.sentOff || dist > near) continue
+      near = dist
+      mate = q
+    }
+  }
+  if (mate) {
+    // He shades the easiest pass without going after it.
+    depth = Math.max(20.5, Math.min(34, Math.abs(mate.pos.x - goal) + 1.5))
+    target.z = keeper.pos.z + (mate.pos.z - keeper.pos.z) * 0.72
+  } else if (depth < 32 && Math.abs(target.z - keeper.pos.z) < 5) {
+    target.z = keeper.pos.z + 5 * (Math.sign(p.pos.z - keeper.pos.z) || (p.i % 2 ? 1 : -1))
+  }
+  target.x = goal + d * depth
+  const x = target.x - keeper.pos.x
+  const z = target.z - keeper.pos.z
+  const room = Math.hypot(x, z)
+  if (room < 9.5) {
+    target.x = keeper.pos.x + (room > 0.1 ? x / room : d) * 9.5
+    target.z = keeper.pos.z + (room > 0.1 ? z / room : 0) * 9.5
+  }
+  target.x = cap(target.x, 3, 102)
+  target.z = cap(target.z, -31, 31)
+  return from < 17.5 || away < 9 ? 1.05 : 0.74
 }
 
 /**

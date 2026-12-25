@@ -11,6 +11,8 @@ const shapes: Shape[] = ['4-3-3', '4-4-2', '3-5-2']
 assert.ok([2,4,6,10,90].includes(minutes))
 assert.ok(Number.isSafeInteger(variation) && variation >= 0)
 const m = new Match(minutes, variation % 3, shapes[variation % 3], true, !!(variation % 2), variation)
+// The real game lives through its dead balls, restarts and added time, so this does too.
+m.scenes = true
 const start = performance.now()
 let previous = start
 let frames = 0
@@ -19,6 +21,7 @@ let longestTick = 0
 let lastLog = -1
 let lastProgress = 0
 let lastClock = 0
+let lastElapsed = -1
 let halfway = false
 
 function log(event: string) {
@@ -59,7 +62,9 @@ while (m.phase !== 'full') {
   frames++
   assert.ok(Number.isFinite(m.ball.p.lengthSq() + m.ball.v.lengthSq() + m.ball.q.lengthSq()))
   assert.ok(m.clock >= lastClock && m.clock <= 5400)
-  if (m.clock > lastClock) lastProgress = m.time
+  // The clock stands at 45:00 and 90:00 while added time is played, so look at the seconds behind it.
+  if (m.elapsed !== lastElapsed) lastProgress = m.time
+  lastElapsed = m.elapsed
   assert.ok(m.time - lastProgress < 30, `clock stalled in ${m.phase} / ${m.restart} at ${m.time}`)
   lastClock = m.clock
   if (frames % 30 === 0) {

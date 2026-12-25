@@ -153,6 +153,14 @@ button:disabled {
   outline: 3px solid var(--turquoise);
   outline-offset: 3px;
 }
+/* A controller moves the focus by itself, and that has to be seen as well. */
+:root[data-steer] :focus {
+  outline: 3px solid var(--turquoise);
+  outline-offset: 3px;
+}
+:root[data-steer] dialog :focus {
+  outline-color: var(--blue);
+}
 /* Turquoise is the wall's main colour and always means "go on". */
 .gold,
 .primary {
@@ -167,8 +175,8 @@ button:disabled {
     background: var(--turquoise-lit);
   }
 }
-.gold:focus-visible,
-.primary:focus-visible {
+:is(.gold, .primary):focus-visible,
+:root[data-steer] :is(.gold, .primary):focus {
   outline-color: var(--limewash);
   box-shadow: 0 0 0 7px var(--ink);
 }
@@ -244,6 +252,17 @@ dialog button {
 dialog .gold {
   background: var(--turquoise);
 }
+/* The cross is the same on every sheet: no plate of its own. */
+.menuHead #close,
+.choice .choiceClose {
+  background: none;
+}
+@media (hover: hover) {
+  .menuHead #close:hover,
+  .choice .choiceClose:hover {
+    background: var(--plaster);
+  }
+}
 .menuHead,
 dialog label {
   display: flex;
@@ -258,11 +277,23 @@ dialog label {
 .menuHead .logo {
   width: 142px;
 }
+.menuHead h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(22px, 3vw, 30px);
+}
 .menuHead button {
   width: 44px;
   min-height: 44px;
   padding: 0;
   font-size: 22px;
+}
+.menuHead #menuBack {
+  width: auto;
+  gap: 4px;
+  padding: 0 16px 0 8px;
+  font-size: 16px;
 }
 .menuBody {
   flex: 1 1 auto;
@@ -275,14 +306,40 @@ dialog label {
   scrollbar-color: var(--stone) transparent;
 }
 .menuFoot {
+  display: flex;
+  gap: 10px;
   flex: none;
   padding: 12px 24px 18px;
   border-top: 1px solid var(--line);
 }
 #resume {
-  width: 100%;
+  flex: 1 1 60%;
   min-height: 54px;
   font-size: 18px;
+}
+/* The way out sits beside the way back in, on every pause screen. */
+.menuFoot :is(#quit, .leave) {
+  flex: 1 1 40%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  color: #a3221a;
+  background: var(--plaster);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.menuFoot #quit.danger {
+  color: #fff;
+  background: #b3271c;
+}
+@media (hover: hover) {
+  .menuFoot #quit.danger:hover {
+    background: #98201a;
+  }
 }
 dialog h2 {
   margin: 2px 0 14px;
@@ -300,27 +357,6 @@ dialog dl {
 dialog dt {
   font-weight: 750;
   color: var(--ink);
-}
-#options > * {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-}
-#options > :is(button, a) {
-  justify-content: flex-start;
-  background: none;
-  font-weight: 600;
-  font-stretch: 100%;
-}
-@media (hover: hover) {
-  #options > :is(button, a):hover {
-    color: #1f5f96;
-  }
 }
 select {
   min-height: 42px;
@@ -373,6 +409,36 @@ input[type='checkbox']:checked::before {
   }
 }
 
+/* One line of a sheet: what it is on the left, the choice on the right. */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+.segments {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 5px;
+  background: var(--plaster);
+}
+.segments button {
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 3px;
+  background: none;
+  font-size: 15px;
+  font-stretch: 98%;
+  white-space: nowrap;
+}
+.segments [aria-checked='true'] {
+  color: var(--ink);
+  background: var(--turquoise);
+  font-weight: 750;
+}
+
 /* Power: a plastered trough, painted as it fills */
 .meter {
   position: relative;
@@ -412,18 +478,49 @@ input[type='checkbox']:checked::before {
   background: var(--good);
 }
 
-@media (max-width: 760px), (max-height: 540px) {
+@media (pointer: coarse), (max-width: 760px), (max-height: 560px) {
+  dialog::before {
+    height: 8px;
+  }
   .menuHead {
-    padding: 6px 16px 4px;
+    padding: 4px 6px 2px 14px;
+  }
+  .menuHead:has(#menuBack:not([hidden])) {
+    padding-left: 6px;
+  }
+  .menuHead h2 {
+    font-size: 22px;
   }
   .menuBody {
-    padding: 4px 16px 14px;
+    padding: 6px 14px 10px;
   }
   .menuFoot {
-    padding: 8px 16px 10px;
+    padding: 6px 14px 8px;
   }
-  #resume {
+  .segments button {
+    padding: 0 10px;
+    font-size: 14px;
+  }
+  #resume,
+  .menuFoot :is(#quit, .leave) {
     min-height: 48px;
+    font-size: 16px;
+  }
+}
+/* Four choices need the whole width of a narrow phone. */
+@media (max-width: 480px) {
+  .row:has(.segments) {
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+  }
+  #options .row:has(.segments) {
+    padding-top: 8px;
+  }
+  .segments {
+    flex: 1 1 100%;
+  }
+  .segments button {
+    flex: 1 1 auto;
   }
 }
 @media (pointer: coarse) {

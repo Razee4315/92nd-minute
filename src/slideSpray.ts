@@ -1,6 +1,6 @@
-import { Color, InstancedMesh, MeshBasicMaterial, Object3D, TetrahedronGeometry } from 'three'
+import { BufferAttribute, Color, DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, MeshBasicMaterial, Object3D, PlaneGeometry, ShaderMaterial } from 'three'
 import type { Frame } from './matchView'
-import { burst, stirGround } from './powder'
+import { burst, powderLight, stirGround } from './powder'
 import { mobileGpu, scene, soil, weather } from './stage'
 import { rollTrail } from './weatherView'
 import { clamp, slideDuration } from './play'
@@ -12,7 +12,15 @@ const MAX_INSTANCES = 144
 const MAX_BURSTS = 8
 const MAX_PARTICLES_PER_BURST = 22
 
-const flecks = new InstancedMesh(new TetrahedronGeometry(), new MeshBasicMaterial(), MAX_INSTANCES)
+// A lump of earth. Some of its sides are darker than others, so that it is a crumb and not a flat scrap.
+const crumb = new IcosahedronGeometry(1)
+{
+  const at = crumb.getAttribute('position')
+  const shades = new Float32Array(at.count * 3)
+  for (let i = 0; i < at.count; i++) shades.fill([1.12, 0.7, 0.92, 0.6, 1][Math.floor(i / 3) % 5], i * 3, i * 3 + 3)
+  crumb.setAttribute('color', new BufferAttribute(shades, 3))
+}
+const flecks = new InstancedMesh(crumb, new MeshBasicMaterial({ vertexColors: true }), MAX_INSTANCES)
 const shard = new Object3D()
 flecks.frustumCulled = flecks.visible = false
 for (let i = 0; i < MAX_INSTANCES; i++) {
@@ -20,17 +28,66 @@ for (let i = 0; i < MAX_INSTANCES; i++) {
 }
 scene.add(flecks)
 
+// Dry earth smokes a little as well. Place, size, strength and turn of a puff all travel in its matrix.
+const MAX_DUST = mobileGpu ? 14 : 30
+const dust = new InstancedMesh(new PlaneGeometry(2, 2), new ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  uniforms: { light: powderLight },
+  vertexShader: `
+    varying vec2 vAt; varying float vAlpha; flat varying float vSeed;
+    void main() {
+      vec4 view = viewMatrix * vec4(instanceMatrix[3].xyz, 1.);
+      float size = instanceMatrix[0][0], turn = instanceMatrix[2][2], s = sin(turn), c = cos(turn);
+      view.xy += mat2(c, s, -s, c) * position.xy * size;
+      // Step towards the eye by the size, so a puff does not cut into the ground.
+      view.xyz *= 1. - min(.2, size / max(-view.z, .1));
+      vAt = position.xy; vSeed = turn * 17.; vAlpha = instanceMatrix[1][1] * smoothstep(.4, 1.2, -view.z);
+      gl_Position = projectionMatrix * view;
+    }`,
+  fragmentShader: `
+    uniform vec3 light;
+    varying vec2 vAt; varying float vAlpha; flat varying float vSeed;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1)) + vSeed) * 4375.5); }
+    float cloud(vec2 p) {
+      vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+      return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + 1.), f.x), f.y);
+    }
+    void main() {
+      float r = length(vAt);
+      if (r > 1.) discard;
+      float body = smoothstep(1., .05, r + (cloud(vAt * 2.6) - .5) * .8);
+      gl_FragColor = vec4(light * mix(vec3(.3, .215, .145), vec3(.47, .36, .255), smoothstep(-.8, .7, vAt.y)), body * vAlpha);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}), MAX_DUST)
+dust.name = 'Dust'
+dust.frustumCulled = dust.visible = false
+dust.renderOrder = 1
+dust.instanceMatrix.setUsage(DynamicDrawUsage)
+scene.add(dust)
+let puffs = 0
+function puff(x: number, y: number, z: number, size: number, strength: number, turn: number) {
+  if (puffs >= MAX_DUST || strength < 0.01) return
+  shard.rotation.set(0, 0, 0)
+  shard.position.set(x, y, z)
+  shard.scale.set(size, strength, turn)
+  shard.updateMatrix()
+  dust.setMatrixAt(puffs++, shard.matrix)
+}
+
 const reduced =
   typeof matchMedia === 'function'
     ? matchMedia('(prefers-reduced-motion: reduce)')
     : { matches: false }
 
-const clayColors = [0x9a6e4c, 0xd2aa7d, 0x795338, 0xb78e64].map(hex => new Color(hex))
+const clayColors = [0x5d4330, 0x7b5c43, 0x4a3527, 0x6c4f38].map(hex => new Color(hex))
 const slideColors = [
-  new Color(0x8ca756),
-  new Color(0x4f6d29),
-  new Color(0x795338),
-  new Color(0x2d4d23),
+  new Color(0x5b7a30),
+  new Color(0x3b5422),
+  new Color(0x4f3a28),
+  new Color(0x2b4320),
 ]
 const kickColors = [
   new Color(0x5d8d2a),
@@ -53,8 +110,8 @@ const netDewColors = [
 
 const snowColors = [0xf6f9fc, 0xdfe8f0, 0xffffff, 0xc4d2e0].map(hex => new Color(hex))
 // Mud or grass with every other fleck a drop of water.
-const wetGrass = [0x9fb4bf, 0x4f6d29, 0xc7d6de, 0x5b4a30].map(hex => new Color(hex))
-const wetClay = [0x9a9c98, 0x6d4d36, 0xb9c0c2, 0x57402f].map(hex => new Color(hex))
+const wetGrass = [0x8fa3ad, 0x3b5422, 0x3f3122, 0x4a3a28].map(hex => new Color(hex))
+const wetClay = [0x868b8b, 0x4f3a2b, 0x3d2e23, 0x5c4635].map(hex => new Color(hex))
 const groundColors = (dry: Color[]) =>
   weather.value === 'snow' ? snowColors
     : weather.value === 'rain' ? (soil.value ? wetClay : wetGrass)
@@ -71,6 +128,19 @@ const burstSpecs = Array.from({ length: MAX_PARTICLES_PER_BURST }, (_, i) => ({
   phase: rnd() * 6.2831,
   colorIdx: i % 4,
 }))
+
+// The bits a slide throws up: mostly grains, now and then a clod.
+const slideShards = mobileGpu ? 32 : 48
+const slideSpecs = Array.from({ length: slideShards }, (_, i) => ({
+  born: 0.05 + 0.34 * ((i * 0.618) % 1),
+  along: 0.3 + 2.4 * rnd(),
+  from: (rnd() - 0.5) * 0.3,
+  across: (rnd() - 0.5) * 3.2,
+  up: 0.7 + 1.7 * rnd(),
+  size: 0.0035 + 0.011 * rnd() ** 3,
+  spin: 6 + 12 * rnd(),
+}))
+const slidePuffs = mobileGpu ? 5 : 10
 
 type PooledBurst = {
   active: boolean
@@ -106,8 +176,8 @@ let nextBurstSlot = 0
 let lastFrameTime = -1
 
 /**
- * Trigger a pooled turf/dew spray burst reusing the existing instanced tetrahedra mesh
- * (zero new draw calls, zero heap allocations).
+ * Trigger a pooled turf/dew spray burst reusing the existing instanced crumbs
+ * (zero heap allocations).
  */
 export function emitTurfBurst(
   kind: TurfBurstKind,
@@ -162,7 +232,8 @@ export function clearTurfBursts() {
 // Recreate the same ballistic spray from the recorded pose during slow motion,
 // plus render any active pooled kick, sprint-cut, or wet-net dew bursts in the same single draw call.
 export function slideSpray(frame?: Frame) {
-  flecks.visible = false
+  flecks.visible = dust.visible = false
+  puffs = 0
   if (!frame) {
     clearTurfBursts()
     flecks.count = 0
@@ -176,23 +247,34 @@ export function slideSpray(frame?: Frame) {
   }
   let n = 0
   const slidePalette = groundColors(slideColors)
+  const dry = soil.value && weather.value === 'sunny'
 
   for (const p of frame.runners) {
     if (!p.slide || p.sentOff || n >= MAX_SLIDE_SHARDS) continue
     const x = Math.sin(p.heading),
       z = Math.cos(p.heading)
-    for (let j = 0; j < 48 && n < MAX_SLIDE_SHARDS; j++) {
-      const t = slideDuration - p.slide - 0.06 - (j % 9) * 0.026
-      const y = t * (1.65 + 1.24 * Math.sin(j * 47) - 4.905 * t)
+    const age = slideDuration - p.slide
+    for (let j = 0; j < slideShards && n < MAX_SLIDE_SHARDS; j++) {
+      const { born, along, from, across, up, size, spin } = slideSpecs[j]
+      const t = age - born
+      const y = t * (up - 4.905 * t)
       if (t <= 0 || y < 0) continue
-      const along = 0.42 - t * (3 + 2.3 * Math.sin(j))
-      const across = (0.27 + 2.5 * t) * Math.cos(j * 12)
-      shard.position.set(p.at.x + x * along - z * across, y + 0.02, p.at.z + z * along + x * across)
-      shard.rotation.set(j + t * 22, j * 2, -t * 19)
-      shard.scale.set(0.023, 0.012, 0.035 + 0.022 * Math.cos(j))
+      // It comes off the ground where he was then, and he slides on without it.
+      const far = 0.5 + along * t, wide = from + across * t
+      shard.position.set(p.at.x - p.vel.x * t + x * far - z * wide, y + size, p.at.z - p.vel.z * t + z * far + x * wide)
+      shard.rotation.set(j + t * spin, j * 2, -t * spin)
+      shard.scale.set(size, size * 0.68, size * 0.86)
       shard.updateMatrix()
       flecks.setColorAt(n, slidePalette[j % 4])
       flecks.setMatrixAt(n++, shard.matrix)
+    }
+    if (dry) for (let j = 0; j < slidePuffs; j++) {
+      const t = age - 0.06 - (0.32 * j) / slidePuffs, part = t / 0.42
+      if (t <= 0 || part >= 1) continue
+      const { from, across, along } = slideSpecs[j]
+      const far = 0.3 + 0.35 * along * t, wide = 1.4 * from + 0.25 * across * t
+      puff(p.at.x - p.vel.x * t + x * far - z * wide, 0.05 + 0.32 * t, p.at.z - p.vel.z * t + z * far + x * wide,
+        0.07 + 0.3 * Math.sqrt(part), 0.34 * (1 - part) * clamp(part / 0.12), j * 1.7 + t)
     }
   }
 
@@ -219,6 +301,12 @@ export function slideSpray(frame?: Frame) {
     const speedScale = (isNet ? 1.15 : isCut ? 0.72 : 1.05) * b.intensity
     const upScale = (isNet ? 0.62 : isCut ? 0.56 : 0.96) * b.intensity
 
+    if (dry && !isNet) for (let j = 0; j < 2; j++) {
+      const part = age / b.duration
+      puff(b.x + b.dirX * (0.1 + 0.5 * j) * speedScale * drag, 0.05 + 0.2 * age, b.z + b.dirZ * (0.1 + 0.5 * j) * speedScale * drag,
+        (0.05 + 0.2 * Math.sqrt(part)) * (0.6 + 0.4 * b.intensity), 0.26 * (1 - part) * clamp(part / 0.1), bi + j * 2.3 + age)
+    }
+
     for (let j = 0; j < b.count && n < MAX_INSTANCES; j++) {
       const spec = burstSpecs[(j + b.seedOffset) % MAX_PARTICLES_PER_BURST]
       const upVel = isNet ? (spec.up - 1.15) * upScale : spec.up * upScale
@@ -242,16 +330,13 @@ export function slideSpray(frame?: Frame) {
         // Fine glistening water-dew droplets off the wet night net.
         shard.scale.set(s * 0.62, s * 0.62, s * 0.85)
       } else if (isCut) {
-        // Low skidding turf blades & soil clods.
-        shard.scale.set(s * 0.82, s * 0.46, s * 1.68)
+        // Low skidding blades of turf, or crumbs of earth.
+        if (soil.value) shard.scale.set(s * 0.55, s * 0.4, s * 0.48)
+        else shard.scale.set(s * 0.3, s * 0.2, s * 1.3)
       } else {
-        // Crisp laced-kick grass flecks & dew specks.
-        const isDew = spec.colorIdx === 3
-        shard.scale.set(
-          s * (isDew ? 0.64 : 0.74),
-          s * (isDew ? 0.64 : 0.42),
-          s * (isDew ? 0.88 : 1.56),
-        )
+        // Bits of grass and drops of dew, or crumbs of earth.
+        const round = soil.value || spec.colorIdx === 3
+        shard.scale.set(s * (round ? 0.52 : 0.28), s * (round ? 0.42 : 0.2), s * (round ? 0.5 : 1.25))
       }
       shard.updateMatrix()
       flecks.setColorAt(n, palette[spec.colorIdx])
@@ -259,6 +344,9 @@ export function slideSpray(frame?: Frame) {
     }
   }
 
+  dust.count = puffs
+  dust.visible = puffs > 0
+  if (puffs > 0) dust.instanceMatrix.needsUpdate = true
   flecks.count = n
   flecks.visible = n > 0
   if (n > 0) {

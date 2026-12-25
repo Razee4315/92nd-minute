@@ -1,7 +1,7 @@
 import { Quaternion as Q, Vector3 as V } from 'three'
 import { blendPose, motionLibrary, rowSize, samplePose, type MotionClip } from './motionLibrary'
 import { loop01, wrapAngle } from './motionHelpers'
-import { leg, type Body } from './skeleton'
+import { leg, Neck, Pelvis, type Body } from './skeleton'
 
 // Walking and running. Captured strides are blended by speed and stretched to the distance the
 // player really covers; each boot is then held to the spot where it landed until it lifts off.
@@ -12,12 +12,16 @@ export const ease = (dt: number, tau: number) => (dt > 0 ? 1 - Math.exp(-dt / ta
 const ramp = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
 export const hash = (id: number, salt: number) => loop01(Math.sin(id * 12.9898 + salt * 78.233) * 43758.5453)
 
+/** Each stride at the speed it was captured at. */
 const nodes = [
-  { v: 1.2, names: ['walk_a', 'walk_b'] },
-  { v: 2.7, names: ['jog_a', 'jog_b'] },
-  { v: 4.2, names: ['run_a', 'run_b'] },
-  { v: 6.8, names: ['sprint_a', 'sprint_b'] },
+  { v: 1, names: ['walk_a', 'walk_b'] },
+  { v: 2.5, names: ['jog_a', 'jog_b'] },
+  { v: 3.4, names: ['run_a', 'run_b'] },
+  { v: 5.2, names: ['sprint_a', 'sprint_b'] },
 ]
+/** How far the trunk leans in a stride, in radians, and how high the ankle comes up behind him. */
+type Carriage = { lean: number; heel: number }
+const carriages = new WeakMap<MotionClip, Carriage>()
 // Metres covered by a full stride (two steps) at each speed, for a 1.82 m player.
 const strides = [
   [0, 0.7], [0.6, 0.95], [1.3, 1.4], [2.7, 2.08], [4.2, 2.86], [5.5, 3.32], [7, 3.72], [8.5, 4.05], [12, 4.6],
@@ -38,6 +42,8 @@ export type Step = {
   down: number
   pole: V
   toeBend: number
+  /** 1 while he stands on the toes of this boot with the heel up and they lie bent on the turf. */
+  curl: number
   age: number
 }
 type Boot = {
@@ -87,8 +93,14 @@ export class Gait {
   private resync = true
   private pull = 0
   private pullTo = 0
+  /** Lean and heel of the stride being played, and how much of it is a man pushing off. */
+  lean = 0
+  pushed = 0
+  private heel = 0.45
   private window: [number, number] = [-0.2, 0.2]
   private clipStride = 1.3
+  /** A goalkeeper, whose feet close and open but never pass each other. */
+  private square = false
 
   constructor(id: number) {
     const { live } = motionLibrary()
@@ -99,7 +111,7 @@ export class Gait {
     this.ready = live.ready
     this.stagger = (hash(id, 11) > 0.5 ? 1 : -1) * (0.02 + 0.05 * hash(id, 12))
     this.width = 0.115 + 0.035 * hash(id, 13)
-    const step = (): Step => ({ ankle: new V(), q: new Q(), down: 1, pole: new V(), toeBend: 0, age: 0 })
+    const step = (): Step => ({ ankle: new V(), q: new Q(), down: 1, pole: new V(), toeBend: 0, curl: 0, age: 0 })
     const boot = (): Boot => ({
       locked: false, lock: new V(), lockYaw: 0, off: new V(), offYaw: 0, shown: new V(), shownYaw: 0,
       step: 0, pace: 4, from: new V(), fromYaw: 0, lift: 0,
@@ -125,6 +137,24 @@ export class Gait {
       b.off.set(0, 0, 0)
       b.offYaw = 0
       b.shown.set(NaN, 0, 0)
+    }
+  }
+
+  /** Learns how each captured stride is carried. No two of the men who were captured run alike. */
+  study(body: Body) {
+    body.place(home.set(0, 0, 0), 0, 1)
+    for (const clip of [...this.picks, this.drive]) {
+      if (carriages.has(clip)) continue
+      let lean = 0
+      let heel = 0
+      for (let i = 0; i < clip.count; i++) {
+        body.load(samplePose(hold, clip, i))
+        const { y, z } = body.pos(Pelvis)
+        const neck = body.pos(Neck)
+        lean += Math.atan2(neck.z - z, neck.y - y) / clip.count
+        heel = Math.max(heel, body.pos(leg[0] + 2).y, body.pos(leg[1] + 2).y)
+      }
+      carriages.set(clip, { lean, heel })
     }
   }
 
@@ -166,7 +196,9 @@ export class Gait {
     else if (!this.standing && this.stand < 0.005) this.stand = 0
 
     const side = Math.abs(Math.sin(this.slant))
-    const reach = naturalStride(speed) * (1 - 0.42 * side) * (this.gear < 0 ? 0.72 : 1) * scale
+    // Side steps are short and quick. Only at a run is there room to cross over.
+    const quick = 0.13 * (1 - ramp((speed - 3.2) / 1.2)) + (this.square ? 0.05 : 0)
+    const reach = naturalStride(speed) * (1 - (0.42 + quick) * side) * (this.gear < 0 ? 0.72 : 1) * scale
     let rate = speed / reach
     if (follow) rate = 0.62 + 0.536 * Math.sqrt(speed)
     this.rate += (rate - this.rate) * ease(dt, 0.09)
@@ -198,11 +230,19 @@ export class Gait {
       this.window[0] = s0 + (b.stance[0] - s0) * u
       this.window[1] = s1 + (b.stance[1] - s1) * u
       this.clipStride = a.stride + (b.stride - a.stride) * u
+      const ca = carriages.get(a)!, cb = carriages.get(b)!
+      this.lean = ca.lean + (cb.lean - ca.lean) * u
+      this.heel = ca.heel + (cb.heel - ca.heel) * u
+      this.pushed = 0
       if (u > 0.01 && u < 0.99) blendPose(row, samplePose(hold, b, loop01(phase) * b.count), u)
       const w = push * ramp((speed - 1.2) / 1.6) * (1 - ramp((speed - 5.2) / 2))
       if (w > 0.02) {
         blendPose(row, samplePose(hold, this.drive, loop01(phase) * this.drive.count), w)
         this.clipStride += (this.drive.stride - this.clipStride) * w
+        const c = carriages.get(this.drive)!
+        this.lean += (c.lean - this.lean) * w
+        this.heel += (c.heel - this.heel) * w
+        this.pushed = w
       }
     }
   }
@@ -220,7 +260,8 @@ export class Gait {
 
   private settle() {
     for (const b of this.boots) {
-      if (b.locked) continue
+      // Just put on his spot, he has no step to finish: from nowhere the boots, and the legs with them, would be lost.
+      if (b.locked || Number.isNaN(b.shown.x)) continue
       b.step = 0.35
       b.pace = 5
       b.from.copy(b.shown)
@@ -237,8 +278,13 @@ export class Gait {
     }
   }
 
+  /** Is this boot on its spot on the ground? */
+  holds(j: number) {
+    return this.boots[j].locked
+  }
+
   /** An action has moved this boot: carry on from there when the stride takes it back. */
-  adopt(j: number, ankle: V, q: Q, toeOffset: V, scale: number) {
+  adopt(j: number, ankle: V, q: Q, toeOffset: V, scale: number, low: number) {
     const b = this.boots[j]
     rel.copy(toeOffset).multiplyScalar(scale).applyQuaternion(q)
     const x = ankle.x + rel.x
@@ -248,22 +294,32 @@ export class Gait {
     b.shown.set(x, 0, z)
     b.locked = false
     if (!this.standing) return
+    const up2 = Math.max(0, ankle.y - low)
+    // Down already, it stays where it is until it is that foot's turn. Two boots never leave together.
+    if (up2 < 0.012) {
+      b.locked = true
+      b.lock.copy(b.shown)
+      b.lockYaw = b.shownYaw
+      b.step = 0
+      return
+    }
     b.step = 1e-3
     b.pace = 4.4
     b.from.copy(b.shown)
     b.fromYaw = b.shownYaw
-    b.lift = Math.max(0, ankle.y)
+    b.lift = up2
   }
 
   /**
    * Work out where both boots belong. `body` holds the plain stride pose; `shift` moves the feet
-   * out from under a leaning player.
+   * out from under a leaning player. `square` keeps a goalkeeper's feet from ever crossing.
    */
   feet(
     body: Body, dt: number, speed: number, at: V, dir: V, left: V, heading: number, travel: V,
     scale: number, restFoot: Q[], restToe: V[], level: number, support: V[][],
-    shift: V, ground: number, spread: number, alert: number, twist: number,
+    shift: V, ground: number, spread: number, alert: number, twist: number, square = false,
   ) {
+    this.square = square
     const resync = this.resync
     this.resync = false
     const stretch = speed / Math.max(0.2, this.rate) / (this.clipStride * scale)
@@ -273,6 +329,13 @@ export class Gait {
     const s0 = Math.max(other[0], -0.4 * half)
     const s1 = Math.min(other[1], 0.52 * half)
     const strafe = Math.abs(Math.sin(this.slant))
+    // At a run the heel comes up to the knee behind him, and at a sprint nearly to the shorts.
+    const onward = this.gear > 0 ? (1 - this.stand) * (1 - strafe) * (square ? 0.4 : 1) : 0
+    const kickUp = onward * Math.max(0, 0.36 + 0.15 * ramp((speed - 2.5) / 2.7) + 0.1 * ramp((speed - 5.4) / 2.8) - this.heel)
+    const drives = 0.07 * onward * ramp((speed - 4.6) / 3)
+    const across = travel.dot(left)
+    const sideways = ramp((Math.abs(across) - 0.3) / 0.4)
+    const shuffle = sideways * (1 - ramp((speed - (square ? 4.4 : 3.3)) / 1.1))
     if (this.standing) this.restless -= dt
     const fidget = this.standing && this.restless < 0 && speed < 0.12
     if (fidget) this.restless = 5 + 6 * hash(this.seed * 97, Math.floor(at.x + at.z + this.phase * 7))
@@ -299,7 +362,7 @@ export class Gait {
         let run = fwd * stretch
         const most = 0.62 * scale
         if (Math.abs(run) > most * 0.7) run = Math.sign(run) * (most * 0.7 + most * 0.3 * Math.tanh((Math.abs(run) - most * 0.7) / (most * 0.3)))
-        const wide = lat + side * (spread + 0.075 * strafe) * scale
+        const wide = lat + side * (spread + (0.075 + 0.05 * ramp(speed / 3)) * strafe) * scale
         toe.copy(at).addScaledVector(left, wide)
           .addScaledVector(travel, run * this.gear)
         o.q.copy(body.rot(foot))
@@ -308,10 +371,17 @@ export class Gait {
           o.q.premultiply(spin)
           rel.applyQuaternion(spin)
         }
-        down = ramp((age - s0 + 0.03) / 0.06) * (1 - ramp((age - s1 + 0.01) / 0.07))
+        down = ramp((age - s0 + 0.012) / 0.05) * (1 - ramp((age - s1 + 0.01) / 0.07))
         // Carry the swinging boot clear of the turf.
         const swing = loop01(age - s1) / (1 - s1 + s0)
-        if (swing < 1) clear = Math.min(1, swing / 0.2, (1 - swing) / 0.24)
+        if (swing < 1) {
+          clear = Math.min(1, swing / 0.2, (1 - swing) / 0.24)
+          const fold = 1 - Math.min(1, Math.abs(swing - 0.36) / 0.34)
+          const drive = 1 - Math.min(1, Math.abs(swing - 0.66) / 0.3)
+          const up2 = ramp(fold), on = ramp(drive)
+          ankleY += (kickUp * up2 + drives * on) * scale
+          toe.addScaledVector(travel, 0.55 * kickUp * up2 * scale)
+        }
       }
       const w = 0.5 * alert
       const out = (this.width + 0.05 * w + spread) * scale
@@ -328,8 +398,14 @@ export class Gait {
         rel.lerp(home, this.stand)
       }
       if (this.standing) yaw = homeYaw
+      // Set for a shot but still drifting, he puts each boot down ahead of him.
+      if (this.standing && speed > 0.6) toe.addScaledVector(travel, 0.12 * (speed - 0.6) * scale)
       toe.add(shift)
       toe.y = 0
+      // The leading leg of a side step lets go before the body has gone right over it.
+      const early = shuffle > 0.01 && !this.standing && !Number.isNaN(b.shown.x)
+        ? shuffle * ramp((0.04 - (side * ((b.shown.x - at.x) * left.x + (b.shown.z - at.z) * left.z)) / scale) / 0.12) : 0
+      down *= 1 - early
       if (Number.isNaN(b.shown.x)) {
         b.shown.copy(toe)
         b.shownYaw = yaw
@@ -375,9 +451,12 @@ export class Gait {
           const urge = miss / 0.13 + twisted / 0.5 + (fidget && j === (this.seed > 0.5 ? 1 : 0) ? 0.5 : 0)
           const mateUrge = mate.locked
             ? Math.hypot(mate.lock.x - at.x, mate.lock.z - at.z) / scale / 0.2 : 0
-          if (mate.step === 0 && urge > 1 && urge * 1.6 > mateUrge * 0.4) {
+          // On the move it is always the boot left behind that goes.
+          const behind = speed < 0.6 || !mate.locked ||
+            Math.hypot(b.lock.x - at.x, b.lock.z - at.z) >= Math.hypot(mate.lock.x - at.x, mate.lock.z - at.z)
+          if (mate.step === 0 && urge > 1 && behind && urge * 1.6 > mateUrge * 0.4) {
             b.step = 1e-3
-            b.pace = 1 / (0.31 - 0.13 * ramp((urge - 1) / 2))
+            b.pace = 1 / (0.31 - 0.13 * ramp((urge - 1) / 2) - 0.05 * ramp((speed - 0.6) / 1.2))
             b.from.copy(b.shown)
             b.fromYaw = b.shownYaw
             b.lift = 0
@@ -387,7 +466,7 @@ export class Gait {
         b.off.subVectors(b.shown, toe)
         b.offYaw = wrapAngle(b.shownYaw - yaw)
       } else {
-        const carries = age > s0 && age < s1 && free < 0.3 && ground < 0.02
+        const carries = age > s0 && age < s1 && free < 0.3 && ground < 0.02 && early < 0.5
         if (carries) {
           if (!b.locked) {
             b.locked = true
@@ -412,6 +491,7 @@ export class Gait {
           const keep = free > 0.3 ? 1 : 1 - ease(dt, 0.06)
           b.off.multiplyScalar(keep)
           b.offYaw *= keep
+          if (sideways > 0.01 && free < 0.3) this.apart(j, side, dir, left, shuffle, sideways - shuffle, Math.sign(across), scale)
         }
         b.shown.copy(toe).add(b.off)
         b.shownYaw = yaw + b.offYaw
@@ -435,6 +515,28 @@ export class Gait {
       if (Math.abs(footYaw + b.offYaw * 0.5) > 1e-3) o.pole.applyQuaternion(spin.setFromAxisAngle(up, footYaw + b.offYaw * 0.5))
       if (this.stand > 0) o.pole.lerp(home.set(Math.sin(b.shownYaw), 0, Math.cos(b.shownYaw)), this.stand)
     }
+  }
+
+  /**
+   * Keep a swinging boot off the leg it passes. In a side step it closes up to the other boot and
+   * stops there; at a run it may cross, the trailing leg in front and the leading one behind.
+   */
+  private apart(j: number, side: number, dir: V, left: V, shuffle: number, cross: number, way: number, scale: number) {
+    const b = this.boots[j]
+    if (Number.isNaN(this.boots[1 - j].shown.x)) return
+    // Ankle to ankle: that is where the shins meet.
+    const mate = this.steps[1 - j].ankle
+    const x = toe.x + rel.x + b.off.x - mate.x
+    const z = toe.z + rel.z + b.off.z - mate.z
+    const gap = side * (x * left.x + z * left.z)
+    const ahead = x * dir.x + z * dir.z
+    const room = (this.square ? 0.21 : 0.17) * scale * (1 - 0.4 * ramp(Math.abs(ahead) / (0.35 * scale)))
+    if (gap < room) b.off.addScaledVector(left, side * (room - gap) * shuffle)
+    if (cross < 0.01) return
+    const clear = 0.2 * scale * cross * Math.max(0, Math.min(1, (0.24 * scale - gap) / (0.2 * scale)))
+    if (Math.abs(ahead) >= clear) return
+    const front = Math.abs(ahead) > 0.04 * scale ? Math.sign(ahead) : side === way ? -1 : 1
+    b.off.addScaledVector(dir, front * clear - ahead)
   }
 }
 

@@ -1,5 +1,16 @@
 export type KitStyle = 'stripes' | 'piping' | 'sash' | 'hoops' | 'yoke' | 'chevron'
 
+/** How a club likes to play. Everything but the shape runs from 0 to 1, and 0.5 is ordinary. */
+export type ClubStyle = {
+  shape: '4-3-3' | '4-4-2' | '3-5-2'
+  /** How high they defend and how hard they go after the ball. */
+  press: number
+  /** Forward early, or through midfield. */
+  direct: number
+  width: number
+  patience: number
+}
+
 export type Team = {
   name: string
   code: string
@@ -13,6 +24,7 @@ export type Team = {
   tagline: string
   keeperPrimary: string
   keeperSecondary: string
+  style: ClubStyle
 }
 
 // The order also selects the shirt pattern in the athlete material.
@@ -29,6 +41,7 @@ export const teams: Team[] = [
     tagline: 'The White Horses',
     keeperPrimary: '#3f86c4',
     keeperSecondary: '#14201c',
+    style: { shape: '4-3-3', press: 0.55, direct: 0.8, width: 0.8, patience: 0.35 },
   },
   {
     name: 'Shigar',
@@ -42,6 +55,7 @@ export const teams: Team[] = [
     tagline: 'The Fort Men',
     keeperPrimary: '#f2792b',
     keeperSecondary: '#14201c',
+    style: { shape: '4-4-2', press: 0.2, direct: 0.4, width: 0.45, patience: 0.85 },
   },
   {
     name: 'Khaplu',
@@ -55,6 +69,7 @@ export const teams: Team[] = [
     tagline: 'The River Men',
     keeperPrimary: '#e0467c',
     keeperSecondary: '#14201c',
+    style: { shape: '4-3-3', press: 0.5, direct: 0.2, width: 0.25, patience: 0.75 },
   },
   {
     name: 'Hunza',
@@ -68,6 +83,7 @@ export const teams: Team[] = [
     tagline: 'The Peaks',
     keeperPrimary: '#7a4fa3',
     keeperSecondary: '#14201c',
+    style: { shape: '4-3-3', press: 0.95, direct: 0.55, width: 0.55, patience: 0.4 },
   },
   {
     name: 'Olding',
@@ -81,6 +97,7 @@ export const teams: Team[] = [
     tagline: 'The Riders',
     keeperPrimary: '#3e9c5c',
     keeperSecondary: '#14201c',
+    style: { shape: '3-5-2', press: 0.25, direct: 0.95, width: 0.5, patience: 0.2 },
   },
   {
     name: 'Sundus',
@@ -94,5 +111,6 @@ export const teams: Team[] = [
     tagline: 'The Markhors',
     keeperPrimary: '#2ec4b0',
     keeperSecondary: '#14201c',
+    style: { shape: '4-4-2', press: 0.45, direct: 0.5, width: 0.95, patience: 0.5 },
   },
 ]

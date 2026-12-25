@@ -1555,8 +1555,9 @@ export function fullLengthTackleCheck(
  * - On whipped box crosses, floats target slightly past the attacker's feet so the descending arc
  *   intersects at authentic head height (1.5-2.0m), enabling genuine aerial headers!
  * - On hurried/long flank balls and switches, allows occasional overshoots over the touchline (~20-32 throw-ins/match).
+ * `scale` widens or narrows it for shorter matches, by the level and the passer's technique.
  */
-export function fullLengthPassScatter(
+export function passScatter(
   passer: AIPlayer,
   receiver: AIPlayer,
   to: V,
@@ -1564,6 +1565,7 @@ export function fullLengthPassScatter(
   players: AIPlayer[],
   time: number,
   variation: number,
+  scale = 1,
 ): void {
   const dist = gap(passer.pos, to)
   if (dist < 4.5) return
@@ -1581,8 +1583,15 @@ export function fullLengthPassScatter(
     }
     const nx = bellNoise(passer.pos.x, time * 3.1, variation, receiver.i * 1.7 + 2.1)
     const nz = bellNoise(passer.pos.z, time * 4.3, variation, receiver.i * 2.9 + 8.5)
-    to.x = cap(to.x + nx * 0.55, 2.5, 102.5)
-    to.z = cap(to.z + nz * 0.55, -18, 18)
+    // Exactly 1 is the ninety-minute match, which has all the time it needs.
+    if (scale === 1) {
+      to.x = cap(to.x + nx * 0.55, 2.5, 102.5)
+      to.z = cap(to.z + nz * 0.55, -18, 18)
+      return
+    }
+    // Shorter matches have fewer crosses, so what goes wrong with one has to show: behind, or over everybody.
+    to.x = cap(to.x + nx * 1.3 * scale, 0.5, 104.5)
+    to.z = cap(to.z + nz * 1.5 * scale, -26, 26)
     return
   }
 
@@ -1595,8 +1604,8 @@ export function fullLengthPassScatter(
   const pressErr = cap((2.4 - pressure) / 1.8, 0, 1.2) * 0.48
   const distErr = Math.max(0, dist - 18) * (action === 'lob' ? 0.048 : action === 'through' ? 0.032 : 0.012)
   const fatigueErr = (1 - smooth(passer.energy / 0.45)) * 0.22
-  const sigma = pressErr + distErr + fatigueErr
-  if (sigma < 0.14) return
+  const sigma = (pressErr + distErr + fatigueErr) * scale
+  if (sigma < (scale === 1 ? 0.14 : 0.08)) return
 
   const nx = bellNoise(passer.pos.x, time * 3.1, variation, receiver.i * 1.7 + 2.1)
   const nz = bellNoise(passer.pos.z, time * 4.3, variation, receiver.i * 2.9 + 8.5)
@@ -1605,7 +1614,10 @@ export function fullLengthPassScatter(
   const flankSide = Math.sign(to.z || passer.pos.z || 1)
   const nearFlank = Math.abs(to.z) > 20 || Math.abs(passer.pos.z) > 23
   const overhitRoll = hash01(time * 4.7, passer.i * 3.9, variation, receiver.i * 7.1)
-  if (nearFlank && (pressErr > 0.2 || action === 'lob' || dist > 20) && overhitRoll < 0.045) {
+  // A short match would hardly see a throw-in at that rate. Cleared in a hurry it often goes out.
+  const ownGoal = Math.min(passer.pos.x, 105 - passer.pos.x) < 32 && Math.abs(to.x - passer.pos.x) > 18 && action === 'lob'
+  const odds = scale === 1 ? 0.045 : ownGoal && pressErr > 0.1 ? 0.45 : 0.21
+  if (nearFlank && (pressErr > 0.2 || action === 'lob' || dist > 20) && overhitRoll < odds) {
     to.z = flankSide * (35.4 + hash01(time * 2.1, passer.i, variation, 99.1) * 2.0)
     return
   }
@@ -1642,3 +1654,5 @@ export function fullLengthHeaderAim(
   const targetH = cap(1.28 + heightNoise * 0.8 * pressMul, 0.25, 3.3)
   return { aimZ, targetH }
 }
+
+export { passScatter as fullLengthPassScatter }

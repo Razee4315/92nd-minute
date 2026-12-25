@@ -20,6 +20,19 @@ export const gloveHeight = (height: number, dive: number) => {
 /** Gloves meet the ball this far in front of the feet. */
 export const gloveAhead = 0.3
 
+/** Seconds from the save until he stands again: half a second after a block, one and a half after a full dive. */
+export const riseSeconds = (reach: number) => 0.5 + smooth((Math.abs(reach) - 0.2) / 0.6)
+/** Seconds of that he spends coming down and lying there before he starts to get up. */
+export const downSeconds = (reach: number) => 0.62 * smooth((Math.abs(reach) - 0.25) / 0.35)
+/** How far up he is again, 0 to 1, when `recovery` runs from 0 to 1. The match and the picture share it. */
+export const riseAt = (reach: number, recovery: number) => {
+  const whole = riseSeconds(reach), down = downSeconds(reach)
+  return smooth((recovery * whole - down) / (whole - down))
+}
+
+const dives = ['save_low', 'save_mid', 'save_high']
+const others = dives.map((name) => name + '_b')
+
 type Reach = { hands: V; head: V }
 let measured: MotionLibrary | undefined
 const reaches = new WeakMap<MotionClip, Reach>()
@@ -32,7 +45,7 @@ export function measure(body: Body) {
   if (measured === library) return
   measured = library
   body.place(zero, 0, 1)
-  for (const name of ['save_low', 'save_mid', 'save_high', 'header_jump', 'header_stand']) {
+  for (const name of [...dives, ...others, 'header_jump', 'header_stand']) {
     const clip = library.live[name]
     if (!clip) continue
     samplePose(probe, clip, clip.contact)
@@ -44,7 +57,6 @@ export function measure(body: Body) {
   }
 }
 
-const dives = ['save_low', 'save_mid', 'save_high']
 export class Captured {
   /** The pose laid down so far, and how much of the upper body and legs it takes. */
   readonly row = new Float32Array(rowSize)
@@ -81,6 +93,14 @@ export class Captured {
     this.legs = 1 - (1 - this.legs) * (1 - legs)
     this.head = 1 - (1 - this.head) * (1 - head)
   }
+  /** Lay a pose that was not captured over the hips, the trunk and the arms. The legs find their own way. */
+  put(pose: Float32Array, w: number) {
+    if (w <= 0.002) return
+    const all = 1 - (1 - this.body) * (1 - w)
+    if (this.body <= 0) this.row.set(pose)
+    else blendPose(this.row, pose, w / all, 0, 14)
+    this.body = all
+  }
   /** Turn what has been laid down into another clip, by `u`, without taking any more of the body. */
   into(name: string, seconds: number, u: number, mirror: boolean) {
     const clip = motionLibrary().live[name]
@@ -101,6 +121,13 @@ export class Captured {
     const clip = motionLibrary().live[name]
     return (clip && reaches.get(clip)?.head.y) ?? 0
   }
+  /** Height of the hips in a clip at `seconds` from its contact, for a body of standard height. */
+  hipsAt(name: string, seconds: number) {
+    const clip = motionLibrary().live[name]
+    if (!clip) return 0
+    const f = MathUtils.clamp(clip.contact + seconds * clip.fps, 0, clip.count - 1), i = Math.min(clip.count - 2, Math.floor(f))
+    return MathUtils.lerp(clip.data[i * rowSize + 1], clip.data[(i + 1) * rowSize + 1], f - i)
+  }
   /** Hold the shares down: a cue that starts in full still takes a few frames to arrive. */
   ease(body: number, legs: number) {
     this.diving *= this.body > 0 ? Math.min(1, body / this.body) : 1
@@ -109,14 +136,14 @@ export class Captured {
   }
   /**
    * A dive with the gloves at `height`, mixed from the captured heights on either side of it.
-   * Returns how far the hands get from the hips' own line, before any shift.
+   * `other` plays the second take. Returns how far the hands get from the hips' own line, before any shift.
    */
-  dive(seconds: number, height: number, w: number, mirror: boolean) {
+  dive(seconds: number, height: number, w: number, mirror: boolean, other = false, legs = w) {
     const { live } = motionLibrary()
     let under: MotionClip | undefined
     let over: MotionClip | undefined
     for (let i = 0; i < 3; i++) {
-      const clip = live[dives[i]]
+      const clip = (other && live[others[i]]) || live[dives[i]]
       const at = clip && reaches.get(clip)
       if (!at) continue
       if (!under || at.hands.y <= height) under = clip
@@ -125,7 +152,7 @@ export class Captured {
     if (!under || w <= 0.002) return 0
     this.diving = w
     const a = reaches.get(under)!
-    this.over(under, seconds, w, mirror, w, w)
+    this.over(under, seconds, w, mirror, legs, w)
     if (!over || over === under) return a.hands.x
     const b = reaches.get(over)!
     const u = MathUtils.clamp((height - a.hands.y) / Math.max(0.05, b.hands.y - a.hands.y), 0, 1)

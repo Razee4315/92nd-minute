@@ -114,6 +114,44 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  windows:
+    name: Windows installer
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - run: npm run windows
+      - name: Start the packaged game once
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem src-tauri/target/release -Filter *.exe | Select-Object -First 1
+          $game = Start-Process $exe.FullName -PassThru
+          Start-Sleep 12
+          if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
+          Stop-Process -Id $game.Id
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 92nd-Minute-Windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          compression-level: 0
+          if-no-files-found: error
+
   emulator:
     name: Launch the packaged game on Android
     needs: android

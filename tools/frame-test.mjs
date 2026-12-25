@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 
 // Opt-in benchmark. This probes Chrome's measured rendered frame intervals,
 // including the GPU, without a fixture in the shipped JavaScript.
 const browser = await chromium.launch({
   channel: 'chrome',
-  args: ['--enable-gpu','--use-angle=d3d11','--enable-precise-memory-info'],
+  args: [...gpu, '--enable-precise-memory-info'],
 })
 try {
   const p = await browser.newPage({
@@ -26,9 +28,9 @@ try {
   await p.goto(process.env.MATCH_URL ?? 'http://localhost:4339/')
   await p.locator('#playMatch').click()
   const ground = process.env.MATCH_GROUND ?? 'night'
-  await p.locator('#ground').selectOption(ground)
-  await p.locator('#weather').selectOption(process.env.MATCH_WEATHER ?? 'sunny')
-  await p.locator('#duration').selectOption('2')
+  await choose(p, 'ground', ground)
+  await choose(p, 'weather', process.env.MATCH_WEATHER ?? 'sunny')
+  await choose(p, 'duration', '2')
   await p.locator('#next').click()
   await p.locator('#start').click()
   await p.locator('#pause').waitFor({timeout: 60000})
@@ -36,6 +38,10 @@ try {
   await p.waitForFunction(() => getFixture().phase === 'play', null, {timeout:60000})
   const seconds = Number(process.env.SAMPLE_SECONDS ?? 15)
   assert.ok(Number.isFinite(seconds) && seconds >= 1)
+  // Script time tells the processor's share from the graphics chip's.
+  const cdp = await p.context().newCDPSession(p)
+  await cdp.send('Performance.enable')
+  const script = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'ScriptDuration').value
   const tiers = (process.env.GRAPHICS_TIERS ?? '0,1,2').split(',')
   for (const tier of tiers) {
     assert.ok(['0','1','2','-1'].includes(tier))
@@ -45,6 +51,12 @@ try {
       select.dispatchEvent(new Event('change'))
     }, tier)
     await p.waitForTimeout(2500)
+    if (process.env.PROFILE) {
+      await cdp.send('Profiler.enable')
+      await cdp.send('Profiler.setSamplingInterval', { interval: 200 })
+      await cdp.send('Profiler.start')
+    }
+    const scriptBefore = await script()
     const sample = await p.evaluate(async seconds => {
       const { renderer } = await import('/src/stage.ts')
       const info = renderer.info
@@ -84,7 +96,16 @@ try {
         contextLost:renderer.getContext().isContextLost(),
       }
     }, seconds)
+    sample.scriptMs = +(((await script()) - scriptBefore) * 1000 / sample.frames).toFixed(2)
     console.log(JSON.stringify({ground,tier,seconds,...sample}))
+    if (process.env.PROFILE) {
+      // Where the processor's time goes: each function's own share, in microseconds a frame.
+      const { profile } = await cdp.send('Profiler.stop')
+      const own = new Map()
+      const names = new Map(profile.nodes.map((n) => [n.id, n.callFrame.functionName + ' ' + n.callFrame.url.split('/').pop().split('?')[0] + ':' + (n.callFrame.lineNumber + 1)]))
+      profile.samples.forEach((id, i) => own.set(names.get(id), (own.get(names.get(id)) ?? 0) + profile.timeDeltas[i]))
+      for (const [name, us] of [...own].sort((a, b) => b[1] - a[1]).slice(0, 45)) console.log('PROFILE', Math.round(us / sample.frames), name)
+    }
     assert.equal(sample.contextLost,false)
     assert.ok(sample.frames > 1)
     assert.deepEqual(errors, [])

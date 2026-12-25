@@ -39,8 +39,24 @@ export function hasGamepad() {
   )
 }
 
+let activePad: Gamepad | null = null
+/** Shakes the controller in the player's hands. Strengths 0 to 1: the heavy motor, then the light one. */
+export function rumble(strong: number, weak: number, ms: number) {
+  try {
+    const shake = activePad?.vibrationActuator?.playEffect('dual-rumble', {
+      duration: ms, strongMagnitude: strong, weakMagnitude: weak,
+    })
+    // Some controllers say no a moment later. It is only a shake.
+    shake?.catch(() => {})
+  } catch {
+    /* No motors in this one. */
+  }
+}
+
 export type PadState = {
   readonly connected: boolean
+  /** Is any button down? */
+  readonly any: boolean
   readonly forward: number
   readonly right: number
   readonly sprint: boolean
@@ -51,6 +67,7 @@ export type PadState = {
 const falseFn = () => false
 const NEUTRAL: PadState = Object.freeze({
   connected: false,
+  any: false,
   forward: 0,
   right: 0,
   sprint: false,
@@ -60,6 +77,7 @@ const NEUTRAL: PadState = Object.freeze({
 
 const active = {
   connected: false,
+  any: false,
   forward: 0,
   right: 0,
   sprint: false,
@@ -89,12 +107,13 @@ export function controller(): PadState {
       }
     }
   }
+  activePad = pad
   const tmp = prev
   prev = curr
   curr = tmp
   if (!pad) {
     curr.fill(0)
-    active.connected = false
+    active.connected = active.any = false
     active.forward = 0
     active.right = 0
     active.sprint = false
@@ -105,6 +124,7 @@ export function controller(): PadState {
   for (let i = 0; i < len; i++) curr[i] = buttons[i]?.pressed ? 1 : 0
   for (let i = len; i < BUTTONS; i++) curr[i] = 0
   active.connected = true
+  active.any = curr.includes(1)
   active.forward = -stick(pad, 1) + curr[12] - curr[13]
   active.right = stick(pad, 0) + curr[15] - curr[14]
   active.sprint = curr[7] !== 0

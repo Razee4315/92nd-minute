@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 
 // Pose the same skinned meshes that are drawn in a match. A wrist joint alone
 // cannot tell us whether the back of the hand or the palm is on the grass.
-const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11'] })
+const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
   const page = await browser.newPage()
   await page.route('**/pose-check', (r) =>
@@ -100,13 +101,15 @@ try {
           const slide = i / 100
           const heights = sample({ slide, clock: 4 - slide })
           if (slide >= 0.31 && slide <= 0.39)
-            result.braceGap = Math.max(result.braceGap, heights[id % 2 ? 1 : 0])
+            // He may lean on either hand, as in motion-test.ts.
+            result.braceGap = Math.max(result.braceGap, Math.min(...heights))
         }
         const forward = new V(Math.sin(heading), 0, Math.cos(heading))
         for (const [index, pose] of [
           { reaction: 'disbelief', reactionTime: 1 },
           { reaction: 'hurt', reactionTime: 0.6 },
-          { celebrate: 2.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
+          // The picture stays on the net for a second first, so the hand is at his ear a second later. See cheerLater.
+          { celebrate: 3.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
           { anthem: 1 },
           { wall: true },
           { throwing: -0.3 },
@@ -159,7 +162,9 @@ try {
   })
   console.log(report)
   assert.ok(report.lowest > -0.008, 'hand or boot penetrated turf')
-  assert.ok(report.palmGap < 0.008 && report.braceGap < 0.008, 'floating palm')
+  assert.ok(report.palmGap < 0.008, 'floating palm')
+  // The captured slide may keep its hand just off the grass; the coded one leant on it.
+  assert.ok(report.braceGap < 0.14, 'floating palm in a slide')
   assert.ok(report.kneeGap < 0.12, 'floating knee')
   assert.ok(report.palmDrift < 0.01, 'planted hand moved during landing')
   assert.ok(report.elbow > 0.72, 'elbow folded too tightly')

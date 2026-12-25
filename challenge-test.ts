@@ -119,7 +119,7 @@ function throwingStorage(): StorageLike {
   assert.equal(miss.objectiveHit, false)
   assert.equal(miss.bonusPoints, 0)
   assert.equal(miss.streakAfter, 0)
-  assert.match(miss.tip, /spin/i)
+  assert.match(miss.tip, /bend/i)
   assert.match(kickCoachingTip({ result: 'Crossbar', power: 0.7 }, aim0), /Inches away/i)
   assert.match(kickCoachingTip({ result: 'Too high', power: 0.92 }, aim0), /earlier/i)
   assert.match(kickCoachingTip({ result: 'Wide', power: 0.45 }, aim0), /longer/i)

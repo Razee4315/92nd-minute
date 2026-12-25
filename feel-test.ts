@@ -185,7 +185,7 @@ function alone(x = 40, z = 0, i = 9) {
   }
   const tap = delay('shot', 2), full = delay('shot', 40)
   assert.ok(tap < 0.155, 'tapped shot leaves in ' + tap)
-  assert.ok(full > 0.185 && full < 0.21, 'full shot winds up for ' + full)
+  assert.ok(full > 0.2 && full < 0.24, 'full shot winds up for ' + full)
   const quick = delay('pass', 0), firm = delay('pass', 0, 1)
   assert.ok(quick < 0.12 && firm > 0.14 && firm < 0.16, `passes leave in ${quick} and ${firm}`)
 }

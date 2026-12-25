@@ -1,8 +1,8 @@
 import * as T from 'three'
 import { livingGlsl, livingUniforms, peopleAcross, peopleRows, personCard, Row } from './livingCrowd'
 import { flat, has, slot } from './looks'
-import { air, airGlsl, lateTexture, makeRandom, worldFile } from './skarduKit'
-import { mobileGpu } from './stage'
+import { air, airGlsl, lateTexture, makeRandom, outlineGlsl, softCutout, worldFile } from './skarduKit'
+import { mobileGpu, softEdges } from './stage'
 import { stadiumUniforms } from './stadiumAtmosphere'
 
 // Every spectator is one camera-facing quad from a photographic atlas. The
@@ -33,10 +33,12 @@ export const localPeople = slot('world/people-local.webp', true, flat(0, 0, 0, 0
 let material: T.ShaderMaterial | undefined
 function crowdMaterial() {
   return (material ??= new T.ShaderMaterial({
+    ...softCutout(),
     side: T.DoubleSide,
     defines: posed() ? { POSED: 1 } : {},
     uniforms: {
       ...air,
+      softEdges,
       ...livingUniforms,
       roar: stadiumUniforms.roar,
       surge: stadiumUniforms.surge,
@@ -102,7 +104,8 @@ function crowdMaterial() {
         float sway = motion * (2. * living(corner.y, phase, nerve, spot.xz, right.xz, up) + up * sin(beat * .5) * .07 * corner.y);
         // Lean back a little so high cameras never see a flattened crowd.
         vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-        vec3 lean = normalize(mix(vec3(0., 1., 0.), camUp, .42));
+        // A man sitting on a wall stays upright: leaning back, his shins would go into it and leave the shoes behind.
+        vec3 lean = normalize(mix(vec3(0., 1., 0.), camUp, .42 * (1. - perched * (1. - up))));
         // Nobody may stand in front of a lens that sits inside the crowd.
         float clear = step(3.2, length(cameraPosition - spot.xyz - vec3(0., 1., 0.)));
         vec3 p = feet + (right * (corner.x + sway) * tall * .5 + lean * corner.y * tall + vec3(0., lift, 0.)) * clear;
@@ -123,13 +126,14 @@ function crowdMaterial() {
       uniform sampler2D people;
       varying vec2 vUv; varying vec3 vLight; varying float vAway, vRise;
       ${airGlsl}
+      ${outlineGlsl}
       void main() {
         vec4 c = texture2D(people, vUv);
         // Small mips lose coverage, so far figures would thin out without this.
-        if (c.a * (1. + min(vAway, 140.) * .006) < .5) discard;
+        float a = outline(c.a * (1. + min(vAway, 140.) * .006));
         // Rows shade each other from the waist down.
         vec3 color = c.rgb * vLight * mix(.42, 1., smoothstep(0., .62, vRise));
-        gl_FragColor = vec4(throughAir(color, vAway), 1.);
+        gl_FragColor = vec4(throughAir(color, vAway), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

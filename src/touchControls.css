@@ -4,6 +4,10 @@
 #touch {
   display: none;
 }
+/* Keys or a controller in his hands: the glass is only for looking. A touch brings them back. */
+:root:is([data-hands='keys'], [data-hands='pad']) .match :is(#stick, #touch) {
+  display: none;
+}
 @media (any-pointer: coarse), (max-width: 890px) {
   #onPitch {
     --key: clamp(48px, min(15.5dvh, 9vw), 78px);
@@ -54,7 +58,8 @@
     border: 2px solid #f4efe4d9;
     border-radius: 50%;
     color: var(--limewash);
-    background: #14201cad;
+    /* Light enough to see a player through, dark enough for the white picture on snow. */
+    background: #14201c8c;
     font-size: max(11px, calc(var(--key) * 0.215));
     font-weight: 750;
     font-stretch: 94%;
@@ -130,9 +135,13 @@
     bottom: calc(var(--grip) + 0.1 * var(--key));
     width: calc(2.34 * var(--key));
     aspect-ratio: 1;
+    /* A thin ring in two tones, so that it shows on dirt, on grass and on snow. */
     border: 2px solid #f4efe4b3;
     border-radius: 50%;
-    background: #14201c73;
+    box-shadow:
+      0 0 0 1px #14201c59,
+      inset 0 0 0 1px #14201c40;
+    background: #14201c1f;
     pointer-events: auto;
   }
   .match[data-stick='right'] #stick {
@@ -145,12 +154,14 @@
     border: 2px solid var(--ink);
     border-radius: 50%;
     background: var(--limewash);
+    opacity: 0.75;
   }
   #stick.steering {
     border-color: var(--limewash);
-    background: #14201c99;
+    background: #14201c4d;
   }
   #stick.steering i {
+    opacity: 1;
     background: var(--turquoise);
   }
   /* Pushed past the rim: running flat out. */
@@ -165,4 +176,29 @@
       transition: transform 0.115s ease-out;
     }
   }
+  /* The button the first-match tip is about. */
+  :is(#touch button, #stick).taught::before {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border: 4px solid var(--limewash);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  :is(#touch button, #stick):is(.held, .steering)::before {
+    display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(#touch button, #stick).taught::before {
+      animation: taught 0.9s ease-out infinite;
+    }
+    @keyframes taught {
+      from { opacity: 1; }
+      to { opacity: 0; transform: scale(1.18); }
+    }
+  }
+}
+/* aimControls.css names the stick at a dead ball. That is for the first few of his own only. */
+.match.setPiece:not(.penaltyDuel, .explain) #stick::after {
+  content: none;
 }

@@ -10,11 +10,11 @@ export type Season = {
 }
 export const rounds = teams.length - 1
 export const lengths = [2, 4, 6, 10, 90]
-export const levels = ['Rookie', 'Regular', 'Pro']
+export const levels = ['Easy', 'Normal', 'Hard']
 export const seasonKey = '92.league.v1'
 export const honoursKey = '92.honours.v1'
 
-// Best title per club. Zero is unearned, 1–3 are Rookie through Pro.
+// Best title per club. Zero is unearned, 1–3 are Easy through Hard.
 export function readHonours(raw: string | null): number[] {
   let saved: unknown
   try { saved = JSON.parse(raw ?? '[]') } catch { saved = [] }

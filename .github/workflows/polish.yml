@@ -1,0 +1,183 @@
+name: Check a polish branch
+
+# Runs the tests on every pushed polish branch, and plays and photographs the real game when the last
+# commit message has [pictures] in it. It publishes nothing:
+# the pictures and the web build are only attached to the run.
+on:
+  push:
+    branches: ['polish/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  # A push that only runs tests must not cancel the pictures of an earlier one.
+  group: polish-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[pictures]') }}-${{ contains(github.event.head_commit.message, '[probe]') }}-${{ contains(github.event.head_commit.message, '[look]') }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    # One small question answered in a minute: tsx runs every probe*.ts in the root and prints what it finds.
+    name: Probe
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: for f in probe*.ts; do npx tsx "$f" & done; wait
+
+  look:
+    # A few pictures quickly: runs the lines of .github/look.sh against the real game.
+    name: Look
+    if: contains(github.event.head_commit.message, '[look]')
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      MATCH_URL: http://127.0.0.1:4391/
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: |
+          mkdir -p .capture shots
+          npx vite --host 127.0.0.1 --port 4391 --strictPort > shots/vite.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null "$MATCH_URL" && break; sleep 1; done
+      - run: bash .github/look.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: look
+          path: |
+            shots
+            .capture/*.png
+          include-hidden-files: true
+          retention-days: 7
+
+  tests:
+    name: Types, unit tests and web build
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[look]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- --base=./
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-build
+          path: dist
+          retention-days: 7
+      - name: Every unit test, even after a failure
+        run: |
+          failed=0
+          run() { if npx tsx "$1" > "$1.log" 2>&1; then echo "ok $1"; else echo "FAILED $1"; tail -25 "$1.log"; return 1; fi; }
+          export -f run
+          ls ./*test.ts | sort > want.txt
+          grep -o '[a-z-]*test\.ts' package.json | sed 's|^|./|' | sort > have.txt
+          diff want.txt have.txt
+          xargs -P 4 -I{} bash -c 'run {}' < want.txt || failed=1
+          exit $failed
+
+  balance:
+    name: Balance, before and after
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[look]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [shots, matches]
+        version: [main, branch]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: matrix.version == 'main'
+        with:
+          ref: main
+          path: before
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx tsx tools/balance.ts ${{ matrix.what }} ${{ matrix.version == 'main' && 'before/src' || 'src' }}
+
+  pictures:
+    name: Play through the game
+    if: contains(github.event.head_commit.message, '[pictures]')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: desk, run: node tools/tour.mjs shots/desk 1366 768 }
+          - { name: phone, run: node tools/tour.mjs shots/phone 844 390 touch }
+          - { name: tall, run: node tools/tour.mjs shots/tall 390 844 touch }
+          - { name: keeper, run: 'node tools/action-strips.mjs shots/keeper dive,divelow,divehigh,catch,punt,throw 12' }
+          - { name: keeper2, run: 'node tools/action-strips.mjs shots/keeper2 dive,divelow,divehigh 22' }
+          - { name: heads, run: 'node tools/action-strips.mjs shots/heads header,headerrun,headerlow,headerduel,chest,thigh,receive 12' }
+          - { name: duels, run: 'node tools/action-strips.mjs shots/duels tackle,slide,throwin,sprintturn,run,shot,volley,cross 12' }
+          - { name: duels2, run: 'node tools/action-strips.mjs shots/duels2 firsttime,block,intercept,driven,finesse 12' }
+          - { name: inmatch, run: node tools/match-tour.mjs shots/inmatch }
+          - { name: hands, run: 'node tools/action-strips.mjs shots/hands handsidle,handsrun,handshold 8' }
+          - { name: scenes, run: 'node tools/scene-strips.mjs shots/scenes out,wide,near,save,offside,keeperhold,goal 3' }
+          - { name: scenes-tall, run: 'SIZE=390x844 node tools/scene-strips.mjs shots/scenes-tall wide,save,offside 2' }
+          - { name: suite, run: npm run test:browser -- menu match broadcast league }
+          - { name: suite2, run: npm run test:browser -- ground pose attack kick }
+          - { name: speed, run: 'MATCH_GROUND=skardu node tools/frame-test.mjs' }
+          - { name: speed-main, ref: main, run: 'MATCH_GROUND=skardu node tools/frame-test.mjs' }
+    env:
+      MATCH_URL: http://127.0.0.1:4391/
+      REVIEW: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/checkout@v7
+        if: matrix.ref
+        with:
+          ref: ${{ matrix.ref }}
+          path: before
+          persist-credentials: false
+      - name: Serve the game
+        run: |
+          mkdir -p .capture shots
+          npx vite ${{ matrix.ref && 'before' || '.' }} --host 127.0.0.1 --port 4391 --strictPort > shots/vite.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null "$MATCH_URL" && break; sleep 1; done
+      - run: ${{ matrix.run }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.name }}
+          path: |
+            shots
+            .capture/*.png
+          include-hidden-files: true
+          retention-days: 7

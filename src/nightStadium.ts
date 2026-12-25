@@ -3,8 +3,8 @@ import { wordmark } from './brand'
 import { backdrop } from './karakoram'
 import { livingGlsl, livingUniforms, peopleAcross, peopleRows, personCard } from './livingCrowd'
 import { flat, has, picture, slot } from './looks'
-import { facades, Kit, Layer, air, airGlsl, lateTexture, makeRandom, mixHex, shadeHex, still, worldFile } from './skarduKit'
-import { canvas, mobileGpu, scene } from './stage'
+import { facades, Kit, Layer, air, airGlsl, lateTexture, makeRandom, mixHex, outlineGlsl, shadeHex, softCutout, still, worldFile } from './skarduKit'
+import { canvas, mobileGpu, scene, softEdges } from './stage'
 import { stadiumUniforms } from './stadiumAtmosphere'
 
 // The night stadium: four single-tier stands with steel roofs, corner pylons
@@ -80,10 +80,12 @@ let fansMaterial: T.ShaderMaterial | undefined
 function crowdMaterial() {
   const u = stadiumUniforms
   return (fansMaterial ??= new T.ShaderMaterial({
+    ...softCutout(),
     defines: posed ? { POSED: 1 } : {},
     uniforms: {
       ...air,
       ...livingUniforms,
+      softEdges,
       roar: u.roar, surge: u.surge, tension: u.tension, motion: u.motion, goalWave: u.goalWave,
       celebrationEnd: u.celebrationEnd, scoringClubSide: u.scoringClubSide,
       homePrimary: u.homePrimary, homeSecondary: u.homeSecondary, awayPrimary: u.awayPrimary, awaySecondary: u.awaySecondary,
@@ -164,14 +166,15 @@ function crowdMaterial() {
       uniform sampler2D people;
       varying vec2 vUv; varying vec3 vClub; varying vec3 vLight; varying float vAway, vRise, vSeated;
       ${airGlsl}
+      ${outlineGlsl}
       void main() {
         vec4 c = texture2D(people, vUv);
-        if (c.a * (1. + min(vAway, 140.) * .006) < .5) discard;
+        float a = outline(c.a * (1. + min(vAway, 140.) * .006));
         // Only plain grey cloth takes the club colour. Faces and jeans keep theirs.
         float high = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b));
         float cloth = (1. - smoothstep(.12, .3, (high - low) / max(high, .01))) * smoothstep(.1, .2, high) * (1. - (vSeated > .75 ? smoothstep(.70, .76, vRise) : vSeated > .25 ? smoothstep(.85, .89, vRise) : 0.));
         vec3 color = mix(c.rgb, high * 2.3 * vClub, cloth) * vLight * mix(.38, 1., smoothstep(0., .6, vRise));
-        gl_FragColor = vec4(throughAir(color, vAway), 1.);
+        gl_FragColor = vec4(throughAir(color, vAway), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

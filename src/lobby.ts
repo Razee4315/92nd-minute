@@ -1,20 +1,24 @@
 import { wordmarkStack } from './brand'
 import { teams } from './clubs'
-import { shirtSvg } from './crests'
+import { crest, shirtSvg } from './crests'
+import { choose, closeChoice } from './choice'
+import { deviceUsed, onDevice } from './device'
+import { moveFocus } from './focus'
 import { leagueMenu, leaguePanel } from './leagueMenu'
 import { formations, numbers, type Shape } from './match'
+import { chip, lengthSetting, levelSetting, setting, signs } from './setting'
 import { loadingWall, paintTerrace } from './terrace'
-import { weathers } from './weather'
+import { weathers, type Weather } from './weather'
 
 const path = (d: string) =>
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>'
 const next = path('M9 5l7 7-7 7')
 const prev = path('M15 5l-7 7 7 7')
 const arrow = path('M4 12h15M13 6l6 6-6 6')
-const pad = path(
-  'M7 5h10q3 0 4 6l1 6q-1 5-6-1H8q-5 6-6 1l1-6q1-6 4-6z M6 11h4m-2-2v4m7-1h.1m2.8-2h.1',
-)
+const sliders = path('M4 7h9m5 0h2M4 17h2m5 0h9M13 4v6M9 14v6')
 const full = path('M4 9V4h5M15 4h5v5m0 6v5h-5m-6 0H4v-5')
+const down = path('M6 9l6 6 6-6')
+const question = path('M9.2 9a2.9 2.9 0 1 1 4 2.7c-.9.4-1.2 1-1.2 2.1M12 17.2h.1M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0')
 const star = path('M12 3l2.7 5.8 6.3.8-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.6l6.3-.8z')
 const shapes = Object.keys(formations) as Shape[]
 const roleLabels: Record<Shape, string[]> = {
@@ -24,30 +28,34 @@ const roleLabels: Record<Shape, string[]> = {
 }
 // Skardu is the home ground, so it comes first and is the default.
 export const grounds = [
-  { id: 'skardu', name: 'Skardu', note: 'Dirt pitch, stone terraces' },
-  { id: 'night', name: 'City stadium', note: 'Grass under floodlights' },
+  { id: 'skardu', name: 'Skardu', note: 'A dirt pitch under the mountains' },
+  { id: 'night', name: 'City stadium', note: 'Smooth grass under floodlights' },
 ]
 /** The western clubs share Skardu's dirt. The rest play at the City stadium. */
 export const leagueGround = (homeClub: number) => (homeClub < 3 ? 'skardu' : 'night')
-/** A setting that steps left and right, like a console menu. The select keeps
-    keyboard, controller and screen reader support. */
-export const stepper = (label: string, id: string, options: string) =>
-  `<label class="stepper"><span>${label}</span><i data-step="-1" aria-hidden="true">${prev}</i><select id="${id}">${options}</select><i data-step="1" aria-hidden="true">${next}</i></label>`
+const skies: Record<Weather, string> = {
+  sunny: 'A dry pitch. The ball runs true.',
+  rain: 'The ball skids, and slides carry further.',
+  snow: 'The ball slows down and stops short.',
+}
+/** The same corner of the ground, photographed in the game in each weather. The small one is for tiles. */
+const placePicture = (ground: string, weather: string, small = false) =>
+  `./ui/places/${ground}-${weather}${small ? '-s' : ''}.webp`
+const crestPicture = (club: number) => 'data:image/svg+xml,' + encodeURIComponent(crest(club))
 
-const chip = (label: string, id: string, options: string) =>
-  `<label class="chip"><span>${label}</span><select id="${id}">${options}</select></label>`
-
-export const menuTools = `<button id="help" aria-label="Controls and settings">${pad}<span>Controls</span></button>
+export const menuTools = `<button id="settings" aria-label="Settings">${sliders}<span>Settings</span></button>
 <button id="expand" aria-label="Full screen">${full}</button>`
 export const lobby = `
 <section id="lobby">
+  <div id="place" aria-hidden="true"><img alt=""><img alt=""></div>
   <section id="landing" aria-labelledby="matchTitle">
     <h1 id="matchTitle">${wordmarkStack}</h1>
-    <div id="menuList">
-      <button id="playMatch"><b>Play match</b><small id="nextFixture"></small></button>
-      <button id="playLeague"><b>League</b><small id="leagueTag"></small></button>
-      <a href="?kick"><b>Free kicks</b></a>
-      <a href="?break"><b>Counterattack</b></a>
+    <button id="playMatch"><span><b>Play match</b><small id="nextFixture"></small></span>${arrow}</button>
+    <button id="help">${question}<b></b></button>
+    <div id="modes">
+      <button id="playLeague"><i></i><b>League</b><small id="leagueTag"></small></button>
+      <a id="playKicks" href="?kick"><i></i><b>Free kicks</b><small>Beat the wall</small></a>
+      <a id="playBreak" href="?break"><i></i><b>Counterattack</b><small>Beat the clock</small></a>
     </div>
   </section>
   ${leaguePanel}
@@ -57,21 +65,23 @@ export const lobby = `
         (name, i) => `<div class="club">
       <span class="clubRole">${name}</span>
       <div class="emblem"><button type="button" aria-label="Previous team">${prev}</button><span class="crest"></span><button type="button" aria-label="Next team">${next}</button></div>
-      <label class="clubPicker"><strong></strong><span class="clubStar" hidden>${star}</span><select aria-label="${name}" id="club${i}">${teams.map((t, j) => `<option value="${j}" ${i === j ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
+      <button type="button" class="clubPicker" id="club${i}Name" aria-haspopup="dialog"><strong></strong><span class="clubStar" hidden>${star}</span>${down}</button>
+      <select hidden id="club${i}">${teams.map((t, j) => `<option value="${j}" ${i === j ? 'selected' : ''}>${t.name}</option>`).join('')}</select>
     </div>`,
       )
       .join('<span id="versus" aria-hidden="true">v</span>')}</div>
     <div id="matchSettings">
-      ${chip('Ground', 'ground', grounds.map((g) => `<option value="${g.id}">${g.name}</option>`).join(''))}
-      ${chip('Weather', 'weather', weathers.map((w) => `<option value="${w.id}">${w.name}</option>`).join(''))}
-      ${chip('Length', 'duration', [2, 4, 6, 10, 90].map((n) => `<option value="${n}" ${n === 4 ? 'selected' : ''}>${n} minutes</option>`).join(''))}
-      ${chip('Difficulty', 'difficulty', '<option value="0">Rookie</option><option selected value="1">Regular</option><option value="2">Pro</option>')}
+      ${chip('Ground', 'ground', 'skardu')}
+      ${chip('Weather', 'weather', 'sunny')}
+      ${chip('Length', 'duration', '4')}
+      ${chip('Difficulty', 'difficulty', '1')}
     </div>
     <div class="go"><button type="button" id="kickNow" class="primary">Kick off ${arrow}</button><button type="button" id="next">Formation</button></div>
   </section>
   <section id="tactics" hidden aria-labelledby="shapeTitle">
     <div id="tacticalMenu">
       <h1 id="shapeTitle">Formation</h1>
+      <p id="tacticsMatch"></p>
       <div id="formations" role="group" aria-label="Formation">${shapes.map((shape) => `<button type="button" data-shape="${shape}">${shape}</button>`).join('')}</div>
       <p id="tacticsHint" role="status"></p>
       <button type="button" id="start" class="primary">Kick off ${arrow}</button>
@@ -86,6 +96,7 @@ export const lobby = `
     </div>
   </section>
   <div id="loadPitch" hidden role="status">${loadingWall()}<span>Getting the ground ready</span></div>
+  <p id="menuHint" aria-hidden="true"></p>
 </section>`
 export const backButton = `<button id="back" hidden>${prev} Back</button>`
 
@@ -96,38 +107,103 @@ export function lobbyControls(
 ) {
   paintTerrace(document.documentElement)
   const el = (id: string) => root.querySelector<HTMLElement>('#' + id)!
-  const ground = el('ground') as HTMLSelectElement
-  function showGround() {
-    root.dataset.ground = ground.value
-    el('nextFixture').textContent =
-      setup.title + (ground.value === 'skardu' ? ' in ' : ' at ') + grounds[ground.selectedIndex].name
+  const stored = (key: string) => {
+    try { return localStorage.getItem('92.' + key) } catch { return null }
   }
-  try {
-    const saved = localStorage.getItem('92.ground')
-    if (grounds.some((g) => g.id === saved)) ground.value = saved!
-  } catch { /* Start in Skardu when storage is unavailable. */ }
-  ground.onchange = () => {
-    showGround()
-    try { localStorage.setItem('92.ground', ground.value) } catch { /* Session only. */ }
+  const store = (key: string, value: string) => {
+    try { localStorage.setItem('92.' + key, value) } catch { /* Session only. */ }
   }
-  const weather = el('weather') as HTMLSelectElement
-  try {
-    const saved = localStorage.getItem('92.weather')
-    if (weathers.some((w) => w.id === saved)) weather.value = saved!
-  } catch { /* Dry when storage is unavailable. */ }
-  weather.onchange = () => {
-    try { localStorage.setItem('92.weather', weather.value) } catch { /* Session only. */ }
-  }
-  setup.onChange(showGround)
-  showGround()
-  for (const step of root.querySelectorAll<HTMLElement>('.stepper i'))
-    step.onclick = (e) => {
-      e.preventDefault()
-      const select = step.parentElement!.querySelector('select')!
-      const n = select.options.length
-      select.selectedIndex = (select.selectedIndex + Number(step.dataset.step) + n) % n
+  // Somebody who has never played meets the gentle side first. He sees it on the plate and can change it.
+  const fresh = stored('difficulty') === null && stored('club') === null
+
+  const sky = () => (el('weather') as HTMLInputElement).value
+  const ground = setting(root, 'ground', {
+    title: 'Where do you play?',
+    options: () => grounds.map((g) => ({ value: g.id, name: g.name, note: g.note, image: placePicture(g.id, sky(), true) })),
+    opened: () => fetchPictures(grounds.map((g) => placePicture(g.id, sky()))),
+    changed() {
+      store('ground', ground.value)
+      weather.show()
+      showGround()
+    },
+  })
+  const weather = setting(root, 'weather', {
+    title: 'What is the weather?',
+    options: () => weathers.map((w) => ({
+      value: w.id,
+      // There is no sun at the City stadium: they play there at night.
+      name: w.id === 'sunny' && ground.value === 'night' ? 'Clear' : w.name,
+      note: skies[w.id],
+      image: placePicture(ground.value, w.id, true),
+    })),
+    sign: (value) => signs[value === 'sunny' && ground.value === 'night' ? 'clear' : value as Weather],
+    opened: () => fetchPictures(weathers.map((w) => placePicture(ground.value, w.id))),
+    changed() {
+      store('weather', weather.value)
+      ground.show()
+      showGround()
+    },
+  })
+  const duration = setting(root, 'duration', {
+    ...lengthSetting, title: 'How long?',
+    changed: () => store('duration', duration.value),
+  })
+  const difficulty = setting(root, 'difficulty', {
+    ...levelSetting,
+    changed: () => store('difficulty', difficulty.value),
+  })
+  // Your club and theirs: the arrows step through the six, the crest and the name open all of them.
+  root.querySelectorAll<HTMLElement>('.club').forEach((box, i) => {
+    const select = box.querySelector('select')!
+    const pickClub = () => choose({
+      title: i ? 'Who do you play against?' : 'Who do you play for?',
+      value: select.value,
+      options: teams.map((t, j) => ({ value: String(j), name: t.name, note: t.tagline, image: crestPicture(j) })),
+    }, (value) => {
+      select.value = value
       select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    box.querySelector<HTMLElement>('.clubPicker')!.onclick = box.querySelector<HTMLElement>('.crest')!.onclick = pickClub
+  })
+
+  // The picture behind the menus is the ground that is chosen, in the weather that is chosen.
+  const place = el('place')
+  let placeShown = ''
+  async function showPlace(where: string, sky: string) {
+    const url = placePicture(where, sky)
+    root.dataset.ground = where
+    root.dataset.weather = sky
+    el('loadPitch').style.backgroundImage = `url("${url}")`
+    if (url === placeShown) return
+    placeShown = url
+    const next = place.firstElementChild as HTMLImageElement
+    next.classList.remove('on')
+    next.src = url
+    // Decoded first, so that the fade never starts on half a picture.
+    await next.decode().catch(() => {})
+    if (placeShown !== url) return
+    place.append(next)
+    void next.offsetWidth
+    next.classList.add('on')
+  }
+  const fetched = new Set<string>()
+  /** Pictures that will probably be wanted next, fetched while nothing else is going on. */
+  function fetchPictures(urls: string[]) {
+    if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+    for (const url of urls) {
+      if (fetched.has(url)) continue
+      fetched.add(url)
+      new Image().src = url
     }
+  }
+  const whenIdle = (work: () => void) =>
+    typeof requestIdleCallback === 'function' ? requestIdleCallback(work, { timeout: 2500 }) : setTimeout(work, 600)
+  function showGround() {
+    const at = grounds.find((g) => g.id === ground.value)!
+    el('nextFixture').textContent = setup.title + (at.id === 'skardu' ? ' in ' : ' at ') + at.name
+    if (league.current) void showPlace(leagueGround(setup.pair[0]), league.weather)
+    else if (page > 0) void showPlace(ground.value, weather.value)
+  }
 
   // The players and their kit arrive while the teams are being chosen.
   // Report what is left if the match starts first.
@@ -155,7 +231,7 @@ export function lobbyControls(
     renderedClub = -1
   let page = 0
   const pages = ['landing', 'teams', 'tactics', 'league']
-  const league = leagueMenu(root, setup, open)
+  const league = leagueMenu(root, setup, open, { duration, difficulty })
   const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('#formations button'))
   const hint = el('tacticsHint')
   const shirts = defaultOrder().map((_, slot) => {
@@ -225,26 +301,76 @@ export function lobbyControls(
     pick = -1
     update()
   }
-  function open(n: number) {
+  /** The one thing to do on each screen. Keys and a controller start on it. */
+  const main = ['playMatch', 'kickNow', 'start', 'leagueAction']
+  /** Where he was on each screen, so that Back puts him there again. */
+  const last: (HTMLElement | null)[] = []
+  function open(n: number, returning = false) {
+    closeChoice()
+    const focused = document.activeElement
+    last[page] = focused instanceof HTMLElement && el(pages[page]).contains(focused) ? focused : null
     page = n
     root.dataset.page = pages[page]
     pages.forEach((id, j) => (el(id).hidden = j !== page))
     el('back').hidden = page === 0
     if (page === 0 || page === 1) league.leave()
+    if (page === 0) el('help').querySelector('b')!.textContent = stored('club') === null ? 'New here? See the buttons' : 'How to play'
     if (page === 1) setup.sync()
     if (page === 3) league.enter()
-    if (page === 1 || page === 2) prepare()
+    // The pitch loads while he is choosing.
+    if (page) prepare()
     if (page === 2) {
       pick = -1
       update()
     }
-    root.dataset.ground = league.current ? leagueGround(setup.pair[0]) : ground.value
+    showGround()
+    el('tacticsMatch').textContent = league.next || el('nextFixture').textContent
+    // The next screen's pictures come while this one is being read.
+    if (page === 0) whenIdle(() => fetchPictures([placePicture(ground.value, weather.value)]))
+    if (page === 1) whenIdle(() => fetchPictures([
+      ...grounds.map((g) => placePicture(g.id, weather.value, true)),
+      ...weathers.map((w) => placePicture(ground.value, w.id, true)),
+    ]))
+    keyHint()
     root.scrollTop = 0
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    if (focused instanceof HTMLElement) focused.blur()
+    // A thumb needs no focus, and nothing should be lit when the game opens.
+    if (ready && deviceUsed() !== 'touch') {
+      const was = returning ? last[page] : null
+      ;(was?.getClientRects().length ? was : el(main[page])).focus({ preventScroll: true })
+    }
   }
+  /** Which keys choose and go back. Only for somebody who is using keys or a controller. */
+  function keyHint() {
+    const by = root.dataset.by
+    const key = (name: string, what: string) => `<span><kbd>${name}</kbd> ${what}</span>`
+    el('menuHint').innerHTML = !by ? '' : by === 'pad'
+      ? key('A', 'Choose') + (page ? key('B', 'Back') : '')
+      : key('Enter', 'Choose') + (page ? key('Esc', 'Back') : '')
+  }
+  function using(by?: string) {
+    if (root.dataset.by === by) return
+    if (by) root.dataset.by = by
+    else delete root.dataset.by
+    keyHint()
+  }
+  onDevice((device) => device !== 'keys' && using(device === 'pad' ? 'pad' : undefined))
+  root.addEventListener('pointerdown', () => using())
+  // Arrow keys go to whatever lies that way on the screen. The game hears them only outside the menus.
+  document.addEventListener('keydown', (e) => {
+    if (root.dataset.scene !== 'menu' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return
+    using('keys')
+    const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')
+    const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')
+    if (!dx && !dy) return
+    e.preventDefault()
+    e.stopPropagation()
+    navigate(dx, dy)
+  })
+  const navigate = (dx: number, dy = 0) => moveFocus(root, dx, dy, el(main[page]))
   el('playMatch').onclick = () => open(1)
   el('playLeague').onclick = () => open(3)
-  const back = () => open(page === 2 ? (league.current ? 3 : 1) : 0)
+  const back = () => open(page === 2 ? (league.current ? 3 : 1) : 0, true)
   el('back').onclick = back
   el('next').onclick = () => open(2)
   el('kickNow').onclick = () => el('start').click()
@@ -260,10 +386,23 @@ export function lobbyControls(
   document.addEventListener('fullscreenchange', () =>
     expand.setAttribute('aria-pressed', String(!!document.fullscreenElement)),
   )
+  // What was chosen last time is still chosen.
+  for (const [id, plate] of Object.entries({ ground, weather, duration, difficulty })) {
+    const value = stored(id)
+    if (value !== null) plate.set(value)
+  }
+  if (fresh) difficulty.set('0')
+  setup.onChange(showGround)
+  showGround()
+  let ready = false
   open(0)
+  ready = true
   return {
-    open,
-    back,
+    open: (n: number) => open(n),
+    /** One screen back, or out of an open sheet. */
+    back() {
+      if (!closeChoice()) back()
+    },
     league,
     get order() {
       return currentOrder()
@@ -275,16 +414,8 @@ export function lobbyControls(
       return page
     },
     advance() {
-      el(['playMatch', 'next', 'start', 'leagueAction'][page]).click()
+      el(main[page]).click()
     },
-    navigate(dir: number) {
-      const items = Array.from(
-        el(pages[page]).querySelectorAll<HTMLElement>('button:not(:disabled),a,select'),
-      ).filter(item => item.getClientRects().length)
-      const active = items.indexOf(document.activeElement as HTMLElement)
-      items[active === -1 ? 0 : (active + dir + items.length) % items.length].focus({
-        preventScroll: true,
-      })
-    },
+    navigate,
   }
 }

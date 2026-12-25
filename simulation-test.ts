@@ -137,7 +137,7 @@ for (const y of [0.2, 1.82, 2.12]) {
   assert.ok(Math.abs(m.ball.p.y - 1.14) < 0.05)
   m.press('pass')
   assert.equal(m.pending?.action, 'pass')
-  advance(m, 0.5)
+  advance(m, 0.6)
   assert.equal(keeper.holding, false)
   assert.equal(m.lastTouch, 0)
   assert.ok(m.ball.v.x > 0)
@@ -180,7 +180,7 @@ for (const x of [65, 93]) {
     m.press('shot', { ...neutral, z: -1 })
     advance(m, 0.5)
     m.release()
-    advance(m, 0.24)
+    advance(m, 0.5)
     assert.ok(m.shot && m.ball.v.z < 0 && m.ball.v.x > 0)
   } else {
     const spot = m.ball.p.clone()

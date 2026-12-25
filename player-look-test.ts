@@ -3,6 +3,7 @@ import { decodeMotion } from './src/motionLibrary'
 import fs from 'node:fs'
 import * as T from 'three'
 import { Vector3 as V } from 'three'
+import { chooseOfficialKit, unlike } from './src/officialKit'
 import { teams } from './src/clubs'
 import { names, reserves } from './src/match'
 import { expression, sculpt } from './src/expressions'
@@ -182,5 +183,24 @@ assert.ok(Math.abs(wA[0] - wB[0]) > 0.01 || Math.abs(wA[1] - wB[1]) > 0.01)
 const wLight = [0.5, 0.5, 0.5, 0.5]
 expression(wLight, 10, 0, { at: new V(), heading: 0, clock: 3, idle: 0, pace: 6, light: true })
 assert.deepEqual(wLight, [0, 0, 0, 0])
+
+// 7. The pieces of three.js that stage.ts and playerShaders.ts rewrite. A newer version may word
+// them differently, and then the whole picture would quietly be wrong.
+const pieces = T.ShaderChunk
+assert.equal(pieces.tonemapping_pars_fragment.split('vec3 CustomToneMapping( vec3 color ) { return color; }').length, 2)
+assert.ok(pieces.shadowmap_pars_fragment.includes('interleavedGradientNoise( gl_FragCoord.xy ) * PI2'))
+assert.ok(pieces.shadowmap_pars_fragment.includes('return mix( 1.0, shadow, shadowIntensity );'))
+assert.equal(pieces.normal_fragment_maps.split('mapN.xy *= normalScale;').length, 2)
+
+// The officials never look like either team or a goalkeeper, whoever plays, and always the same way.
+for (const home of teams)
+  for (const away of teams) {
+    if (home === away) continue
+    const kit = chooseOfficialKit(home, away)
+    for (const club of [home, away])
+      for (const worn of [club.primary, club.keeperPrimary])
+        assert.ok(unlike(kit.shirt, worn) > 22, `The referee looks like ${club.name} in ${home.name} against ${away.name}`)
+    assert.equal(chooseOfficialKit(away, home), kit)
+  }
 
 console.log('Player identities (96 club + 1 official), skin calibration, head variety and facial sculpts passed')

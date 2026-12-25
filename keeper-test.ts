@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chargeSeconds, Match, neutral } from './src/match'
 import { R } from './src/play'
+import { diveStretch, diveThrown } from './src/captured'
 
 function stepUntil(
   m: Match,
@@ -104,7 +105,7 @@ for (const hz of [60, 90, 120]) {
     const gk = lowCatch.players[11]
     gk.pos.set(103.4, 0, 0)
     // One firm shot in eight slips out of the gloves; this moment is one of the other seven.
-    lowCatch.time = 2
+    lowCatch.time = 2.1
     lowCatch.press('shot')
     lowCatch.aim = 1.6
     lowCatch.charge = lowCatch.time - chargeSeconds * 0.17
@@ -222,7 +223,8 @@ for (const hz of [60, 90, 120]) {
       const first = dropSamples[0]
       const last = dropSamples.at(-1)!
       assert.ok(first.y > 0.95)
-      assert.ok(last.y < 0.25)
+      // He meets it at the height of his knee, out of the air and not off the grass.
+      assert.ok(last.y > 0.4 && last.y < 0.6, `the ball has fallen to ${last.y.toFixed(2)} m`)
 
       // Free-fall profile: second half drops much further than first half, implied g ~ 9.81.
       const midTime = (first.t + last.t) / 2
@@ -296,4 +298,42 @@ for (const hz of [60, 90, 120]) {
   }
 }
 
-console.log('Keeper auto handling, backpass, low save recovery, punt drop and short throw passed')
+// A dive brings the gloves to the ball when the ball gets there: not flat on the ground long before,
+// and not a metre past it.
+{
+  let dives = 0, off = 0, flat = 0
+  for (const speed of [20, 25]) for (const far of [13, 18]) for (const z of [-2.6, -1.8, 1.8, 2.6]) for (const y of [0.7, 1.3, 2]) {
+    const m = new Match(4, 1, '4-3-3', false, false, z)
+    m.phase = 'play'
+    m.auto = true
+    const d = m.dir(0), goal = d > 0 ? 105 : 0, t = far / speed
+    m.players.forEach((p, i) => { p.pos.set(52 + (i % 7), 0, p.team ? -30 : 30); if (p.role) p.stun = 9 })
+    const keeper = m.players[11]
+    keeper.pos.set(goal - d * 1.2, 0, 0)
+    keeper.face.set(-d, 0, 0)
+    m.owner = m.target = -1
+    m.ball.p.set(goal - d * (1.2 + far), 0.3, 0)
+    m.ball.v.set((d * far) / t, (y - 0.3) / t + 4.905 * t, z / t)
+    m.shot = true
+    m.time = 5
+    m.lastTouch = 9
+    Object.assign(m, { kickerTeam: 0, possession: 0 })
+    ;(m as unknown as { shotOrigin: typeof m.ball.p }).shotOrigin.copy(m.ball.p)
+    for (let i = 0; i < 90 && m.phase === 'play'; i++) {
+      const v = m.ball.v.clone(), ball = m.ball.p.clone()
+      m.tick(1 / 60, neutral)
+      if (Math.abs(keeper.dive) > 0.92 && keeper.recovery < 0) flat++
+      if (!keeper.holding && !(m.lastTouch === 11 && v.distanceTo(m.ball.v) > 3)) continue
+      if (Math.abs(keeper.dive) > 0.3) {
+        dives++
+        off += Math.abs(keeper.pos.z + d * Math.sign(keeper.dive) * diveStretch(keeper.height) * diveThrown(keeper.dive) - ball.z)
+      }
+      break
+    }
+  }
+  assert.ok(dives >= 12, `only ${dives} dives`)
+  assert.ok(off / dives < 0.35, `gloves ${(off / dives).toFixed(2)} m from the ball`)
+  assert.ok(flat / dives < 4, `flat for ${(flat / dives).toFixed(1)} frames before the ball`)
+}
+
+console.log('Dive timing, keeper auto handling, backpass, low save recovery, punt drop and short throw passed')

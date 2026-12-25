@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { Vector3 as V } from 'three'
 import { clamp, R, slideDuration, smooth } from './play'
+import type { Performance } from './gestures'
+import { rollWind } from './moments'
 
 export type OfficialFrame = {
   at: V
@@ -40,6 +42,25 @@ export type RunnerFrame = {
   strikeHeight: number
   header: number
   stagger: number
+  /** What he is letting everyone know, seconds since it began (below 0: nothing) and how long it lasts. */
+  mood: Performance | ''
+  moodAge: number
+  moodFor: number
+  /** Seconds until the gloves meet the ball, 9 when no dive is planned, and the size it will have. */
+  diveDue: number
+  diveFull: number
+  /** The part of him that takes the ball next and seconds from that touch, below 0 before it, -9 when there is none. */
+  claim: '' | 'foot' | 'thigh' | 'chest'
+  claiming: number
+  /** Seconds from a block with the leg, below 0 before it, -9 when there is none, and its side. */
+  blocking: number
+  blockSide: number
+  /** Beaten in a header duel: up a little late, a little lower, and not on the ball. */
+  headLost: boolean
+  /** How far to the side a sliding leg is steered, plus is left. */
+  slideAside: number
+  /** Seconds from the start of a throw out of the hands to letting go. */
+  windup: number
 }
 
 export type Frame = {
@@ -53,6 +74,8 @@ export type Frame = {
   bend: number
   star: boolean
   celebrationStyle: number
+  /** What chance gave the poses at this moment, so that a replay shows the same ones. */
+  seed: number
   emotePlayer: number
   emoteKind: number
   emoteAge: number
@@ -110,6 +133,18 @@ export function createEmptyRunnerFrame(): RunnerFrame {
     strikeHeight: 0.11,
     header: -5,
     stagger: 0,
+    mood: '',
+    moodAge: -1,
+    moodFor: 0,
+    diveDue: 9,
+    diveFull: 0,
+    claim: '',
+    claiming: -9,
+    blocking: -9,
+    blockSide: 1,
+    headLost: false,
+    slideAside: 0,
+    windup: rollWind,
   }
 }
 
@@ -143,6 +178,18 @@ function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
   dst.strikeHeight = src.strikeHeight
   dst.header = src.header
   dst.stagger = src.stagger
+  dst.mood = src.mood
+  dst.moodAge = src.moodAge
+  dst.moodFor = src.moodFor
+  dst.diveDue = src.diveDue
+  dst.diveFull = src.diveFull
+  dst.claim = src.claim
+  dst.claiming = src.claiming
+  dst.blocking = src.blocking
+  dst.blockSide = src.blockSide
+  dst.headLost = src.headLost
+  dst.slideAside = src.slideAside
+  dst.windup = src.windup
 }
 
 export function createEmptyFrame(count: number): Frame {
@@ -157,6 +204,7 @@ export function createEmptyFrame(count: number): Frame {
     bend: 0,
     star: false,
     celebrationStyle: 0,
+    seed: 0,
     emotePlayer: -1,
     emoteKind: 0,
     emoteAge: 99,
@@ -180,6 +228,7 @@ export function copyFrame(src: Frame, dst: Frame): Frame {
   dst.bend = src.bend
   dst.star = src.star
   dst.celebrationStyle = src.celebrationStyle
+  dst.seed = src.seed
   dst.emotePlayer = src.emotePlayer
   dst.emoteKind = src.emoteKind
   dst.emoteAge = src.emoteAge
@@ -534,6 +583,7 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     dst.hit.copy(a.hit)
   }
 
+  dst.seed = pickB ? b.seed : a.seed
   dst.owner = a.owner === b.owner ? a.owner : pickB ? b.owner : a.owner
   dst.shot = a.shot === b.shot ? a.shot : pickB ? b.shot : a.shot
 
@@ -659,7 +709,25 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     r.kickStyle = strike.kickStyle
     r.strikeHeight = starting ? q.strikeHeight : T.MathUtils.lerp(p.strikeHeight, q.strikeHeight, u)
     r.header = interpActionClock(p.header, q.header, dt, u, -0.45, 0.6)
-    r.stagger = T.MathUtils.lerp(p.stagger, q.stagger, u)
+    // A knock arrives at once. Blended in, slow motion would never see it happen.
+    r.stagger = q.stagger > p.stagger + 0.05 ? (pickB ? q.stagger : p.stagger) : T.MathUtils.lerp(p.stagger, q.stagger, u)
+    const same = p.mood === q.mood && p.moodAge >= 0 && q.moodAge >= p.moodAge
+    const felt = same || pickB ? q : p
+    r.mood = felt.mood
+    r.moodFor = felt.moodFor
+    r.moodAge = same ? T.MathUtils.lerp(p.moodAge, q.moodAge, u) : felt.moodAge
+    const planned = p.diveDue < 9 && q.diveDue < 9
+    const plan = planned || pickB ? q : p
+    r.diveDue = planned ? T.MathUtils.lerp(p.diveDue, q.diveDue, u) : plan.diveDue
+    const taking = q.claiming > -9 && (pickB || p.claim === q.claim) ? q : p
+    r.claim = taking.claim
+    r.claiming = p.claim === q.claim && p.claiming > -9 && q.claiming > -9 ? T.MathUtils.lerp(p.claiming, q.claiming, u) : taking.claiming
+    r.blocking = p.blocking > -9 && q.blocking > -9 ? T.MathUtils.lerp(p.blocking, q.blocking, u) : pickB ? q.blocking : p.blocking
+    r.blockSide = pickB ? q.blockSide : p.blockSide
+    r.headLost = pickB ? q.headLost : p.headLost
+    r.slideAside = T.MathUtils.lerp(p.slideAside, q.slideAside, u)
+    r.windup = pickB ? q.windup : p.windup
+    r.diveFull = planned ? T.MathUtils.lerp(p.diveFull, q.diveFull, u) : plan.diveFull
   }
 
   return dst

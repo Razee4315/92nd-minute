@@ -54,12 +54,12 @@ export function cutGrass() {
           float inTurf = step(-7.35, root.x) * step(root.x, 112.35) * step(abs(root.y), 37.35);
           fade *= inTurf;
 
-          // Match stage.ts mowing lanes (52.5 / 9.5) and cross-cut (4.25m) plus goalmouth wear.
-          float laneIdx = floor(abs(root.x - 52.5) / 5.5263);
-          float stripeParity = mod(laneIdx, 2.0);
-          float crossParity = mod(floor((root.y + 34.0) / 4.25), 2.0);
-          float napDir = mix(-1.0, 1.0, stripeParity);
+          // Match stage.ts mowing lanes (52.5 / 9.5, counted from the goal line) and cross-cut
+          // (4.25m, counted from the touchline) plus goalmouth wear.
           vec2 field = root - vec2(52.5, 0.0);
+          float stripeParity = mod(floor((52.5 - abs(field.x)) / 5.5263), 2.0);
+          float crossParity = 1.0 - mod(floor((34.0 - abs(field.y)) / 4.25), 2.0);
+          float napDir = mix(-1.0, 1.0, stripeParity);
           vec2 mouth = (abs(field) - vec2(51.0, 0.0)) * vec2(0.46, 0.31);
           float wear = exp(-dot(mouth, mouth));
 
@@ -89,17 +89,24 @@ export function cutGrass() {
           float chalk = textureLod(markings, vec2((root.x + 7.5) / 60.0, root.y / 37.5), 0.0).r;
           float shade = smoothstep(0.075, 0.23, length(vec3(fromBall, ball.y - 0.11)));
           float sun = fract(seed.x * 7.0 + seed.y * 79.0);
-          vec3 tip = mix(vec3(0.036, 0.116, 0.021), vec3(0.155, 0.31, 0.046), sun);
-          // Blend mowing-stripe nap luminance & goalmouth earthy wear.
-          float mowTone = mix(0.92, 1.08, stripeParity) * mix(0.97, 1.03, crossParity);
-          tip *= mowTone;
-          tip = mix(tip, vec3(0.135, 0.095, 0.046), wear * 0.62);
+          // The same pools of floodlight as on the pitch picture, one on average.
+          vec2 bank = (abs(field) - vec2(34.0, 16.0)) / vec2(19.0, 14.0);
+          float endBand = (abs(field.x) - 42.0) / 12.0;
+          float flood = (0.46 + 0.72 * exp(-dot(bank, bank)) + 0.45 * exp(-dot(field, field) * 0.00165)
+                      + 0.19 * exp(-(endBand * endBand + field.y * field.y * 0.003))) * 1.05;
+          float mowTone = mix(0.88, 1.12, stripeParity) * mix(0.98, 1.02, crossParity) * flood;
+          // A blade starts in the colour of the pitch it stands on. With a dark foot all that
+          // showed from a low camera was a scatter of black specks.
+          vec3 body = mix(vec3(0.052, 0.150, 0.034), vec3(0.120, 0.088, 0.044), wear * 0.62) * mowTone;
+          vec3 tip = mix(body * 0.92, vec3(0.120, 0.255, 0.052) * mowTone, sun * sun * (1.0 - 0.6 * wear));
           // Crisp night-dew floodlight glints on grazing blade tips.
           float viewGrazing = 1.0 - clamp(normalize(cameraPosition - world).y, 0.0, 1.0);
           float dewGlint = smoothstep(0.958, 1.0, sun) * (0.75 + 0.55 * viewGrazing);
-          tip += vec3(0.36, 0.5, 0.68) * dewGlint;
-          tint = mix(vec3(0.006, 0.023, 0.003), tip, position.y);
-          tint = mix(tint, vec3(0.28 + 0.49 * position.y), smoothstep(0.16, 0.69, chalk));
+          tip += vec3(0.20, 0.28, 0.36) * dewGlint;
+          tint = mix(body * 0.80, tip, position.y);
+          // Blades at the rim of the patch melt into the picture under them.
+          tint = mix(body, tint, fade);
+          tint = mix(tint, vec3(0.48 + 0.28 * position.y), smoothstep(0.16, 0.69, chalk));
           // Frosted blades, a few of them still green.
           tint = mix(tint, vec3(0.4, 0.43, 0.48), snow * (0.45 + 0.5 * step(0.12, sun)));
           tint *= 0.21 + 0.79 * shade;

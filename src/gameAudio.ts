@@ -25,10 +25,23 @@ const effects = [
 ] as const
 // Only fetched when the ground is dirt.
 const soilEffects = ['dirtslide', 'dirtbounce', 'soil1', 'soil2', 'soil3'] as const
+// What players call to each other. Our own people have still to record them: tools/audio/calls.txt has
+// the list. A name goes in `recorded` once its file is in public/audio, and until then it stays quiet.
+const calls = {
+  ball: ['call-ball-1', 'call-ball-2'],
+  behind: ['call-behind'],
+  time: ['call-time'],
+  keeper: ['call-keeper'],
+  away: ['call-away'],
+  effort: ['call-grunt', 'call-breath'],
+} as const
+export type Call = keyof typeof calls
+type CallClip = (typeof calls)[Call][number]
+const recorded: readonly CallClip[] = []
 const cues = ['sting', 'victory', 'defeat', 'trophy'] as const
 export type Cue = (typeof cues)[number]
 type SynthEffect = 'net' | 'crunch1' | 'crunch2' | 'crunch3' | 'thunderNear' | 'thunderFar'
-type Effect = (typeof effects)[number] | (typeof soilEffects)[number] | Cue | SynthEffect
+type Effect = (typeof effects)[number] | (typeof soilEffects)[number] | Cue | SynthEffect | CallClip
 type CooldownKey = Effect | 'header' | 'save'
 type Clip = Bed | Effect
 type BusKind = 'music' | 'bed' | 'reaction' | 'field' | 'turf' | 'whistle' | 'ui' | 'speech'
@@ -165,7 +178,8 @@ let cueTimer = 0
 let wantCue: Cue | undefined
 let riseArmed = true
 let riseAt = -Infinity
-let lastStep = -Infinity
+// When each of the two men who can be heard running last put a foot down.
+const lastSteps = [-Infinity, -Infinity]
 let stepTurn = 0
 const tracks: readonly Bed[] = ['menu', 'entrance', 'halftime', 'stands', 'pressure', 'rain', 'wind']
 
@@ -207,8 +221,10 @@ function getAudioContextCtor(): (new (options?: AudioContextOptions) => AudioCon
 function createAudioContext(): AudioContext | undefined {
   const Ctor = getAudioContextCtor()
   if (!Ctor) return undefined
+  // A kick has to be heard when it is seen. Only the slowest phones keep a longer buffer against crackle.
+  const slow = typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4
   try {
-    return new Ctor({ latencyHint: mobileAudio ? 'playback' : 'balanced' })
+    return new Ctor({ latencyHint: mobileAudio && !slow ? 'interactive' : 'balanced' })
   } catch {
     try {
       return new Ctor()
@@ -949,7 +965,7 @@ function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefin
   }
   if (name === 'pressure' && place === 'skardu') {
     // The drummers rest in midfield, join in as the attack builds and let go after a goal.
-    if (sceneMode === 'goal') return 0.62
+    if (sceneMode === 'goal') return homeGoal ? 0.62 : 0.08
     if (sceneMode === 'match') return clamp((energy - 0.2) / 0.6) * 0.4 + lateDrama * 0.12
     if (sceneMode === 'replay') return 0.12
     return sceneMode === 'foul' ? 0 : undefined
@@ -982,8 +998,8 @@ function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefin
       if (name === 'pressure') return 0.3
       return undefined
     case 'goal':
-      if (name === 'stands') return 0.48
-      if (name === 'pressure') return 0.4
+      if (name === 'stands') return homeGoal ? 0.48 : 0.3
+      if (name === 'pressure') return homeGoal ? 0.4 : 0.12
       return undefined
     case 'replay':
       if (name === 'stands') return 0.22 + energy * 0.05
@@ -1365,6 +1381,7 @@ export function prepareMatch(ceremony: boolean) {
     ;[1, 2, 3].forEach((n) => samples.set(`crunch${n}` as Effect, createCrunchBuffer(ac!, 0x9e3779b1 * n)))
   }
   for (const name of effects) load(name)
+  for (const name of recorded) load(name)
   if (place === 'skardu') for (const name of soilEffects) load(name)
   load('sting')
 }
@@ -1442,22 +1459,39 @@ export function thunder(delay: number, far: number, side = 0) {
   play('thunderFar', 0.36 + 0.24 * near, variedRate('impact', 0.94, 0.1), clampPan(side * 0.7), delay + (near > 0.45 ? 0.5 : 0), undefined, 'reaction', 4, true)
 }
 
-/** One running stride of the player on the ball. */
-export function step(speed: number, side = pan) {
+/** One running stride of the player on the ball, or of the man chasing him: `who` is 1, and he is softer. */
+export function step(speed: number, side = pan, who: 0 | 1 = 0) {
   if (!ac || ac.state !== 'running' || mode !== 'match') return
   const now = ac.currentTime
-  if (speed < 2.2 || now - lastStep < 0.13) return
-  lastStep = now
+  if (speed < 2.2 || now - lastSteps[who] < 0.13) return
+  lastSteps[who] = now
+  const level = who ? 0.55 : 1
   stepTurn = (stepTurn + 1 + Number(Math.random() < 0.4)) % 3
   if (sky === 'snow' && samples.has('crunch1')) {
     const crunch = `crunch${stepTurn + 1}` as Effect
-    play(crunch, 0.15 + clamp((speed - 2) / 7) * 0.16, variedRate(crunch, 0.96, 0.14), clampPan(side), 0, undefined, 'turf', 0, true)
+    play(crunch, level * (0.15 + clamp((speed - 2) / 7) * 0.16), variedRate(crunch, 0.96, 0.14), clampPan(side), 0, undefined, 'turf', 0, true)
     return
   }
   const soil = place === 'skardu'
   const name = ((soil ? 'soil' : 'turf') + (stepTurn + 1)) as Effect
   const effort = clamp((speed - 2) / 7)
-  play(name, (soil ? 0.1 : 0.08) + effort * 0.13, variedRate(name, 0.94 + effort * 0.12, 0.1), clampPan(side), 0, undefined, 'turf', 0, true)
+  play(name, level * ((soil ? 0.1 : 0.08) + effort * 0.13), variedRate(name, 0.94 + effort * 0.12, 0.1), clampPan(side), 0, undefined, 'turf', 0, true)
+}
+
+/** Is there a voice for this? Nobody needs to look for a reason to shout otherwise. */
+export const canCall = recorded.length > 0
+const calledAt = new Map<Call, number>()
+const callGap: Record<Call, number> = { ball: 4, behind: 5, time: 6, keeper: 6, away: 3, effort: 0.8 }
+/** A player calls out, `far` metres from where the camera is looking. */
+export function call(kind: Call, side = pan, far = 0) {
+  if (!canCall || !ac || ac.state !== 'running' || mode !== 'match') return
+  const now = ac.currentTime
+  if (now - (calledAt.get(kind) ?? -Infinity) < callGap[kind]) return
+  const clips = calls[kind].filter((name) => samples.has(name))
+  if (!clips.length) return
+  calledAt.set(kind, now)
+  const name = clips[Math.floor(Math.random() * clips.length)]
+  play(name, 0.5 / (1 + far / 18), variedRate(name, 1, 0.05), clampPan(side), 0, undefined, 'field', 1, true)
 }
 
 /** Clapping that sits on top of the murmur, for a save, a clean tackle or a player leaving the pitch. */
@@ -1625,7 +1659,7 @@ export function scene(next: Scene) {
     cancelPostGroan()
   }
   if (next === 'goal' && ac) {
-    momentum = 1
+    momentum = homeGoal ? 1 : 0.3
     momentumAt = ac.currentTime
   }
   mode = next
@@ -1634,7 +1668,7 @@ export function scene(next: Scene) {
   if (next !== 'summary' && next !== 'goal') stopCue(0.5)
   if (next === 'walkout' || next === 'match') prepareMatch(next === 'walkout')
   mix()
-  if (next === 'goal') cheer('goal', 0.86)
+  if (next === 'goal') erupt()
   if (next === 'foul') cheer('groan', 0.62)
   for (const listen of sceneListeners) listen(next)
 }
@@ -1794,6 +1828,54 @@ function cheer(name: 'goal' | 'groan' | 'surge', level: number, delay = 0) {
   else duckBeds(0.85, 0.75 + wait, 0.75)
 }
 
+// Whether the last goal pleased the people of this ground. The small modes never say, so for them it always does.
+let homeGoal = true
+export function goalSide(home: boolean) {
+  homeGoal = home
+}
+/** A goal. For the visitors it is one groan all round, and a corner of the ground jumping. */
+function erupt() {
+  if (homeGoal) {
+    cheer('goal', 0.86)
+    return
+  }
+  cancelPostGroan()
+  if (!ac || ac.currentTime - lastGoal < 1.5) return
+  cheer('groan', 0.62)
+  play('goal', 0.2, variedRate('goal', 1.05, 0.05), 0.45, 0.25, undefined, 'reaction', 3, true)
+  lastGoal = ac.currentTime
+}
+
+export type CrowdMoment = 'wide' | 'corner' | 'offside' | 'block' | 'throw'
+/** What the ground makes of a ball gone dead. `ours` is whether the home side did it, or won it. One answer for each. */
+export function crowd(moment: CrowdMoment, ours: boolean) {
+  const loud = (level: number) => level * (0.88 + 0.24 * Math.random())
+  if (moment === 'wide') {
+    // Close enough to have been gasped at already.
+    if (ac && ac.currentTime - lastNearMiss < 0.5) return
+    // Our man has missed, or theirs has, and they let him hear it.
+    if (ours) cheer('groan', loud(0.36 + pressure * 0.14))
+    else {
+      cheer('surge', loud(0.2))
+      applause(loud(0.28), 0.35)
+    }
+    decayMomentum(0.38)
+  } else if (moment === 'corner') {
+    if (!ours) return
+    cheer('surge', loud(0.4))
+    applause(loud(0.36), 0.5)
+  } else if (moment === 'offside') {
+    if (ours) cheer('groan', loud(0.4), 0.45)
+    else applause(loud(0.34), 0.5)
+  } else if (moment === 'block') {
+    if (ours) applause(loud(0.34), 0.25)
+  } else if (ours && Math.random() < 0.18) applause(loud(0.2), 0.3)
+}
+/** The last seconds a keeper may hold the ball, one by one. */
+export function countDown() {
+  play('touch', 0.16, variedRate('touch', 1.5, 0.03), 0, 0, undefined, 'ui', 2, true)
+}
+
 export function kick(speed = 27, side = pan) {
   const power = clamp((speed - 8) / 26)
   const p = clampPan(side)
@@ -1885,13 +1967,19 @@ export function scuff(side = pan) {
   play(step, 0.17, variedRate(step, 0.86, 0.08), clampPan(side), 0, undefined, 'turf', 1, true)
 }
 
-export function nearMiss(closeness = 0.7, side = pan) {
+/** A chance goes just wide. With `home` false it was theirs, and the ground breathes out. */
+export function nearMiss(closeness = 0.7, side = pan, home = true) {
   if (!ac || ac.state !== 'running' || !shouldRun()) return
   const now = ac.currentTime
   if (now - lastGoal < 1.5 || now - lastNearMiss < 0.9) return
   lastNearMiss = now
   const c = clamp(closeness)
   const p = clampPan(side)
+  if (!home) {
+    cheer('surge', 0.24 + c * 0.2)
+    applause(0.2 + c * 0.22, 0.6)
+    return
+  }
   const groanRate = 1.08 + c * 0.04 + Math.random() * 0.02
   const v = play(
     'groan',
@@ -1963,24 +2051,29 @@ export function impact(side = pan) {
   if (mode !== 'foul' && mode !== 'replay') cheer('surge', 0.31)
 }
 
-export function save(big = false, side = pan) {
+/** `home`: the home keeper made it. Left out, the crowd simply rises for a save. */
+export function save(big = false, side = pan, home?: boolean) {
   const p = clampPan(side)
   if (big) {
     play('impact', 0.88, variedRate('impact', 1.22, 0.06), p, 0, undefined, 'field', 3, false, 'save')
     play('touch', 0.28, variedRate('touch', 1.38, 0.07), p, 0.004, undefined, 'turf', 2, true)
     play('pass', 0.48, variedRate('pass', 0.92, 0.06), clampPan(p * 0.92), 0.022, undefined, 'field', 2, true)
     if (mode === 'match') boostMomentum(0.32, 0.98)
-    cheer('surge', Math.min(0.86, 0.68 + pressure * 0.16), 0.09)
+    if (home === false) cheer('groan', 0.48, 0.09)
+    else cheer('surge', Math.min(0.86, 0.68 + pressure * 0.16), 0.09)
+    if (home) applause(0.8, 0.45)
   } else {
     play('impact', 0.68, variedRate('impact', 1.12, 0.07), p, 0, undefined, 'field', 3, false, 'save')
     play('touch', 0.18, variedRate('touch', 1.24, 0.08), p, 0.006, undefined, 'turf', 1, true)
     play('pass', 0.36, variedRate('pass', 0.86, 0.07), clampPan(p * 0.92), 0.028, undefined, 'field', 2, true)
     if (mode === 'match') boostMomentum(0.22, 0.92)
-    cheer('surge', 0.48 + pressure * 0.14)
+    if (home === false) cheer('groan', 0.3 + pressure * 0.08, 0.06)
+    else cheer('surge', 0.48 + pressure * 0.14)
+    if (home) applause(0.4, 0.5)
   }
 }
 
-export function post(side = pan, scored = false) {
+export function post(side = pan, scored = false, home = true) {
   const p = clampPan(side)
   cancelPostGroan()
   play('pass', 0.48, variedRate('pass', 0.93, 0.06), p, 0, undefined, 'field', 3, true)
@@ -2006,7 +2099,11 @@ export function post(side = pan, scored = false) {
       postGroanTimer = 0
       if (!ctx || ac !== ctx || mode === 'goal' || mode === 'menu' || mode === 'summary') return
       if (ctx.currentTime - lastGoal < 1.5) return
-      cheer('groan', 0.68)
+      if (home) cheer('groan', 0.68)
+      else {
+        cheer('surge', 0.5)
+        applause(0.4, 0.7)
+      }
     }, 200) as unknown as number
   }
 }
@@ -2018,11 +2115,11 @@ export function outcome(goal: boolean, woodwork: boolean, side = pan) {
   }
   if (goal) {
     if (ac) {
-      momentum = 1
+      momentum = homeGoal ? 1 : 0.3
       momentumAt = ac.currentTime
       if (mode === 'match') mix()
     }
-    cheer('goal', 0.86)
+    erupt()
   } else if (!woodwork) {
     cheer('groan', 0.43 + pressure * 0.16)
     decayMomentum(0.38)

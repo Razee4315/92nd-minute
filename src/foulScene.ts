@@ -11,6 +11,8 @@ export type Card = 'yellow' | 'second' | 'red' | null
 type Body = {
   i: number; team: number; role: number; pos: V; vel: V; face: V; cycle: number
   sentOff: boolean; slide: number; fall: number; stun: number
+  /** A keeper who is still down gets up by himself before he walks anywhere. */
+  dive?: number; recovery?: number
 }
 type Official = { pos: V; vel: V; face: V; cycle: number }
 
@@ -597,6 +599,7 @@ export function stepFoul(scene: FoulScene, players: Body[], referee: Official, h
         continue
       }
       if (i === scene.offender && (b.slide > 0 || age < 0.9)) continue
+      if ((b.recovery ?? -1) >= 0 || Math.abs(b.dive ?? 0) > 0.05) continue
       // Someone else who is down has to get up first.
       if (i !== scene.victim && (b.slide > 0 || b.fall > 0)) {
         b.pos.addScaledVector(b.vel.multiplyScalar(Math.exp(-h * 5)), h)
@@ -648,7 +651,7 @@ export function stepFoul(scene: FoulScene, players: Body[], referee: Official, h
         }
       }
     }
-    wish.clampLength(0, 4.3)
+    wish.clampLength(0, n < 0 ? 4.3 : Math.max(4.3, p.marks[n].pace))
     q.vel.lerp(wish, 1 - Math.exp(-h * (left > 2 ? 3.2 : 5)))
     if (q.vel.lengthSq() < 0.0025) q.vel.setScalar(0)
     q.pos.addScaledVector(q.vel, h)

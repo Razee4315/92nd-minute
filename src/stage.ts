@@ -4,11 +4,74 @@ import { soilHeader, soilUniforms } from './skarduPitch'
 import { drawBlades, drawClouds, pitchArt, pitchLight, pitchRelief, rainPitch, snowNoise, snowPitch } from './weatherPitch'
 import type { Weather } from './weather'
 export const detail = { value: 2 }
+const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent
+// An iPad calls itself a Mac, but no Mac has a touch screen.
+const apple =
+  /iPhone|iPad/.test(agent) || (/Macintosh/.test(agent) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1)
+// A touch screen alone does not make a phone: plenty of laptops have one too.
 export const mobileGpu =
   typeof window !== 'undefined' &&
-  (Boolean(window.matchMedia?.('(any-pointer: coarse)').matches) ||
-    (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)))
-export const throttleShadows = mobileGpu
+  (apple ||
+    /Android|Mobile/i.test(agent) ||
+    (Boolean(window.matchMedia?.('(any-pointer: coarse)').matches) &&
+      Math.min(window.screen?.width ?? 0, window.screen?.height ?? 0) < 600))
+/** Few cores or little memory. Apple reports fewer cores than it has, and its phones are quick enough. */
+const limited = (() => {
+  if (apple || typeof navigator === 'undefined') return false
+  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  return navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
+})()
+/** A phone that has nothing to spare: only the cheapest of everything. */
+const weakPhone = mobileGpu && limited
+/** Real shadows only every other picture. */
+export const throttleShadows = mobileGpu || limited
+/** How much bright lamps spill over their edges on High. setGround picks it for the light of the day. */
+export const glow = { value: 0.22 }
+/** 1 while the picture is drawn with several samples to a pixel, so cut-outs can end softly. */
+export const softEdges = { value: 0 }
+
+/** Where real shadows fade out, as shares of the way from the middle of the shadow box to its edge. */
+export const shadowFade = [0.8, 0.97] as const
+// Three's own shader pieces, changed before anything compiles.
+function patchChunk(name: 'tonemapping_pars_fragment' | 'shadowmap_pars_fragment', from: string, to: string) {
+  const before = T.ShaderChunk[name]
+  T.ShaderChunk[name] = before.replaceAll(from, to)
+  // A newer three may word it differently, and the picture would be wrong without a word.
+  if (T.ShaderChunk[name] === before) console.error('three.js has changed: ' + name)
+}
+/** One set of colours for every device, whether the picture goes through lens.ts or straight to the screen. */
+export const gradeGlsl = `vec3 matchGrade(vec3 c) {
+  c *= vec3(1.026, .995, 1.015) * .96;
+  float l = dot(c, vec3(.22, .69, .09));
+  c = max(vec3(0.), mix(vec3(l), c, 1.02));
+  return clamp(c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14), 0., 1.);
+}
+`
+patchChunk(
+  'tonemapping_pars_fragment',
+  'vec3 CustomToneMapping( vec3 color ) { return color; }',
+  gradeGlsl + 'vec3 CustomToneMapping( vec3 color ) { return matchGrade( color * toneMappingExposure ); }',
+)
+// Three turns its five shadow reads by chance in every pixel, for a later step that averages
+// frames. There is no such step here, so it only left grain along the edges of shadows.
+patchChunk('shadowmap_pars_fragment', 'interleavedGradientNoise( gl_FragCoord.xy ) * PI2', '0.6')
+// The pitch fills the screen and most of it asks for its shadow. Three soft looks in place of five are
+// hardly to be told apart, and pay for the smooth edges on phones and simple computers.
+if (mobileGpu || limited) {
+  const look = (i: number, n: number) => `vogelDiskSample( ${i}, ${n}, 0.6 )`
+  const whole = (i: number) => `texture( shadowMap, vec3( shadowCoord.xy + ${look(i, 5)} * radius, shadowCoord.z ) ) +`
+  patchChunk('shadowmap_pars_fragment', 'float phi = 0.6;', '')
+  patchChunk('shadowmap_pars_fragment', ', 5, phi )', ', 5, 0.6 )')
+  patchChunk('shadowmap_pars_fragment', whole(1), '')
+  patchChunk('shadowmap_pars_fragment', whole(3), '')
+  for (const i of [0, 2, 4]) patchChunk('shadowmap_pars_fragment', look(i, 5), look(i / 2, 3))
+  patchChunk('shadowmap_pars_fragment', ') * 0.2;', ') / 3.;')
+}
+// Three's shadows end in a straight cut where the lit box ends. Let them fade out towards it: from
+// there on players have a streak on the ground instead (playerBatch.ts).
+patchChunk('shadowmap_pars_fragment', 'return mix( 1.0, shadow, shadowIntensity );', `
+ vec2 rim = abs( shadowCoord.xy - .5 ) * 2.;
+ return mix( 1., shadow, shadowIntensity * ( 1. - smoothstep( ${shadowFade[0].toFixed(2)}, ${shadowFade[1].toFixed(2)}, max( rim.x, rim.y ) ) ) );`)
 export const scene = new T.Scene()
 // The scene never moves. Leaving this on would force every child matrix to rebuild each frame.
 scene.matrixAutoUpdate = false
@@ -19,8 +82,10 @@ export const soil = { value: false }
 export const daylight = { value: false }
 export const weather: { value: Weather } = { value: 'sunny' }
 export const camera = new T.PerspectiveCamera(36, 1, 0.05, 300)
+// Phones and simple computers draw play straight to the screen, so the screen itself has to smooth
+// the edges, which costs their graphics chips little. Other computers get smooth edges in lens.ts.
 export const renderer = new T.WebGLRenderer({
-  antialias: false,
+  antialias: mobileGpu || limited,
   powerPreference: mobileGpu ? 'default' : 'high-performance',
 })
 // Reading shader logs forces the driver to finish compiling on the spot. Ask with ?debug.
@@ -49,6 +114,8 @@ export const modestGpu = (() => {
   const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
   return /Intel(?!.*\bArc\b)|Radeon(\(TM\))? (Vega|R\d|Graphics)|SwiftShader|llvmpipe|Basic Render/i.test(name)
 })()
+/** The graphics level a device starts on when the player leaves the choice to the game. */
+export const autoQuality = () => (limited ? 0 : mobileGpu || modestGpu ? 1 : 2)
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   recovery?.close()
   recovery?.remove()
@@ -81,9 +148,9 @@ export const lights = lightOffsets.map(([x, z], i) => {
   // after loading, because every change would recompile every material mid-match.
   light.castShadow = i === 0
   light.visible = i < 2 || !mobileGpu
-  const initialShadowSize = mobileGpu ? 1280 : 1536
+  const initialShadowSize = mobileGpu ? 1280 : 2048
   light.shadow.mapSize.set(initialShadowSize, initialShadowSize)
-  Object.assign(light.shadow.camera, { left: -27, right: 27, top: 27, bottom: -27, near: 30, far: 140 })
+  Object.assign(light.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, near: 30, far: 140 })
   light.shadow.camera.updateProjectionMatrix()
   light.shadow.bias = -0.00036
   light.shadow.normalBias = 0.006
@@ -163,9 +230,11 @@ for (const x of [11, 52.5]) {
 }
 c.fillRect(9.15, -34.33, 0.115, 0.22)
 c.fillRect(-0.33, -24.85, 0.22, 0.115)
-const maxAniso = Math.min(mobileGpu ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
+// The far touchline is seen almost edge-on. The lines matter most, so a good phone sharpens those alone.
+const sharpest = renderer.capabilities.getMaxAnisotropy()
+const maxAniso = Math.min(mobileGpu ? 2 : modestGpu ? 8 : 16, sharpest)
 tex.wrapS = tex.wrapT = T.MirroredRepeatWrapping
-tex.anisotropy = maxAniso
+tex.anisotropy = mobileGpu && !weakPhone ? Math.min(4, sharpest) : maxAniso
 export const pitchMarkings = tex
 export const loader = new T.TextureLoader()
 const grass = loader.load('./grass.webp')
@@ -267,7 +336,7 @@ turf.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 #ifdef USE_ENVMAP
  reflectedLight.indirectSpecular*=.12;
- reflectedLight.indirectDiffuse*=vec3(.71,.57,.36); reflectedLight.directDiffuse*=vec3(.84,.785,.70);
+ reflectedLight.indirectDiffuse*=vec3(.71,.57,.36); reflectedLight.directDiffuse*=vec3(.855,.83,.805);
 #endif`)
   if (turf.defines!.RELIEF)
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + pitchRelief)

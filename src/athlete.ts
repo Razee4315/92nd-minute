@@ -6,6 +6,7 @@ import { mobileGpu, scene } from './stage'
 import { BONES, PARAM_TEXELS, addActor, pack, printCell, useBody, useHead } from './playerBatch'
 import { HEAD_CALIBRATION, type HeadId, type PlayerIdentity } from './rosterIdentities'
 import { teams } from './clubs'
+import { officialKits, type OfficialKit } from './officialKit'
 import {
   ball,
   clamp,
@@ -95,7 +96,11 @@ function joinAnkles(g: T.BufferGeometry) {
       const priorLeft = joints.getY(i) === thigh[1] ? weights.getY(i) : weights.getZ(i)
       const w = T.MathUtils.lerp(priorLeft, total * left, 0.7 * share)
       joints.setXYZ(i, joints.getX(i), thigh[1], thigh[0])
-      weights.setXYZ(i, weights.getX(i), w, total - w)
+      // The very middle hangs from the hips as much as from the legs. With one thigh folded and the other down it
+      // would otherwise stand up in front of him like a board. The number beside it keeps to its leg.
+      const hips = weights.getX(i) + total * 0.5 * share * Math.max(0, 1 - Math.abs(x) / 0.045)
+      const legs = (1 - hips) / Math.max(1e-4, total)
+      weights.setXYZ(i, hips, w * legs, (total - w) * legs)
     }
     if (h < 0.08 || h > 0.17) continue
     // The tongue stood four centimetres proud of the laces. Cut it down and lay it against the sock.
@@ -209,6 +214,14 @@ function sole(index: number, foot: T.Bone, bodyGeo: T.BufferGeometry) {
   return (soles[index] = { points, level, support })
 }
 
+/** Strong in the middle, light on the wings. */
+const BUILD: Partial<Record<PlayerIdentity['position'], number>> = { GK: 0.3, CB: 0.35, DF: 0.2, DM: 0.15, LB: -0.1, RB: -0.1, LW: -0.35, RW: -0.35 }
+
+let officialKit = officialKits[3]
+/** What men with the number 0 wear from their next setClub on. */
+export function dressOfficials(kit: OfficialKit) {
+  officialKit = kit
+}
 export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   // Request each distinct face while the shared rig and kit download. All
   // players with the same head reuse the cached geometry and texture promises.
@@ -234,7 +247,8 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
       foot,
       q: rot(foot),
       ...sole(i, foot, bodyGeo),
-      occlusion: blob(0.66),
+      // A boot is 30 centimetres long. Anything much wider looks like a puddle around it.
+      occlusion: blob(0.44),
       thigh: lookup[s + 'Thigh'],
       calf: lookup[s + 'Calf'],
       toe: lookup[s + 'Toe0'],
@@ -272,10 +286,10 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   function setClub(index: number) {
     const club = teams[index]
     if (!club) return
-    const jersey = new T.Color(official ? '#ddff19' : keeperKit ? club.keeperPrimary : club.primary)
-    const trim = new T.Color(official ? '#141929' : keeperKit ? club.keeperSecondary : club.secondary)
+    const jersey = new T.Color(official ? officialKit.shirt : keeperKit ? club.keeperPrimary : club.primary)
+    const trim = new T.Color(official ? officialKit.shorts : keeperKit ? club.keeperSecondary : club.secondary)
     const ink = new T.Color(
-      official ? '#141929' : keeperKit ? (luminance(jersey) > 0.22 ? '#141929' : '#ffffff') : club.ink,
+      official ? officialKit.ink : keeperKit ? (luminance(jersey) > 0.22 ? '#141929' : '#ffffff') : club.ink,
     )
     params[0] = pack(jersey.r, jersey.g, jersey.b)
     params[1] = pack(trim.r, trim.g, trim.b)
@@ -305,9 +319,18 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
     params[30] = 0.013 * (0.5 + 0.5 * Math.sin(p.id * 3.6))
     params[31] = Math.sin(p.id * 5.8)
     params[32] = 0.007 * Math.cos(p.id * 2.5)
+    params[33] = build(Math.sin(p.id * 2.3 + 0.7), keeperKit ? 0.3 : 0)
+  }
+  /** From -1, a lean winger, to 1, a strong centre-back. */
+  function build(chance: number, bias: number) {
+    return T.MathUtils.clamp(0.8 * chance + (p.height - 1.82) * 3 + bias, -1, 1)
   }
   setClub(p.id < 0 ? 1 : 0)
-  function setLook({ look }: PlayerIdentity, clubSecondary?: string) {
+  function setLook({ look, position: place, fullName }: PlayerIdentity, clubSecondary?: string) {
+    // Every club has its own men, so the same shirt number is not the same figure everywhere.
+    let hash = 0
+    for (let i = 0; i < fullName.length; i++) hash = (hash * 31 + fullName.charCodeAt(i)) % 9973
+    params[33] = build(Math.sin(hash), BUILD[place] ?? 0)
     const t = new T.Color(tone),
       m = look.bodySkinMul
     params[3] = pack(t.r * m[0], t.g * m[1], t.b * m[2])
@@ -808,6 +831,13 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   }
   const step = (t: number, live?: LivePose) => {
     animate(t, live)
+    if (live) {
+      // How hard the air pulls at the kit, and where its folds have got to.
+      const inAir = live.at.y > 0.15 || Math.abs(live.goalkeeping?.dive ?? 0) > 0.1
+      const pull = Math.min(1, Math.max(liveState.speed / 8, inAir ? 0.6 : 0))
+      params[34] += (pull - params[34]) * 0.2
+      params[35] = (Math.max(0, live.clock || 0) * 11 + Math.abs(p.id) * 1.7) % (Math.PI * 2)
+    }
     // A tool holding the inspection mesh reads it straight after posing.
     if (probe) group.updateMatrixWorld(true)
   }

@@ -1,14 +1,11 @@
 import { teams } from './clubs'
 import { crest } from './crests'
 import {
-  awardTitle, clubForm, finishRound, fixtures, honoursKey, lengths, levels, rank, readHonours,
+  awardTitle, clubForm, finishRound, fixtures, honoursKey, levels, rank, readHonours,
   readSeason, rounds, seasonKey, standings, titleStake, userFixture, type Season,
 } from './league'
+import { chip, lengthSetting, levelSetting, setting } from './setting'
 import { leagueWeather, type Weather } from './weather'
-
-const arrow = (d: string) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`
-const stepper = (label: string, id: string, options: string) =>
-  `<label class="stepper"><span>${label}</span><i data-step="-1" aria-hidden="true">${arrow('M15 5l-7 7 7 7')}</i><select id="${id}">${options}</select><i data-step="1" aria-hidden="true">${arrow('M9 5l7 7-7 7')}</i></label>`
 
 export const leaguePanel = `<section id="league" aria-labelledby="leagueTitle" hidden>
   <div id="leagueBrief">
@@ -21,12 +18,12 @@ export const leaguePanel = `<section id="league" aria-labelledby="leagueTitle" h
         ${teams.map((t, i) => `<button type="button" data-club="${i}" style="--club-primary:${t.primary};--club-secondary:${t.secondary};--club-ink:${t.ink}" aria-label="${t.name}">${crest(i)}<span>${t.name}</span></button>`).join('')}
       </div>
       <div id="leagueOptions">
-        ${stepper('Length', 'leagueLength', lengths.map(n => `<option value="${n}">${n} minutes</option>`).join(''))}
-        ${stepper('Difficulty', 'leagueLevel', levels.map((n, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${n}</option>`).join(''))}
+        ${chip('Length', 'leagueLength', '4')}
+        ${chip('Difficulty', 'leagueLevel', '1')}
       </div>
     </div>
     <div id="rounds" hidden></div>
-    <button type="button" class="primary" id="leagueAction"></button>
+    <div id="leagueGo"><button type="button" class="primary" id="leagueAction"></button><button type="button" id="leagueShape">Formation</button></div>
     <div id="leagueFooter"><span id="saveState" role="status"></span><button type="button" id="leagueReset">New season</button></div>
   </div>
   <div id="leagueBoard">
@@ -41,9 +38,9 @@ export const leaguePanel = `<section id="league" aria-labelledby="leagueTitle" h
 type Fixture = ReturnType<typeof import('./fixture').fixture>
 const ordinal = (n: number) => n + (['', 'st', 'nd', 'rd'][n] ?? 'th')
 
-export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: number) => void) {
+export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: number) => void,
+  match: Record<'duration' | 'difficulty', { value: string }>) {
   const el = (id: string) => root.querySelector<HTMLElement>('#' + id)!
-  const select = (id: string) => el(id) as HTMLSelectElement
   const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('#leagueClubs button'))
   let season: Season | undefined
   let honours = readHonours(null)
@@ -56,6 +53,8 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
   let club = season?.club ?? 0
   let choosing = !season
   let activeRound = -1
+  const length = setting(root, 'leagueLength', { ...lengthSetting, title: 'How long is each match?' })
+  const level = setting(root, 'leagueLevel', levelSetting)
 
   function save() {
     try {
@@ -67,32 +66,44 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
   }
 
   function updateLink() {
-    el('leagueTag').textContent = !season ? 'Five matches, one cup'
+    el('leagueTag').textContent = !season ? 'Win the cup'
       : season.results.length < rounds ? `Match ${season.results.length + 1} of ${rounds}`
       : rank(season) === 1 ? 'Champions' : 'Finished ' + ordinal(rank(season))
   }
 
+  /** Who is next, where, and in what weather. */
+  function nextMatch(s: Season) {
+    const pair = userFixture(s)!
+    const away = pair[1] === s.club
+    return `Match ${s.results.length + 1} of ${rounds}, ` +
+      (away ? 'away at ' : 'at home to ') + teams[pair[away ? 0 : 1]].name +
+      { sunny: '', rain: ' in the rain', snow: ' in the snow' }[leagueWeather(s.seed, s.results.length)]
+  }
+
   function render() {
     const draft = choosing || !season
-    const s = draft ? { club, results: [], minutes: +select('leagueLength').value,
-      difficulty: +select('leagueLevel').value, seed: 0 } : season!
+    const s = draft ? { club, results: [], minutes: +length.value,
+      difficulty: +level.value, seed: 0 } : season!
     const week = s.results.length
     const done = week === rounds
+    // Nothing has been played yet, so there is no table to read: one question, and the cup in full view.
+    el('league').classList.toggle('draft', draft)
+    el('leagueBoard').hidden = draft
     el('leagueSetup').hidden = !draft
     el('rounds').hidden = draft
     el('leagueReset').hidden = !season || (done && !draft)
     el('leagueReset').textContent = draft ? 'Cancel' : 'New season'
     el('saveState').textContent = !saved ? 'This browser blocks saving. Results last until you close it.'
-      : draft && season ? 'Starting again replaces this season.' : 'Saved on this device.'
+      : draft ? (season ? 'Starting again replaces this season.' : '') : `${s.minutes} minutes, ${levels[s.difficulty]}`
     const team = teams[s.club]
     const title = honours[s.club]
-    el('leagueStatus').textContent = draft ? 'Play the other five clubs once each. Most points wins the cup.'
+    el('leagueStatus').textContent = draft ? 'Choose your club and take on the other five. Most points wins the cup.'
       : done ? (rank(s) === 1 ? team.name + ' are champions' : team.name + ' finished ' + ordinal(rank(s)))
-      : `Match ${week + 1} of ${rounds}, ${s.minutes} minutes, ${levels[s.difficulty]}` +
-        { sunny: '', rain: ', rain', snow: ', snow' }[leagueWeather(s.seed, week)]
+      : nextMatch(s)
     el('leagueStake').textContent = draft
-      ? team.name + (title ? '. Best title: ' + levels[title - 1] : ', ' + team.tagline.replace(/^The/, 'the')) : titleStake(s)
-    el('leagueAction').textContent = draft ? 'Start season' : done ? 'New season' : 'Set formation'
+      ? title ? team.name + '. Best title: ' + levels[title - 1] : '' : titleStake(s)
+    el('leagueAction').textContent = draft ? 'Start season' : done ? 'New season' : 'Play match'
+    el('leagueShape').hidden = draft || done
     el('league').classList.toggle('champions', done && rank(s) === 1)
     el('honours').querySelector('b')!.textContent = `${honours.filter(Boolean).length} of ${teams.length} titles`
     buttons.forEach((b, i) => {
@@ -144,25 +155,44 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
       render()
     }
   })
+  /** A new season starts from the length and difficulty he played last. */
+  function freshDraft() {
+    length.set(String(season?.minutes ?? match.duration.value))
+    level.set(String(season?.difficulty ?? match.difficulty.value))
+  }
   el('leagueReset').onclick = () => {
     choosing = !choosing
+    if (choosing) freshDraft()
     render()
+  }
+  /** The two clubs and their ground take their places for the next match. */
+  function takeRound() {
+    const next = userFixture(season!)!
+    activeRound = season!.results.length
+    setup.choose(next[0], next[1], next[0] === season!.club ? 0 : 1)
   }
   el('leagueAction').onclick = () => {
     if (choosing || !season) {
-      season = { club, minutes: +select('leagueLength').value, difficulty: +select('leagueLevel').value,
+      season = { club, minutes: +length.value, difficulty: +level.value,
         seed: crypto.getRandomValues(new Uint32Array(1))[0], results: [] }
       choosing = false
       save()
+      // The five matches first: he sees whom he plays before anything starts.
+      render()
+      el('leagueAction').focus({ preventScroll: true })
+      return
     }
-    const next = userFixture(season)
-    if (!next) {
+    if (!userFixture(season)) {
       choosing = true
+      freshDraft()
       render()
       return
     }
-    activeRound = season.results.length
-    setup.choose(next[0], next[1], next[0] === season.club ? 0 : 1)
+    takeRound()
+    el('start').click()
+  }
+  el('leagueShape').onclick = () => {
+    takeRound()
     open(2)
   }
   updateLink()
@@ -170,10 +200,13 @@ export function leagueMenu(root: HTMLElement, setup: Fixture, open: (page: numbe
     enter() {
       activeRound = -1
       choosing = !season
+      if (!season) freshDraft()
       render()
     },
     leave() { activeRound = -1 },
     get current() { return activeRound >= 0 ? season : undefined },
+    /** The match about to be played, in a few words. */
+    get next() { return season && activeRound >= 0 ? nextMatch(season) : '' },
     get weather(): Weather { return season && activeRound >= 0 ? leagueWeather(season.seed, activeRound) : 'sunny' },
     finish(forGoals: number, against: number) {
       if (activeRound < 0 || !season) return

@@ -1,12 +1,14 @@
 import { MathUtils, Vector3 as V, Quaternion, Frustum, Sphere, Matrix4, Mesh, CylinderGeometry, MeshStandardMaterial } from 'three'
 import type { Match } from './match'
-import { squad, byNumber, referee, gameBall, showCard } from './arena'
+import { squad, byNumber, referee, gameBall, showCard, restoreResolution } from './arena'
 import { camera, moveLights, scene } from './stage'
 import { quality, render } from './lens'
 import { smooth, R } from './play'
 import { indicators } from './indicators'
-import { resetPitchEffects } from './matchView'
-import type { Performance } from './liveMotion'
+import { cleanKits, resetPitchEffects } from './matchView'
+import type { LivePose, Performance } from './liveMotion'
+import { stageAssistant } from './officials'
+import { evening, luck, pick } from './tonight'
 import { canopy, procession } from './processional'
 import { setWalkoutAtmosphere } from './stadiumAtmosphere'
 
@@ -44,14 +46,27 @@ const coin = new Mesh(new CylinderGeometry(0.016, 0.016, 0.003, 18), new MeshSta
 coin.visible = false
 scene.add(coin)
 /** Small things people do in a line while somebody else is the centre of attention. */
-const waiting: (Performance | undefined)[] = ['clap', undefined, 'sleeve', 'arms', undefined, 'clap', 'wipe', undefined, 'hips']
+const waiting: (Performance | undefined)[] = ['clap', undefined, 'sleeve', 'arms', 'behind', 'clap', 'wipe', undefined, 'hips', 'onehip', 'talk', 'socks']
+/** How a captain stands while the coin is in the air. */
+const listening: Performance[] = ['hips', 'arms', 'behind', 'belt', 'onehip']
+const ready: (Performance | undefined)[] = ['clap', 'jump', 'sleeve', undefined, 'beckon', 'pump', 'wipe', 'clap']
+const lineman: LivePose = { at: new V(), heading: 0, clock: 0, idle: 1, relaxed: true }
 
 let lastWalkoutMatch: Match | null = null
 let lastWalkoutTime = Infinity
+/** This match's own luck, and the side the cameras take: 1 or -1. The music keeps its times whatever they are. */
+let night = 0
+let flip = 1
 
 export function walkout(m: Match, time: number) {
   if (m !== lastWalkoutMatch || time < lastWalkoutTime || time - lastWalkoutTime > 1.5) {
     resetPitchEffects()
+    if (m !== lastWalkoutMatch) {
+      restoreResolution()
+      cleanKits()
+    }
+    night = evening(m)
+    flip = luck(night, 0, 80) < 0.5 ? 1 : -1
   }
   lastWalkoutMatch = m
   lastWalkoutTime = time
@@ -73,14 +88,14 @@ export function walkout(m: Match, time: number) {
     : 0.7 + 0.22 * smooth((time - anthemTime) / (introLength - anthemTime))
   let aperture = 1
   if (aerial) {
-    eye.set(8 + time * 5.6, 32 - time * 3.2, 32 + time * 1.6)
-    target.set(55, 8, 0)
+    eye.set(centre - flip * (44.5 - time * 5.6), 32 - time * 3.2, 32 + time * 1.6)
+    target.set(centre + flip * 2.5, 8, 0)
     camera.fov = 66 + 12 * narrow - time * 2.4
   } else if (time < reverseCut) {
     // Out of the gate at the shoulder of the last men.
     const t = (time - gateTime) / (reverseCut - gateTime)
     eye.set(
-      centre + 0.2 * (1 - narrow) * Math.sin(3.2 * t),
+      centre + flip * 0.2 * (1 - narrow) * Math.sin(3.2 * t),
       1.16 + 0.48 * t,
       z - 2.26 + 0.52 * t - (0.48 + 0.62 * t) * narrow,
     )
@@ -90,7 +105,7 @@ export function walkout(m: Match, time: number) {
   } else if (entry) {
     const t = (time - reverseCut) / (lineTime - reverseCut)
     eye.set(
-      centre + (1 - narrow) * (3 - 4.4 * t),
+      centre + flip * (1 - narrow) * (3 - 4.4 * t),
       0.62 + 0.66 * t + narrow * (0.75 - 0.15 * t),
       z + 6.4 + 1.15 * narrow,
     )
@@ -100,35 +115,35 @@ export function walkout(m: Match, time: number) {
   } else if (time < anthemTime + 0.6) {
     // Both teams in line, settling.
     const t = (time - lineTime) / (anthemTime + 0.6 - lineTime)
-    eye.set(centre - 5.4 + 3 * t, 1.9 - 0.35 * t, row + 11.6 - 1.2 * t)
-    target.set(centre - 1 + 0.7 * t, 1.1, row)
+    eye.set(centre - flip * (5.4 - 3 * t), 1.9 - 0.35 * t, row + 11.6 - 1.2 * t)
+    target.set(centre - flip * (1 - 0.7 * t), 1.1, row)
     camera.fov = 40 - 2.5 * t + 9 * narrow
     aperture = 2
   } else if (time < stepOut - 0.2) {
-    // Past the faces, one side and then the other.
+    // Past the faces, one side and then the other, towards the officials or away from them.
     const first = time < 17.6
     const t = first ? (time - anthemTime - 0.6) / 3 : (time - 17.6) / (stepOut - 0.2 - 17.6)
-    const d = m.dir(0) * (first ? 1 : -1)
-    const x = centre - d * (10.6 - 4.2 * t)
+    const d = m.dir(0) * (first ? 1 : -1) * (luck(night, 0, 81) < 0.5 ? 1 : -1)
+    const x = centre - d * (luck(night, first ? 1 : 2, 82) < 0.5 ? 10.6 - 4.2 * t : 5.6 + 4.2 * t)
     eye.set(x + d * (1.75 + 0.5 * narrow), 1.52, row + 2.75 - 0.4 * narrow)
     target.set(x, 1.5 - 0.06 * narrow, row)
     camera.fov = 25 + 8 * narrow
     aperture = 5
   } else if (time < captainsTime) {
     const t = (time - stepOut + 0.2) / (captainsTime - stepOut + 0.2)
-    eye.set(centre + 5.6 - 0.6 * t, 1.75, row + 9.4)
+    eye.set(centre + flip * (5.6 - 0.6 * t), 1.75, row + 9.4)
     target.set(centre, 1.1, row + 0.6)
     camera.fov = 36 + 10 * narrow
     aperture = 2.4
   } else if (time < tossTime - 0.35) {
     const t = (time - captainsTime) / (tossTime - 0.35 - captainsTime)
-    eye.set(centre - 1.9 + 0.9 * t, 1.42 - 0.05 * t, row + 6.9 + 0.9 * narrow - 0.6 * t)
+    eye.set(centre - flip * (1.9 - 0.9 * t), 1.42 - 0.05 * t, row + 6.9 + 0.9 * narrow - 0.6 * t)
     target.set(centre, 1.2, row + 2.2)
     camera.fov = 29 + 10 * narrow - 1.5 * t
     aperture = 4
   } else if (!lineup) {
     const t = (time - tossTime + 0.35) / (lineupTime - tossTime + 0.35)
-    eye.set(centre + 1.1 - 0.3 * t, 1.5, row + 5.5 + 0.9 * narrow)
+    eye.set(centre + flip * (1.1 - 0.3 * t), 1.5, row + 5.5 + 0.9 * narrow)
     target.set(centre, 1.36, row + 2)
     camera.fov = 23 + 9 * narrow
     aperture = 5
@@ -136,8 +151,8 @@ export function walkout(m: Match, time: number) {
     const t = (time - lineupTime) / (introLength - lineupTime)
     // Low enough to see them jog, stretch and clap each other on.
     const up = t * Math.sqrt(t)
-    eye.set(centre - 9 + 9 * t, 3.4 + 17 * up, 17 + 18 * t)
-    target.set(centre - 2 + 2 * t, 0.9 - 0.9 * t, -4 + 4 * t)
+    eye.set(centre - flip * (9 - 9 * t), 3.4 + 17 * up, 17 + 18 * t)
+    target.set(centre - flip * (2 - 2 * t), 0.9 - 0.9 * t, -4 + 4 * t)
     camera.fov = 44 + 15 * narrow
     aperture = 0.65
   }
@@ -161,7 +176,7 @@ export function walkout(m: Match, time: number) {
       let performTime = 0
       let touch: V | undefined
       // Everyone has his own habits, and does them in his own time.
-      const own = (i * 0.618) % 1
+      const own = luck(night, i, 83)
       if (entry) {
         // Nobody marches in step: each man keeps his own line, pace and thoughts.
         const drift = 0.12 * Math.sin(time * 0.5 + i * 2.1)
@@ -171,15 +186,15 @@ export function walkout(m: Match, time: number) {
         )
         speed = pace + 0.06 * Math.cos(time * 0.5 + i * 2.1)
         heading = 0.04 * Math.sin(time * 0.5 + i)
-        const mood = (i * 7) % 6
+        const mood = Math.floor(luck(night, i, 84) * 6)
         // A look lasts a while, then goes somewhere else.
-        const turn = Math.sin(Math.floor(time / (1.7 + own) + i * 0.7) * 2.3 + i * 1.9)
+        const turn = Math.sin(Math.floor(time / (1.7 + own) + i * 0.7) * 2.3 + i * 1.9 + night)
         if (mood === 0) gaze.set(at.x, 0.4, at.z + 3)
         else if (mood === 1 && turn > -0.3) gaze.set(at.x + d * 1.9, 1.7, at.z + 0.9)
         else gaze.set(at.x + turn * 9, 1.8 + 3.6 * Math.max(0, turn), at.z + 9)
         const cue = 3 + 5.5 * own
         if (time > cue && time < cue + 2.8) {
-          perform = mood === 3 ? 'clap' : mood === 4 ? 'sleeve' : mood === 5 ? 'wave' : mood === 2 ? 'wipe' : undefined
+          perform = mood === 3 ? 'clap' : mood === 4 ? 'sleeve' : mood === 5 ? 'wave' : mood === 2 ? 'wipe' : mood === 1 ? 'talk' : undefined
           performTime = time - cue
         }
       } else if (!lineup) {
@@ -189,7 +204,7 @@ export function walkout(m: Match, time: number) {
         at.set(place + 0.05 * Math.sin(i * 3.7), 0, row - 0.75 * last + 0.06 * Math.sin(i * 2.3))
         speed = last > 0.02 && last < 0.98 ? 0.75 : 0
         heading = 0.06 * Math.sin(i * 1.3)
-        const turn = Math.sin(Math.floor(time / (1.5 + 1.4 * own) + i * 1.3) * 3.1 + i)
+        const turn = Math.sin(Math.floor(time / (1.5 + 1.4 * own) + i * 1.3) * 3.1 + i + night)
         gaze.set(at.x + 7 * turn, 2 + 2.4 * Math.max(0, turn), row + 20)
         if (time > anthemTime - 0.4 && time < stepOut) gaze.set(centre + 4 * Math.sin(i), 4.6, row + 26)
         if (leads && time >= stepOut) {
@@ -223,19 +238,20 @@ export function walkout(m: Match, time: number) {
               touch = hand.set(centre - d * 0.2, 1.04, row + 1.98)
             } else if (time > tossTime - 0.1) {
               gaze.set(centre, time > tossTime + 0.45 && time < tossTime + 1.05 ? 1.95 : 1.15, row + 1.92)
-              perform = p.team ? 'hips' : 'arms'
+              perform = pick(listening, night, p.team, 85)
               performTime = time - tossTime + 0.1
               if (time > tossTime + 1.5) {
-                perform = p.team ? 'clap' : 'pat'
+                // Whoever won the toss wishes the other luck.
+                perform = p.team === Number(luck(night, 0, 86) < 0.5) ? 'clap' : 'pat'
                 performTime = time - tossTime - 1.5
                 touch = hand.set(centre + d * 0.4, 1.42, row + 2.28)
               }
             }
           }
         } else if (time >= stepOut) {
-          const cue = stepOut + 0.6 + 3.2 * own
+          const cue = stepOut + 0.5 + 3.4 * luck(night, i, 87)
           if (time > cue && time < cue + 2.6 + own) {
-            perform = waiting[i % waiting.length]
+            perform = pick(waiting, night, i, 88)
             performTime = time - cue
           }
           if (turn > -0.35) gaze.set(centre, 1.4, row + 2.3)
@@ -247,7 +263,7 @@ export function walkout(m: Match, time: number) {
         const huddle = from.set(centre - d * 21, 0, 0).sub(p.pos)
         const away = Math.min(huddle.length(), 11.5)
         const long = 3.3 + 0.7 * own
-        const u = Math.min(1, Math.max(0, (reach - 0.95 * ((i * 0.37) % 1)) / long))
+        const u = Math.min(1, Math.max(0, (reach - 0.95 * luck(night, i, 89)) / long))
         const left = 1 - u * u * (3 - 2 * u)
         at.copy(p.pos).addScaledVector(huddle.normalize(), away * left)
         speed = (away * 6 * u * (1 - u)) / long
@@ -255,7 +271,7 @@ export function walkout(m: Match, time: number) {
         heading = speed > 0.7 ? Math.atan2(-huddle.x, -huddle.z) : facing
         gaze.set(centre, 0.11, 0)
         if (speed < 0.6 && u > 0.5) {
-          perform = (['clap', 'jump', 'sleeve', undefined, 'beckon'] as const)[i % 5]
+          perform = pick(ready, night, i, 90)
           performTime = reach - long
         }
       }
@@ -299,6 +315,39 @@ export function walkout(m: Match, time: number) {
       performTime: time >= tossTime ? time - tossTime : time - greetTime - (time > greetTime + 0.47 ? 0.22 : -0.15),
       touch: greeting && time < tossTime ? hand.set(centre + (time > greetTime + 0.45 ? 1 : -1) * m.dir(0) * 0.2, 1.04, row + 1.98) : undefined,
     })
+  // The assistants flank the referee, flags in the left hand. The weakest phones go without.
+  if (!aerial && quality > 0)
+    for (let k = 0; k < 2; k++) {
+      const side = k ? 1 : -1
+      const { at } = lineman
+      const settle = 1 - smooth((time - lineTime + 0.25) / 0.9)
+      at.set(centre + side * 0.68, 0, entry ? z + 1 : row - 0.75 * settle)
+      lineman.heading = 0
+      lineman.pace = entry ? pace : settle > 0.02 && settle < 0.98 ? 0.75 : 0
+      gaze.set(centre + side * 5 + 3 * Math.sin(time * 0.5 + k * 2), 2.2, at.z + 20)
+      if (lineup) {
+        // Off to their lines at a jog.
+        const long = 4.2
+        const u = cap((time - lineupTime - 0.35 * k) / long, 0, 1)
+        from.copy(m.assistants[k].pos).sub(at).setY(0)
+        const away = Math.min(13, from.length())
+        lineman.pace = (away * 6 * u * (1 - u)) / long
+        lineman.heading = Math.atan2(from.x, from.z)
+        at.addScaledVector(from.normalize(), away * u * u * (3 - 2 * u))
+        gaze.copy(m.assistants[k].pos).setY(1.4)
+      } else if (time > stepOut + 0.6) gaze.set(centre, 1.4, row + 2.2)
+      bounds.center.copy(at)
+      if (!visible.intersectsSphere(bounds)) continue
+      const moving = lineman.pace > 0.2
+      lineman.clock = time
+      lineman.idle = moving ? 0 : 1
+      lineman.walk = entry
+      lineman.watch = gaze
+      lineman.perform = moving ? undefined : 'flagdown'
+      lineman.performTime = Math.max(0, time - lineTime - 0.9)
+      lineman.light = eye.distanceToSquared(at) > 420
+      stageAssistant(k, lineman)
+    }
   const flight = time - tossTime - 0.72
   coin.visible = !lineup && flight > 0 && flight < 0.62
   if (coin.visible) {

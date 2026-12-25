@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
 
 const origin = 'http://tauri.localhost'
 const { app } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
@@ -16,8 +17,7 @@ const types = {
 const files = new Set(readdirSync('dist', { recursive: true }).map(f => f.replaceAll('\\','/')))
 const browser = await chromium.launch({
   channel: 'chrome',
-  args: process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=swiftshader'] :
-    ['--enable-gpu', '--use-angle=d3d11'],
+  args: gpu,
 })
 try {
   const p = await browser.newPage({
@@ -108,14 +108,17 @@ try {
   await snapshot('match')
   await checkTaps(['stick','dash','pass','shoot','through','pause'])
   await pause()
+  await el('toSettings').tap()
   await p.locator('#options a[href*="music"]').tap()
   await p.waitForFunction(() => document.querySelector('#offlineCredits pre').textContent.includes('composed for 92nd Minute'))
   assert.equal(await back(), true)
   await el('offlineCredits').waitFor({state:'hidden'})
   assert.equal(await el('menu').isVisible(), true)
-  await el('stickSide').selectOption('right')
-  await el('angle').selectOption('Wide')
-  await el('quality').selectOption('0')
+  for (const [id, name] of [['stickSide', 'Right thumb'], ['angle', 'Wide'], ['quality', 'Fast']])
+    await p.locator(`#${id} + .segments`).getByText(name, { exact: true }).tap()
+  // Back goes up one screen, then into the game.
+  assert.equal(await back(), true)
+  assert.equal(await el('pauseList').isVisible(), true)
   assert.equal(await back(), true)
   await el('menu').waitFor({state:'hidden'})
   await snapshot('right')
@@ -146,7 +149,7 @@ try {
     await visit('?'+mode)
     await snapshot(mode)
     if (mode === 'break') await el('start').tap()
-    await checkTaps(mode === 'kick' ? ['shoot','modes','pause'] : ['stick','pass','strike','pause'])
+    await checkTaps(mode === 'kick' ? ['shoot','pause'] : ['stick','pass','shoot','pause'])
     await pause()
     await snapshot(mode+'-paused')
     assert.equal(await back(), true)

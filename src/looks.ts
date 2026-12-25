@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { mobileGpu, renderer } from './stage'
+import { mobileGpu, modestGpu, renderer } from './stage'
 
 // Baked light, skies, pitch surfaces and relief from tools/gpu/looks. Which files
 // were shipped is known when the game is built, so a missing one simply means that
@@ -39,22 +39,53 @@ function takeTurn<R>(job: () => R): Promise<R> {
   return mine
 }
 
+// How many pictures and files are on their way, so that a match can wait for its ground.
+let coming = 0
+/** Counts a load until it is finished, whichever way it ends. */
+export async function counted<R>(job: () => Promise<R>) {
+  coming++
+  try {
+    return await job()
+  } finally {
+    coming--
+  }
+}
+/** Settles once the people, the earth and the walls are all there, or after `most` milliseconds. Undefined when nothing is on its way. */
+export function artReady(most: number) {
+  if (!coming) return undefined
+  const end = performance.now() + most
+  return (async () => {
+    // One file can ask for the next, so it has to stay quiet for a moment.
+    for (let quiet = 0; quiet < 2 && performance.now() < end; quiet = coming ? 0 : quiet + 1) await new Promise((next) => setTimeout(next, 50))
+  })()
+}
+
 async function read(file: string) {
   const reply = await fetch(url(file))
   if (!reply.ok) throw new Error(`${file} ${reply.status}`)
   return reply
 }
-export const readJson = async <R>(file: string): Promise<R> => (await read(file)).json()
-export const readBytes = async (file: string) => (await read(file)).arrayBuffer()
-export const readImage = async (file: string) =>
-  createImageBitmap(await (await read(file)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+const facts = new Map<string, Promise<unknown>>()
+/** A few numbers that belong to a picture. Read once, and too small to keep a match waiting. */
+export function readJson<R>(file: string): Promise<R> {
+  let json = facts.get(file)
+  if (!json) {
+    json = read(file).then((reply) => reply.json())
+    facts.set(file, json)
+    json.catch(() => facts.delete(file))
+  }
+  return json as Promise<R>
+}
+export const readBytes = (file: string) => counted(async () => (await read(file)).arrayBuffer())
+export const readImage = (file: string) =>
+  counted(async () => createImageBitmap(await (await read(file)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
 
 export type Art = { texture: T.Texture; dispose(): void }
 const kept = new Map<string, Promise<Art | null>>()
 function once(file: string, make: () => Promise<Art>) {
   let art = kept.get(file)
   if (!art) {
-    art = make().catch((error) => {
+    art = counted(make).catch((error) => {
       kept.delete(file)
       console.warn('Art not used: ' + file, error instanceof Error ? error.message : '')
       return null
@@ -65,14 +96,15 @@ function once(file: string, make: () => Promise<Art>) {
 }
 
 /** A picture whose top row is v = 0. */
-export const picture = (file: string, colour: boolean, repeat: boolean) =>
+export const picture = (file: string, colour: boolean, repeat: boolean, upright = false) =>
   once(file, async () => {
     const image = await readImage(file)
     const texture = new T.Texture(image)
     texture.flipY = false
     texture.colorSpace = colour ? T.SRGBColorSpace : T.NoColorSpace
     if (repeat) texture.wrapS = texture.wrapT = T.RepeatWrapping
-    texture.anisotropy = mobileGpu ? 2 : hd ? 8 : 4
+    // Pitch pictures repeat and are seen almost edge-on. People always face the camera.
+    texture.anisotropy = upright ? 1 : mobileGpu ? 2 : repeat && !modestGpu ? 16 : hd || repeat ? 8 : 4
     await takeTurn(() => {
       texture.needsUpdate = true
       renderer.initTexture(texture)
@@ -127,7 +159,7 @@ export const planes = (file: string, repeat: boolean) =>
           minFilter: repeat ? T.LinearMipmapLinearFilter : T.LinearFilter,
           wrapS: repeat ? T.RepeatWrapping : T.ClampToEdgeWrapping,
           wrapT: repeat ? T.RepeatWrapping : T.ClampToEdgeWrapping,
-          anisotropy: repeat && !mobileGpu ? 4 : 1,
+          anisotropy: repeat && !mobileGpu ? (modestGpu ? 4 : 8) : 1,
         })
         packer.uniforms.stack.value = stack
         packer.uniforms.rows.value = height
@@ -161,7 +193,7 @@ export function slot(file: string, colour: boolean, standIn: T.Texture) {
       const mine = ++turn
       uniform.value = standIn
       if (!on || !has(file)) return
-      const art = await picture(file, colour, false)
+      const art = await picture(file, colour, false, true)
       if (art && mine === turn) uniform.value = art.texture
     },
   }

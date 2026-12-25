@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { has, picture } from './looks'
-import { air, airGlsl, lateTexture, worldFile } from './skarduKit'
+import { air, airGlsl, lateTexture, outlineGlsl, softCutout, worldFile } from './skarduKit'
+import { softEdges } from './stage'
 import { stadiumUniforms } from './stadiumAtmosphere'
 
 // Trees, distant streets and the horse statue are photographic cut-outs in one
@@ -36,9 +37,11 @@ export async function dressTrees(snowy: boolean) {
 let material: T.ShaderMaterial | undefined
 function cutMaterial() {
   return (material ??= new T.ShaderMaterial({
+    ...softCutout(),
     side: T.DoubleSide,
     uniforms: {
       ...air,
+      softEdges,
       motion: stadiumUniforms.motion,
       page: (page = lateTexture(worldFile('cutouts'), [86, 92, 58, 0], (t) => { green = t })),
     },
@@ -71,10 +74,11 @@ function cutMaterial() {
       uniform sampler2D page;
       varying vec2 vUv; varying vec3 vLight; varying float vAway, vRise;
       ${airGlsl}
+      ${outlineGlsl}
       void main() {
         vec4 c = texture2D(page, vUv);
-        if (c.a * (1. + min(vAway, 160.) * .005) < .5) discard;
-        gl_FragColor = vec4(throughAir(c.rgb * vLight * mix(.55, 1., smoothstep(0., .22, vRise)), vAway), 1.);
+        float a = outline(c.a * (1. + min(vAway, 160.) * .005));
+        gl_FragColor = vec4(throughAir(c.rgb * vLight * mix(.55, 1., smoothstep(0., .22, vRise)), vAway), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

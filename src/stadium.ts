@@ -38,13 +38,14 @@ for (let i = 0; i < bladeCount; i++) {
     y = 0.012 + rnd() * 0.024
   const lean = 0.42 - y * 19
   blades.set([x, 0, z, x + 0.012, 0, z + 0.008, x + lean * 0.04, y, z - 0.005], 9 * i)
-  colors.set([9, 23, 4, 10, 27, 5, 18, 39 + rnd() * 21, 11], 9 * i)
+  // Roots in the colour of the pitch, or a low camera sees only black specks.
+  colors.set([13, 37, 8, 14, 40, 9, 17, 43 + rnd() * 22, 12], 9 * i)
 }
 const bg = new T.BufferGeometry()
 bg.setAttribute('position', new T.BufferAttribute(blades, 3))
 bg.setAttribute('color', new T.BufferAttribute(colors, 3, true))
 const lawnMat = new T.MeshBasicMaterial({ side: T.DoubleSide, vertexColors: true })
-lawnMat.customProgramCacheKey = () => 'stadium-lawn-v2'
+lawnMat.customProgramCacheKey = () => 'stadium-lawn-v3'
 lawnMat.onBeforeCompile = (shader) => {
   shader.uniforms.matchNight = matchNight
   shader.uniforms.uTime = stadiumUniforms.time
@@ -66,6 +67,11 @@ lawnMat.onBeforeCompile = (shader) => {
         transformed.x += uWindDir.x * gust;
         transformed.z += uWindDir.y * gust;
         transformed.y *= inPitch;
+        // The stripes and the pools of floodlight of the pitch picture.
+        vec2 spot = abs(wPos.xz - vec2(52.5, 0.0));
+        vec2 bank = (spot - vec2(34.0, 16.0)) / vec2(19.0, 14.0);
+        float flood = 0.48 + 0.76 * exp(-dot(bank, bank)) + 0.47 * exp(-dot(spot, spot) * 0.00165);
+        vColor.rgb *= flood * mix(0.88, 1.12, mod(floor((52.5 - spot.x) / 5.5263), 2.0));
       }
       `,
     )

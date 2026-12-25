@@ -23,7 +23,10 @@ const shared = {
   digits: { value: null as T.Texture | null },
   uDetail: detail,
   uMobile: { value: mobileGpu ? 1 : 0 },
+  uRim: { value: new T.Color(0.55, 0.66, 0.85) },
 }
+/** The sky along a player's outline, so he stands off the pitch. setGround sets it. */
+export const skyRim = shared.uRim
 export function setRig(rig: T.Texture, digits: T.Texture) {
   shared.uRig.value = rig
   shared.digits.value = digits
@@ -83,6 +86,44 @@ vec3 unpackC(highp float f) {
   return c * c * 2.;
 }
 `
+// What makes the one shared body a different man in every kit, and the kit more than paint.
+// Whatever shifts by place moves duplicate corners alike, so no seam or hem can come apart.
+const bodyVertex = /* glsl */ `
+uniform float uDetail, uMobile;
+vec3 dressed(vec3 p) {
+  vec4 own = param(8);
+  float ax = abs(p.x), side = p.x < 0. ? -1. : 1., y = p.y;
+  // Lean to strong: chest and waist, then thighs and calves, then the arms around their own line.
+  float torso = smoothstep(.95, 1.1, y) * (1. - smoothstep(1.38, 1.45, y)) * (1. - smoothstep(.19, .25, ax));
+  float legs = smoothstep(.2, .32, y) * (1. - smoothstep(.8, .92, y)) * smoothstep(0., .05, ax) * (1. - smoothstep(.25, .3, ax));
+  float arms = smoothstep(.2, .27, ax) * (1. - smoothstep(.48, .54, ax)) * step(.95, y);
+  vec3 v = vec3(ax - .588, y - 1.046, p.z - .081);
+  vec3 across = v - vec3(.743, -.642, .187) * dot(v, vec3(.743, -.642, .187));
+  vec3 shift = torso * vec3(ax * .06, 0., (p.z - .02) * .08)
+    + legs * vec3(ax - mix(.14, .1, smoothstep(.15, .55, y)), 0., p.z - .02) * .1
+    + arms * across * .17;
+  vec3 q = p + shift * vec3(side, 1., 1.) * own.y;
+  // Loose cloth fills and falls at the hems. It only ever moves outwards, so no skin shows through.
+  if (uMobile < .5 || uDetail > .5) {
+    float hem = (1. - smoothstep(1.02, 1.2, y)) * smoothstep(.945, .985, y) * (1. - smoothstep(.2, .24, ax));
+    float leg = (1. - smoothstep(.64, .74, y)) * smoothstep(.55, .578, y) * (1. - smoothstep(.25, .3, ax));
+    float cuff = smoothstep(.235, .275, ax) * (1. - smoothstep(.285, .3, ax)) * step(1.1, y);
+    float loose = hem * .013 + leg * .012 + cuff * .007;
+    if (loose > 0.) {
+      float wave = .5 + .25 * sin(own.w + y * 38. + p.x * 23.) + .25 * sin(2. * own.w + p.z * 31. - y * 19.);
+      q += normal * loose * wave * (.15 + .85 * own.z);
+    }
+  }
+  // A goalkeeper wears long sleeves and padded gloves with a cuff that stands off the wrist.
+  if (ax > .37 && param(2).w > 7.5) {
+    float along = dot(v, vec3(.596, -.733, .329));
+    float sleeve = .004 * smoothstep(.37, .41, ax) * (1. - smoothstep(-.07, -.05, along));
+    float flare = .008 * smoothstep(-.06, -.045, along) * (1. - smoothstep(0., .02, along));
+    q += normal * (sleeve + flare + .002 * smoothstep(0., .02, along)) * step(.8, y);
+  }
+  return q;
+}
+`
 function rigged(s: T.WebGLProgramParametersWithUniforms, declare: string, begin: string, end = '') {
   Object.assign(s.uniforms, shared)
   s.vertexShader =
@@ -100,8 +141,8 @@ const pores = has('detail/skin.webp') ? { value: flat(128, 128, 255) as T.Textur
 if (weave) void planes('detail/fabric.webp', true).then((art) => { if (art) weave.value = art.texture })
 if (pores) void planes('detail/skin.webp', true).then((art) => { if (art) pores.value = art.texture })
 /** Adds the fine relief to the normal map. `size` is how often the swatch repeats across the atlas. */
-const withRelief = (size: string, on: string, strength: string) =>
-  T.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', `mapN.xy *= normalScale;
+const withRelief = (size: string, on: string, strength: string, scale = 'normalScale') =>
+  T.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', `mapN.xy *= ${scale};
     {
       vec2 fineAt = vNormalMapUv * ${size};
       vec2 stepX = dFdx(fineAt), stepY = dFdy(fineAt);
@@ -121,8 +162,8 @@ export function kitMaterial(cloth: T.Texture, normal: T.Texture) {
   m.onBeforeCompile = (s) => {
     rigged(
       s,
-      'varying vec3 rest; flat varying highp vec4 vA, vB, vC, vD;\n',
-      `vec3 transformed = position; rest = position;
+      bodyVertex + 'varying vec3 rest; flat varying highp vec4 vA, vB, vC, vD;\n',
+      `vec3 transformed = dressed(position); rest = position;
       vA = param(0); vB = param(1); vC = param(2); vD = param(3);`,
     )
     if (weave) s.uniforms.fineRelief = weave
@@ -135,7 +176,9 @@ export function kitMaterial(cloth: T.Texture, normal: T.Texture) {
         .replace('#include <color_fragment>', kitColor)
         .replace('#include <roughnessmap_fragment>', kitRough)
         .replace('#include <metalnessmap_fragment>', kitMetal)
-        .replace('#include <normal_fragment_maps>', weave ? kitNormal.replace('#include <normal_fragment_maps>', withRelief('26.', 'skin || shoe ? 0. : 1.', '.55')) : kitNormal)
+        .replace('#include <normal_fragment_maps>', kitNormal.replace('#include <normal_fragment_maps>', weave
+          ? withRelief('26.', 'skin || shoe || glove ? 0. : 1.', '.55', 'normalScale * bump')
+          : T.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * bump;')))
         .replace('#include <aomap_fragment>', kitScatter)
   }
   return m
@@ -186,21 +229,38 @@ export function shadowMaterial() {
   return m
 }
 
+// The sky catches the outline of head, shoulders and shorts, most of all from above, and lifts
+// a dark kit off the pitch behind it. It costs far less than one more light.
+const outlineLight = /* glsl */ `{
+          float edgeOn = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
+          float skyward = .35 + .65 * clamp(dot(normal, (viewMatrix * vec4(0., 1., 0., 0.)).xyz), 0., 1.);
+          reflectedLight.indirectDiffuse += (diffuseColor.rgb * .75 + .04) * uRim * (edgeOn * edgeOn * edgeOn * skyward);
+        }
+        `
 // Printed names and numbers live in one atlas; each player owns a cell.
 const kitDeclare = /* glsl */ `
 varying vec3 rest;
 flat varying highp vec4 vA, vB, vC, vD;
 uniform sampler2D digits;
 uniform float uDetail, uMobile;
+uniform vec3 uRim;
 #define vLookBodyPos rest
 #define uLookBodyDetail uDetail
 #define uLookBodyMobile uMobile
 vec3 jersey, trimColor, ink, boot, uLookBodySkinMul, uLookBootAccent, uLookArmbandA, uLookArmbandB, uLookGloveAccent, uLookBodySssTint;
 vec4 uLookBodyParams;
 float design, dust;
-vec4 printAt(vec2 q) {
-  float col = mod(vC.z, ${PRINT_COLUMNS}.), row = floor(vC.z / ${PRINT_COLUMNS}.);
-  return texture2D(digits, vec2((col + clamp(q.x, .01, .99)) / ${PRINT_COLUMNS}., 1. - (row + 1. - clamp(q.y, .01, .99)) / ${PRINT_ROWS}.));
+// How fast q changes over the screen comes along, because it is only read for some of the pixels
+// and the card cannot work out the right size of the picture there by itself.
+vec4 printAt(vec2 q, vec2 stepX, vec2 stepY) {
+  const vec2 cells = vec2(${PRINT_COLUMNS}., ${PRINT_ROWS}.);
+  float col = mod(vC.z, cells.x), row = floor(vC.z / cells.x);
+  vec2 at = vec2((col + clamp(q.x, .01, .99)) / cells.x, 1. - (row + 1. - clamp(q.y, .01, .99)) / cells.y);
+  return textureGrad(digits, at, stepX / cells, stepY / cells);
+}
+// A stripe of cloth around d = 0. Thinner than a pixel it fades instead of breaking up.
+float stripe(float d, float w, float aa) {
+  return (1. - smoothstep(w - aa * .6, w + aa * .6, abs(d))) * min(1., 2. * w / aa);
 }
 ${unpack}`
 const kitUnpack = /* glsl */ `void main() {
@@ -216,14 +276,29 @@ const kitMap = /* glsl */ `
    float ed=min(st.x,1024.-st.x),h=rest.y;
    bool skin=(ed<302.&&st.y>=209.&&st.y<322.)||(ed<304.&&st.y>=594.&&abs(rest.x)>.287);
    bool shoe=h<.155&&st.y>700.;
+   vec2 dX=dFdx(rest.xy),dY=dFdy(rest.xy);
+   float tall=fwidth(h);
    // Use plain synthetic panels on the quarter, heel and tongue.
    float mid=abs(rest.x)-.114-rest.z*.22;
    bool plain=shoe&&(abs(mid)>.022||rest.z<.046||rest.z>.138);
    vec3 kit=jersey;
    float printMask=0.;
    float x=abs(rest.x);
-   float aa=clamp(fwidth(h)+fwidth(rest.x),.001,.024);
+   float aa=clamp(tall+fwidth(rest.x),.001,.024);
    bool front=rest.z>.024;
+   // Only a goalkeeper has these: metres past the wrist, towards the palm and across the hand.
+   bool glove=false,sleeve=false;
+   float along=0.,palm=0.,across=0.,bump=1.;
+   if(design==-1.&&x>.287&&h>.8){
+     vec3 hand=vec3(x-.588,h-1.046,rest.z-.081);
+     along=dot(hand,vec3(.596,-.733,.329));
+     palm=dot(hand,vec3(-.734,-.663,-.146));
+     across=dot(hand,vec3(.325,-.154,-.933));
+     glove=x>.5&&along>-.055;
+     sleeve=skin&&!glove;
+     skin=skin&&!glove&&!sleeve;
+     bump=glove?.4:sleeve?.5:1.;
+   }
    if(h>.963&&x<.209){
      // Stripes, shoulder piping, sash, hoops, contrasting yoke and a double chevron.
      float d=1.;
@@ -266,33 +341,51 @@ const kitMap = /* glsl */ `
      }
      if(rest.z<-.02&&design!=-2.){
        vec2 q=vec2(.5-rest.x/.30,(h-1.005)/.407);
-       if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=printAt(q).g;
+       if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=printAt(q,dX*vec2(-1./.30,1./.407),dY*vec2(-1./.30,1./.407)).g;
      }
    }
-   if(x>=.209&&h>1.1){
-     if(design==4.||design==-1.)kit=trimColor;
-     if(abs(x-.286)<.012)kit=ink;
-     if(abs(x-.263)<.004)kit=trimColor;
+   // Every edge is as wide as a pixel, so none of them breaks into steps.
+   if(x>=.209-aa&&h>1.1){
+     if(design==4.||design==-1.)kit=mix(kit,trimColor,smoothstep(-aa,aa,x-.209));
+     // The band at the end of a short sleeve. A goalkeeper's runs on to the wrist.
+     if(design!=-1.)kit=mix(kit,ink,stripe(x-.286,.012,aa));
+     kit=mix(kit,design==-1.?ink:trimColor,stripe(x-.263,.004,aa));
    }
-   if(h<.963&&h>.52){
+   if(h<.963+aa&&h>.52){
      bool darkShorts=design==0.||design==2.;
-     if(design==-2.||darkShorts)kit=trimColor;
-     if(x>.183)kit=darkShorts?jersey:design==5.||design==3.?trimColor:ink;
+     vec3 shorts=design==-2.||darkShorts?trimColor:jersey;
+     shorts=mix(shorts,darkShorts?jersey:design==5.||design==3.?trimColor:ink,smoothstep(-aa,aa,x-.183));
+     kit=mix(shorts,kit,smoothstep(-aa*.5,aa*.5,h-.963));
    }
    if(h>.6&&h<.84&&rest.z>.004&&design!=-2.){
      vec2 q=vec2(.5+(rest.x+.102)/.102,(h-.633)/.136);
-     if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=printAt(q).r;
+     // Too small to read it would only be a torn scrap of colour.
+     if(q.y>0.&&q.y<1.&&abs(q.x-.5)<.5)printMask=printAt(q,dX*vec2(1./.102,1./.136),dY*vec2(1./.102,1./.136)).r*(1.-smoothstep(.012,.024,tall));
      if(design==0.||design==2.){
        kit=mix(kit,jersey,printMask);
        printMask=0.;
      }
    }
    if(h<.52&&design==-2.)kit=trimColor;
-   if(abs(h-.339)<.012||abs(h-.313)<.004)kit=trimColor;
+   if(h<.52)kit=mix(kit,trimColor,max(stripe(h-.339,.012,aa),stripe(h-.313,.004,aa)));
    float shade=clamp(diffuseColor.g*1.78,.36,1.52);
-   if(design==-1.&&abs(rest.x)>.566){
-     diffuseColor.rgb=vec3(.85,.85,.76)*(.73+.26*shade);
-     if(abs(rest.x)<.601)diffuseColor.rgb=vec3(.018,.027,.04);
+   if(glove){
+     // Pale latex in the palm, club colour on the back, white in between along the edge of the hand.
+     float back=1.-smoothstep(-aa*.5,.004+aa*.5,palm);
+     vec3 latex=mix(vec3(.80,.80,.75),vec3(.86,.86,.80),smoothstep(.008,.016,palm));
+     latex=mix(latex,mix(vec3(.85),uLookGloveAccent,.75),back);
+     // The seams between the fingers.
+     float seam=max(stripe(across+.012,.002,aa),max(stripe(across-.010,.002,aa),stripe(across-.030,.002,aa)));
+     latex*=1.-.28*seam*smoothstep(.085,.1,along);
+     // A dark cuff that ends in a straight line across the wrist, with a strap around it.
+     vec3 cuff=mix(vec3(.018,.027,.04),mix(vec3(.85),trimColor,.6),stripe(along+.018,.006,aa));
+     diffuseColor.rgb=mix(cuff,latex,smoothstep(-aa*.5,aa*.5,along-.012))*(.78+.2*shade);
+   }
+   else if(sleeve){
+     // The picture under a sleeve is bare skin, so only a hint of its shading is used.
+     float folds=.5+.25*sin(along*92.+rest.z*41.)+.25*sin(along*57.-rest.z*63.);
+     vec3 knit=mix(trimColor,ink,.8*stripe(along+.082,.005,aa));
+     diffuseColor.rgb=knit*(.84+.12*folds);
    }
    else if(skin){}
    else if(shoe){
@@ -349,8 +442,7 @@ const kitColor = /* glsl */ `#include <color_fragment>
         float lkBAx = abs(vLookBodyPos.x);
         float lkBY = vLookBodyPos.y;
         float lkBZ = vLookBodyPos.z;
-        bool lkBGlove = uLookBodyParams.w > 0.5 && lkBAx > 0.566;
-        bool lkBSkin = !lkBGlove && (
+        bool lkBSkin = skin && (
           (lkBEd < 302.0 && lkBSt.y >= 209.0 && lkBSt.y < 322.0) ||
           (lkBEd < 304.0 && lkBSt.y >= 594.0 && lkBAx > 0.287)
         );
@@ -389,10 +481,6 @@ const kitColor = /* glsl */ `#include <color_fragment>
             diffuseColor.rgb = mix(diffuseColor.rgb, lkBandCol * 0.92, lkBand);
             lkBandMask = lkBand;
           }
-        } else if (lkBGlove) {
-          // Subtle club-matched backhand trim on goalkeeper gloves, keeping palm latex crisp.
-          float lkBackhand = smoothstep(0.09, 0.03, lkBZ) * smoothstep(0.602, 0.625, lkBAx);
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, uLookGloveAccent, 0.42), lkBackhand);
         } else if (lkBShoe) {
           // Sleek heel counter / soleplate trim accent on modern football boots.
           float lkHeelTab = (1.0 - smoothstep(0.018, 0.052, lkBZ)) * smoothstep(0.028, 0.072, lkBY) * (1.0 - smoothstep(0.088, 0.118, lkBY));
@@ -401,7 +489,8 @@ const kitColor = /* glsl */ `#include <color_fragment>
         `
 const kitRough = /* glsl */ `#include <roughnessmap_fragment>
   if(skin)roughnessFactor=.59;
-  if(shoe)roughnessFactor=.61;`
+  if(shoe)roughnessFactor=.61;
+  if(glove)roughnessFactor=mix(.6,.78,smoothstep(.004,.014,palm));`
 const kitMetal = /* glsl */ `#include <metalnessmap_fragment>
         if (lkBSkin) {
           float lkSkinBare = (1.0 - lkTapeMask) * (1.0 - lkBandMask);
@@ -427,13 +516,14 @@ const kitScatter = /* glsl */ `#include <aomap_fragment>
             reflectedLight.indirectDiffuse += diffuseColor.rgb * uLookBodySssTint * lkSkinBare * (0.52 * lkBTerm + 0.28 * lkBRim);
           }
         }
-        `
+        ${outlineLight}`
 
 const faceDeclare = /* glsl */ `
 varying vec3 facePoint;
 flat varying highp vec4 vA, vB;
 flat varying highp vec2 vC;
 uniform float uDetail, uMobile, hairGate;
+uniform vec3 uRim;
 #define vLookPos facePoint
 #define uLookDetail uDetail
 #define uLookMobile uMobile
@@ -560,7 +650,7 @@ const faceScatter = /* glsl */ `#include <aomap_fragment>
           float lkSheen = pow(max(0.0001, clamp(dot(lkShiftedN, lkHairHalf), 0.0, 1.0)), 16.0);
           reflectedLight.directSpecular += diffuseColor.rgb * lkSheen * uLookFaceParams.z * lkHairMask * (0.45 + 0.85 * lkLit);
         }
-        `
+        ${outlineLight}`
 const faceOut = /* glsl */ `
  outgoingLight+=diffuseColor.rgb*vec3(.09,.045,.025)*(1.-max(0.,dot(normal,normalize(vViewPosition))));
  #include <opaque_fragment>`

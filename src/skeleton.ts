@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { Quaternion as Q, Vector3 as V } from 'three'
-import { dampAlpha, shareForearmTwist, softClampReach } from './motionHelpers'
+import { dampAlpha, shareForearmTwist, softClampReach, wrapAngle } from './motionHelpers'
 
 // A light copy of the body's bones with cached world transforms. Posing works on this and
 // writes the finished rotations to the real bones once, which avoids both repeated walks up
@@ -45,6 +45,8 @@ export class Body {
   readonly offset: V[]
   /** Finger direction in the hand's own space. */
   readonly palm: [V, V]
+  /** Roll of an unturned hand against its forearm. A natural wrist is a quarter turn, not zero. */
+  readonly neutral: [number, number]
   readonly hips = new V()
   readonly at = new V()
   readonly turnQ = new Q()
@@ -70,6 +72,7 @@ export class Body {
     this.q = this.rest.map((q) => q.clone())
     this.offset = this.bones.map((b) => b.position.clone())
     this.palm = [lookup._L_Finger2.position.clone().normalize(), lookup._R_Finger2.position.clone().normalize()]
+    this.neutral = [rollOf(this.rest[9]), rollOf(this.rest[13])]
     this.wq = this.bones.map(() => new Q())
     this.wp = this.bones.map(() => new V())
     this.thigh = this.offset[15].length()
@@ -218,6 +221,20 @@ export class Body {
     }
     this.touch(i)
   }
+  /**
+   * Move a hand the last few centimetres without turning it. A plain reach throws the roll of the
+   * forearm away, and the palm would swing off the ball just as it gets there.
+   */
+  shift(side: 0 | 1, dest: V, poleIn: V, w = 1) {
+    if (w <= 0) return
+    const upper = arm[side] + 1
+    const fore = upper + 1
+    keepQ.copy(this.rot(fore + 1))
+    const before = rollOf(this.q[fore])
+    this.reach(upper, dest, poleIn, w)
+    this.roll(fore, 1, 0, 0, wrapAngle(before - rollOf(this.q[fore])))
+    this.setWorld(fore + 1, keepQ)
+  }
   /** Point upper arm along `u` and forearm along `f`, folding the elbow only about its hinge. */
   limb(i: number, u: V, f: V, w = 1) {
     if (w <= 1e-4) return
@@ -250,18 +267,45 @@ export class Body {
     fy.set(0, 1, 0).applyQuaternion(fore)
     fz.set(0, 0, 1).applyQuaternion(fore)
     const twist = Math.atan2(py.dot(fz) - pz.dot(fy), py.dot(fy) + pz.dot(fz))
-    dq.setFromRotationMatrix(basis.makeBasis(px, py, pz))
-    bendQ.copy(dq)
-    this.roll(hand - 1, 1, 0, 0, shareForearmTwist(twist) * w)
-    this.setWorld(hand, bendQ, w)
+    bendQ.setFromRotationMatrix(basis.makeBasis(px, py, pz))
+    // Only what a relaxed wrist would not give is wrung out of the arm, and the skin shares it.
+    this.roll(hand - 1, 1, 0, 0, 0.65 * shareForearmTwist(wrapAngle(twist - this.neutral[side])) * w)
+    bendQ.premultiply(lq.copy(this.rot(hand - 1)).conjugate())
+    this.bound(side, bendQ)
+    if (w >= 1) this.q[hand].copy(bendQ)
+    else this.q[hand].slerp(bendQ, w)
+    this.touch(hand)
   }
-  /** Keep a joint within `most` radians of its natural place. */
-  limit(i: number, most: number) {
-    const angle = this.q[i].angleTo(this.rest[i])
-    if (angle > most) {
-      this.q[i].slerp(this.rest[i], 1 - most / angle)
-      this.touch(i)
-    }
+  /** Bring a hand back to what a wrist can do, whatever the poses before have made of it. */
+  wrist(side: number) {
+    const hand = arm[side] + 3
+    if (this.bound(side, this.q[hand])) this.touch(hand)
+  }
+  /** Hold a hand's turn against its forearm inside the reach of a wrist. True when it had to give. */
+  private bound(side: number, q: Q) {
+    const rest = this.rest[arm[side] + 3]
+    // Swing away from the bind pose, apart from the roll along the hand.
+    lq.copy(rest).conjugate().multiply(q)
+    const n = Math.hypot(lq.x, lq.w)
+    if (n < 1e-4) return false
+    dq.set(-lq.x / n, 0, 0, lq.w / n)
+    lq.multiply(dq)
+    const s = Math.hypot(lq.y, lq.z)
+    if (s < 1e-5) return false
+    const angle = (2 * Math.atan2(s, lq.w)) / s
+    const out = side ? -1 : 1
+    const flex = lq.z * angle
+    const tilt = lq.y * angle * out
+    // Folded towards the palm a little further than back, and towards the little finger further
+    // than towards the thumb.
+    const flexed = within(flex, -1.2, 1.3)
+    const tilted = within(tilt, -0.7, 0.55)
+    if (flexed === flex && tilted === tilt) return false
+    const size = Math.hypot(flexed, tilted)
+    const k = size > 1e-6 ? Math.sin(size / 2) / size : 0
+    lq.set(0, tilted * out * k, flexed * k, Math.cos(size / 2))
+    q.copy(rest).multiply(lq).multiply(dq.set(-dq.x, 0, 0, dq.w))
+    return true
   }
   write() {
     this.base.position.copy(this.hips)
@@ -271,6 +315,16 @@ export class Body {
   }
 }
 const bendQ = new Q()
+const keepQ = new Q()
+/** How far a joint is rolled about its own length. */
+const rollOf = (q: Q) => 2 * Math.atan2(q.x, q.w)
+/** Clamp that gives over its last 0.15 radians instead of stopping dead. */
+const within = (x: number, low: number, high: number) => {
+  const over = x > 0 ? x - high + 0.15 : low + 0.15 - x
+  if (over <= 0) return x
+  const held = 0.15 * (1 - Math.exp(-over / 0.15))
+  return x > 0 ? high - 0.15 + held : low + 0.15 - held
+}
 
 /** Set a bone's rotation without refreshing the Euler copy nobody reads. */
 export function put(bone: T.Bone, q: Q) {

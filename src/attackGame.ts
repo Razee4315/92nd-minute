@@ -1,12 +1,18 @@
 import { FramePacer } from './frameBudget'
 import './game.css'
 import './attack.css'
+import './touchControls.css'
 import './challenge.css'
 import { wordmark } from './brand'
+import { deviceUsed, onDevice } from './device'
+import { guide, guideSection } from './guide'
+import { art, feelPad, graphicsRow, pauseControls, pauseSheet } from './pauseSheet'
+import { icon, keyArt, touchKey } from './touchKeys'
 import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
 import { clamp, smooth } from './play'
-import { camera, modestGpu, moveLights } from './stage'
+import { setGround } from './ground'
+import { autoQuality, camera, mobileGpu, moveLights } from './stage'
 import { render, quality } from './lens'
 import { Attack } from './attack'
 import {
@@ -44,20 +50,18 @@ import {
 document.title = 'Counterattack - 92nd Minute'
 const actors = [striker, line[2], line[3], line[0], line[1]]
 const main = document.createElement('main')
-main.className = 'attack'
+// The same stick and buttons as in a match, from the same stylesheet.
+main.className = 'attack match'
 document.body.append(main)
-const stickSideStyle = document.createElement('style')
-stickSideStyle.textContent = `.attack[data-stick='right'] #stick{left:auto;right:max(6vw,var(--inset-right))}.attack[data-stick='right'] #pads{left:max(5vw,var(--inset-left));right:auto}.attack[data-stick='right'] #spin{left:max(5vw,var(--inset-left));right:auto}`
-document.head.append(stickSideStyle)
 const $ = (id: string) => document.getElementById(id)!
 const logo = '<div class="logo">' + wordmark + '</div>'
 paintTerrace(document.documentElement)
 main.innerHTML = `
 <header>${logo}
- <div id="match"><b id="remaining">14.0</b><div><strong id="level"></strong><div id="attempts"></div></div><b id="goals">0</b></div>
- <nav><a class="break" href="./">Main menu</a><button id="audio" aria-label="Toggle sound"></button><button id="pause" aria-label="Pause and controls"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button></nav>
+ <div id="match"><b id="remaining">14.0</b><div><strong id="level"></strong><div id="attempts"></div></div></div>
+ <nav><button id="audio" aria-label="Toggle sound"></button><button id="pause" aria-label="Pause and controls"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button></nav>
 </header>
-<div id="activeMark"><span id="number"></span><i></i></div>
+<div id="activeMark"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg><span id="number" class="sr"></span></div>
 <div id="recipient"></div>
 <div id="radar" hidden aria-hidden="true">
  <svg viewBox="0 0 114 112"><path d="M1 1h112v110H1z M10 1v42h94V1M34 1v15h46V1M40 43q17 20 34 0"/><circle cx="57" cy="28" r="1"/></svg>
@@ -72,33 +76,34 @@ main.innerHTML = `
   <div id="breakObjective" class="challenge-pill"></div>
   <div id="breakStreak" class="challenge-pill challenge-streak" hidden></div>
  </div>
- <div id="intro"><div><h1>Counterattack</h1><p>Beat two defenders. Score in 14 seconds.</p><small id="introBest" hidden></small></div><button id="start" class="gold">Kick off</button></div>
- <div class="moveKeys"><span><kbd>↑↓←→</kbd> Move</span><span><kbd>W</kbd> Sprint</span><span><kbd>S</kbd> Pass</span><span><kbd>A</kbd> Lob</span><span><kbd>D</kbd> Hold to shoot</span><span><kbd>Z / C</kbd> Spin</span></div>
- <div id="stick"><div></div></div>
- <div id="pads"><button id="lob">Lob</button><button id="pass">Pass</button><button id="run" aria-pressed="false">Sprint</button><button id="strike">Shoot</button></div>
- <button id="spin" aria-label="Change shot spin" aria-pressed="false" data-curl="0">Straight</button>
+ <div id="intro"><div><h1>Counterattack</h1><p><span>Beat two defenders.</span> <span>Score in 14 seconds.</span></p><small id="introBest" hidden></small></div><button id="start" class="gold">Start</button></div>
+ <div class="moveKeys"><span><kbd>↑↓←→</kbd> Move</span><span><kbd>W</kbd> Sprint</span><span><kbd>S</kbd> Pass</span><span><kbd>A</kbd> Lob</span><span><kbd>D</kbd> Hold to shoot</span><span><kbd>Z / C</kbd> Bend</span></div>
+ <div id="onPitch">
+  <div id="stick"><i></i></div>
+  <div id="touch"><button id="spin" aria-pressed="false" data-curl="0">${icon(keyArt.bend)}<span>Bend</span></button><button id="lob"></button><button id="dash" aria-pressed="false"></button><button id="pass"></button><button id="shoot"></button></div>
+ </div>
  <div id="force" hidden><div class="forceHead"><b id="aimLabel"></b><span id="forcePct"></span></div><div class="meter" id="breakMeter"><i id="power"></i><em></em><b id="needle"></b></div></div>
 </div>
 <div id="review" hidden><span>Replay, 0.55×</span><button id="skip">Skip</button></div>
 <section id="result" hidden aria-live="polite"><div id="outcome"></div><h1 id="title"></h1><div id="tags" class="challenge-tags" hidden></div><div id="summaryCard" class="challenge-summary" hidden></div><p id="detail"></p><div class="actions"><button id="replay">Replay</button><button class="gold" id="next"></button></div></section>
-<dialog id="menu"><div class="menuHead">${logo}<button id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></svg></button></div>
- <div class="menuBody"><h2>Counterattack</h2>
- <div id="breakRecords" class="challenge-records"></div>
- <div id="instructions"><p>Take five attacks. Each lasts 14 seconds. Hit optional bonus targets for +${BREAK_BONUS_POINTS} pts. The triangle marks your player and the ring marks your pass target.</p>
- <dl><dt>Move</dt><dd>Arrows, left stick or touch pad. Sprint with W, right trigger or the Sprint button.</dd>
- <dt>Pass</dt><dd>Face a teammate. S passes along the ground, A lobs. On a pad use the left or top face button.</dd>
- <dt>Shoot</dt><dd>Hold D, Space or the bottom face button. Steer the crosshair while charging. Release in green for a star strike.</dd>
- <dt>Spin</dt><dd>Z / C, shoulder buttons, or sliding your thumb on Shoot bends left or right.</dd></dl></div>
- <div id="options"><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label><button id="restart">Restart match</button><a href="?kick">Free kicks</a><a href="./">Main menu</a></div></div>
- <div class="menuFoot"><button id="resume" class="gold">Resume</button></div></dialog>`
+${pauseSheet([
+  { id: 'controls', art: art.help, name: 'How to play', note: 'Every button, explained' },
+  { id: 'restart', art: art.again, name: 'Restart', note: 'Back to the first attack' },
+  { id: 'toOptions', art: art.settings, name: 'Settings', note: 'Graphics and controls' },
+  { id: 'records', art: art.best, name: 'Your best scores', note: 'Goals, streaks and the fastest finish' },
+], `
+ <div data-view="guide" hidden><p class="scoring">Five attacks, 14 seconds each. The star is you. The ring is who gets your pass.</p>${guideSection('break')}</div>
+ <div id="breakRecords" class="challenge-records" data-view="records" hidden></div>
+ <div id="options" data-view="options" hidden>${graphicsRow}<div class="row forTouch">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></div></div>`)}`
+touchKey('lob', 'Lob', 'lob')
+touchKey('dash', 'Sprint', 'sprint')
+touchKey('pass', 'Pass', 'pass')
+touchKey('shoot', 'Shoot', 'shoot')
 
 const dots = Array.from(document.querySelectorAll<HTMLElement>('#radar i'))
 const menu = $('menu') as HTMLDialogElement
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const isMobile =
-  matchMedia('(any-pointer: coarse)').matches ||
-  /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
-const defaultTargetFps = isMobile ? 60 : 0
+const defaultTargetFps = mobileGpu ? 60 : 0
 let targetFps = defaultTargetFps
 const pacer = new FramePacer()
 let thermalLevel = 'nominal'
@@ -122,7 +127,7 @@ const callEl = $('call')
 const cueEl = $('cue')
 const playHudEl = $('playHud')
 const spinEl = $('spin')
-const strikeEl = $('strike')
+const strikeEl = $('shoot')
 const pinnedEl = { activeMark: activeMarkEl, recipient: recipientEl, target: targetEl }
 const lastPin = { activeMark: '', recipient: '', target: '' }
 let radarW = 0,
@@ -186,12 +191,6 @@ controlSide.onchange = () => {
   main.dataset.stick = controlSide.value
   safeSet('92.stick', controlSide.value)
 }
-function autoQuality() {
-  const phone = matchMedia('(any-pointer: coarse)').matches || innerWidth < 760
-  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-  const limited = navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
-  return limited ? 0 : phone || modestGpu ? 1 : 2
-}
 function applyThermal(level: string) {
   thermalLevel = level
   let changed = false
@@ -242,7 +241,15 @@ window.addEventListener('minute-thermal', (e: Event) => {
       : detail?.level ?? (e as Event & { level?: string }).level
   if (typeof level === 'string') applyThermal(level)
 })
+// The same floodlit ground as a full match, with its crowd, its light and its grass.
+setGround('night')
 graphics(qualitySetting < 0 ? autoQuality() : qualitySetting)
+// The pictures of the crowd arrive one after another. A scene that waits for the player would
+// otherwise keep showing the empty seats it started with.
+for (const wait of [1500, 4000, 9000]) setTimeout(() => {
+  dirty = true
+  wake()
+}, wait)
 {
   const initialThermal = (window as Window & { __minuteThermal?: { level?: string } })
     .__minuteThermal?.level
@@ -288,9 +295,8 @@ function updateBreakBrief(pulse = false) {
   $('breakScore').innerHTML =
     '<span>Score</span><strong>' +
     runScore +
-    '</strong><small>Best ' +
-    bestDisplay +
-    '</small>'
+    '</strong>' +
+    (previousBest ? '<small>Best ' + bestDisplay + '</small>' : '')
   const armed = isObjectiveArmed()
   const objEl = $('breakObjective')
   objEl.classList.toggle('done', armed)
@@ -392,7 +398,6 @@ $('audio').onclick = () => {
 
 function score() {
   $('level').textContent = 'Attack ' + (attempt.level + 1) + ' / 5'
-  $('goals').textContent = String(goals.filter(Boolean).length)
   $('attempts').innerHTML = Array.from(
     { length: 5 },
     (_, i) =>
@@ -523,8 +528,9 @@ function syncSpinUi() {
   const spinEl = $('spin')
   const curl = attempt.aim.curl
   const label = curl === 0 ? 'Straight' : curl > 0 ? 'Bend right' : 'Bend left'
-  if (spinEl.textContent === label && spinEl.dataset.curl === String(curl)) return
-  spinEl.textContent = label
+  if (spinEl.dataset.label === label) return
+  spinEl.dataset.label = label
+  spinEl.innerHTML = icon(curl ? keyArt.bend : 'M12 21V3M6 9l6-6 6 6') + '<span>Bend</span>'
   spinEl.dataset.curl = String(curl)
   spinEl.setAttribute('aria-pressed', String(curl !== 0))
   spinEl.setAttribute('aria-label', 'Shot spin: ' + label + '. Press to change')
@@ -535,7 +541,7 @@ function bend(n: number) {
   syncSpinUi()
   updateBreakBrief()
   if (attempt.started && !attempt.result && !attempt.flight) {
-    showCue($('spin').textContent!, attempt.aim.curl === 0 ? 'ice' : 'gold', 0.95)
+    showCue($('spin').dataset.label!, attempt.aim.curl === 0 ? 'ice' : 'gold', 0.95)
   }
 }
 $('spin').onclick = () => bend(attempt.aim.curl === 0 ? -1 : attempt.aim.curl < 0 ? 1 : 0)
@@ -633,6 +639,7 @@ function end() {
   $('cue').hidden = true
   $('review').hidden = true
   $('result').hidden = false
+  resultAt = performance.now()
   $('playHud').hidden = true
   accumulator = 0
   dirty = true
@@ -673,6 +680,8 @@ function reset(all = false) {
   syncSpinUi()
   updateBreakBrief(goals.length > 0)
   updateIntroBest()
+  // Bonuses wait until he has finished one run.
+  main.dataset.learning = String(progress.runs === 0)
   dirty = true
   $('cue').hidden = true
   $('result').hidden = $('review').hidden = true
@@ -702,6 +711,13 @@ $('start').onclick = () => {
   keys.add('ArrowUp')
   setTimeout(() => keys.delete('ArrowUp'), 280)
 }
+// The result lies where Pass and Shoot were. A thumb that was still busy with those chooses nothing here.
+let resultAt = 0
+let touchedAt = 0
+addEventListener('pointerdown', () => { touchedAt = performance.now() }, true)
+$('result').addEventListener('click', (e) => {
+  if (deviceUsed() === 'touch' && touchedAt < resultAt + 350) e.stopPropagation()
+}, true)
 $('next').onclick = () => {
   audio.select(true)
   reset()
@@ -722,52 +738,71 @@ function cancel() {
   sprint = false
   wasSweet = false
   attempt.charging = null
-  $('stick').classList.remove('active', 'aimHint')
+  $('stick').classList.remove('steering', 'aimHint')
   $('stick').firstElementChild!.removeAttribute('style')
-  $('run').classList.remove('active')
-  $('run').setAttribute('aria-pressed', 'false')
-  $('strike').classList.remove('charging', 'sweet')
-  for (const id of ['lob', 'pass', 'run', 'strike']) $(id).classList.remove('pressed')
+  $('dash').classList.remove('active')
+  $('dash').setAttribute('aria-pressed', 'false')
+  $('shoot').classList.remove('charging', 'sweet')
+  for (const id of ['lob', 'pass', 'dash', 'shoot']) $(id).classList.remove('held')
 }
 
-function pause() {
-  cancel()
-  accumulator = 0
-  renderBreakRecords()
-  menu.querySelector('.menuBody')!.scrollTop = 0
-  if (!menu.open) menu.showModal()
-  audio.quiet(true)
-  suspendIfIdle()
-}
-function closeMenu() {
-  audio.quiet(false)
-  if (menu.open) menu.close()
-}
+// On the root, where the shared touch controls look for it.
+const hands = () => (document.documentElement.dataset.hands = deviceUsed())
+onDevice(hands)
+hands()
+const howTo = guide(menu)
+const sheet = pauseControls({
+  pause: {
+    title: 'Paused',
+    opened() {
+      $('pauseLine').textContent = 'Attack ' + (attempt.level + 1) + ' of 5, score ' + runScore
+      $('records').hidden = progress.runs === 0
+    },
+  },
+  guide: {
+    title: 'How to play',
+    opened() {
+      $('guide').hidden = false
+      howTo.open()
+    },
+  },
+  records: { title: 'Your best scores', opened: renderBreakRecords },
+  options: { title: 'Settings' },
+}, {
+  opened() {
+    cancel()
+    accumulator = 0
+    audio.quiet(true)
+    suspendIfIdle()
+  },
+  closed() {
+    last = performance.now()
+    accumulator = 0
+    dirty = true
+    audio.quiet(document.hidden)
+    wake()
+  },
+})
+const pause = () => sheet.open()
+const closeMenu = sheet.close
+menu.addEventListener('click', (e) => {
+  if (e.target instanceof Element && e.target.closest('button')) audio.select()
+})
 $('pause').onclick = () => {
   audio.select()
   pause()
 }
-$('close').onclick = $('resume').onclick = () => {
-  audio.select()
-  closeMenu()
-}
+$('controls').onclick = () => sheet.show('guide')
+$('toOptions').onclick = () => sheet.show('options')
+$('records').onclick = () => sheet.show('records')
 $('restart').onclick = () => {
-  audio.select(true)
   closeMenu()
   reset(true)
-}
-menu.oncancel = () => audio.quiet(false)
-menu.onclose = () => {
-  last = performance.now()
-  accumulator = 0
-  dirty = true
-  audio.quiet(document.hidden)
-  wake()
 }
 
 const minuteBack = createChallengeBackHandler({
   isDialogOpen: () => menu.open,
-  closeDialog: closeMenu,
+  closeDialog: sheet.back,
   isActiveGame: () =>
     review >= 0 ||
     (attempt.started && !attempt.result) ||
@@ -843,7 +878,7 @@ stick.onpointerdown = (e) => {
   stickId = e.pointerId
   stickRect = stick.getBoundingClientRect()
   stick.setPointerCapture(stickId)
-  stick.classList.add('active')
+  stick.classList.add('steering')
   kickOff()
   steer(e)
 }
@@ -851,27 +886,27 @@ stick.onpointermove = steer
 stick.onlostpointercapture = () => {
   stickX = stickY = 0
   stickId = -1
-  stick.classList.remove('active')
+  stick.classList.remove('steering')
   stick.firstElementChild!.removeAttribute('style')
 }
-for (const id of ['strike', 'lob', 'pass', 'run']) {
+for (const id of ['shoot', 'lob', 'pass', 'dash']) {
   const button = $(id)
   let pressX = 0
   let slideApplied = false
   button.onpointerdown = (e) => {
     e.preventDefault()
     button.setPointerCapture(e.pointerId)
-    button.classList.add('pressed')
+    button.classList.add('held')
     pressX = e.clientX
     slideApplied = false
-    if (id === 'strike') charge()
-    else if (id === 'run') {
+    if (id === 'shoot') charge()
+    else if (id === 'dash') {
       sprint = true
       button.classList.add('active')
       button.setAttribute('aria-pressed', 'true')
     } else pass(id === 'lob')
   }
-  if (id === 'strike') {
+  if (id === 'shoot') {
     button.onpointermove = (e) => {
       if (e.pointerType !== 'touch' || attempt.charging === null) return
       const dx = e.clientX - pressX
@@ -885,17 +920,17 @@ for (const id of ['strike', 'lob', 'pass', 'run']) {
     }
   }
   button.onpointerup = () => {
-    button.classList.remove('pressed')
-    if (id === 'strike') release()
+    button.classList.remove('held')
+    if (id === 'shoot') release()
   }
   button.onlostpointercapture = () => {
-    button.classList.remove('pressed')
-    if (id === 'run') {
+    button.classList.remove('held')
+    if (id === 'dash') {
       sprint = false
       button.classList.remove('active')
       button.setAttribute('aria-pressed', 'false')
     }
-    if (id === 'strike') {
+    if (id === 'shoot') {
       attempt.charging = null
       button.classList.remove('charging', 'sweet')
     }
@@ -1034,7 +1069,7 @@ function draw(s: Snapshot) {
   stick.classList.toggle('aimHint', aiming)
   if (aiming) {
     const pct = Math.round(attempt.power * 100) + '%'
-    setText(aimLabelEl, spinEl.textContent ?? '')
+    setText(aimLabelEl, spinEl.dataset.label ?? '')
     setText(forcePctEl, pct)
     if (breakMeterW === 0) breakMeterW = breakMeterEl.clientWidth
     if (pct !== lastPowerPct) {
@@ -1097,18 +1132,24 @@ function tick(now: number) {
   const dt = last ? Math.min(0.09, Math.max(0, (now - last) / 1000)) : 0
   last = now
   const pad = controller()
+  feelPad(pad)
+  // The press that closes the sheet belongs to the sheet. It must not take a shot as well.
+  const inSheet = menu.open
+  if (inSheet) sheet.pad(pad)
   if (pad.press(9)) menu.open ? closeMenu() : pause()
   if (!menu.open && !document.hidden) {
     clock += dt
-    if (pad.press(0)) {
-      if (attempt.result) review >= 0 ? end() : reset()
-      else charge()
+    if (!inSheet) {
+      if (pad.press(0)) {
+        if (attempt.result) review >= 0 ? end() : reset()
+        else charge()
+      }
+      if (pad.release(0)) release()
+      if (pad.press(2)) attempt.result ? replay() : pass(false)
+      if (pad.press(3)) pass(true)
+      if (pad.press(4)) bend(-1)
+      if (pad.press(5)) bend(1)
     }
-    if (pad.release(0)) release()
-    if (pad.press(2)) attempt.result ? replay() : pass(false)
-    if (pad.press(3)) pass(true)
-    if (pad.press(4)) bend(-1)
-    if (pad.press(5)) bend(1)
     if (review >= 0) {
       review += dt * 0.55
       if (review >= tapeAt(tapeCount - 1).time) end()
