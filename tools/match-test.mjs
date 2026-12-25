@@ -85,7 +85,17 @@ try {
   // There is no last play to watch while a dead ball is being set up. Play on for a moment then.
   for (let i = 0; i < 6 && !(await el('recent').isVisible()); i++) {
     await el('resume').click()
-    await p.waitForFunction(() => getFixture().phase === 'play' && !getFixture().incident)
+    // A throw-in or free kick of your own waits for you, so take it.
+    for (let k = 0; k < 40; k++) {
+      const { ours, on } = await p.evaluate(() => {
+        const m = getFixture()
+        return { ours: m.phase === 'restart' && m.holder?.team === 0, on: m.phase === 'play' && !m.incident && !m.dead }
+      })
+      if (on) break
+      if (ours) await p.keyboard.press('s', { delay: 160 })
+      await p.waitForTimeout(500)
+    }
+    await p.waitForFunction(() => getFixture().phase === 'play' && !getFixture().incident && !getFixture().dead)
     await p.waitForTimeout(500)
     await p.keyboard.press('Escape')
     await el('resume').waitFor()

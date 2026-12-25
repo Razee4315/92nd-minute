@@ -762,7 +762,7 @@ export function animateLive(
       }
       // Rise a little more or less, so that the forehead arrives where the ball does.
       const brow = mix(act.headAt(act.has('header_stand') ? 'header_stand' : 'header_jump'), act.headAt('header_jump'), high)
-      if (low > 0.3) nod = cap(low / scale - brow - 0.12, -0.25, 0.2) * Math.exp(-((h / 0.17) ** 2))
+      if (low > 0.3) nod = cap(low / scale - brow - 0.12, -0.25, 0.36) * Math.exp(-((h / 0.17) ** 2))
     }
     if (throwWeight > 0.002) act.lay('throw_in', throwing, throwWeight * staged, false, throwWeight * staged * 0.9)
     s.beaten = stop > 0.01 ? s.beaten + dt : 0
