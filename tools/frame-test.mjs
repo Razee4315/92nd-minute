@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 
 // Opt-in benchmark. This probes Chrome's measured rendered frame intervals,
 // including the GPU, without a fixture in the shipped JavaScript.
@@ -27,9 +28,9 @@ try {
   await p.goto(process.env.MATCH_URL ?? 'http://localhost:4339/')
   await p.locator('#playMatch').click()
   const ground = process.env.MATCH_GROUND ?? 'night'
-  await p.locator('#ground').selectOption(ground)
-  await p.locator('#weather').selectOption(process.env.MATCH_WEATHER ?? 'sunny')
-  await p.locator('#duration').selectOption('2')
+  await choose(p, 'ground', ground)
+  await choose(p, 'weather', process.env.MATCH_WEATHER ?? 'sunny')
+  await choose(p, 'duration', '2')
   await p.locator('#next').click()
   await p.locator('#start').click()
   await p.locator('#pause').waitFor({timeout: 60000})

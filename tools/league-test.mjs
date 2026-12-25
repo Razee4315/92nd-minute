@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
 
 const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
@@ -29,7 +30,7 @@ try {
     await el('leagueAction').waitFor()
     await snap('setup-' + width)
     const problems = await p.evaluate(() => {
-      const elements = ['#leagueAction','#leagueLength','#leagueLevel','#leagueClubs button','#back']
+      const elements = ['#leagueAction','#leagueLengthChip','#leagueLevelChip','#leagueClubs button','#back']
       return [...document.querySelectorAll(elements.join(','))].filter(node => {
         const r = node.getBoundingClientRect()
         return r.left < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 ||
@@ -42,23 +43,28 @@ try {
   assert.equal(await back(), false)
   await el('playLeague').tap()
   await p.locator('[data-club="3"]').tap()
-  await el('leagueLevel').selectOption('2')
+  await choose(p, 'leagueLevel', '2')
+  // One question first: no table until there is something in it.
+  assert.equal(await el('leagueBoard').isVisible(), false)
   await el('leagueAction').tap()
-  await el('start').waitFor()
+  await el('rounds').waitFor()
+  assert.equal(await el('leagueBoard').isVisible(), true)
   assert.equal((await storage()).club, 3)
+  await el('leagueShape').tap()
+  await el('start').waitFor()
+  assert.match(await el('tacticsMatch').innerText(), /^Match 1 of 5, (at home to|away at) /)
   await back()
   await snap('schedule')
   await el('leagueReset').tap()
   await el('leagueReset').tap()
-  assert.equal(await el('leagueAction').textContent(), 'Set formation')
+  assert.equal(await el('leagueAction').textContent(), 'Play match')
   for (let i = 0; i < 5; i++) {
     await el('leagueAction').tap()
-    await el('start').tap()
     await el('pause').waitFor({timeout: 60000})
     assert.deepEqual(await p.evaluate(() => {
       const m = window.getFixture()
       return [m.players[0].name,m.difficulty,m.minutes]
-    }), ['Baig',2,2])
+    }), ['Baig',2,4])
     if (!i) {
       await p.evaluate(() => window.dispatchEvent(new Event('minute-pause')))
       await el('resume').waitFor()
@@ -92,7 +98,7 @@ try {
   await p.reload()
   await el('playLeague').tap()
   await el('leagueAction').tap()
-  assert.match(await el('leagueStake').innerText(), /Best title: Pro/)
+  assert.match(await el('leagueStake').innerText(), /Best title: Hard/)
   assert.equal(await p.locator('#leagueClubs .winner').count(), 1)
   assert.deepEqual(errors, [])
   console.log('All five league weeks, mobile setup, standings, reload, Back and suspend passed')
