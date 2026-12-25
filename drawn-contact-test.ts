@@ -166,6 +166,29 @@ for (const high of [1.65, 1.95, 2.15]) for (const run of [0, 3]) {
   seen.push(`header at ${m.ball.p.y.toFixed(2)} m ${cm(gap)}`)
   assert.ok(gap < 0.03 && at.z > 0.15, `The ball is ${cm(gap)} cm from the middle of his forehead and ${cm(at.z)} in front of him, at ${high} m, running at ${run}`)
 }
+// --- A low one: he stays up on his legs and bends to it from the hips. ---
+for (const who of [6, 9]) for (const high of [1.6, 1.7]) {
+  const m = setup(), d = m.dir(0), x = (d > 0 ? 105 : 0) - d * 9
+  const p = place(m.players[who], x, 0, d * 0.35, -1), body = build(p.number), size = playerHeight(p.number) / 1.821
+  lob(m, x, 0, 12, high, 1.1, p.i)
+  let low = 9, met = -1
+  for (let k = 0; k < 160 && (met < 0 || k < met + 12); k++) {
+    if (k === 26) m.press('shot', { ...neutral, x: d })
+    if (k === 40 && m.charge >= 0) m.release()
+    m.tickSounds.length = 0
+    m.tick(h, neutral)
+    body.step(pose(m, p))
+    if (p.header > -0.35 && p.header < 0.2) low = Math.min(low, body.at('Pelvis').y)
+    if (met >= 0 || !m.tickSounds.includes('header')) continue
+    met = k
+    const at = body.seen(m.ball.p), gap = at.distanceTo(new V(0, 0.2, 0.21)), toes = Math.max(body.at('L_Toe0').y, body.at('R_Toe0').y)
+    seen.push(`low header at ${m.ball.p.y.toFixed(2)} m ${cm(gap)}`)
+    assert.ok(gap < 0.03 && at.z > 0.15, `A low ball is ${cm(gap)} cm from the middle of his forehead`)
+    assert.ok(toes < 0.1, `He heads a low ball with a boot ${cm(toes)} cm up`)
+  }
+  assert.ok(met > 0, 'Nobody headed the low ball')
+  assert.ok(low > 0.82 * size, `He squats for a low header: hips at ${cm(low)} cm for a man of ${playerHeight(p.number)} m`)
+}
 // --- Two go up for it: both leave the ground, one of them wins it, and there is room for both. ---
 for (const [x, z] of [[8, -0.5], [9.9, 0.3], [9.7, -0.4]]) {
   const m = setup(), d = m.dir(0), goal = d > 0 ? 105 : 0
@@ -240,6 +263,22 @@ for (const away of [2.6, 3.2]) for (const aside of [-0.25, 0.05, 0.3]) {
   const gap = body.boot(m.ball.p)
   seen.push(`slide ${cm(gap)}`)
   assert.ok(gap < 0.08, `The ball is won ${cm(gap)} cm from the sliding boot, ${away} m away and ${aside} aside`)
+  // On the way up something of him is always on the turf under his weight, and he comes up over a knee and not out of a squat.
+  const size = playerHeight(p.number) / 1.821
+  let up = 0
+  for (let k = 0; k < 40 && up < 0.8 * size; k++) {
+    m.tick(h, neutral)
+    body.step(pose(m, p))
+    const hips = body.at('Pelvis')
+    up = hips.y
+    const sides = ['L_', 'R_'].map((s) => ({ hand: body.at(s + 'Hand').y, knee: body.at(s + 'Calf').y, toe: body.at(s + 'Toe0'), boot: body.at(s + 'Foot') }))
+    if (up < 0.18 * size || up > 0.6 * size) continue
+    const hand = Math.min(...sides.map((s) => s.hand)), knee = Math.min(...sides.map((s) => s.knee))
+    const under = sides.some((s) => s.toe.y < 0.04 && Math.hypot(s.boot.x - hips.x, s.boot.z - hips.z) < 0.36)
+    assert.ok(hand < 0.13 || under, `Getting up he sits in the air: hips at ${cm(up)} cm, a hand at ${cm(hand)} cm and no boot under him`)
+    assert.ok(knee < 0.34, `He squats with both knees up, at ${cm(knee)} cm, hips at ${cm(up)} cm`)
+  }
+  assert.ok(up >= 0.8 * size, `Two thirds of a second after the slide his hips are at ${cm(up)} cm`)
 }
 // --- Thrown out by the goalkeeper: it leaves his hand where the hand is. ---
 {
@@ -283,7 +322,7 @@ for (const style of ['normal', 'finesse', 'driven'] as const) for (const wait of
   m.ball.v.copy(p.vel)
   const body = build(p.number)
   const last = [new V(), new V()]
-  let struck = -1, fastest = 0, highest = 0
+  let struck = -1, fastest = 0, highest = 0, knee = 0
   for (let k = 0; k < 110 && (struck < 0 || k < struck + 14); k++) {
     if (k === 6) m.press('shot', { ...neutral, x: d })
     if (k === 26) m.release(style)
@@ -293,14 +332,19 @@ for (const style of ['normal', 'finesse', 'driven'] as const) for (const wait of
     const toes = [body.at('L_Toe0'), body.at('R_Toe0')], stands = toes[1 - p.kickFoot]
     if (k > 26 && (struck < 0 || k < struck + 5) && stands.y < 0.035 && last[1 - p.kickFoot].y < 0.035)
       fastest = Math.max(fastest, Math.hypot(stands.x - last[1 - p.kickFoot].x, stands.z - last[1 - p.kickFoot].z) / h)
-    if (struck >= 0) highest = Math.max(highest, toes[p.kickFoot].y)
+    if (struck >= 0 && toes[p.kickFoot].y > highest) {
+      highest = toes[p.kickFoot].y
+      const s = p.kickFoot ? 'R_' : 'L_'
+      knee = body.open(s + 'Thigh', s + 'Calf', s + 'Foot')
+    }
     last[0].copy(toes[0])
     last[1].copy(toes[1])
   }
   assert.ok(struck > 0, 'No shot')
-  seen.push(`${style} foot ${fastest.toFixed(1)} m/s, through to ${highest.toFixed(2)} m`)
+  seen.push(`${style} foot ${fastest.toFixed(1)} m/s, through to ${highest.toFixed(2)} m with the knee at ${knee.toFixed(0)} degrees`)
   assert.ok(fastest < 2.5, `The standing foot slides at ${fastest.toFixed(1)} m/s before a ${style} shot`)
   assert.ok(highest > 0.4, `The leg stops at ${highest.toFixed(2)} m after a ${style} shot`)
+  assert.ok(knee > 150, `He steps over a fence after a ${style} shot: the knee is only ${knee.toFixed(0)} degrees open`)
 }
 // --- One jump, up and down again: nothing lifts him a second time once the ball has gone. ---
 for (const run of [0, 3]) {
@@ -341,7 +385,7 @@ for (const [across, up] of [[2.6, 1], [2.3, 2], [-2.6, 1.2]]) {
   const arms = ['L_', 'R_'].map((s) => body.open(s + 'UpperArm', s + 'Forearm', s + 'Hand')).sort((a, b) => b - a)
   const hands = body.at('L_Hand').add(body.at('R_Hand')).multiplyScalar(0.5)
   seen.push(`dive ${cm(hands.distanceTo(m.ball.p))}, arms ${arms.map((a) => a.toFixed(0)).join(' and ')} degrees`)
-  assert.ok(arms[0] > 145 && arms[1] > 105, `He dives with folded arms: ${arms.map((a) => a.toFixed(0)).join(' and ')} degrees`)
+  assert.ok(arms[0] > 145 && arms[1] > 145, `He dives with folded arms: ${arms.map((a) => a.toFixed(0)).join(' and ')} degrees`)
   const top = body.at('Pelvis').y
   let highest = top, foot = 9
   for (let k = 0; k < 24; k++) {

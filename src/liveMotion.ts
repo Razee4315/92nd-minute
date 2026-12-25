@@ -315,7 +315,7 @@ const habits: Performance[] = ['hips', 'behind', 'arms', 'onehip', 'belt', 'behi
 /** What idle hands do. The first few are for when the ball is about. */
 const fidgets: Performance[] = ['sleeve', 'wipe', 'point', 'sleeve', 'socks', 'clap', 'talk', 'wipe', 'knees']
 /** Hips of a man who heads a ball standing, and how far the captured one bends to it, for a body of standard height. */
-const standHips = 0.875
+const standHips = 0.89
 const standBow = 0.33
 /** The leg he stands on this time, -1 to 1, seldom quite in the middle. */
 const leanTo = (id: number, n: number) => {
@@ -3111,7 +3111,7 @@ export function animateLive(
     } else if (upW > 0.001) {
       // The hand beside his hip carries him until the front boot does.
       if (!s.risenOn[2] || jumped) {
-        s.risen[2].copy(live.at).addScaledVector(left, side * 0.4 * scale).addScaledVector(dir, getting.hand * scale)
+        s.risen[2].copy(live.at).addScaledVector(left, side * 0.38 * scale).addScaledVector(dir, getting.hand * scale)
         s.risenOn[2] = upAt >= handDown
       }
       goal.copy(s.risen[2])
