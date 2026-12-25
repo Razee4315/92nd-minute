@@ -334,8 +334,9 @@ export function evaluateHeader(h: number | undefined, out: HeaderKinematics, up 
   out.jumpArc = jumpArc
   out.crouch = smooth((h + rise + 0.24) / 0.12) * (1 - drive * drive) * env
   out.landAbsorb = land * (2 - land) * (1 - smooth((h - rise - 0.13) / 0.2)) * env
-  out.windBack = smooth((h + 0.28) / 0.14) * (1 - smooth((h + 0.07) / 0.085)) * env
-  out.snap = smooth((h + 0.055) / 0.11) * (1 - smooth((h - 0.12) / 0.18)) * env
+  // Furthest back at -0.13, upright and at full speed as the ball meets the brow, folded a tenth later.
+  out.windBack = smooth((h + 0.3) / 0.15) * (1 - smooth((h + 0.125) / 0.125)) * env
+  out.snap = smooth((h + 0.02) / 0.11) * (1 - smooth((h - 0.13) / 0.2)) * env
   out.tuck = jumpArc * env
 }
 
