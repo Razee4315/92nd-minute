@@ -191,9 +191,37 @@ function lowestStud(body: Body, foot: number, support: V[]) {
 
 export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean,
   previous: LegFrame, limit: number, support: V[]) {
-  const hip = leg[j], foot = hip + 2, patch = surface.boot[j]
-  if (body.pos(foot).distanceToSquared(ball) > .57 ** 2) return
-  let gap = probe(body, patch, ball)
+  const hip = leg[j], foot = hip + 2
+  const ankleNear = body.pos(foot).distanceToSquared(ball) <= .57 ** 2
+  const kneeNear = ball.y > .25 && body.pos(hip + 1).distanceToSquared(ball) < .34 ** 2
+  if (!ankleNear && !kneeNear) return
+  // A sharp bounce can put the centre of the ball *inside* the bent
+  // knee. The closest triangle then points the wrong way. Back off
+  // along this frame's swing before solving the outside surface.
+  if (kneeNear && body.pos(hip + 1).distanceToSquared(ball) < .11 ** 2) {
+    const q = body.q[hip]
+    const start = body.pos(hip + 1).distanceToSquared(ball)
+    const floor = lowestStud(body, foot, support)
+    delta.copy(q)
+    q.rotateTowards(previous.thigh, .36)
+    body.touch(hip)
+    if (body.pos(hip + 1).distanceToSquared(ball) <= start ||
+        lowestStud(body, foot, support) < Math.min(floor, -.001)) {
+      q.copy(delta)
+      body.touch(hip)
+    }
+  }
+  // A bent knee exposes the seam between the calf and shorts. Select
+  // the closest skin patch, keeping the planted foot on the turf.
+  let patch = surface.boot[j]
+  let gap = ankleNear ? probe(body, patch, ball) : Infinity
+  if (kneeNear) {
+    const knee = probe(body, surface.thigh[j], ball)
+    if (knee <= gap) {
+      patch = surface.thigh[j]
+      gap = knee
+    } else gap = probe(body, patch, ball)
+  }
   if (gap > (playing ? .23 : 0) || Math.abs(gap) < .002) return
   let floor = lowestStud(body, foot, support)
   for (let iteration = 0; iteration < 6; iteration++) {
@@ -410,7 +438,12 @@ export function riseToBall(body: Body, surface: ReceivingSurface, j: number, bal
     const ankle = body.pos(leg[j] + 2)
     tmp.copy(normal)
     if (gap * normal.y < 0) tmp.y *= clamp((ankle.y / body.scale - .145) / .095, .08, 1)
-    tmp.multiplyScalar(gap / Math.max(.18, normal.dot(tmp))).clampLength(0, gap < 0 ? .07 : .064)
+    // A high trap can finish on the toes. A low ricochet needs room
+    // sideways to let the ball clear the knee while the studs stay put.
+    const height = ball.y - body.at.y
+    const reach = height > 1.04 && normal.y > .15 ? .115 : .064
+    const give = height < .75 && ankle.y < .27 * body.scale ? .115 : .07
+    tmp.multiplyScalar(gap / Math.max(.18, normal.dot(tmp))).clampLength(0, gap < 0 ? give : reach)
     tmp.multiplyScalar(weight / body.scale)
     tmp.applyQuaternion(inverse.copy(body.turnQ).conjugate())
     body.hips.add(tmp)

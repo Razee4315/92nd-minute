@@ -157,6 +157,7 @@ export type Sound =
   | 'kick'
   | 'post'
   | 'save'
+  | 'claim'
   | 'goal'
   | 'whistle'
   | 'half'
@@ -433,6 +434,7 @@ export class Match {
   lastKickSpeed = 0
   lastImpactSpeed = 0
   lastSaveSpeed = 0
+  /** Exact glove contact for the picture and replay, including clean claims. */
   savedAt = -9
   readonly deflectors: (ShotSurface | undefined)[] = []
   lastBounceSpeed = 0
@@ -4537,7 +4539,9 @@ export class Match {
             // He won the ball from a dribbler. Only an actual shot
             // contributes to the team's and goalkeeper's save totals.
             this.playerMetrics[p.i].tackles++
-            this.tickSounds.push('save')
+            this.savedAt = this.time
+            this.saveKind = 'catch'
+            this.tickSounds.push('claim')
             this.take(p, true)
             return
           }
@@ -5633,7 +5637,6 @@ export class Match {
         this.lastSaveSpeed = speed
         this.savedAt = this.time
         this.lastImpactSpeed = speed
-        if (speed > 9) this.tickSounds.push('save')
         // Firm shots are not always held, least of all with a wet ball.
         const ground = feel[this.surface].weather
         // One draw per shot. The last few milliseconds and the rounded
@@ -5647,6 +5650,7 @@ export class Match {
           (this.closest(1 - actor.team, actor.pos, 1.35) >= 0 || (ground === 'rain' && this.roll() < 0.4))
         const isParry = punch || slips || (speed > 16 &&
           (saveDist > 0.9 || speed > 23 || reaching > 0.44 || (this.flight < 0.75 && saveDist > 0.4)))
+        if (speed > 9) this.tickSounds.push(!wasShot && !isParry ? 'claim' : 'save')
         actor.diveDue = 9
         this.touchedBy(actor.i)
         if (wasShot && actor.team !== this.kickerTeam) {

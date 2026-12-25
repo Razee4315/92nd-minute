@@ -881,6 +881,7 @@ export function drawMatch(
           ? undefined
           : hero?.at
         : ball
+    livePose.velocity = livePose.watch === ball && s.owner < 0 ? s.velocity : undefined
     livePose.idle = 1 - smooth(r.pace / 2.9)
     livePose.lead = goal >= 0 ? i === s.scorer : i === s.owner
     livePose.shotLoad = !replay && i === s.owner && m.charge >= 0 ? m.power : 0

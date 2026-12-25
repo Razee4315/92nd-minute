@@ -147,6 +147,7 @@ jobs:
       - run: npm ci
       - run: npm run test:scoring -- --range --controls
       - run: node --import tsx sprint-test.ts
+      - run: node --import tsx counter-test.ts
         if: ${{ !cancelled() }}
       - run: npm test
         if: ${{ !cancelled() }}
@@ -232,7 +233,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper"]' || inputs.package == 'handset' && '["music", "keeper", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+        suite: ${{ fromJSON(inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
     env:
       SUITE: ${{ matrix.suite }}
       REVIEW_DIR: evidence

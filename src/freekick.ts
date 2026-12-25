@@ -11,6 +11,7 @@ export type Setup = {
   bonus: number
   high: number
   keeper: number
+  keeperX?: number
 }
 export const stages: Setup[] = [
   { distance: 19, offset: 0, wall: 2.25, count: 3, bonus: -2.96, high: 1.89, keeper: -0.27 },
@@ -78,6 +79,10 @@ export function simulate(s: Setup, a: Aim, power: number, opponents?: V[], rotat
   const state = launch(s, a, power)
   const { p, q, v, spin } = state
   if (rotation) q.copy(rotation)
+  // An advancing keeper meets a shot in front of his current stance. If
+  // the attacker has already rounded him there is no second save on the line.
+  const plane = s.keeperX === undefined ? 104.3 : s.keeperX - 0.26
+  const inFront = p.x <= plane
   const speed = v.length() * 3.6,
     defenders = opponents ?? wall(s)
   const frames: { p: V; q: Quaternion; v: V }[] = []
@@ -122,7 +127,7 @@ export function simulate(s: Setup, a: Aim, power: number, opponents?: V[], rotat
         break
       }
     }
-    if (!result && !meet && p.x >= 104.3) {
+    if (!result && !meet && inFront && p.x >= plane) {
       meet = t
       height = p.y
       const gap = p.z - s.keeper

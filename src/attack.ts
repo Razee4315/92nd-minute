@@ -2,6 +2,7 @@ import { Vector3 as V, MathUtils, Quaternion } from 'three'
 import { R, clamp, smooth } from './play'
 import { chargeAt, simulate, type Shot, type Aim, type Setup, sampleShot } from './freekick'
 import { flightLaunch } from './flight'
+import { carryLead, tapPhase } from './dribble'
 import { DRAG_K, groundLaunchSpeed, groundPassTime, PASS_ROLL, stepBallPhysics, type SpinState } from './matchPhysics'
 
 const unit = (x: number, z: number) => new V(x, 0, z).normalize()
@@ -19,6 +20,8 @@ const player = (x: number, z: number, i: number) => ({
 export type Runner = ReturnType<typeof player>
 export type Controls = { forward: number; right: number; sprint: boolean }
 const limit = MathUtils.clamp
+const strideRate = (speed: number) => 0.62 + 0.536 * Math.sqrt(speed)
+const brakingSpeed = (space: number) => Math.sqrt(30 * Math.max(0, space))
 function faceToward(r: Runner, look: V, h: number, pace: number, rate = 10) {
   const angle = Math.atan2(r.face.x, r.face.z)
   const diff = Math.atan2(look.x, look.z) - angle
@@ -40,7 +43,7 @@ function move(r: Runner, wish: V, h: number, celebrating = false, look?: V) {
   const pace = r.velocity.length()
   if (look || pace > 0.2) faceToward(r, look ?? r.velocity, h, pace, look ? 12.5 : 10)
   else r.bank *= Math.exp(-10 * h)
-  r.cycle += h * (0.62 + 0.536 * Math.sqrt(pace))
+  r.cycle += h * strideRate(pace)
 }
 export class Attack {
   runners: Runner[]
@@ -58,6 +61,12 @@ export class Attack {
   aim: Aim = { z: -1.72, y: 1.36, curl: 0 }
   ball = new V()
   spin = new Quaternion()
+  // The keeper's position belongs to the fixed-step simulation. The radar,
+  // replay, shot solver and collision checks all use the same coordinates.
+  keeperX = 104.52
+  private keeperZ = 0
+  gatherAge = -1
+  private gathered: V | null = null
   private beforeStrike = new V()
   private releaseFacing = unit(1, 0)
   private wind = 0.145
@@ -91,6 +100,7 @@ export class Attack {
       player(89, 3, 4),
     ]
     this.dribble()
+    this.keeperZ = limit(this.ball.z * 0.16, -1.16, 1.16)
   }
   get celebration() {
     return this.flight?.scored ? Math.max(0, this.elapsed - this.flight.event - 0.39) : 0
@@ -99,16 +109,25 @@ export class Attack {
     return this.runners[this.active]
   }
   get keeper() {
-    return this.setup?.keeper ?? limit(this.ball.z * 0.16, -1.16, 1.16)
+    return this.keeperZ
+  }
+  get touchStep() {
+    return (this.runner.cycle - tapPhase(this.runner.velocity.length())) * 2
+  }
+  get tap() {
+    if (!this.ready || this.receipt || this.runner.velocity.lengthSq() < 0.36) return undefined
+    const step = this.touchStep
+    return (step - Math.round(step)) / (2 * strideRate(this.runner.velocity.length()))
   }
   get power() {
     return this.charging === null ? 0 : chargeAt(this.time - this.charging)
   }
   get ready() {
-    return !this.flight && !this.result && !this.transfer
+    return !this.flight && !this.result && !this.transfer && !this.gathered
   }
   get canAct() {
-    return !this.flight && !this.result && !this.next && (!this.transfer || this.active === this.transfer.target)
+    return !this.flight && !this.result && !this.gathered && !this.next &&
+      (!this.transfer || this.active === this.transfer.target)
   }
   cancelInput() {
     this.charging = null
@@ -162,6 +181,7 @@ export class Attack {
       offset: spot.z,
       wall: 0,
       keeper: this.keeper,
+      keeperX: this.keeperX,
       bonus: 50,
       high: 1,
       count: 0,
@@ -233,18 +253,53 @@ export class Attack {
   }
   private dribble() {
     const r = this.runner
-    const pace = clamp(r.velocity.length() / 7)
-    const step = 2 * Math.PI * r.cycle
-    const touches = 0.29 - 0.19 * Math.cos(step * 2 - 0.55)
-    const side = 0.308 * (1 - pace) + pace * (0.21 + 0.13 * Math.cos(step))
-    this.ball.copy(r.pos).addScaledVector(r.face, 0.45 + pace * touches)
+    const speed = r.velocity.length()
+    const step = this.touchStep
+    const moving = smooth(speed / 5.5)
+    // The ball is closest when the swinging boot arrives. Roll towards the
+    // next boot between touches, shortening that roll while changing direction.
+    const arc = Math.sin(Math.PI * (step - Math.floor(step)))
+    const travel = carryLead(speed, 0.5, false) * arc * (0.45 + 0.55 * arc)
+    const cut = smooth(Math.abs(r.bank) / 0.18)
+    const lead = 0.45 + moving * (0.11 + travel - cut * 0.08)
+    const side = MathUtils.lerp(0.308, 0.12 * Math.cos(Math.PI * step), moving)
+    this.ball.copy(r.pos).addScaledVector(r.face, lead)
     this.ball.x += r.face.z * side
     this.ball.z -= r.face.x * side
-    this.ball.y = R + 0.032 * pace * Math.abs(Math.sin(12.566 * r.cycle))
+    this.ball.y = R + 0.012 * moving * arc
+  }
+  private trackKeeper(h: number) {
+    const ball = this.ball
+    // Close the angle inside the box. Stay nearer the post on a wide break,
+    // and allow the attacker to round a committed keeper or loft a pass.
+    const central = 1 - smooth((Math.abs(ball.z) - 2.5) / 7)
+    const close = smooth((ball.x - 87) / 13) * central
+    const dx = 104.52 - 4.2 * close - this.keeperX
+    const width = 1.16 + 1.88 * smooth((ball.x - 88) / 11)
+    const dz = limit(ball.z * (0.16 + 0.76 * close), -width, width) - this.keeperZ
+    const step = Math.min(1 - Math.exp(-7.5 * h), 5.1 * h / Math.max(0.001, Math.hypot(dx, dz)))
+    this.keeperX += dx * step
+    this.keeperZ += dz * step
+    const ahead = this.keeperX - ball.x
+    if (ball.y > 0.68 || ahead < -0.12 || Math.hypot(ahead, this.keeperZ - ball.z) > 0.63) return
+    this.gathered = ball.clone()
+    this.gatherAge = 0
+    this.transfer = null
+    this.cancelInput()
   }
   tick(h: number, input: Controls) {
     if (this.result || !this.started) return
     this.time += h
+    if (this.gathered) {
+      // Preserve the exact contact before bringing the ball into the chest.
+      // Brake the runners during the scoop, without accepting a queued shot.
+      this.gatherAge += h
+      this.ball.set(this.keeperX - 0.34, 0.99, this.keeperZ)
+        .lerp(this.gathered, 1 - smooth(this.gatherAge / 0.31))
+      for (const r of this.runners) move(r, r.velocity.multiplyScalar(Math.exp(-14 * h)), h)
+      if (this.gatherAge >= 0.34) this.result = 'Saved'
+      return
+    }
     if (this.flight) {
       this.elapsed += h
       this.ball.copy(sampleShot(this.flight, this.elapsed).p)
@@ -315,11 +370,17 @@ export class Attack {
         r.velocity.setScalar(0)
         look = pass.facing
       } else if (i === this.active) {
-        if (!pass && this.charging === null)
+        if (!pass && this.charging === null) {
           wish
             .set(input.forward, 0, input.right)
             .clampLength(0, 1)
             .multiplyScalar(input.sprint ? 8.7 : 6.28)
+          // Leave braking room at the drill boundary. Hitting the hard clamp
+          // at sprint speed used to snap the ball back to its standing pose.
+          const { x, z } = r.pos
+          wish.x = limit(wish.x, -brakingSpeed(x - 63), brakingSpeed(101 - x))
+          wish.z = limit(wish.z, -brakingSpeed(17 + z), brakingSpeed(17 - z))
+        }
       } else if (i < 3) {
         const lane = [0, -7.1, 7.1][i]
         wish
@@ -385,6 +446,7 @@ export class Attack {
     if (!pass && defenders.some((r) => r.pos.distanceTo(this.ball) < 0.68)) {
       this.result = 'Tackled'
     }
+    if (!this.result) this.trackKeeper(h)
     if (this.result) this.cancelInput()
     else if (this.next && !this.transfer && this.time >= this.settleUntil) {
       const action = this.next

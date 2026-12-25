@@ -8,6 +8,8 @@ export interface Cue {
   by: number
   kind: 'play' | 'touch' | 'shot' | 'save' | 'post' | 'goal' | 'call'
   flag?: ReviewFlag
+  /** A keeper's touch uses glove audio even if there was no shot to save. */
+  glove?: boolean
   technique?: Match['lastDelivery']
 }
 export type Mark = Cue & { index: number; at: number }
@@ -34,6 +36,7 @@ export function reviewCue(m: Match, prev?: Frame): Cue | undefined {
   if (events.includes('goal')) return { name: 'Goal', kind: 'goal', by: m.scoredBy }
   if (events.includes('post')) return { name: 'Woodwork', kind: 'post', by }
   if (events.includes('save')) return { name: 'Save', kind: 'save', by }
+  if (events.includes('claim')) return { name: 'Keeper claim', kind: 'touch', by, glove: true }
   if (events.includes('header')) return { name: 'Header', kind: m.shot ? 'shot' : 'play', by, technique: 'header' }
   if (m.incident && m.incident.age < .06 && m.impactAt === m.time)
     return { name: m.restart === 'Penalty' ? 'Penalty' : 'Foul', kind: 'call', by: m.incident.offender }
@@ -52,7 +55,8 @@ export function reviewCue(m: Match, prev?: Frame): Cue | undefined {
   // flight. Ownership here does not mean he has touched it yet.
   if (prev && m.owner >= 0 && prev.owner !== m.owner && m.phase === 'play' && !m.pending?.free) {
     const p = m.players[m.owner]
-    return { name: p.holding ? 'Catch' : p.claim === 'chest' ? 'Chest' : p.claim === 'thigh' ? 'Thigh' : 'Control',
+    if (p.holding) return { name: 'Catch', kind: 'touch', by: m.owner, glove: true }
+    return { name: p.claim === 'chest' ? 'Chest' : p.claim === 'thigh' ? 'Thigh' : 'Control',
       kind: 'touch', by: m.owner }
   }
 }

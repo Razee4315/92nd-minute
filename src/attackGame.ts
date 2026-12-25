@@ -418,6 +418,8 @@ function capture() {
     spin: a.spin.clone(),
     elapsed: a.elapsed,
     keeper: a.keeper,
+    keeperX: a.keeperX,
+    gatherAge: a.gatherAge,
     shot: a.flight,
     celebration: a.celebration,
     runners: a.runners.map((r, i) => ({
@@ -426,6 +428,7 @@ function capture() {
       heading: Math.atan2(r.face.x, r.face.z),
       pace: r.velocity.length(),
       cycle: r.cycle,
+      tap: i === a.active ? a.tap : undefined,
       kicking: a.time - r.kick,
       shotLoad: a.active === i && a.charging !== null ? a.power : 0,
       kickStyle: r.kickStyle,
@@ -475,6 +478,8 @@ function playback(now: number) {
     elapsed: lerp(a.elapsed, b.elapsed),
     travel: b.travel >= a.travel ? lerp(a.travel, b.travel) : lerp(a.travel, 1),
     keeper: lerp(a.keeper, b.keeper),
+    keeperX: lerp(a.keeperX, b.keeperX),
+    gatherAge: a.gatherAge < 0 ? a.gatherAge : lerp(a.gatherAge, b.gatherAge),
     ball: a.ball.clone().lerp(b.ball, u),
     spin: a.spin.clone().slerp(b.spin, u),
     runners: a.runners.map((r, j) => {
@@ -483,6 +488,8 @@ function playback(now: number) {
         ...r,
         at: r.at.clone().lerp(next.at, u),
         cycle: lerp(r.cycle, next.cycle),
+        tap: r.tap !== undefined && next.tap !== undefined && next.tap >= r.tap
+          ? lerp(r.tap, next.tap) : r.tap,
         pace: lerp(r.pace, next.pace),
         bank: lerp(r.bank, next.bank),
         shotLoad: lerp(r.shotLoad, next.shotLoad),
@@ -999,14 +1006,14 @@ function draw(s: Snapshot) {
       clock: time || clock,
       watch: ball,
       idle: 1 - smooth(r.pace / 2.6),
-      lead: i === active,
+      lead: i === active && s.gatherAge < 0,
       defeat: i >= 3 && shot?.scored ? smooth((elapsed - shot.event - 0.15 * (i - 3)) / 0.71) : 0,
       celebrate: i < 3 && celebration > 0 ? celebration : undefined,
     })
   })
-  animateKeeper(s.keeper, time, elapsed, shot)
+  animateKeeper(s.keeper, time, elapsed, shot, { ball, keeperX: s.keeperX, gatherAge: s.gatherAge })
   gameBall(ball, shot ? sampleShot(shot, elapsed).q : s.spin, shot ? elapsed : -1)
-  const live = !attempt.result && !shot && review < 0
+  const live = !attempt.result && !shot && s.gatherAge < 0 && review < 0
   const showRadar = live && attempt.started
   const wasRadarHidden = radarEl.hidden
   radarEl.hidden = !showRadar
@@ -1020,7 +1027,7 @@ function draw(s: Snapshot) {
     if (radarW > 0 && radarH > 0) {
       for (let i = 0; i < dots.length; i++) {
         const dot = dots[i]
-        const px = i === 5 ? 104 : runners[i].at.x
+        const px = i === 5 ? s.keeperX : runners[i].at.x
         const pz = i === 5 ? s.keeper : runners[i].at.z
         const dx = Math.round((0.5 + pz * 0.0225) * radarW * 2) * 0.5
         const dy = Math.round(((105 - px) * 0.0226 + 0.03) * radarH * 2) * 0.5
@@ -1151,6 +1158,8 @@ function tick(now: number) {
           if (before.travel === 0 && frame.travel > 0) {
             audio.pass(16, MathUtils.clamp(frame.ball.z / 18, -0.7, 0.7))
           }
+          if (before.gatherAge < 0 && frame.gatherAge >= 0)
+            audio.save(false, MathUtils.clamp(frame.keeper / 7, -0.7, 0.7))
           if (frame.shot && before.elapsed < 0 && frame.elapsed >= 0) {
             audio.kick(frame.shot.speed / 3.6, MathUtils.clamp(frame.ball.z / 16, -0.7, 0.7))
           }
@@ -1196,12 +1205,13 @@ function tick(now: number) {
         sprint: keys.has('KeyW') || keys.has('ShiftLeft') || keys.has('ShiftRight') || sprint || pad.sprint,
       }
       if (!attempt.started && Math.abs(input.right) + Math.abs(input.forward) > 0.08) kickOff()
-      const foot = Math.floor(attempt.runner.cycle * 2),
+      const foot = Math.floor(attempt.touchStep),
         owner = attempt.active
       const before = attempt.elapsed,
         passTime = attempt.transfer?.start,
         prior = attempt.time,
         hadTransfer = attempt.transfer,
+        wasLoose = attempt.gatherAge < 0,
         passesBefore = attempt.passes
       let steps = 0
       if (attempt.started) {
@@ -1214,6 +1224,7 @@ function tick(now: number) {
         }
         if (accumulator > FIXED_DT * 2) accumulator = 0
       }
+      if (wasLoose && attempt.gatherAge >= 0) audio.save(false, MathUtils.clamp(attempt.keeper / 7, -0.7, 0.7))
       if (attempt.passes > passesBefore) {
         onPassComplete(!!hadTransfer?.loft)
         audio.touch(MathUtils.clamp(attempt.ball.z / 18, -0.7, 0.7), true)
@@ -1221,7 +1232,7 @@ function tick(now: number) {
       if (
         attempt.ready &&
         owner === attempt.active &&
-        Math.floor(attempt.runner.cycle * 2) !== foot &&
+        Math.floor(attempt.touchStep) > foot &&
         attempt.runner.velocity.length() > 2
       ) {
         audio.touch(MathUtils.clamp(attempt.runner.pos.z / 18, -0.7, 0.7))

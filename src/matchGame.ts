@@ -2707,6 +2707,9 @@ function sounds() {
       case 'save':
         note('save', saved(pan, !ours))
         break
+      case 'claim':
+        audio.glove(false, pan)
+        break
       case 'post':
         audio.post(pan, false, ours)
         thud([24, 30, 18], 0.8, 0.6, 160)
@@ -3045,6 +3048,7 @@ function tick(now: number) {
           b = clip[reviewIndex]
         const rPan = ballPan(b.ball.x)
         if (b.cue?.kind === 'save') audio.glove(true, rPan)
+        else if (b.cue?.glove) audio.glove(false, rPan)
         else if (b.cue?.kind === 'post') audio.post(rPan)
         else if (b.cue?.name === 'Header') audio.header(b.velocity.length(), rPan)
         else if (b.cue?.kind === 'touch') audio.touch(rPan, true)

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { chargeSeconds, Match, neutral } from './src/match'
+import { recordPicture } from './src/matchStep'
+import { reviewCue } from './src/review'
 import { R } from './src/play'
 import { diveStretch, diveThrown } from './src/captured'
 
@@ -18,7 +20,7 @@ function stepUntil(
   return stop()
 }
 
-function catchSetup(hz: number, variation = 0) {
+function catchSetup(hz: number, variation = 0, speed = 10) {
   const m = new Match(4, 1, '4-3-3', false, false, variation)
   m.phase = 'play'
   m.owner = -1
@@ -26,9 +28,20 @@ function catchSetup(hz: number, variation = 0) {
   m.lastTouch = 17
   m.players[0].pos.set(2.5, 0, 0)
   m.ball.p.set(5, 1.0, 0)
-  m.ball.v.set(-10, 0.8, 0)
+  m.ball.v.set(-speed, 0.8, 0)
   assert.ok(stepUntil(m, 1.0, () => m.owner === 0 && m.players[0].holding, hz))
   return m
+}
+
+function assertClaim(m: Match) {
+  assert.equal(m.savedAt, m.time)
+  assert.equal(m.contactTime, m.time)
+  assert.equal(m.saveKind, 'catch')
+  assert.equal(m.lastShot.by, -1)
+  assert.deepEqual(m.tickSounds.filter(s => s === 'claim' || s === 'save'), ['claim'])
+  assert.deepEqual(reviewCue(m), { name: 'Keeper claim', kind: 'touch', by: m.owner, glove: true })
+  // Keep this exact contact even when the last frame was just recorded.
+  assert.equal(recordPicture(m, m.time - 1 / 144), true)
 }
 
 /** Hands the match, and the ball the keeper just caught, to the computer. */
@@ -41,6 +54,12 @@ function unattended(m: Match) {
 for (const hz of [60, 90, 120]) {
   // 1. Auto keeper handling vs legal manual backpass
   {
+    // A firm ball into the box without a shot gets glove audio and no save.
+    const incoming = catchSetup(hz, 0, 13)
+    assertClaim(incoming)
+    assert.equal(incoming.stats[0].saves, 0)
+    assert.equal(incoming.playerRatings()[0].tackles, 0)
+
     // A match without a human leaves distribution to the keeper, and no button can hijack it.
     const auto = unattended(catchSetup(hz))
     const keeper = auto.players[0]
@@ -136,6 +155,8 @@ for (const hz of [60, 90, 120]) {
     assert.equal(lowCatch.playerRatings()[gk.i].tackles, 0)
     assert.equal(lowCatch.stats[0].goals, 0)
     assert.equal(lowCatch.tickSounds.filter((s) => s === 'save').length, savesBefore + 1)
+    assert.equal(lowCatch.tickSounds.includes('claim'), false)
+    assert.equal(reviewCue(lowCatch)?.kind, 'save')
     assert.ok(minHeight < 0.5)
     assert.ok(peakDive > 0.15)
     assert.ok(
@@ -177,6 +198,8 @@ for (const hz of [60, 90, 120]) {
     assert.equal(lowParry.shot, false)
     assert.equal(lowParry.stats[0].goals, 0)
     assert.equal(lowParry.tickSounds.filter((s) => s === 'save').length, parrySavesBefore + 1)
+    assert.equal(lowParry.tickSounds.includes('claim'), false)
+    assert.equal(reviewCue(lowParry)?.kind, 'save')
     assert.ok(parryMinHeight < 0.65)
     assert.ok(parryPeakDive > 0.3)
     assert.ok(stepUntil(lowParry, 2.5, () => pgk.dive === 0 && pgk.height > 0.85, hz))
@@ -400,6 +423,14 @@ for (const hz of [30, 60, 120]) for (const away of [false, true]) {
     assert.equal(card.tackles, 1)
     assert.ok(range < 1.25, 'ball within reach ' + label)
     if (!rush) assert.ok(down > 0 && m.time - down >= 0.14, 'visible smother ' + label)
+    assertClaim(m)
+    const contact = m.savedAt
+    m.tickSounds.length = 0
+    m.tick(1 / hz, neutral)
+    assert.equal(m.owner, gk.i)
+    assert.equal(m.savedAt, contact)
+    assert.equal(m.tickSounds.includes('claim'), false)
+    assert.equal(reviewCue(m), undefined)
   }
 }
 

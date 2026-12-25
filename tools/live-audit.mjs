@@ -31,7 +31,7 @@ try {
     const code=(await response.text()).replace(/if\s*\(frames\.at\(-1\) === s\)\s*pitch\.recordPoses\(s\)/,
       'window.inspectSquad?.(m,s); if (frames.at(-1) === s) pitch.recordPoses(s)')
     assert.ok(code.includes('window.inspectSquad'))
-    await route.fulfill({response,body:code+'\nwindow.fixture=()=>({m,review,summary,pitch});\n'})
+    await route.fulfill({response,body:code+'\nwindow.fixture=()=>({m,review,summary,pitch,wiping,wipeTimer});\n'})
   })
   await p.addInitScript(tier=>{
     localStorage.setItem('92.quality',tier)
@@ -180,10 +180,14 @@ try {
     if(half==='full') {
       await el('continue').click()
       await el('summary').waitFor({state:'hidden'})
-      await p.waitForFunction(()=>fixture().m.half===2 && fixture().m.phase==='play')
+      await p.waitForFunction(()=>fixture().m.half===2 && fixture().m.phase==='play' && !fixture().wipeTimer)
       await shot('second-half')
     }
-    await p.waitForFunction(phase=>fixture().summary && fixture().m.phase===phase,half,{timeout:halfTimeout})
+    await p.waitForFunction(phase=>{
+      const f=fixture()
+      return f.summary && f.m.phase===phase && !f.wiping && !f.wipeTimer
+    },half,{timeout:halfTimeout})
+    await el('summary').waitFor({state:'visible'})
     await shot(half)
     const r=await check(half)
     assert.equal(r.invalid,0)

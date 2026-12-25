@@ -53,6 +53,8 @@ export type LivePose = {
   lead?: boolean
   bank?: number
   watch?: V
+  /** Outgoing velocity on the launch frame, before the first change in position. */
+  velocity?: V
   defeat?: number
   load?: number
   throwing?: number
@@ -662,6 +664,15 @@ export function animateLive(
     if (high && afterNod && taking > -.12 && taking <= 0 &&
         (live.claim === 'chest' || (s.claim === 'chest' && live.claim === 'thigh'))) {
       chestNear = true
+    } else if (afterNod && headerTime > .001 && headerTime < .09 && high &&
+        taking < -.5 && live.watch.y < 1.54 && (live.velocity?.y ?? 0) < -.8) {
+      // A cross can slide past the forehead and keep falling over the
+      // shoulder. Let the header finish first, then open the chest.
+      const x = live.watch.x - live.at.x, z = live.watch.z - live.at.z
+      if (x*x + z*z < (.51 * scale) ** 2 && x * Math.sin(rawHeading) + z * Math.cos(rawHeading) > .08) {
+        chestNear = true
+        taking = cap((live.watch.y - 1.4) / s.seenVel.y, -.06, 0)
+      }
     } else if (Math.abs(headerTime) > .12 && (taking > .28 || (afterNod && taking < -.5))) {
       // Without an imminent reception cue, a ball at forehead height
       // still belongs to the header through impact and follow-through.
@@ -685,17 +696,35 @@ export function animateLive(
   // a pending reception will now arrive above the boot.
   const stopping = live.blocking ?? -9
   let risingNear = false
-  if (live.claim === 'foot' && taking < -.5 && !gk && !wall && !engaged && !star &&
-      !jumped && !down && !drive && stopping < 0 && stopping > -.07 &&
-      live.watch && live.watch.y > .16 && live.watch.y < .9 && dt > .001 && s.seenAge < .1) {
+  if (!gk && !wall && !engaged && !star && !jumped && !down && !drive &&
+      stopping < 0 && stopping > -.14 && live.watch && dt > .001 && s.seenAge < .1) {
     const vy = (live.watch.y - s.seen.y) / dt
     const height = live.watch.y - (vy - 4.905 * (dt - stopping)) * stopping
-    if (vy > 3 && height > .55 && height < 1.15) {
+    const rising = live.claim === 'foot' && (taking < -.5 || taking === 0) &&
+      stopping > -.07 && live.watch.y > .16 && live.watch.y < .9 && vy > 3
+    // A dipping ball can pass the near sleeve before the forecast
+    // changes from a block to a thigh reception. Raise that leg early.
+    const dipping = !live.claim && taking < -.5 && live.watch.y > 1 && vy < -.3 && height > .98
+    if ((rising || dipping) && height > .55 && height < 1.18) {
       taking = stopping
       risingNear = true
     }
   }
-  const near3 = chestNear ? 'chest' : droppingNear || risingNear ? 'thigh'
+  // A kick in traffic can already be inside the interceptor's reach
+  // on release. The next match tick checks the swept path starting at
+  // this point. Brace now, before measured positions show the pass.
+  let bracePass = false
+  if (!star && !gk && !engaged && !down && !wall && !filming && !drive && !jumped &&
+      !live.claim && !slideTime && stopping < -.4 && live.velocity && live.watch &&
+      live.watch.y < .28 && live.velocity.lengthSq() > 81 && dt > 0 && dt < .06) {
+    const next = aux.subVectors(live.watch, live.at).setY(0)
+    if (next.lengthSq() < .60 ** 2 && next.addScaledVector(live.velocity, .5 * dt)
+        .addScaledVector(s.smoothVel, -.5 * dt).lengthSq() < .62 ** 2) {
+      bracePass = true
+      taking = -Math.min(.02, dt)
+    }
+  }
+  const near3 = bracePass ? 'foot' : chestNear ? 'chest' : droppingNear || risingNear ? 'thigh'
     : live.claim && !gk && !wall && !engaged && taking > -0.5 && taking < 0.42 ? live.claim : ''
   // At the border between two of them he does not change his mind in the last moment.
   // A dropping ball can pass the outside of a thigh and arrive at
@@ -734,7 +763,11 @@ export function animateLive(
   if (claimed) {
     if (live.watch) {
       const soon = Math.max(0, -taking)
-      if (!star && taking <= 0 && taking > -0.35 && dt > 0.001 && s.seenAge < 0.1) {
+      if (bracePass && live.velocity) {
+        s.claimAt.subVectors(live.watch, live.at).addScaledVector(live.velocity, .5 * soon)
+          .addScaledVector(s.smoothVel, -.5 * soon)
+        s.claimAt.y = Math.max(R, s.claimAt.y)
+      } else if (!star && taking <= 0 && taking > -0.35 && dt > 0.001 && s.seenAge < 0.1) {
         taking = -anticipate(live.watch, live.at, s.seen, s.pos, dt, soon, scale, claimed, s.claimAt)
       } else if (soon > 0 || taking === 0 || (taking < 0.02 && s.seenAge < 0.1)) {
         s.claimAt.copy(live.watch).sub(live.at)
@@ -782,7 +815,7 @@ export function animateLive(
     // A square deflection can cross the centre line in a single frame.
     // Once it is inside the next step, use the boot already reaching it
     // instead of asking the trailing leg to come all the way through.
-    if (!jumped && taking > -.055 && s.claimAt.y < .24) {
+    if (!jumped && taking > -.055 && (s.claimAt.y < .24 || (s.claimAt.y < .49 && stopping < -.4))) {
       const target = aux.copy(s.pos).add(s.claimAt)
       const l = Math.min(body.pos(leg[0] + 2).distanceTo(target), body.pos(leg[0] + 3).distanceTo(target))
       const r = Math.min(body.pos(leg[1] + 2).distanceTo(target), body.pos(leg[1] + 3).distanceTo(target))
@@ -2021,7 +2054,7 @@ export function animateLive(
         if (claimed && taking < 0) aux.copy(s.claimAt)
         else aux.copy(live.watch).sub(live.at)
         const ahead = aux.dot(dir), aside = aux.dot(left)
-        if ((tackling || sliding) && ahead > -0.1 && aux.y < 0.75 && ahead * ahead + aside * aside < 2.56) {
+        if ((tackling || sliding) && ahead > (sliding ? -.235 : -.1) && aux.y < 0.75 && ahead * ahead + aside * aside < 2.56) {
           // Straight at it, wherever it is round him, and the hips go after the boot.
           const far = Math.hypot(ahead, aside), at = cap(far - (sliding ? R + 0.2 * scale : 0.17), 0.12, 1.1 * scale) / Math.max(0.05, far)
           goal.copy(live.at).addScaledVector(dir, ahead * at).addScaledVector(left, cap(aside * at, -0.62, 0.62))
@@ -2891,6 +2924,7 @@ export function animateLive(
   let stretching = 0
   let meeting = 0
   let toGloves = 0
+  let runningScoop = 0
   if (gk && live.watch && !anthem) {
     // Where the ball will be as it crosses his gloves.
     const closing = -s.seenVel.dot(dir)
@@ -2906,7 +2940,10 @@ export function animateLive(
       // A quickly dipping shot can pass inside a full dive. Let the
       // shoulders adjust to that nearer intercept before the parry.
       // Keep the full extension for shots beyond the keeper's reach.
-      if (due < 0.15 && diveSign * s.saveAt.dot(left) > 0.1 && s.saveAt.y < 2.4 && Math.abs(s.saveAt.dot(left)) < 1.34)
+      // On an oblique shot the ball can cross the keeper's centre line
+      // during take-off. Fold the arms in before he meets that ball.
+      const acrossGoal = Math.abs(s.seenVel.dot(left)) > 6 && s.saveAt.y > 1.3 && Math.abs(s.saveAt.dot(left)) < .36
+      if (due < 0.15 && (diveSign * s.saveAt.dot(left) > 0.1 || acrossGoal) && s.saveAt.y < 2.4 && Math.abs(s.saveAt.dot(left)) < 1.34)
         s.saveNear = Math.max(s.saveNear, smooth((0.15 - due) / 0.115))
       meeting = (1 - dived) * smooth((0.17 - due) / 0.13)
       // Ball over the forehead. Set underneath the flight, extend the
@@ -2923,11 +2960,44 @@ export function animateLive(
       s.saveAt.copy(live.ballTarget ?? live.watch).sub(live.at)
       meeting = 1
     } else if (due < 9 && due <= -0.02) meeting = (1 - dived) * (1 - smooth((-due - 0.02) / 0.05))
+    // When he chases a dropping ball both are running in the same
+    // direction. Meet it at the outer catch radius using their relative
+    // velocity, rather than waiting for a shot to cross his glove plane.
+    if (recovery < 0 && dived < .08 && !live.holding && !live.saveContact &&
+        closing < 0 && s.seenVel.y < -1 && speed > 3 && live.watch.y < 1.45) {
+      const closingRun = s.smoothVel.dot(dir) + closing
+      const time = (ahead2 + gloveAhead + R - .65) / Math.max(.1, closingRun)
+      if (time >= 0 && time < .22 && closingRun > .5) {
+        aux.subVectors(live.watch, live.at).addScaledVector(s.seenVel, time).addScaledVector(s.smoothVel, -time)
+        aux.y = Math.max(.11, aux.y - 4.905 * time * time)
+        if (Math.abs(aux.dot(left)) < .4 && aux.y < .78) {
+          s.saveAt.copy(aux)
+          runningScoop = smooth((.22 - time) / .16)
+          toGloves = meeting = runningScoop
+        }
+      }
+    }
+    // A fast cross can still reach a diving glove after going through
+    // the forward plane. Read its motion along the goal line instead.
+    if (dived > .12 && recovery < 0 && !live.holding && !live.saveContact && ahead2 < -.2) {
+      const across = diveSign * aux.subVectors(live.watch, live.at).dot(left)
+      const speedIn = diveSign * (s.smoothVel.dot(left) - s.seenVel.dot(left))
+      const time = (across - .9) / Math.max(1, speedIn)
+      if (speedIn > Math.max(6, closing) && time > 0 && time < .14) {
+        aux.addScaledVector(s.seenVel, time).addScaledVector(s.smoothVel, -time)
+        aux.y = Math.max(.11, aux.y - 4.905 * time * time)
+        if (aux.dot(dir) > -.55 && aux.y < 1.6) {
+          s.saveAt.copy(aux)
+          s.saveNear = toGloves = smooth((.14 - time) / .11)
+        }
+      }
+    }
     if (recovery >= 0 || drive > 0.01 || tossing > 0.01) meeting = 0
     if (live.saveContact && recovery < 0) {
       // At a parry the outgoing velocity is already away from the keeper.
       // Keep the target on the actual sweep intersection for this frame.
       s.saveAt.subVectors(live.watch, live.at)
+      if (dived < .08 && speed > 3 && s.saveAt.y < .78 && s.saveAt.dot(dir) > .53) runningScoop = 1
       meeting = 1 - dived
       if (dived < .08 && s.saveAt.y > 1.76 * scale && Math.abs(s.saveAt.dot(left)) < .69) {
         s.highAt = clock
@@ -2962,7 +3032,13 @@ export function animateLive(
     betweenShoulders(body)
     aux.subVectors(shoulder, body.pos(Pelvis)).normalize()
     reaching2.subVectors(atBall, shoulder)
-    reaching2.addScaledVector(dir, 0.14 * scale - reaching2.dot(dir)).normalize().lerp(aux, 0.1).normalize()
+    // When the ball crosses the goal mouth outside shoulder width,
+    // turn the extended arm back with it. Keep the chest behind a
+    // nearer block where there is no room for the arm to sweep across.
+    const outside = smooth((Math.abs(s.saveAt.dot(left)) - .75) / .1)
+    const behind = Math.min(0, s.saveAt.dot(dir)) * outside * s.saveNear
+    const forwardReach = cap(.14 * scale + 2.12 * behind, -.43 * scale, .14 * scale)
+    reaching2.addScaledVector(dir, forwardReach - reaching2.dot(dir)).normalize().lerp(aux, 0.1).normalize()
     aux.copy(atBall).addScaledVector(reaching2, -(mix(0.95, 0.985, smooth((atBall.y / scale - 0.4) / 0.3)) * (body.upper + body.fore) + 0.06) * scale).sub(shoulder).multiplyScalar(stretching)
     const sideways = cap(aux.dot(left), -0.45, 0.45), high = Math.max(cap(aux.y, -0.35, 0.25), Math.min(0, 0.4 * scale - body.pos(Pelvis).y)), along2 = cap(aux.dot(dir), -0.15, 0.32)
     aux3.copy(body.pos(Pelvis))
@@ -2993,7 +3069,7 @@ export function animateLive(
     for (const o of steps) o.ankle.y += lift
     body.moved()
   }
-  const scoop = (1 - smooth((s.saveAt.y - .25) / .39)) * (1 - dived) *
+  const scoop = Math.max(runningScoop, 1 - smooth((s.saveAt.y - .25) / .39)) * (1 - dived) *
     Math.max(toGloves, live.holding && s.caught >= 0 ? 1 - smooth(s.caught / .18) : 0)
   if (scoop > .01 && s.caught < .18) {
     const target = aux.copy(live.at).add(s.saveAt)
@@ -3293,6 +3369,10 @@ export function animateLive(
     // The final extension on a measured strike is faster than a stride.
     // Preserve the contact arc of the swinging leg as it passes the ball.
     const contactArc = (plan || s.punt) && drive > .5 && j === kickFoot && k > -.03 && k < .05
+    // A pass hit from chest height can be at the very end of the
+    // leg's arc. Match the ball to the outer toe after the IK pass.
+    if (contactArc && Math.abs(k) < .001 && live.watch && live.watch.y > .8 && rig.receiving && dt > 0)
+      seatBoot(body, rig.receiving, j, live.watch, true, limb, 40 * dt, feet[j].support)
     if (dt > 0 && !jumped && dt < 0.06 && !contactArc) {
       const maxTurn = 40 * dt
       const threshold = Math.cos(maxTurn * .5)
@@ -3335,14 +3415,19 @@ export function animateLive(
           live.watch.y < .59 && body.pos(thigh + 2).distanceToSquared(live.watch) < .377 ** 2
         if (control || brushing) seatBoot(body, rig.receiving, j, live.watch, control && (j ? -1 : 1) === receiveSide, limb, maxTurn, feet[j].support)
       }
-      if (sliding && j === act.boot && lungeTo > .25 && rig.receiving && live.watch &&
-          live.watch.y < .33 && slideAge > .14 && slideAge < .48) {
+      if (tackling && !sliding && star && live.claim === 'foot' && taking === 0 &&
+          rig.receiving && live.watch && live.watch.y < .33)
+        seatBoot(body, rig.receiving, j, live.watch, j === act.boot, limb, maxTurn, feet[j].support)
+      if (sliding && rig.receiving && live.watch && live.watch.y < .33 &&
+          slideAge > .1 && slideAge < .48 && (j !== act.boot || lungeTo > .25)) {
         // The match sweeps the shin as well as the sole. Only close a
         // gap inside that sweep, allowing for motion since the impact.
         aux.subVectors(live.watch, live.at)
         const ahead = aux.dot(dir), wide = aux.dot(left) - (live.slideAside ?? 0)
         const reach = .12 + .82 * smooth((slideAge - .1) / .09)
-        const touching = ahead > -.1 && ahead < reach + .24 && Math.abs(wide) < .34
+        // The tucked foot can brush the ball as the striking leg goes
+        // through. Clear that overlap without drawing the second leg in.
+        const touching = j === act.boot && ahead > -.235 && ahead < reach + .24 && Math.abs(wide) < .34
         seatBoot(body, rig.receiving, j, live.watch, touching, limb, maxTurn, feet[j].support)
       }
     }
@@ -3879,6 +3964,12 @@ export function animateLive(
     if (onThigh) aux2.copy(live.watch)
     else aux2.copy(live.at).add(s.claimAt)
     for (let j = 0; j < 2; j++) {
+      if (afterNod && claimed === 'chest' && !jumped && dt > 0 && dt < .06) {
+        // Carry the elbow pull of the header through the first beat of
+        // the chest control instead of switching poses in one frame.
+        for (let joint = arm[j] + 1; joint <= arm[j] + 2; joint++)
+          hold(body, joint, qAux.fromArray(a.last, 3 + 4 * joint).normalize(), 26 * dt)
+      }
       clearSleeve(body, rig.receiving, j, aux2, aerialMeet, onThigh)
       if (rig.palms && aerialMeet > .5) {
         aux.subVectors(body.pos(arm[j] + 3), aux2)
