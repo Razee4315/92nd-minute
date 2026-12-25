@@ -532,6 +532,55 @@ const diceOf = (seed: number): Dice => {
   }
   assert.equal(kinds.size, 5)
   assert.equal(routes.size, 3)
+
+  // A goalkeeper goes long about one time in three, more often for a direct side or one that is losing.
+  const keeping = scene()
+  keeping.players[11].pos.set(102, 0, 0)
+  keeping.players[11].holding = true
+  // One centre half has dropped off to ask for it.
+  keeping.players[13].pos.set(89, 0, 4)
+  const kicked = (direct: number, patience: number, push = 0) => {
+    const ways = { long: 0, thrown: 0, rolled: 0 }
+    for (let k = 1; k <= 200; k++) {
+      const dice = diceOf(k)
+      const mind = mindOf(dice)
+      Object.assign(mind.style[1], { direct, patience, width: 0.5 })
+      mind.push[1] = push
+      const choice = decide(keeping, 11, dice)
+      assert.equal(choice.type, 'kick')
+      if (choice.type === 'kick') ways[choice.action === 'lob' ? 'long' : choice.action === 'through' ? 'rolled' : 'thrown']++
+    }
+    return ways
+  }
+  const usual = kicked(0.5, 0.5)
+  assert.ok(usual.long > 50 && usual.long < 100 && usual.thrown > 40 && usual.rolled > 8, `long, thrown and rolled: ${JSON.stringify(usual)}`)
+  assert.ok(kicked(0.9, 0.2).long > usual.long + 20 && kicked(0.2, 0.9).long < usual.long - 20, 'the style of the side shows')
+  assert.ok(kicked(0.5, 0.5, 1).long > usual.long + 20, 'a side that is chasing the game goes long')
+}
+
+// 13b. Short matches between computers have a bit of everything
+{
+  let shots = 0, target = 0, offsides = 0, fouls = 0, goals = 0
+  const out: Record<string, number> = {}
+  const count = 9
+  for (let k = 0; k < count; k++) {
+    const m = new Match(4, k % 3, '4-3-3', true, false, 0.4 + k * 0.61)
+    m.scenes = true
+    let was = ''
+    for (let i = 0; i < 60 * 700 && m.phase !== 'full'; i++) {
+      if (m.phase === 'interval') m.secondHalf()
+      if (m.phase === 'goal' && m.timer > 1) m.resumeGoal()
+      m.tick(1 / 60)
+      if (m.phase === 'restart' && was !== 'restart') out[m.restart] = (out[m.restart] ?? 0) + 1
+      was = m.phase
+    }
+    assert.equal(m.phase, 'full')
+    for (const s of m.stats) { shots += s.shots; target += s.target; offsides += s.offsides; fouls += s.fouls; goals += s.goals }
+  }
+  const seen = `${shots} shots, ${target} on target, ${goals} goals, ${offsides} offsides, ${fouls} fouls, ${JSON.stringify(out)} in ${count} matches`
+  assert.ok(shots > 5 * count && shots < 13 * count && target / shots > 0.35 && target / shots < 0.7, seen)
+  assert.ok(offsides >= 2 && offsides < 3 * count && fouls < 5 * count, seen)
+  assert.ok(out['Throw-in'] > 1.5 * count && out['Goal kick'] > count && out.Corner >= 4, seen)
 }
 
 // 14. Defenders pick their moment, sooner the better they are
@@ -617,5 +666,5 @@ const diceOf = (seed: number): Dice => {
 }
 
 console.log(
-  'Close control, shielding, directional first touch, Magnus spin, circular woodwork, through balls, headers, smart AI runs, difficulty fairness, full match variety, different ideas, different men and a keeper left in peace passed',
+  'Close control, shielding, directional first touch, Magnus spin, circular woodwork, through balls, headers, smart AI runs, difficulty fairness, full match variety, different ideas, different men, a keeper left in peace, long and short goalkeeping and whole matches passed',
 )
