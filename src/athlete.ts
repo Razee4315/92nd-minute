@@ -6,6 +6,7 @@ import { mobileGpu, scene } from './stage'
 import { BONES, PARAM_TEXELS, addActor, pack, printCell, useBody, useHead } from './playerBatch'
 import { HEAD_CALIBRATION, type HeadId, type PlayerIdentity } from './rosterIdentities'
 import { teams } from './clubs'
+import { officialKits, type OfficialKit } from './officialKit'
 import {
   ball,
   clamp,
@@ -212,6 +213,11 @@ function sole(index: number, foot: T.Bone, bodyGeo: T.BufferGeometry) {
 /** Strong in the middle, light on the wings. */
 const BUILD: Partial<Record<PlayerIdentity['position'], number>> = { GK: 0.3, CB: 0.35, DF: 0.2, DM: 0.15, LB: -0.1, RB: -0.1, LW: -0.35, RW: -0.35 }
 
+let officialKit = officialKits[3]
+/** What men with the number 0 wear from their next setClub on. */
+export function dressOfficials(kit: OfficialKit) {
+  officialKit = kit
+}
 export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   // Request each distinct face while the shared rig and kit download. All
   // players with the same head reuse the cached geometry and texture promises.
@@ -276,10 +282,10 @@ export async function athlete(p: Player, head = 'm301', tone = 0xffffff) {
   function setClub(index: number) {
     const club = teams[index]
     if (!club) return
-    const jersey = new T.Color(official ? '#ddff19' : keeperKit ? club.keeperPrimary : club.primary)
-    const trim = new T.Color(official ? '#141929' : keeperKit ? club.keeperSecondary : club.secondary)
+    const jersey = new T.Color(official ? officialKit.shirt : keeperKit ? club.keeperPrimary : club.primary)
+    const trim = new T.Color(official ? officialKit.shorts : keeperKit ? club.keeperSecondary : club.secondary)
     const ink = new T.Color(
-      official ? '#141929' : keeperKit ? (luminance(jersey) > 0.22 ? '#141929' : '#ffffff') : club.ink,
+      official ? officialKit.ink : keeperKit ? (luminance(jersey) > 0.22 ? '#141929' : '#ffffff') : club.ink,
     )
     params[0] = pack(jersey.r, jersey.g, jersey.b)
     params[1] = pack(trim.r, trim.g, trim.b)
