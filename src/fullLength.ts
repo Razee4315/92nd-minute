@@ -511,6 +511,36 @@ function buildFullLengthShot(
   return { type: 'kick', action: 'shot', dir: goalDir, power, aim, spin, shotStyle }
 }
 
+/** One decision per arriving ball. A runner facing goal can meet a cutback
+ * cleanly. A dropping cross across his body is harder to keep down. */
+export function firstTimeFinish(
+  p: AIPlayer, d: number, players: AIPlayer[], profile: DifficultyProfile,
+  airborne: boolean, struckAt: number, variation: number, technique: number,
+) {
+  const x = Math.max(0.5, d > 0 ? 105 - p.pos.x : p.pos.x)
+  const range = Math.hypot(x, p.pos.z)
+  const dir = v(x * d, -p.pos.z).normalize()
+  const marker = measurePressure(p, d, players)
+  const rush = smooth((3.1 - marker.nearest) / 2.5)
+  const turn = cap(1 - p.face.dot(dir), 0, 1)
+  const open = 1 - smooth((Math.abs(p.pos.z) / x - 0.38) / 0.85)
+  const close = 1 - smooth((range - 6) / 8)
+  const obstructed = isShotLaneBlocked(p, dir, Math.min(7, range), players, 0.64)
+  const attempt = (airborne ? 0.24 : 0.43) + 0.28 * close + 0.1 * rush - 0.09 * turn
+  const seed = Math.round(struckAt * 20)
+  if (hash01(seed, variation, p.i, 72) >= attempt * open * (obstructed ? 0.24 : 1)) {
+    return { power: 0, aim: 0 }
+  }
+  const keeperZ = players[11 * (1 - p.team)].pos.z
+  const side = Math.abs(keeperZ) > 0.55 ? -Math.sign(keeperZ)
+    : hash01(seed, variation, p.i, 17.4) < 0.5 ? -1 : 1
+  const difficulty = (airborne ? 0.14 : 0.085) + 0.065 * rush + 0.07 * turn
+  const spread = (0.69 + 0.29 * profile.shotScatter) * difficulty * range / technique
+  const aim = side * (1.75 + 0.38 * close) + spread * bellNoise(seed, variation, p.i, 81.3)
+  const power = 0.61 + bellNoise(seed, variation, p.i, 47.6) * (difficulty + 0.05)
+  return { power: cap(power, 0.23, 1), aim: cap(aim, -7.8, 7.8) }
+}
+
 /**
  * Full-length (90-min) AI decision engine:
  * - Composed, realistic build-up spells (~3.4s carries) keeping pass totals around ~1,050-1,220
@@ -700,19 +730,19 @@ export function fullLengthDecision(
   }
 
   // (B) Realistic edge-of-box & distance efforts (17-26m):
-  const closeBlocker = isShotLaneBlocked(p, goalDir, Math.min(distToGoal, 13), players, 1.05)
+  const closeBlocker = isShotLaneBlocked(p, goalDir, Math.min(distToGoal, 8.5), players, 0.84)
   if (
     !closeBlocker &&
     distToGoal >= 17 &&
     distToGoal <= 26 &&
     Math.abs(p.pos.z) < 11.5 &&
-    pressure > 2.4 &&
-    held > 0.95 &&
+    pressure > 1.85 &&
+    held > 0.76 &&
     p.role >= 5
   ) {
     const boxCrowded = countBoxDefenders(p, d, players) >= 3
     const longChance =
-      (0.075 + 0.095 * style.rangeBoldness) *
+      (0.13 + 0.14 * style.rangeBoldness) *
       (boxCrowded ? 1.2 : 0.78) *
       cap(1 - (distToGoal - 17) / 11.0, 0.28, 1.0) *
       (p.role >= 8 ? 1.2 : 0.88)
@@ -755,12 +785,18 @@ export function fullLengthDecision(
         bestCrossTarget = r.i
       }
     }
-    const crossGate = profile.crossThreshold + 1.0
+    // The best possible target score is 16. A gate above that excluded
+    // every open-play cross at Rookie. Roll once per possession, so a
+    // quicker thinking player doesn't get five tries at the same choice.
+    const crossGate = 10.7 + (profile.crossThreshold - 9.4) * 0.34
+    const selection = hash01(Math.round((time - held) * 10), p.i, variation, 70.1)
+    const space = smooth((pressure - 0.7) / 2.8)
+    const service = (boxAttackers >= 2 ? 0.38 : 0.23) * (0.66 + 0.34 * space)
     if (
       bestCrossTarget >= 0 &&
       bestCrossScore >= crossGate &&
       boxAttackers >= 1 &&
-      r1 < (boxAttackers >= 2 ? 0.42 : 0.24)
+      selection < service
     ) {
       const r = players[bestCrossTarget]
       return {
@@ -1583,10 +1619,15 @@ export function passScatter(
     }
     const nx = bellNoise(passer.pos.x, time * 3.1, variation, receiver.i * 1.7 + 2.1)
     const nz = bellNoise(passer.pos.z, time * 4.3, variation, receiver.i * 2.9 + 8.5)
-    // Exactly 1 is the ninety-minute match, which has all the time it needs.
+    // A full match has time to pick a runner, but a long or hurried cross
+    // still has error. A close marker matters at the point of delivery.
     if (scale === 1) {
-      to.x = cap(to.x + nx * 0.55, 2.5, 102.5)
-      to.z = cap(to.z + nz * 0.55, -18, 18)
+      let room = 4
+      for (const q of players)
+        if (q.team !== passer.team && !q.sentOff) room = Math.min(room, gap(q.pos, passer.pos))
+      const spread = 0.8 + 0.05 * Math.max(0, dist - 14) + 1.35 * smooth((3.8 - room) / 3)
+      to.x = cap(to.x + nx * spread, -1, 106)
+      to.z = cap(to.z + nz * spread * 1.25, -23, 23)
       return
     }
     // Shorter matches have fewer crosses, so what goes wrong with one has to show: behind, or over everybody.

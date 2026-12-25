@@ -58,6 +58,7 @@ import {
 } from './matchAI'
 export type { TacticalMentality }
 import {
+  firstTimeFinish,
   fullLengthHeaderAim,
   fullLengthHoldDelay,
   fullLengthPassScatter,
@@ -2817,11 +2818,19 @@ export class Match {
       // The computer's forwards hit one first time as well now and then, when it drops for them in the box.
       p = this.players[this.target]
       if (!p || (!p.team && !this.auto) || !this.dice || this.distance(p.team, p.pos.x) > 16.5 || Math.abs(p.pos.z) > 13) return false
-      if (this.snap.kicked !== this.strikeAt) this.snap = { kicked: this.strikeAt, power: this.roll() < 0.85 ? 0.45 + 0.3 * this.roll() : 0, aim: this.bell() }
+      if (this.fullLength && gap(p.pos, this.ball.p) > 6.5) return false
+      const profile = difficultyProfile(this.difficulty, p.team, this.auto)
+      if (this.snap.kicked !== this.strikeAt) {
+        const plan = this.fullLength
+          ? firstTimeFinish(p, this.dir(p.team), this.players, profile, this.ball.p.y > 0.42,
+            this.strikeAt, this.variation, this.traits(p).technique)
+          : { power: this.roll() < 0.85 ? 0.45 + 0.3 * this.roll() : 0, aim: this.bell() }
+        this.snap = { kicked: this.strikeAt, ...plan }
+      }
       if (!this.snap.power) return false
       const keeper = this.players[(1 - p.team) * 11].pos.z
-      const { shotScatter } = difficultyProfile(this.difficulty, p.team, this.auto)
-      this.aim = cap(-(Math.sign(keeper) || 1) * 2.3 + this.snap.aim * shotScatter * 0.9, -5, 5)
+      this.aim = this.fullLength ? this.snap.aim
+        : cap(-(Math.sign(keeper) || 1) * 2.3 + this.snap.aim * profile.shotScatter * 0.9, -5, 5)
       this.spin = 0
       this.aimY = -1
       order = { action: 'shot', dir: p.face, power: this.snap.power, until: this.time + 1 }
