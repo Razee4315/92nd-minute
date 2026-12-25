@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: first-touch-android
+  group: first-touch-${{ inputs.package }}
   cancel-in-progress: false
 
 jobs:
@@ -96,14 +96,25 @@ jobs:
         run: |
           apk=artifacts/92nd-Minute-universal-test.apk
           node tools/verify-android.mjs --universal "$apk"
-          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
-          test "$("$analyzer" manifest min-sdk "$apk")" = 26
-          test "$("$analyzer" manifest application-id "$apk")" = app.minute92.firsttouch
-          cert=$("$SDK_TOOLS/apksigner" verify --print-certs "$apk" | awk '/^Signer #1 certificate SHA-256 digest: / {print $NF}')
-          test -n "$EXPECTED_CERT" && test "$cert" = "$EXPECTED_CERT"
+          # aapt2, the manifest, permissions and alignment have all been
+          # verified above. Also pin the signing identity for upgrades.
+          "$SDK_TOOLS/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/apk-signers.txt"
+          python3 - "$RUNNER_TEMP/apk-signers.txt" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          reports = Path(sys.argv[1]).read_text()
+          expected = os.environ['EXPECTED_CERT'].strip().lower()
+          if not re.fullmatch('[0-9a-f]{64}', expected):
+              sys.exit('Expected certificate fingerprint missing or malformed')
+          # V3 and V3.1 can print signer SDK ranges as well as a signer number.
+          values = {s.lower() for s in re.findall(r'^Signer .*?certificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$', reports, re.M)}
+          if values != {expected}:
+              sys.exit(f'Expected one pinned test certificate. Found {sorted(values)}')
+          print('Signing identity verified')
+          PY
           cd artifacts
           sha256sum 92nd-Minute-universal-test.apk | tee SHA256SUMS
-          echo "Verified offline test APK from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified offline test APK from $GITHUB_SHA (build $GITHUB_RUN_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:

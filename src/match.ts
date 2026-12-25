@@ -39,6 +39,7 @@ import {
   type KinematicOpts,
   type SpinState,
 } from './matchPhysics'
+import { crossLine, headingIn } from './goalLine'
 import {
   buildTacticalContext,
   chooseAIDecision,
@@ -256,6 +257,7 @@ const _refTarget = new V()
 const _aheadBall = { p: new V(), v: new V(), q: new Quaternion() }
 const _aheadSpin: SpinState = { side: 0, top: 0, rate: 0, knuckle: 0 }
 const _flyFrom = new V()
+const _crossing = new V()
 /** The flight of a high ball over the next half second, a step at a time. */
 const pathSteps = 28
 const _path = Array.from({ length: pathSteps + 1 }, () => new V())
@@ -598,6 +600,7 @@ export class Match {
   private assistTime = -99
   private shotOrigin = new V()
   private shotSpeedMps = 0
+  private redirected: { by: number; keeper: boolean } | null = null
   private shotType: ShotType = 'normal'
   private shotCurve = 0
   private shotWasStar = false
@@ -1327,12 +1330,7 @@ export class Match {
     this.passSpot = null
     this.cornerRuns.length = 0
     this.cornerUntil = -1
-    if (kind !== 'Kick-off') {
-      // The next goal is not described by the last shot.
-      this.shotSpeedMps = this.shotCurve = 0
-      this.shotType = 'normal'
-      this.shotWasStar = false
-    }
+    this.endAttempt()
     this.marks.fill(-1)
     this.postGrace = 0
     this.hasWall = false
@@ -1585,9 +1583,19 @@ export class Match {
    * new phase and offside is judged afresh. A ball that only comes off an opponent leaves the flags be.
    */
   private played(p: Footballer, deliberate = true) {
+    if (deliberate) this.endAttempt()
     if (p.team === this.kickerTeam || deliberate) this.judgeOffside(p)
     this.lastTouch = p.i
     this.touchedBy(p.i)
+  }
+  /** Metadata lasts through a rebound, never through a new possession.
+   * lastShot stays intact for the dead-ball camera and the match review. */
+  private endAttempt() {
+    this.redirected = null
+    this.shotSpeedMps = this.shotCurve = 0
+    this.shotType = 'normal'
+    this.shotWasStar = false
+    this.shotFromSet = null
   }
   /** Lifts the bans that end with somebody else's touch. */
   private touchedBy(i: number) {
@@ -2427,6 +2435,7 @@ export class Match {
     this.intendedPass = !this.shot
     this.flight = 0
     this.lastTouch = this.owner
+    this.endAttempt()
     if (this.shot) {
       this.shotOrigin.copy(k.spot)
       this.shotSpeedMps = this.lastKickSpeed
@@ -2537,6 +2546,7 @@ export class Match {
     this.shot = false
     // Until a first-time kick lands the ball flies on as it was.
     if (!within) {
+      this.endAttempt()
       this.bend = 0
       clearSpin(this.ballSpin)
     }
@@ -5400,7 +5410,7 @@ export class Match {
         this.passSpot = null
         this.postGrace = this.time + 0.55
       }
-      if (b.p.x < -R || b.p.x > 105 + R) break
+      if (b.p.x < -R || b.p.x > 105 + R || Math.abs(b.p.z) > 34 + R) break
     }
     if (bounced) this.headerRun = 0
     if (bounced && maxBounceImpact > 1.7) {
@@ -5412,7 +5422,7 @@ export class Match {
     const { p, v: vel } = b
     // In a duel the drawn gloves and body decide, not the usual reach.
     const met = this.duel ? this.duel.meets(this.players[0], p) : null
-    if (this.boundary()) return
+    if (this.boundary(_prevBallPos)) return
     // A missed pass becomes loose as it passes its intended landing point.
     if (
       this.passSpot &&
@@ -5505,15 +5515,8 @@ export class Match {
         if (actor.height < 0.52 && !actor.dive)
           actor.dive = (Math.sign((p.z - actor.pos.z) * -d) || 1) * 0.22
         const speed = vel.length()
-        const dt = this.distance(1 - actor.team, p.x) / Math.max(1, -vel.x * d)
-        const perp = lateralPerp(vel.x, vel.z, _perp)
-        const speedScale = Math.pow(cap(Math.hypot(vel.x, vel.z) / 22, 0.2, 1.35), 0.62)
-        const effCurveZ = this.bend * speedScale * perp.z
-        const effTop = this.ballSpin.top * speedScale
-        const onTarget =
-          -d * vel.x > 0 &&
-          Math.abs(p.z + dt * vel.z + 0.5 * effCurveZ * dt * dt) < 3.55 &&
-          p.y + vel.y * dt - (4.9 + 0.5 * effTop) * dt * dt < 2.34
+        const onTarget = this.shot && actor.team !== this.kickerTeam &&
+          headingIn(this.ball, this.ballSpin, this.surface, -d)
         const shooterId = this.lastTouch
         const wasShot = this.shot
         if (wasShot && actor.team !== this.kickerTeam && onTarget) {
@@ -5561,6 +5564,8 @@ export class Match {
           }
         }
         if (isParry) {
+          // A hand on an on-target strike that still goes in isn't a save.
+          this.redirected = onTarget ? { by: actor.i, keeper: true } : null
           // Prefer the less crowded side for a rebound back into play.
           let posThreat = 0
           let negThreat = 0
@@ -5632,8 +5637,10 @@ export class Match {
           this.intendedPass = false
           this.target = -1
           this.passSpot = null
-          this.assistCandidate = -1
-          this.assistTeam = -1
+          if (!onTarget) {
+            this.assistCandidate = -1
+            this.assistTeam = -1
+          }
           return
         }
         this.take(actor, true)
@@ -5695,6 +5702,9 @@ export class Match {
         p.lerpVectors(_flyFrom, p, u)
         if (speed > 13 && !this.offside.has(actor.i)) {
           if (contact !== undefined) surface!.stop(this.time)
+          this.redirected = actor.team !== this.kickerTeam &&
+            headingIn(this.ball, this.ballSpin, this.surface, this.dir(this.kickerTeam))
+            ? { by: actor.i, keeper: false } : null
           this.impactAt = this.time
           this.impactPower = cap(speed / 44, .28, .7)
           // A glancing block carries sideways. Give the kicker time to finish
@@ -5784,17 +5794,17 @@ export class Match {
       this.shot = false
     }
   }
-  private boundary() {
-    const b = this.ball.p,
-      team = this.players[this.lastTouch].team
-    if (Math.abs(b.z) > 34 + R) {
+  private boundary(from: V) {
+    const result = crossLine(from, this.ball.p, _crossing)
+    if (!result) return false
+    const b = _crossing, team = this.players[this.lastTouch].team
+    if (result === 'side') {
       this.stop('Throw-in', 1 - team, cap(b.x, 1, 104), Math.sign(b.z) * 34, 'side', this.lastTouch, this.target)
       return true
     }
-    if (b.x >= -R && b.x <= 105 + R) return false
     const right = b.x > 52.5,
       attack = this.dir(0) === (right ? 1 : -1) ? 0 : 1
-    const inside = Math.abs(b.z) < 3.66 - R && b.y <= 2.44 - R
+    const inside = result === 'goal'
     // Straight in from a throw-in or an indirect kick it does not count, nor into your own goal from any restart.
     if (inside && this.direct && this.setTaker >= 0 && (attack !== team || this.direct === 'Throw-in' || this.direct === 'Offside')) {
       if (attack !== team) this.stop('Corner', attack, right ? 104.7 : 0.3, Math.sign(b.z || 1) * 33.67, 'line')
@@ -5807,8 +5817,10 @@ export class Match {
       this.pending = null
       this.charge = -1
       this.netHit = false
-      const ownGoal = attack !== team
-      this.scoredBy = !ownGoal ? this.lastTouch : this.nearest(attack, b)
+      const redirect = this.redirected?.by === this.lastTouch &&
+        this.lastShot.by >= 0 && this.players[this.lastShot.by].team === attack ? this.redirected : null
+      const ownGoal = attack !== team && !redirect
+      this.scoredBy = redirect ? this.lastShot.by : ownGoal ? this.nearest(attack, b) : this.lastTouch
       this.celebrationStyle =
         (((Math.floor(this.variation * 4) + this.scoreLog.length + this.scoredBy) % 5) + 5) % 5
       this.goalSide = right ? 1 : -1
@@ -5818,20 +5830,34 @@ export class Match {
       for (const p of this.players) p.mood = ''
       this.chooseCelebrationRun()
       this.castGoal()
-      if (this.shot || (this.postGrace > this.time && !ownGoal)) this.stats[attack].target++
-      const speedMps = this.shotSpeedMps > 0 ? this.shotSpeedMps : Math.max(8, this.ball.v.length())
+      const recorded = this.shotSpeedMps > 0 && this.lastShot.by === this.scoredBy
+      if (redirect?.keeper) {
+        // Contact provisionally credited the shot on target. Count it just
+        // once, and undo the apparent save if that same ball has gone in.
+        this.stats[team].saves--
+        this.playerMetrics[redirect.by].saves--
+      } else if (!ownGoal) {
+        // A cross can find the far corner, or a dribble cross the line.
+        if (!recorded) {
+          this.stats[attack].shots++
+          if (this.intendedPass && this.stats[attack].passes > this.stats[attack].completed)
+            this.stats[attack].passes--
+        }
+        this.stats[attack].target++
+      }
+      const speedMps = recorded ? this.shotSpeedMps : this.ball.v.length()
       const speedKmh = Math.round(speedMps * 3.6)
       const goalSpot = v(right ? 105 : 0, b.z)
       const distanceM =
         Math.round(
           Math.max(
             1,
-            this.shotSpeedMps > 0
+            recorded
               ? gap(this.shotOrigin, goalSpot)
               : gap(this.players[this.scoredBy].pos, goalSpot),
           ) * 10,
         ) / 10
-      const shotType: ShotType = this.shotSpeedMps > 0 ? this.shotType : 'normal'
+      const shotType: ShotType = recorded ? this.shotType : 'normal'
       const hasAssist =
         !ownGoal &&
         this.assistCandidate >= 0 &&
@@ -5867,7 +5893,7 @@ export class Match {
       this.lastGoalMeta = { speedKmh, distanceM, shotType, assist, badge }
       if (!ownGoal && this.scoredBy >= 0 && this.scoredBy < this.playerMetrics.length) {
         this.playerMetrics[this.scoredBy].goals++
-        this.playerMetrics[this.scoredBy].shotsOnTarget++
+        if (!redirect?.keeper) this.playerMetrics[this.scoredBy].shotsOnTarget++
       }
       if (hasAssist && this.assistCandidate < this.playerMetrics.length) {
         this.playerMetrics[this.assistCandidate].assists++
@@ -5877,7 +5903,7 @@ export class Match {
       this.assistTeam = -1
       this.scoreLog.push({
         team: attack,
-        name: this.players[this.lastTouch].name + (team === attack ? '' : ' (OG)'),
+        name: ownGoal ? this.players[this.lastTouch].name + ' (OG)' : this.players[this.scoredBy].name,
         minute: Math.ceil(this.clock / 60),
         extra: this.stoppageSeconds > 0 ? Math.ceil(this.stoppageSeconds / 60) : 0,
         speedKmh,
@@ -6326,8 +6352,9 @@ export class Match {
         if (!this.holder) this.control = this.nearest(0, this.ball.p)
       }
     } else if (!this.pending) {
+      _prevBallPos.copy(this.ball.p)
       this.carry(h)
-      this.boundary()
+      this.boundary(_prevBallPos)
     }
   }
 }

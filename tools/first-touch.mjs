@@ -15,6 +15,12 @@ assert.equal(conf.identifier, base)
 conf.identifier = packageId
 conf.productName = '92nd Minute First Touch'
 writeFileSync(path, JSON.stringify(conf, null, 2)+'\n')
+const android = 'src-tauri/tauri.android.conf.json'
+const override = JSON.parse(readFileSync(android, 'utf8'))
+const build = Number(process.env.GITHUB_RUN_NUMBER)
+assert.ok(Number.isSafeInteger(build) && build > 0)
+override.bundle.android.versionCode = 1006000 + build
+writeFileSync(android, JSON.stringify(override, null, 2)+'\n')
 for (const file of ['src-tauri/android/MainActivity.kt','.cargo/config.toml']) {
   const text = readFileSync(file, 'utf8')
   assert.ok(text.includes(base), 'Missing original namespace in '+file)
