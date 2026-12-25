@@ -878,7 +878,9 @@ export function animateLive(
       a.up[1] = getting.hips
       a.up[2] = a.restZ + getting.ahead
       act.put(a.up, upW)
-      act.meet *= 1 - upW
+      // A ball he may still win keeps the boot out for it.
+      const ahead = live.watch ? aux.subVectors(live.watch, live.at).dot(stretchDir.set(Math.sin(rawHeading), 0, Math.cos(rawHeading))) : 9
+      act.meet *= 1 - upW * (1 - smooth((1.3 - ahead) / 0.25) * smooth(ahead / 0.2))
     }
     const off = live.stagger ?? 0
     if (upAt < 0) s.risenOn.fill(false)
@@ -2127,7 +2129,7 @@ export function animateLive(
     if (upW > 0.001) {
       const near = side === under, mark = near ? 1 : 0
       // On his way again the back leg comes through first and the front one pushes.
-      const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
+      const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : (1 - smooth((upAt - 0.5) / 0.14)) * (1 - act.meet))
       const at = near ? backDown : frontDown
       const sweep = smooth((upAt - 0.26) / 0.08)
       if (near) turned(mix(0.3, 0.95, sweep), heading + side * mix(-0.9, 0.06, sweep), q, side * 1.25 * (1 - sweep))
