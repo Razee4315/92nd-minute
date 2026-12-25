@@ -4,6 +4,7 @@
 // handsidle, handsrun and handshold are close-ups of the right hand, from outside, in front and behind.
 // Needs the dev server (MATCH_URL). MOTION=<file> looks at another motion.bin, VIEWS=side keeps to one view.
 // GROUND and WEATHER play it elsewhere (city, skardu; sunny, rain, snow).
+// AT=-8,0,5,8 picks the frames, counted from the contact. CELL=450 makes every picture larger.
 // A gap below zero means the ball is inside a leg, a boot, a glove or the head.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
@@ -69,7 +70,7 @@ try {
   const all = ['run', 'sprintturn', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'volley', 'firsttime', 'tackle', 'slide', 'block', 'intercept', 'header', 'headerrun', 'headerlow', 'headerduel',
     'receive', 'thigh', 'chest', 'throwin', 'dive', 'divelow', 'divehigh', 'catch', 'punt', 'throw', 'handsidle', 'handsrun', 'handshold']
   for (const name of only ? only.split(',') : all) {
-    const out = await page.evaluate(async ([name, count, views]) => {
+    const out = await page.evaluate(async ([name, count, views, wish, cell]) => {
       const find = (file) => import(performance.getEntriesByType('resource').map((r) => r.name).find((n) => n.includes(`/src/${file}.ts`)))
       const [view, { renderer, camera, scene }, { neutral }, { byNumber }, { football }] = await Promise.all(['matchView', 'stage', 'match', 'arena', 'equipment'].map(find))
       const m = window.getFixture(), d = m.dir(0), G = d > 0 ? 105 : 0, h = 1 / 60
@@ -314,8 +315,8 @@ try {
           hide()
           renderer.render(scene, camera)
           const c = document.createElement('canvas')
-          c.width = c.height = 300
-          c.getContext('2d').drawImage(renderer.domElement, 0, 0, 300, 300)
+          c.width = c.height = cell
+          c.getContext('2d').drawImage(renderer.domElement, 0, 0, cell, cell)
           shots.push(c)
         }
         return shots
@@ -350,10 +351,10 @@ try {
         }
         before.copy(m.ball.v)
         // Every third step is kept, so that the lead-up is there once the contact is known.
-        const keep = wanted ? wanted.includes(i) : contact < 0 ? true : i === contact || (i - contact) % 5 === 0
+        const keep = wanted ? wanted.includes(i) : contact < 0 ? true : i === contact || (wish ? wish.includes(i - contact) : (i - contact) % 5 === 0)
         if (keep) recent.push([i, shoot()])
         if (contact < 0 && recent.length > 22) recent.shift()
-        if (contact >= 0 && !wanted && i > contact + 5 * Math.ceil(count / 2)) break
+        if (contact >= 0 && !wanted && i > contact + (wish ? Math.max(...wish) : 5 * Math.ceil(count / 2))) break
         if (wanted && i > wanted.at(-1)) break
       }
       let chosen = recent
@@ -363,23 +364,23 @@ try {
           missed = true
         }
         const lead = [-18, -12, -8, -4, -2, 0].slice(-Math.max(3, Math.floor(count / 2) + 1))
-        const list = [...lead, 1, 5, 10, 15, 20, 25].slice(0, count)
+        const list = wish ?? [...lead, 1, 5, 10, 15, 20, 25].slice(0, count)
         const keepOne = (o) => recent.find((r) => r[0] === contact + o) ?? recent.reduce((a, b) => (Math.abs(b[0] - contact - o) < Math.abs(a[0] - contact - o) ? b : a))
         chosen = [...new Set(list.map(keepOne))]
       }
       const sheet = document.createElement('canvas')
-      sheet.width = 300 * chosen.length
-      sheet.height = 300 * views.length
+      sheet.width = cell * chosen.length
+      sheet.height = cell * views.length
       const g = sheet.getContext('2d')
       chosen.forEach(([i, shots], c) => shots.forEach((s, r) => {
-        g.drawImage(s, c * 300, r * 300)
+        g.drawImage(s, c * cell, r * cell)
         if (r) return
         const f = frames[i]
         g.fillStyle = '#000b'
-        g.fillRect(c * 300, 0, 176, 20)
+        g.fillRect(c * cell, 0, 176, 20)
         g.fillStyle = '#fff'
         g.font = '13px sans-serif'
-        g.fillText(`${i - contact >= 0 ? '+' : ''}${i - contact}  ${f.gap[0]} ${(f.gap[1] * 100).toFixed(0)} cm`, c * 300 + 5, 14)
+        g.fillText(`${i - contact >= 0 ? '+' : ''}${i - contact}  ${f.gap[0]} ${(f.gap[1] * 100).toFixed(0)} cm`, c * cell + 5, 14)
       }))
       // Numbers: where ball and body are at the contact, the deepest overlap, and boots that slide while down.
       const lines = []
@@ -411,7 +412,7 @@ try {
       }
       lines.push(`fastest planted boot ${slip.toFixed(1)} m/s (${slipAt})`)
       return { image: sheet.toDataURL('image/jpeg', 0.88), text: (missed ? 'FAILED: it never happened. ' : '') + lines.join('\n   '), missed }
-    }, [name, Number(count), (process.env.VIEWS ?? 'side,front,back').split(',')])
+    }, [name, Number(count), (process.env.VIEWS ?? 'side,front,back').split(','), process.env.AT?.split(',').map(Number) ?? null, Number(process.env.CELL ?? 300)])
     if (out.image) writeFileSync(`${folder}/${name}.jpg`, Buffer.from(out.image.split(',')[1], 'base64'))
     console.log(`${name.padEnd(10)} ${out.text}`)
     // A strip of something that did not happen looks fine from afar, so it says so.
