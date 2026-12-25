@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, field, motion]
+        options: [universal, simulation, quick, unseen, field, motion]
         default: universal
       checks:
         description: Also run the complete gameplay regression suite
@@ -141,15 +141,22 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run test:scoring -- --range --controls
+      - run: node --import tsx sprint-test.ts
+        if: ${{ !cancelled() }}
       - run: npm test
-      - run: npm run test:scoring -- --range
+        if: ${{ !cancelled() }}
       - run: npm run test:passes
+        if: ${{ !cancelled() }}
       - run: npm run build
+        id: web
+        if: ${{ !cancelled() }}
       - run: npm run test:production
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
 
   simulation:
     name: Full match and quick-match regression tests (${{ matrix.shape }})
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'simulation' || inputs.package == 'quick')
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'simulation' || inputs.package == 'quick' || inputs.package == 'unseen')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -191,11 +198,13 @@ jobs:
             node_modules/.bin/tsx tools/season-study.ts "${{ matrix.seeds }},${{ matrix.additional }}" "$minutes" 30 src "evidence/quick-$minutes"
           done
       - name: Compare short matches across formations and frame rates
-        if: inputs.package == 'quick'
+        if: inputs.package == 'quick' || inputs.package == 'unseen'
         env:
           SHAPE: ${{ matrix.shape }}
           FIRST: ${{ matrix.start }}
+          NEW: ${{ inputs.package == 'unseen' }}
         run: |
+          if [[ "$NEW" == "true" ]]; then FIRST=$((FIRST + 3169)); fi
           seeds=$(seq -s, "$FIRST" "$((FIRST + 9))")
           for minutes in 2 4 6 10; do
             node --import tsx tools/season-study.ts "$seeds" "$minutes" 30 src "evidence/quick-$minutes"

@@ -300,6 +300,12 @@
   }
   #touch #pass span { max-width: 3.7em; white-space: normal; text-align: center }
   #touch #through { font-size: max(10.5px, calc(var(--key) * .209)); font-stretch: 75% }
+  #onPitch #touch #through.rushing:not(.held) {
+    border-color: var(--rim, var(--limewash));
+    box-shadow: 0 0 0 3px rgb(225 255 166 / .4), inset 0 0 0 1px #10241d88;
+    color: #fff;
+    background: rgb(16 74 50 / .77);
+  }
   #onPitch #touch button:is(:active, .held) {
     color: var(--ink);
     border-color: white;

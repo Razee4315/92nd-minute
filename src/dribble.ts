@@ -40,6 +40,23 @@ export function carryLead(speed: number, stride: number, sprint: boolean) {
   return sprint ? jog + .035 * smooth((speed - 4.6) / 2.8) : jog
 }
 
+/** A roll already slowing into the next touch needs one last nudge
+ * before a running strike. Otherwise the chase foot has to stop on
+ * some phases of the gait. Only a ball in front and within a step can
+ * be nudged. Neither a turn nor a loose ball gets pulled into a shot. */
+export function prepareRunUp(at: Vector3, velocity: Vector3, ball: Vector3, direction: Vector3,
+  roll: Vector3, drag: number, seconds: number) {
+  const speed = velocity.length()
+  if (speed < 2.5 || drag <= 0) return
+  const dx = ball.x - at.x, dz = ball.z - at.z
+  const gap = dx * direction.x + dz * direction.z
+  const approach = velocity.dot(direction)
+  if (gap < .25 || Math.hypot(dx, dz) > .86 || approach < .74 * speed) return
+  const run = smooth((speed - 2.5) / 1.8) * smooth((approach / speed - .74) / .22)
+  const needed = .92 * approach + (.56 - gap) / seconds + .5 * drag * seconds
+  roll.addScaledVector(direction, run * cap(needed - roll.dot(direction), 0, 3.2))
+}
+
 const q = new Quaternion(), center = new Vector3(), axis = new Vector3(), v = new Vector3()
 
 /** Distance the boot must move along a horizontal normal to meet the

@@ -760,6 +760,7 @@ function setGoalBanner(teamIndex: number | null, meta?: GoalMeta | null) {
 function clear() {
   flight.clear()
   cancelPass()
+  keeperCall = -1
   held.clear()
   padRun = padFinesse = padDriven = padShield = false
   axisX = axisY = 0
@@ -1877,6 +1878,19 @@ function steerKeys(now: number) {
     }
   }
 }
+// A press and release can both arrive between two rendered frames. Keep a
+// short command in simulation time. Only a hold that began in defence may
+// extend it, so losing the ball with Through held never sends the keeper out.
+let keeperCall = -1
+function keeperCommand() {
+  if (keeperCall < 0) return false
+  if (m.phase !== 'play' || !live() || m.possession === 0 || m.auto || m.shot ||
+      (m.time >= keeperCall && !held.has('KeyE') && !contacts.has('through'))) {
+    keeperCall = -1
+    return false
+  }
+  return m.distance(1, m.ball.p.x) < 42
+}
 function input(): Input {
   steerKeys(performance.now())
   const x = keyX + sx + axisX
@@ -1894,7 +1908,7 @@ function input(): Input {
     sprint: rimRun || padRun || held.has('KeyW') || held.has('ShiftLeft') || held.has('ShiftRight'),
     press: defending && (held.has('KeyC') || padShield),
     chase: defending && (held.has('KeyD') || held.has('Space') || contacts.has('shoot') || padStrike),
-    rush: defending && (held.has('KeyE') || contacts.has('through')),
+    rush: keeperCommand() && defending,
     giveAndGo: held.has('KeyQ') || padFinesse,
     shield: held.has('KeyC') || padShield,
   }
@@ -2073,7 +2087,17 @@ function action(k: string, source = k) {
     return
   }
   if (shoot || k === 'KeyE') cancelPass()
-  if (k === 'KeyE' && (m.holder?.team === 0 || m.receiving)) m.press('through', input())
+  if (k === 'KeyE') {
+    if (m.holder?.team === 0 || m.receiving) m.press('through', input())
+    else if (m.possession === 1 && m.phase === 'play' && !m.auto) {
+      if (m.shot) status('Keeper is saving', .85)
+      else {
+        keeperCall = m.time + .82
+        if (keeperCommand()) haptic(9)
+        else status('Ball too far for keeper', 1.15)
+      }
+    }
+  }
   if (k === 'KeyD' || k === 'Space') m.press('shot', input(), currentShotStyle())
 }
 window.onkeydown = (e) => {
@@ -2250,6 +2274,7 @@ for (const [id, key] of [
     contacts.delete(id)
     el.classList.remove('held')
     if (delivery?.source === id) cancelPass()
+    if (id === 'through') keeperCall = -1
     if (id === 'shoot') {
       m.cancelInput()
       m.spin = 0
@@ -2389,7 +2414,6 @@ function hud(point: { x: number; y: number }) {
     shownFirst = first
     shortcutsEl.innerHTML = keyBar(device, moment, first)
     shortcutsEl.classList.toggle('first', first)
-    $('through').hidden = throwing || penalty || corner || goalKick || free
     $('lob').hidden = throwing || penalty || corner || goalKick || free
     $('pass').hidden = penalty
     if (throwing || hands) touchKey('pass', 'Throw', 'pass')
@@ -2401,8 +2425,16 @@ function hud(point: { x: number; y: number }) {
     else if (head) touchKey('shoot', 'Header', 'shoot')
     else if (offence) touchKey('shoot', 'Shoot', 'shoot')
     else touchKey('shoot', 'Tackle', 'tackle')
-    touchKey('through', hands ? 'Roll' : offence ? 'Through' : 'Keeper', offence ? 'through' : 'keeper')
     touchKey('lob', hands ? 'Kick' : head ? 'Clear' : offence ? 'Lob' : 'Slide', offence ? 'lob' : 'slide')
+  }
+  // Give a tap visible feedback even when the keeper is outside the camera.
+  if (!dead) {
+    const button = $('through')
+    const hide = throwing || penalty || corner || goalKick || free || (!offence && m.phase !== 'play')
+    if (button.hidden !== hide) button.hidden = hide
+    const called = keeperCommand()
+    button.classList.toggle('rushing', called)
+    touchKey('through', hands ? 'Roll' : offence ? 'Through' : called ? 'Rushing' : 'Keeper', offence ? 'through' : 'keeper')
   }
   if (clock >= nextMap) {
     nextMap = clock + 1 / 20

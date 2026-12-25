@@ -28,7 +28,7 @@ const through: Says = ['Through', 'Rolls the ball into the space ahead of a runn
 const tackle: Says = ['Tackle', 'Hold it to chase the ball. Tap when you are close.']
 const swap: Says = ['Switch', 'Take over the player nearest the ball.']
 const slide: Says = ['Slide', 'Reaches further, but a late one is a foul.']
-const keeper: Says = ['Keeper', 'Hold it to bring your goalkeeper off his line.']
+const keeper: Says = ['Keeper', 'Tap to bring your keeper forward. Hold to keep him coming. He stays back when the ball is far away.']
 
 const boards: Record<Device, Key[]> = {
   touch: [

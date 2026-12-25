@@ -17,7 +17,7 @@ import { clubStarterNames } from './rosterIdentities'
 import { catchBall } from './netShape'
 import { kneesFrom, rollWind, throwWind } from './moments'
 import { distributeBall, releasePoint } from './keeperDelivery'
-import { carryLead, carryStride, tapPhase, tapTime, turning } from './dribble'
+import { carryLead, carryStride, prepareRunUp, tapPhase, tapTime, turning } from './dribble'
 import { diveStretch, diveThrown, downSeconds, gloveAhead, gloveHeight, riseAt, riseSeconds } from './captured'
 import { PenaltyDuel, runUpSeconds } from './penaltyDuel'
 import {
@@ -1761,16 +1761,22 @@ export class Match {
         input.freePass,
       )
   }
+  private get quickTap() {
+    return this.charge >= 0 && this.time - this.charge < tapSeconds && this.phase === 'play'
+  }
+  private quickFinish(style: ShotStyle) {
+    return this.quickTap && style === 'normal' && !this.aimed && this.ball.p.y <= 0.36
+  }
   private releaseAim(style: ShotStyle) {
-    const tap = this.time - this.charge < tapSeconds && this.phase === 'play' && style !== 'chip'
+    const tap = this.quickTap && style !== 'chip'
     const range = Math.hypot(this.distance(0, this.active.pos.x), this.active.pos.z)
     const power = tap ? cap(0.46 + (range - 8) * 0.013, 0.46, 0.7) : this.power
     // A plain tap on the ground is a side-foot finish. Aim low across
     // the keeper rather than presenting the ball at catching height.
     // Leave explicit placement, volleys and shot modifiers untouched.
-    const finish = tap && !this.aimed && style === 'normal' && this.ball.p.y <= 0.36
-    const z = tap && !this.aimed ? this.openSide() * (finish ? 2.88 : 2.55) : this.aim
-    const height = finish ? 0.5 + 0.24 * smooth((range - 10) / 12) : this.aimY
+    const finish = this.quickFinish(style)
+    const z = tap && !this.aimed ? this.openSide() * (finish ? 2.64 : 2.55) : this.aim
+    const height = finish ? 0.59 + 0.4 * smooth((range - 10) / 12) : this.aimY
     return { tap, power, z, height }
   }
   /** A modifier pressed before Shoot stays latched until release. */
@@ -1846,6 +1852,12 @@ export class Match {
     error += 0.016 * smooth((speed - 5.6) / 2.6) + 0.02 * smooth((cross - 2.6) / 4)
     error += 0.044 * smooth((2 - near) / 1.4) * (1 - 0.35 * p.shield)
     error += 0.05 * smooth((power - 0.84) / 0.16)
+    // The quick, unplaced finish trades precision for the short backswing.
+    // Both the reticle and the strike use this same angular uncertainty.
+    if (this.quickFinish(style)) {
+      const across = smooth((0.97 - square) / 0.27)
+      error += 0.018 + 0.019 * smooth(speed / 5.5) + 0.016 * across * rushed
+    }
     error += 0.03 * cap(this.touchSettle / 0.3, 0, 1) + (weak ? 0.017 * rushed : 0) + 0.014 * smooth((0.4 - p.energy) / 0.3)
     return (error * (style === 'finesse' ? 0.78 : style === 'driven' ? 1.15 : 1)) / this.traits(p).technique
   }
@@ -1966,6 +1978,8 @@ export class Match {
         roll.v.multiplyScalar(0.2).addScaledVector(rough, 1.6).setY(0)
         this.touchAt = this.time
       }
+      if (!cpu && p.team === 0 && !this.auto && this.held > .2 && firstTimeSpeed === 0 && this.touchTime > 0)
+        prepareRunUp(p.pos, p.vel, this.ball.p, rough, roll.v, roll.drag, windup)
       this.rolled(roll, this.ball.p, windup, spot)
       collectRoll(p.pos, p.vel, windup, rough, spot, roll.miss)
     }
@@ -2937,7 +2951,10 @@ export class Match {
     this.touchSide = side
     // Where the body will be: most of the way to the pace it is asking for.
     // Turning back on themselves they have to brake first.
-    const lag = 0.2 + 0.07 * Math.max(0, -(p.vel.x * dir.x + p.vel.z * dir.z))
+    // An accelerating runner cannot cover the distance of a full
+    // sprint in the first few steps. Let his acceleration limit the lead.
+    const startLag = advanced ? (Math.hypot(p.wantX, p.wantZ) - speed) / (18 * Math.max(.25, 1 - speed / 10.6)) : 0
+    const lag = Math.max(.2, startLag) + 0.07 * Math.max(0, -(p.vel.x * dir.x + p.vel.z * dir.z))
     const settle = 1 - (lag * (1 - Math.exp(-seconds / lag))) / seconds
     let runX = (p.vel.x + (p.wantX - p.vel.x) * settle) * seconds
     let runZ = (p.vel.z + (p.wantZ - p.vel.z) * settle) * seconds
@@ -4938,7 +4955,10 @@ export class Match {
       const atBoot = Math.abs(phase - Math.round(phase * 2) * 0.5) <= h * step * 0.56
       // On the first few strides the runner can gain speed faster than
       // predicted. Let the foot take the ball as it actually arrives.
-      const stepped = manual && atBoot && since > 0.14 && left < 0.115 && spread < 0.81
+      // A full stride projected on a straight can turn into a bend
+      // before it ends. Use the other foot while the ball is in reach.
+      const bend = curve > .48 && this.touchTime > .37
+      const stepped = manual && atBoot && since > 0.14 && (left < 0.115 || bend) && spread < 0.81
       const retouch = miss > (sprinting ? 0.42 : 0.24) &&
         (!manual || (spread < 0.78 && (cutting ? atBoot || spread < 0.51 : left < 0.18 && atBoot)))
       const due = left <= (manual ? h * 0.5 : 0) || (since > 0.13 && this.touchSettle <= 0 && (retouch || stepped))

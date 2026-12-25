@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
 import { Match, neutral, chargeSeconds } from './src/match'
 import { R } from './src/play'
+import { laneDanger } from './src/matchAI'
 import { crossLine, headingIn } from './src/goalLine'
 import { POST_Z, CROSSBAR_Y } from './src/matchPhysics'
 
@@ -307,5 +308,93 @@ if (fullRange) {
   assert.equal(results.length, 360)
   assert.ok(results.some(r => r.screen && r.outcome === 'block'))
   console.table(table)
+}
+// Optional kickoff drill. Read the same players and offside indication
+// available to the user. Give only movement, pass and shot commands,
+// letting the match choose the receiver and advance every charge.
+if (process.argv.includes('--controls')) {
+  const table = []
+  for (const minutes of [2, 4]) for (const surface of ['grass', 'soil'] as const) {
+    for (const finish of ['tap', 'driven'] as const) {
+      const result = {
+        minutes, surface, finish, starts: 0, openings: 0, offers: 0,
+        requested: 0, selected: 0, completed: 0, box: 0, shots: 0, saves: 0, goals: 0,
+      }
+      for (const shape of ['4-3-3', '4-4-2', '3-5-2'] as const) for (let seed = 410; seed < 415; seed++) {
+        const m = new Match(minutes, 1, shape, false, false, seed)
+        m.scenes = true
+        m.surface = surface
+        m.press('pass')
+        let release = -1, offered = false, box = false
+        result.starts++
+        for (let frame = 0; frame < 15 * 60; frame++) {
+          if (!m.live || m.phase !== 'play' || m.holder?.team === 1 || m.stats[0].goals || m.lastShot.end) break
+          const p = m.holder
+          const input = { ...neutral }
+          if (p && !m.pending && !m.shot && !m.stats[0].shots) {
+            const depth = m.distance(0, p.pos.x)
+            if (depth < 16.5 && Math.abs(p.pos.z) < 20.16) box = true
+            const angle = Math.atan2(-p.pos.z, depth)
+            input.x = Math.cos(angle)
+            input.z = Math.sin(angle)
+            input.sprint = depth > 21
+            if (release >= 0) {
+              if (m.time >= release) {
+                m.release()
+                release = -1
+              }
+            } else if (depth < (finish === 'tap' ? 15 : 18) && Math.abs(p.pos.z) < 12 && m.held > 0.18) {
+              m.press('shot', input, finish === 'tap' ? 'normal' : finish)
+              if (finish === 'driven') m.placeShot((p.pos.z > 0 ? -1 : 1) * 2.82, 0.5)
+              release = m.time + (finish === 'tap' ? 0.06 : chargeSeconds * 0.72)
+            } else {
+              let best = -Infinity, to = -1, room = Infinity
+              for (const q of m.players) {
+                if (q.sentOff) continue
+                if (q.team === 1) {
+                  room = Math.min(room, q.pos.distanceTo(p.pos))
+                  continue
+                }
+                if (q.role < 5 || q.pos.x < p.pos.x + 4 || Math.abs(q.pos.z) > 25 ||
+                    q.pos.distanceTo(p.pos) > 30 || m.wouldBeOffside(q.i)) continue
+                const { laneBlock, receiverPressure } = laneDanger(p.pos, q.pos, 0, m.players)
+                if (laneBlock >= 2.5 || receiverPressure >= 4) continue
+                const score = q.pos.x - 0.45 * Math.abs(q.pos.z) - 2 * receiverPressure - 1.8 * laneBlock
+                if (score > best) { best = score; to = q.i }
+              }
+              if (to >= 0) {
+                offered = true
+                const mate = m.players[to]
+                if (m.held > 0.32 && (room < 3.2 || mate.pos.x > p.pos.x + 11 || m.held > 1.4)) {
+                  const dir = mate.pos.clone().sub(p.pos).normalize()
+                  const action = mate.vel.x > 2.5 && mate.pos.x < 82 ? 'through' : 'pass'
+                  m.press(action, { ...neutral, x: dir.x, z: dir.z }, 'normal', 0.72)
+                  result.requested++
+                  if (m.target === to) result.selected++
+                }
+              }
+            }
+          }
+          m.tick(1 / 60, input)
+        }
+        const stats = m.stats[0]
+        if (stats.completed) result.openings++
+        if (offered) result.offers++
+        if (box) result.box++
+        result.completed += Math.max(0, stats.completed - 1)
+        result.shots += stats.shots
+        result.goals += stats.goals
+        if (m.lastShot.end === 'save') result.saves++
+        assert.equal(stats.goals, m.scoreLog.length)
+        assert.ok(stats.completed <= stats.passes)
+        assert.ok(Number.isFinite(m.ball.p.lengthSq()))
+      }
+      table.push(result)
+    }
+  }
+  console.table(table)
+  assert.ok(table.every(row => row.openings && row.shots && row.selected))
+  assert.ok(table.some(row => row.finish === 'tap' && row.goals))
+  assert.ok(table.some(row => row.finish === 'driven' && row.goals))
 }
 console.log(cases, 'scoring checks passed')

@@ -336,4 +336,108 @@ for (const hz of [60, 90, 120]) {
   assert.ok(flat / dives < 4, `flat for ${(flat / dives).toFixed(1)} frames before the ball`)
 }
 
+// Start with a clean run, both goals and both teams. Keep the other
+// outfielders occupied well away from the test and suppress CPU kicks.
+function oneAgainstOne(team: number, away: boolean, depth = 19, z = 0) {
+  const m = new Match(2, 1, '4-3-3', false, away, 149)
+  m.phase = 'play'
+  m.time = 4
+  m.held = 1
+  m.scenes = true
+  const d = m.dir(team), goal = d > 0 ? 105 : 0
+  const p = m.players[team * 11 + 9], gk = m.players[(1 - team) * 11]
+  for (const q of m.players) {
+    q.pos.set(50 + (q.i % 7), 0, 28 - (q.i % 5))
+    if (q !== gk && q !== p) q.stun = 6
+  }
+  p.pos.set(goal - d * depth, 0, z)
+  p.face.set(d, 0, 0)
+  gk.pos.set(goal - d * 2.35, 0, 0)
+  gk.face.set(-d, 0, 0)
+  m.owner = m.lastTouch = p.i
+  m.control = team ? 6 : p.i
+  m.possession = team
+  m.target = -1
+  m['nextAI'] = 12
+  m.ball.p.set(p.pos.x + d * 0.59, R, z)
+  const run = { ...neutral, x: d, sprint: true }
+  return { m, gk, p, d, goal, run }
+}
+
+for (const hz of [30, 60, 120]) for (const away of [false, true]) {
+  for (const team of [0, 1]) for (const sprint of [false, true]) {
+    // Against a CPU dribbler, alternate between automatic and manual
+    // keeper rush. The player always steers the other side directly.
+    const { m, gk, p, run } = oneAgainstOne(team, away, 19, sprint ? 0 : 1.9)
+    const rush = Boolean(team && sprint)
+    const input = team ? { ...neutral, rush } : { ...run, sprint }
+    let down = -1, range = 0, peak = 0
+    for (let i = 0; i < 4 * hz && m.owner === p.i && m.phase === 'play'; i++) {
+      range = Math.hypot(gk.pos.x - m.ball.p.x, gk.pos.z - m.ball.p.z)
+      m.tick(1 / hz, input)
+      peak = Math.max(peak, m.distance(team, gk.pos.x))
+      if (down < 0 && gk.diveDue < 0.3 && !gk.holding) {
+        down = m.time
+        assert.ok(range > 0.8, 'started going down before contact')
+      }
+    }
+    const label = `team ${team} away ${away} ${hz} Hz sprint ${sprint}`
+    assert.ok(peak > (rush ? 7.5 : 4.5), 'closed the angle ' + label)
+    assert.equal(gk.holding, true, 'gathered ' + label)
+    assert.equal(m.owner, gk.i)
+    assert.equal(m.stats[team].goals, 0)
+    assert.equal(m.stats[team].shots, 0)
+    assert.ok(range < 1.25, 'ball within reach ' + label)
+    if (!rush) assert.ok(down > 0 && m.time - down >= 0.14, 'visible smother ' + label)
+  }
+}
+
+// A marker blocking the route to goal, or a carrier on the flank,
+// should keep the goalkeeper guarding the posts.
+for (const away of [false, true]) for (const wide of [false, true]) {
+  const { m, gk, p, run, d, goal } = oneAgainstOne(0, away, 13, wide ? 17 : 0)
+  if (!wide) {
+    const cover = m.players[13]
+    cover.stun = 0
+    cover.pos.set(goal - d * 8, 0, 0)
+    cover.face.set(-d, 0, 0)
+  }
+  for (let i = 0; i < 23 && m.owner === p.i; i++) {
+    m.tick(1 / 60, run)
+    assert.ok(m.distance(0, gk.pos.x) < 2.6)
+    assert.equal(gk.holding, false)
+    assert.ok(gk.diveDue > 1)
+  }
+}
+
+// Real press, aim, charge and release while running. Allow the outcome
+// to vary with the precise moment of contact, but retain both options
+// for beating the keeper, and the possibility of a save.
+let tapped = 0, chipped = 0, saved = 0
+for (const hz of [30, 60, 120]) for (const away of [false, true]) {
+  for (const finish of ['tap', 'driven', 'chip'] as const) {
+    const { m, gk, p, run } = oneAgainstOne(0, away)
+    const tap = finish === 'tap'
+    const style = tap ? 'normal' : finish
+    const hold = tap ? 0.06 : finish === 'chip' ? 0.32 : chargeSeconds * 0.74
+    assert.ok(stepUntil(m, 2, () => m.distance(0, p.pos.x) < (tap ? 13 : 15), hz, run))
+    m.press('shot', run, style)
+    if (!tap) m.placeShot(2.91, finish === 'chip' ? -1 : 0.41)
+    const release = m.time + hold
+    assert.ok(stepUntil(m, 1, () => m.time >= release, hz, run))
+    assert.ok(m.distance(0, gk.pos.x) > 3.5)
+    if (tap) {
+      const guide = m.shotGuide('normal')
+      assert.ok(guide.tap && Math.abs(guide.z) > 2.5 && guide.y < 0.8)
+    }
+    m.release()
+    assert.ok(stepUntil(m, 4, () => m.phase !== 'play' || !!m.dead || gk.holding || !!m.lastShot.end, hz, run))
+    assert.equal(m.stats[0].shots, 1)
+    if (tap) tapped += m.stats[0].goals
+    if (finish === 'chip') chipped += m.stats[0].goals
+    if (m.lastShot.end === 'save') saved++
+  }
+}
+assert.ok(tapped && chipped && saved, `tap goals ${tapped}, chip goals ${chipped}, saves ${saved}`)
+console.log('Both keepers closed down, smothered and defended the posts at 30/60/120 Hz')
 console.log('Dive timing, keeper auto handling, backpass, low save recovery, punt drop and short throw passed')
