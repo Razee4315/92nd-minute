@@ -3435,6 +3435,15 @@ export function animateLive(
         const brushing = !star && !gk && !wall && (!block || stopping < -.01) && !filming && (!claimed || claimed === 'foot') &&
           live.watch.y < .59 && body.pos(thigh + 2).distanceToSquared(live.watch) < .377 ** 2
         if (control || brushing) seatBoot(body, rig.receiving, j, live.watch, control && (j ? -1 : 1) === receiveSide, limb, maxTurn, feet[j].support)
+        // At the beginning of a bend the next impulse may fall early,
+        // with the ball outside the normal inside-foot arc. Finish the
+        // swinging boot's reach on that tick only. A cut can swap the
+        // leading foot, so read the actual stride, not a fixed cycle.
+        if (dribbling && !control && Math.abs(tap) < .001 && live.watch.y < .24 && speed > 1.4) {
+          const swing = touchLeg >= 0 ? touchLeg :
+            steps[0].ankle.distanceToSquared(live.watch) <= steps[1].ankle.distanceToSquared(live.watch) ? 0 : 1
+          if (j === swing) seatBoot(body, rig.receiving, j, live.watch, true, limb, maxTurn, feet[j].support)
+        }
       }
       if (tackling && !sliding && star && live.claim === 'foot' && taking === 0 &&
           rig.receiving && live.watch && live.watch.y < .33)
