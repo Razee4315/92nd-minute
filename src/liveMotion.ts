@@ -2014,14 +2014,19 @@ export function animateLive(
       // He sets himself for it: one step back, one forward, and from there he heads it with both feet on the ground.
       if (s.stanceAt[0] === 9 && s.stanceAt[1] === 9 && !j) s.stanceLead = steps[0].ankle.dot(dir) > steps[1].ankle.dot(dir) ? 0 : 1
       const leads = j === s.stanceLead
-      if (s.stanceAt[j] === 9 && h! > (leads ? -0.19 : -0.34)) {
+      if (s.stanceAt[j] === 9 && h! > (leads ? -0.18 : -0.33)) {
         s.stanceAt[j] = jumped ? h! - 1 : h!
         s.stanceFrom[j].copy(jumped ? boot : aux.copy(live.at).add(a.limbs[j].last)).setY(0)
       }
       if (s.stanceAt[j] < 9) {
         const u = clamp((h! - s.stanceAt[j]) / 0.15)
-        if (u < 0.75 || jumped) s.stance[j].copy(live.at).addScaledVector(s.smoothVel, Math.max(0, -h!))
-          .addScaledVector(dir, (stoodAt + (leads ? 0.17 : -0.14)) * scale).addScaledVector(left, side * 0.12 * scale).setY(0)
+        if (u < 0.75 || jumped) {
+          s.stance[j].copy(live.at).addScaledVector(s.smoothVel, Math.max(0, -h!))
+            .addScaledVector(dir, (stoodAt + (leads ? 0.17 : -0.14)) * scale).addScaledVector(left, side * 0.12 * scale)
+          // On the move it comes down no further ahead than a leg reaches from hips that stay up.
+          aux.copy(live.at).addScaledVector(s.smoothVel, Math.min(Math.max(0, -h!), 0.15 * (1 - u))).addScaledVector(dir, bowBack * -0.6 * scale)
+          s.stance[j].sub(aux).setY(0).clampLength(0, 0.33 * scale).add(aux).setY(0)
+        }
         goal.copy(s.stanceFrom[j]).lerp(s.stance[j], smooth(u))
         const far = Math.hypot(s.stance[j].x - s.stanceFrom[j].x, s.stance[j].z - s.stanceFrom[j].z)
         // The heel of the back foot comes up as he goes into it.
@@ -2137,8 +2142,8 @@ export function animateLive(
       boot.lerp(goal, w)
       qBoot.slerp(qAux, w)
       if (near) {
-        aux.copy(dir).multiplyScalar(mix(0.7, 1, sweep)).addScaledVector(left, side * mix(1.6, 0.16, sweep)).addScaledVector(up, 0.2 * (1 - sweep))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.17) / 0.07)))
+        aux.copy(dir).addScaledVector(left, side * mix(1.6, 0.16, smooth((upAt - 0.12) / 0.2)))
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.26) / 0.09)))
         kneeFloor = 0.1
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
@@ -2956,8 +2961,8 @@ export function animateLive(
         // or the two arms would make a ring round it. Down by the grass there is no room for that.
         shoulder.copy(body.pos(upper))
         aux2.subVectors(goal, shoulder)
-        const near2 = aux2.length(), more = cap(0.968 * (body.upper + body.fore) * scale - near2, 0, 0.13 * scale)
-        if (more > 0) goal.addScaledVector(aux2, (more / near2) * smooth((s.diveHeight - 0.45) / 0.35))
+        const near2 = aux2.length(), more = cap(0.976 * (body.upper + body.fore) * scale - near2, 0, 0.13 * scale)
+        if (more > 0) goal.addScaledVector(aux2, (more / near2) * smooth((atBall.y / scale - 0.3) / 0.2))
           .addScaledVector(across2, (side === diveSign ? -0.25 : 0.25) * more)
         // Elbows bend back and out, never in front of his face. In a flat dive the upper one goes behind his head.
         pole.copy(across2).multiplyScalar(side === diveSign ? -0.8 : mix(0.3, 0.8, smooth((s.diveHeight - 0.9) / 0.6))).addScaledVector(dir, -0.8)

@@ -293,7 +293,7 @@ try {
         for (const v of views) {
           const [along, across] = angles[v]
           const fx = q.face.x, fz = q.face.z
-          const high = ['header', 'headerrun', 'headerlow', 'headerduel', 'throwin', 'chest', 'divehigh'].includes(name)
+          const high = ['header', 'headerrun', 'headerduel', 'throwin', 'chest', 'divehigh'].includes(name)
           camera.fov = high ? 44 : 36
           camera.near = 0.05
           if (name.startsWith('hands')) {
