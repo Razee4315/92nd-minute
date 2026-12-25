@@ -3471,7 +3471,9 @@ export class Match {
                 : 1.1
               : this.difficulty >= 2 && !ballExposed
                 ? 0.995
-                : profile.slideGate
+                : this.dice
+                  ? 0.985
+                  : profile.slideGate
         const faceDotBall = range > 1e-4 ? (p.face.x * bx + p.face.z * bz) / range : 0
         const slide =
           cpu &&

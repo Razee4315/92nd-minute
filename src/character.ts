@@ -172,6 +172,9 @@ export type Run = {
   z: number
   /** Metres beyond the last man at which he checks his run. Below zero he keeps himself onside. */
   nerve: number
+  /** The man on the ball who has shown him that it is coming, or -1. He no longer looks along the line. */
+  called: number
+  calledAt: number
 }
 export type BoxRuns = { set: number; swap: boolean; until: number; who: number[]; jitter: Float32Array; x: Float32Array; z: Float32Array }
 export type Move = { kind: '' | 'cut' | 'stop' | 'fake' | 'shield'; who: number; side: number; from: number; until: number }
@@ -204,7 +207,7 @@ export type Mind = {
 }
 
 const idea = (): Idea => ({ kind: 'open', side: 1, until: -9, spread: 1 })
-const run = (): Run => ({ who: -1, kind: 'behind', start: -9, until: -9, wait: 0, go: -1, held: false, x: 0, z: 0, nerve: 0 })
+const run = (): Run => ({ who: -1, kind: 'behind', start: -9, until: -9, wait: 0, go: -1, held: false, x: 0, z: 0, nerve: 0, called: -1, calledAt: -9 })
 const box = (): BoxRuns => ({
   set: 0, swap: false, until: -9, who: [-1, -1, -1],
   jitter: new Float32Array(6), x: new Float32Array(3), z: new Float32Array(3),
@@ -275,13 +278,15 @@ export function intentOf(mind: Mind, p: AIPlayer, profile: DifficultyProfile, di
   const push = mind.push[p.team]
   const plan = mind.ideas[p.team]
   const slow = plan.kind === 'patient' ? (mind.now < plan.until ? 1.25 : 0.8) : plan.kind === 'direct' ? 0.76 : 1
-  it.shootFrom = cap(18.5 + 2.8 * dice.bell() + profile.shotRangeBonus + 25 * (skill.finishing - 1) + 1.5 * push, 10, 27)
-  it.appetite = cap(0.3 + 0.5 * dice.roll() + 0.15 * (skill.risk - 0.5) + 0.2 * push, 0.1, 1)
+  // A weaker side has a go from where it is, because it seldom gets any closer.
+  const hopeful = profile.thinkInterval > 0.5 ? 1 : 0
+  it.shootFrom = cap(22.5 + 3 * dice.bell() + (hopeful ? 2.5 : profile.shotRangeBonus) + 25 * (skill.finishing - 1) + 1.5 * push, 10, 27)
+  it.appetite = cap(0.36 + 0.35 * hopeful + 0.5 * dice.roll() + 0.15 * (skill.risk - 0.5) + 0.2 * push, 0.1, 1)
   it.route = (['line', 'inside', 'back'] as const)[weighted([
     0.25 + 0.3 * width + (plan.kind === 'side' ? 0.15 : 0), 0.35 + 0.3 * (skill.flair - 0.5), 0.15 + 0.2 * width,
   ], dice.roll())]
   it.crossFrom = 16 + 15 * dice.roll()
-  it.tempo = cap((0.72 + 0.56 * dice.roll()) * slow * (0.8 + 0.4 * patience) * (1 - 0.22 * push), 0.55, 1.6)
+  it.tempo = cap((0.62 + 0.52 * dice.roll()) * slow * (0.8 + 0.4 * patience) * (1 - 0.22 * push), 0.55, 1.6)
   it.vision = cap(0.8 + 0.4 * dice.roll() + 1.5 * (skill.technique - 1) + 0.1 * (direct - 0.5), 0.7, 1.35)
   // The better the opposition, the more often somebody takes you on, or lays it off first time.
   const level = profile.thinkInterval > 0.5 ? 0.6 : profile.thinkInterval < 0.3 ? 1.25 : 1

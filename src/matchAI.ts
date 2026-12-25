@@ -1,6 +1,6 @@
 import { MathUtils, Vector3 as V } from 'three'
 import {
-  cornerPick, drawIdea, intentOf, mindOf, skillOf, weighted, type Character, type Dice, type Intent, type Mind, type Move,
+  cornerPick, drawIdea, intentOf, mindOf, skillOf, weighted, type Character, type Dice, type Intent, type Mind, type Move, type Run,
 } from './character'
 import { smooth } from './play'
 import { lateralPerp } from './matchPhysics'
@@ -259,6 +259,15 @@ function bestPresser(
 const strayed = (x: number, line: number, ballX: number, d: number) =>
   Math.min((x - line) * d, (x - ballX) * d, (x - 52.5) * d)
 
+/**
+ * How far beyond the line a man looks to whoever is about to pass. He looked up a moment ago, so a runner
+ * is seen where he was then, and by the time the ball is struck he is further on. That is how a good run
+ * and a late ball make an offside. `late` is how long ago he looked, in seconds.
+ */
+const seenBeyond = (r: AIPlayer, line: number, ballX: number, d: number, late: number) =>
+  strayed(r.pos.x - r.vel.x * late, line, ballX, d)
+const lookedUp = (dice: Dice) => 0.06 + 0.24 * dice.roll()
+
 /** The line the attackers of a side have to respect: the last defender, the ball or halfway, whichever is furthest. */
 function attackLine(ctx: TacticalContext, team: number, d: number, ballX: number) {
   const line = ctx.defLineX[1 - team]
@@ -273,6 +282,7 @@ function followPlay(
   if (mind.possession !== possession) {
     mind.possession = possession
     mind.runs[0].until = mind.runs[1].until = -9
+    mind.runs[0].called = mind.runs[1].called = -1
     mind.box[0].until = mind.box[1].until = -9
     if (possession === 0 || possession === 1) drawIdea(mind, possession, dice)
   }
@@ -302,7 +312,7 @@ function pickRunner(
     const ahead = (p.pos.x - holder.pos.x) * d
     const dist = gap(p.pos, holder.pos)
     if (ahead < -4 || dist < 6 || dist > 44) continue
-    const s = (p.role >= 8 ? 5 : 1) + (Math.abs(p.pos.z - holder.pos.z) > 6 ? 4 : 0) - Math.abs(p.pos.x - oppLine) * 0.22 -
+    const s = (p.role >= 8 ? 5 : 1) + (Math.abs(p.pos.z - holder.pos.z) > 6 ? 4 : 0) - Math.abs(p.pos.x - oppLine) * 0.45 -
       Math.abs(dist - 19) * 0.14 + 2.5 * dice.bell() - (p.i === run.who ? 4 : 0)
     if (s > best) {
       best = s
@@ -310,15 +320,16 @@ function pickRunner(
     }
   }
   run.who = id
+  run.called = -1
   if (id < 0) return -1
   const p = players[id]
   const { direct, width } = mind.style[team]
   run.kind = (['behind', 'short', 'across', 'drag'] as const)[
-    weighted([0.28 + 0.24 * direct, 0.25, 0.2, 0.06 + 0.18 * width], dice.roll())]
+    weighted([0.4 + 0.24 * direct, 0.2, 0.22, 0.04 + 0.14 * width], dice.roll())]
   run.start = mind.now
   run.go = -1
   run.held = false
-  run.wait = run.kind === 'behind' ? 0.4 + 0.6 * dice.roll()
+  run.wait = run.kind === 'behind' ? 0.25 + 0.5 * dice.roll()
     : run.kind === 'short' ? 0.9 + 0.35 * dice.roll()
       : run.kind === 'across' ? 1.2 + 0.4 * dice.roll()
         : 1.6 + 0.6 * dice.roll()
@@ -337,7 +348,7 @@ function pickRunner(
   }
   // Most runs are checked in time. Some are level, and now and then somebody has gone too soon.
   const luck = dice.roll()
-  run.nerve = luck < 0.76 ? -0.5 + 0.55 * dice.roll() : (luck < 0.95 ? 0.45 + 0.45 * dice.roll() : 1 + 0.5 * dice.roll()) * (team ? 1 : 0.6)
+  run.nerve = luck < 0.58 ? -0.5 + 0.55 * dice.roll() : (luck < 0.88 ? 0.6 + 0.7 * dice.roll() : 1.3 + 0.9 * dice.roll()) * (team ? 1 : 0.6)
   return id
 }
 
@@ -351,7 +362,7 @@ function runTarget(
 ): number {
   const run = mind.runs[p.team]
   const age = mind.now - run.start
-  const played = pending || !holder
+  const played = pending || !holder || run.called === holder.i
   if (run.go < 0 && age < run.wait && run.kind !== 'behind' && !played) {
     if (run.kind === 'short') dest.set(run.x, 0, run.z)
     else dest.set(line - d * (run.kind === 'drag' ? 2.4 : 1.4), 0, run.z)
@@ -370,8 +381,9 @@ function runTarget(
         if (q.team !== p.team && q.role && !q.sentOff && gap(q.pos, holder.pos) < 3) ready = false
     }
     if (!ready) {
-      dest.set(line - d * 5, 0, cap(p.pos.z + (p.pos.z >= run.z ? 2 : -2), -26, 26))
-      return 0.62
+      // On the last man's shoulder, drifting. If he is short of it he gets there first.
+      dest.set(line - d * 2.4, 0, cap(p.pos.z + (p.pos.z >= run.z ? 2 : -2), -26, 26))
+      return 0.62 + 0.42 * smooth(((line - p.pos.x) * d - 5) / 5)
     }
     run.go = mind.now
   }
@@ -380,9 +392,9 @@ function runTarget(
     dest.set(line + d * 9, 0, run.z)
     return 1.22
   }
-  // He has to start stopping before he gets there.
+  // He has to start stopping before he gets there. As a rule the line is dropping back in front of him.
   const speed = Math.max(0, p.vel.x * d)
-  const over = (p.pos.x - line) * d + (speed * speed) / 28 + 0.12 * speed
+  const over = (p.pos.x - line) * d + (speed * speed) / 60 + 0.06 * speed
   const nerve = run.nerve > 0 ? run.nerve * (profile.thinkInterval > 0.5 ? 1.3 : profile.thinkInterval < 0.3 ? 0.7 : 1) : run.nerve
   if (over > nerve) run.held = true
   if (!run.held) {
@@ -1052,6 +1064,13 @@ export function computeOffBallTarget(
       x = Math.min(97.5, x + 7)
     }
 
+    if (mind && holder && p.role > 7) {
+      // Forwards play on the shoulder of the last man, so that there is somebody to run in behind.
+      const last = Math.min(d > 0 ? oppLineX : 105 - oppLineX, fromGoal + 40)
+      const spearhead = p.role === 9 || (shape !== '4-3-3' && p.role === 10)
+      if (last > x) x += (last - x) * (spearhead ? 0.8 : 0.4)
+    }
+
     let worldX = d > 0 ? x : 105 - x
     // Global offside discipline for all attacking teammates!
     // With ideas of their own the forwards do not all stand on the same line.
@@ -1080,6 +1099,8 @@ export function computeOffBallTarget(
       urgency = 0.72 + 0.12 * smooth((distDest - 3) / 10)
     }
     if (mentality === 'press' && p.role >= 5 && p.role <= 7) urgency = Math.min(1.08, urgency + 0.06)
+    // A forward who is short of the last line gets up there while there is something on.
+    if (mind && holder && p.role > 7) urgency = Math.max(urgency, 0.74 + 0.32 * smooth((d * (clampedX - p.pos.x) - 4) / 8))
     return { dest: v(clampedX, z), urgency }
   }
 
@@ -1166,6 +1187,9 @@ export function computeOffBallTarget(
     x = 0.72 * x + 0.28 * shieldDepth
     z = cap(z * 0.86 + ballPos.z * 0.14, -24, 24)
   }
+
+  // Somebody has to be there when the ball is won.
+  if (mind && p.role === 9 && fromGoal < 60) x = Math.min(x + 7, Math.max(x, 50))
 
   const defWorldX = d > 0 ? x : 105 - x
   const defZ = cap(z, -29, 29)
@@ -1271,6 +1295,7 @@ export function selectReceiver(
   const mind = cpu && dice ? mindOf(dice) : null
   const line = mind ? secondDeepestX(players, 1 - p.team, helpers.dir(1 - p.team)) : 0
   const daring = mind ? 0.7 + 0.6 * skillOf(p).risk : 0
+  const late = mind ? lookedUp(dice!) : 0
   let best = -Infinity
   let id = -1
   const d = helpers.dir(p.team)
@@ -1332,8 +1357,8 @@ export function selectReceiver(
       const { laneBlock, receiverPressure } = laneDanger(p.pos, r.pos, p.team, players)
       let offsidePenalty = !helpers.exempt && helpers.isOffside(r, p.pos) ? 65 : 0
       if (mind) {
-        // Nobody sees a boot's length from forty metres away, so a man just beyond the line is sometimes used.
-        if (offsidePenalty) offsidePenalty *= smooth(strayed(r.pos.x, line, p.pos.x, d) / 0.7)
+        // The further away he is, the harder it is to see, so a man just beyond the line is sometimes used.
+        if (offsidePenalty) offsidePenalty *= smooth(seenBeyond(r, line, p.pos.x, d, late) / (0.5 + dist / 22))
         // Of several good passes it is not always the same one.
         score += leaning(mind, p.team, r, forward) + 2 * daring * dice!.bell()
       }
@@ -1501,15 +1526,17 @@ function strikeAt(
   const pace = Math.hypot(p.vel.x, p.vel.z)
   const sure = profile.shotScatter
   let error = placed === 'Penalty' ? 0.32 + 0.16 * sure
-    : range * (placed ? 0.03 + 0.03 * sure : 0.045 * sure + 0.05 * rushed + 0.02 * smooth((pace - 5) / 3))
-  error = cap(error / skill.finishing, 0.25, 4)
-  let intended = side * (2.3 + 0.8 * dice.roll())
+    : range * (placed ? 0.03 + 0.03 * sure : 0.036 + 0.036 * sure + 0.05 * rushed + 0.02 * smooth((pace - 5) / 3))
+  // From distance it goes wrong much sooner than from close in.
+  if (!placed) error *= cap(range / 17, 0.45, 1.65)
+  error = cap(error / skill.finishing, 0.25, 4.5)
+  let intended = side * (2.5 + 0.75 * dice.roll())
   // Straight down the middle has beaten many a goalkeeper who had already gone.
   if (placed === 'Penalty' && dice.roll() < 0.1) intended = 0.4 * dice.bell()
 
   const pick = dice.roll()
   let height = pick < 0.55 ? 0.25 + 0.45 * dice.roll() : pick < 0.82 ? 0.7 + 0.7 * dice.roll() : 1.5 + 0.7 * dice.roll()
-  const [soft, hard] = sure > 1.7 ? [0.34, 0.66] : sure > 1.5 ? [0.42, 0.78] : sure > 1 ? [0.45, 0.8] : [0.5, 0.85]
+  const [soft, hard] = sure > 1.7 ? [0.56, 0.84] : sure > 1.5 ? [0.57, 0.87] : sure > 1 ? [0.59, 0.9] : [0.6, 0.92]
   let power = MathUtils.lerp(soft, hard, cap(0.5 + 0.18 * dice.bell() + (range - 14) / 40, 0, 1)) - 0.05 * rushed
   let spin = 0
   let shotStyle: Kick['shotStyle'] = 'normal'
@@ -1539,7 +1566,7 @@ function strikeAt(
     } else if (range >= 8) {
       shotStyle = 'driven'
       height = 0.2 + 0.45 * dice.roll()
-      power = cap(power, 0.46, 0.78)
+      power = cap(power, 0.5, 0.84)
     }
   }
   if (!spin && !placed && shotStyle === 'normal' && wide > 4.5 && dice.roll() < 0.6 * profile.curlSkill) spin = -near
@@ -1573,6 +1600,14 @@ function pickMate(
     }
   }
   return id
+}
+
+/** The man on the ball shows his runner that it is coming. More often than not the defenders see it too, and step up. */
+function callFor(mind: Mind, run: Run, p: AIPlayer, dice: Dice) {
+  run.called = p.i
+  run.calledAt = mind.now
+  run.until = Math.max(run.until, mind.now + 2.6)
+  if (dice.roll() < 0.7) mind.step[1 - p.team] = mind.now
 }
 
 const playTo = (p: AIPlayer, r: AIPlayer, action: AIAction, power: number): Kick => ({
@@ -1649,14 +1684,34 @@ function restartChoice(
   return null
 }
 
-/** The goalkeeper with the ball: who he gives it to, and how. */
+/**
+ * The goalkeeper with the ball: who he gives it to, and how. One in three goes long, more from a direct
+ * side or one that is chasing the game, fewer from a patient one. Otherwise he throws it to somebody
+ * already on his way, finds a full-back, or rolls it to a centre half.
+ */
 function keeperChoice(p: AIPlayer, goalDir: V, players: AIPlayer[], helpers: ContextHelpers, mind: Mind, dice: Dice): Kick {
-  const style = mind.style[p.team]
+  const { direct, patience, width } = mind.style[p.team]
   const push = mind.push[p.team]
-  const id = pickMate(p, players, helpers, dice, 2.6, 2.4, (q, dist, _toGoal, forward) =>
-    dist < 7 || dist > 31 ? -Infinity : 5 - Math.abs(dist - 17) * 0.12 + forward * 0.05 * (1 + push))
-  const long = id < 0 || dice.roll() < cap(0.36 + 0.4 * (style.direct - 0.5) - 0.25 * (style.patience - 0.5) + 0.2 * Math.max(0, push), 0.12, 0.8)
-  if (!long || !p.holding) return id < 0 ? { type: 'kick', action: 'pass', dir: goalDir, power: 0.62 } : playTo(p, players[id], 'pass', 0.62)
+  const d = helpers.dir(p.team)
+  let pressure = Infinity
+  for (const q of players) if (q.team !== p.team && q.role && !q.sentOff) pressure = Math.min(pressure, gap(q.pos, p.pos))
+  let long = cap(0.35 + 0.45 * (direct - 0.5) - 0.35 * (patience - 0.5) + (push > 0 ? 0.3 : 0.1) * push, 0.1, 0.8)
+  // With the ball at his feet he plays it, unless somebody is coming for him.
+  if (!p.holding) long = pressure < 7 ? 0.7 : 0.6 * long
+  if (dice.roll() >= long) {
+    const kind = weighted([0.2 + 0.25 * direct + 0.2 * Math.max(0, push), 0.3 + 0.3 * width, 0.25 + 0.3 * patience], dice.roll())
+    if (kind === 0) {
+      // Out quickly, while the others are still running back.
+      const id = pickMate(p, players, helpers, dice, 2, 1.5, (q, dist, _toGoal, forward) =>
+        dist < 14 || dist > 31 || forward < 8 || q.vel.x * d < 1.5 ? -Infinity : 3 + 0.1 * forward + 0.5 * q.vel.x * d)
+      if (id >= 0) return playTo(p, players[id], 'pass', 0.7)
+    }
+    const id = pickMate(p, players, helpers, dice, 2.6, 2.4, (q, dist, _toGoal, forward) =>
+      dist < 7 || dist > 31 ? -Infinity
+        : 5 - Math.abs(dist - 17) * 0.12 + forward * 0.05 * (1 + push) + (kind === 2 ? -0.12 : 0.12) * Math.abs(q.pos.z))
+    // Along the floor if he is near, from the shoulder if he is not.
+    if (id >= 0) return playTo(p, players[id], p.holding && gap(players[id].pos, p.pos) < 19 && kind === 2 ? 'through' : 'pass', 0.62)
+  }
   const far = pickMate(p, players, helpers, dice, 99, 999, (q, dist) => (q.role < 5 || dist < 26 || dist > 58 ? -Infinity : (q.role > 7 ? 4 : 1) - Math.abs(dist - 40) * 0.1))
   return far < 0 ? { type: 'kick', action: 'lob', dir: goalDir, power: 0.62 } : playTo(p, players[far], 'lob', 0.62)
 }
@@ -1676,16 +1731,24 @@ function finishChoice(
   }
   if (wide > (distToGoal < 12 ? 12.5 : 15.5)) return null
   const sure = (distToGoal < 11 && wide < 7) || distToGoal < intent.shootFrom
-  const long = !sure && distToGoal < intent.shootFrom + 8 && distToGoal < 31 && wide < 13 && pressure > 1.9 && p.role > 4
+  const long = !sure && distToGoal < intent.shootFrom + 7 && distToGoal < 31 && wide < 14.5 && p.role > 4
   if (blocked) {
     // Through a crowd, sometimes. It may hit anybody.
-    if (!(distToGoal < 16 && wide < 9 && dice.roll() < 0.16)) return null
+    if (!(distToGoal < 23 && wide < 11 && dice.roll() < 0.6 * intent.appetite)) return null
   } else if (!sure) {
-    if (!long || dice.roll() > 0.22 * intent.appetite) return null
+    // From further out he looks for something better first.
+    if (!long || dice.roll() > (distToGoal < 24 ? 0.95 : 0.55) * intent.appetite) return null
   } else if ((pressure < 1.8 || wide > 7) && distToGoal < 17) {
     const id = pickMate(p, players, helpers, dice, 2.4, 1, (q, dist, toGoal) =>
       dist < 4 || dist > 15 || toGoal > 15 || Math.abs(q.pos.z) > 8 || Math.abs(q.pos.z) > wide + 2 ? -Infinity : 5 - toGoal * 0.2)
     if (id >= 0 && dice.roll() < 0.45) return playTo(p, players[id], 'pass', 0.68)
+  } else if (pressure > 2.3 && distToGoal > 15.5 && dice.roll() < (distToGoal > 18.5 ? 0.8 : 0.45)) {
+    // With the road open he takes it closer first. Next time he may be too late.
+    const open = !players.some((q) => {
+      const ahead = (q.pos.x - p.pos.x) * d
+      return q.team !== p.team && q.role && !q.sentOff && ahead > 0 && ahead < 5.5 && Math.abs(q.pos.z - p.pos.z * (1 - ahead / distToGoal)) < 2
+    })
+    if (open) return null
   }
   return strikeAt(p, goalDir, distToGoal, pressure, gk, d, profile, dice)
 }
@@ -1964,7 +2027,7 @@ export function chooseAIDecision(
         bestCrossTarget = r.i
       }
     }
-    if (bestCrossTarget >= 0 && bestCrossScore >= profile.crossThreshold) {
+    if (bestCrossTarget >= 0 && bestCrossScore >= (mind ? Math.min(13.2, profile.crossThreshold) : profile.crossThreshold)) {
       const r = players[bestCrossTarget]
       const crossDir = r.pos.clone().sub(p.pos).setY(0).normalize()
       return { type: 'kick', action: 'lob', dir: crossDir, power: dice && mind ? 0.6 + 0.14 * dice.roll() : 0.66, targetId: bestCrossTarget }
@@ -1977,16 +2040,37 @@ export function chooseAIDecision(
   if (distToGoal > 15 && distToGoal < 76 && held > 0.56 && !settledOwnThird) {
     let bestThroughId = -1
     let bestThroughScore = -Infinity
+    const late = mind ? lookedUp(dice!) : 0
+    const run = mind?.runs[p.team]
+    let coming = false
+    let near = false
+    if (run && run.who >= 0 && run.called === p.i) {
+      const r = players[run.who]
+      // He holds it until his man is level with the last defender, as he sees it. Then it goes, on time or not.
+      if (time - run.calledAt < 2.1 && pressure > 1.2 && seenBeyond(r, line, p.pos.x, d, late) < 0) return { type: 'hold' }
+      run.called = -1
+      if (!r.sentOff && r.stun <= 0 && gap(r.pos, p.pos) < 40 && laneDanger(p.pos, r.pos, p.team, players).laneBlock < 9)
+        return { type: 'kick', action: 'through', dir: r.pos.clone().sub(p.pos).setY(0).normalize(), power: weight(profile, dice!) + 0.04, targetId: r.i }
+    }
     for (const r of players) {
       if (r.sentOff || r.team !== p.team || r === p || r.role < 5 || r.stun > 0) continue
       const forward = (r.pos.x - p.pos.x) * d
       const dist = gap(r.pos, p.pos)
-      if (forward < 4.5 || dist < 7 || dist > 38) continue
+      if (forward < (run?.who === r.i ? 3 : 4.5) || dist < 7 || dist > 38) continue
       // A run that is a boot's length early still looks on from here, and is sometimes played.
-      const early = mind ? Math.max(0, strayed(r.pos.x, line, p.pos.x, d)) : 0
-      if (mind ? early > 0.55 : helpers.isOffside(r, p.pos)) continue
+      const beyond = mind ? seenBeyond(r, line, p.pos.x, d, late) : 0
+      const early = Math.max(0, beyond)
+      const doubt = 0.4 + dist / 24
+      if (mind ? early > doubt : helpers.isOffside(r, p.pos)) continue
       const rGoalDist = helpers.distance(p.team, r.pos.x)
       if (rGoalDist < 10) continue
+      const running = run?.who === r.i && run.go >= 0
+      if (running && !run.held && beyond < -3.2 + 2.6 * dice!.roll() && pressure > 1.5 && held < 3 * intent!.tempo) {
+        // He has set off and is not there yet. The ball is worth more in a moment, if it is not too late then.
+        coming = true
+        near = beyond > -8
+        continue
+      }
 
       _runSpot.set(cap(r.pos.x + d * 6.5, 4, 101), 0, cap(r.pos.z, -30, 30))
       const { laneBlock, receiverPressure } = laneDanger(p.pos, _runSpot, p.team, players)
@@ -2000,7 +2084,7 @@ export function chooseAIDecision(
         (r.role >= 8 ? 3.5 : 0) -
         laneBlock * 0.95 -
         receiverPressure * 1.1 +
-        (dice && mind ? 1.5 * dice.bell() - 12 * smooth(early / 0.55) : 0)
+        (dice && mind ? 1.5 * dice.bell() - 10 * smooth(early / doubt) + (running ? 5 * smooth((beyond + 6) / 4) : 0) : 0)
       if (score > bestThroughScore) {
         bestThroughScore = score
         bestThroughId = r.i
@@ -2012,9 +2096,25 @@ export function chooseAIDecision(
       : profile.throughThreshold
     if (bestThroughId >= 0 && bestThroughScore >= wanted) {
       const r = players[bestThroughId]
+      if (run && run.who === r.i && run.go >= 0 && !run.held && pressure > 1.4 && strayed(r.pos.x, line, p.pos.x, d) > -8) {
+        // He lets the run develop. If somebody closes him down meanwhile it goes early.
+        callFor(mind!, run, p, dice!)
+        return { type: 'hold' }
+      }
       const dir = r.pos.clone().sub(p.pos).setY(0).normalize()
       return { type: 'kick', action: 'through', dir, power: dice && mind ? weight(profile, dice) + 0.04 : 0.64, targetId: bestThroughId }
     }
+    if (coming) {
+      if (near) callFor(mind!, run!, p, dice!)
+      return { type: 'hold' }
+    }
+  }
+
+  // --- INTO THE AREA: somebody in front of goal has lost his marker ---
+  if (mind && distToGoal > 13 && distToGoal < 38 && held > 0.3 && p.role > 3) {
+    const id = pickMate(p, players, helpers, dice!, 3.2, 2.5, (q, dist, toGoal, forward) =>
+      toGoal > 17 || forward < 2 || dist < 5 || dist > 24 || Math.abs(q.pos.z) > 11 ? -Infinity : 6 - 0.15 * toGoal - 0.1 * Math.abs(q.pos.z))
+    if (id >= 0 && dice!.roll() < 0.4 + 0.5 * intent!.appetite) return playTo(p, players[id], 'pass', weight(profile, dice!) + 0.06)
   }
 
   // --- OPEN PLAY: 4. DIAGONAL SWITCH OF PLAY ---
@@ -2068,6 +2168,13 @@ export function chooseAIDecision(
   const inOwnBox = ownGoalDist < 17.5 && Math.abs(p.pos.z) < 21
   const composureHold = held < 0.32 && !inOwnBox && pressure >= 1.6
 
+  // Hurried in front of his own goal, he may simply get rid of it.
+  if (mind && !composureHold && ownGoalDist < 30 && pressure < 2.1 && dice!.roll() < (inOwnBox ? 0.5 : 0.28)) {
+    const id = pickMate(p, players, helpers, dice!, 99, 999, (q, dist) =>
+      q.role < 5 || dist < 24 || dist > 56 ? -Infinity : 3 + 0.08 * Math.abs(q.pos.z) + (q.pos.z * p.pos.z > 0 ? 2 : 0))
+    if (id >= 0) return playTo(p, players[id], 'lob', 0.62 + 0.1 * dice!.roll())
+  }
+
   // First time, because somebody is already on to him.
   const atOnce = Boolean(intent?.first) && held < 0.5 && pressure < 2.2
   if (intent && !atOnce) {
@@ -2112,7 +2219,8 @@ export function chooseAIDecision(
   let passDir: V
   if (flank && !recycle && distToGoal > 24) {
     passDir = idea!.kind === 'patient' && time < idea!.until
-      ? v(d * 0.25, flank * 0.97).normalize()
+      // Along the line, or back to somebody who can see all of it.
+      ? (dice!.roll() < 0.35 ? v(-d * 0.65, dice!.roll() < 0.5 ? -0.76 : 0.76) : v(d * 0.25, flank * 0.97)).normalize()
       : v(d * 0.72, flank * 0.7).normalize()
   } else if (recycle) {
     passDir = v(
