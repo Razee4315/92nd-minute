@@ -1186,7 +1186,7 @@ function report() {
     const formatGoalRow = (g: (typeof m.scoreLog)[number]) => {
       const ast = g.assist ? ` <span class="gAst">from ${g.assist}</span>` : ''
       const bdg = g.badge ? ` <em class="gTag">${g.badge}</em>` : ''
-      return `<span><b>${g.name}</b> ${g.minute}′${ast}${bdg}</span>`
+      return `<span><b>${g.name}</b> ${minuteOf(g)}${ast}${bdg}</span>`
     }
     const homeGoals = m.scoreLog
       .filter((g) => g.team === homeTeam)
@@ -1328,6 +1328,7 @@ function setReplayAngle(next: ReplayAngle, manual = true) {
   wake()
 }
 function cycleReplayAngle(dir = 1) {
+  if (wiping) return
   const angles = pitch?.REPLAY_ANGLES ?? FALLBACK_REPLAY_ANGLES
   const baseAngle = pendingReplayAngle ?? reviewAngle
   const idx = angles.indexOf(baseAngle)
@@ -1347,7 +1348,7 @@ $('reviewRate').onclick = () => {
   updateReplayBug()
 }
 function seekReplay(value: number) {
-  if (review < 0) return
+  if (review < 0 || wiping) return
   if (wipePending) clearReplayWipe()
   reviewAuto = false
   scrub.valueAsNumber = Math.min(1000, Math.max(0, value))
@@ -1365,8 +1366,11 @@ $('recent').onclick = () => {
   closeMenu()
   replay('paused')
 }
-/** The play going on now, or the one before the ball went dead. */
-const justNow = () => (frames.length > 2 ? frames : lastPlay)
+/** The play going on now once there is enough of it to watch, or the one before the ball went dead. */
+const justNow = () =>
+  frames.length > 2 && (frames.at(-1)!.time - frames[0].time > 1.5 || lastPlay.length < 3) ? frames : lastPlay
+/** 67′, or 90+2′ in added time. */
+const minuteOf = (goal: { minute: number; extra?: number }) => goal.minute + (goal.extra ? '+' + goal.extra : '') + '′'
 /** The angles of a goal, first to last. The second is never the one the goal before it had. */
 function goalAngles(): ReplayAngle[] {
   const meta = m.lastGoalMeta
@@ -1388,7 +1392,8 @@ function replay(kind: ReplayKind) {
   if (review >= 0 || wiping || menu.open || home || m.incident) return
   const seen = kind === 'chance' ? chance : null
   const next = kind === 'last' || kind === 'paused' ? justNow()
-    : seen ? justNow().filter((f) => f.time > seen.from - 1.3 && f.time < seen.at + 0.5) : lastGoal
+    // The chance belongs to the play that has just ended, however short that was.
+    : seen ? (frames.length > 2 ? frames : lastPlay).filter((f) => f.time > seen.from - 1.3 && f.time < seen.at + 0.5) : lastGoal
   if (next.length < 3) return
   clear()
   if (kind === 'goal' || kind === 'chance') wipeTo(() => showClip(kind, next, seen))
@@ -1454,7 +1459,7 @@ function showClip(kind: ReplayKind, next: Frame[], seen: Chance | null) {
     setGoalBanner(null, null)
   } else {
     const lastRow = m.scoreLog.at(-1)
-    caption('Instant replay', lastRow ? lastRow.name + ' ' + lastRow.minute + '′' : 'Goal')
+    caption('Instant replay', lastRow ? lastRow.name + ' ' + minuteOf(lastRow) : 'Goal')
     setGoalBanner(lastRow ? lastRow.team : null, m.lastGoalMeta)
   }
   wake()
@@ -1788,6 +1793,9 @@ window.onkeydown = (e) => {
     }
     if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
       e.preventDefault()
+      // A key still held from the run before the replay must not scrub it.
+      if (!e.repeat) held.add(e.code)
+      else if (!held.has(e.code)) return
       seekReplay(scrub.valueAsNumber + (e.code === 'ArrowLeft' ? -25 : 25))
       return
     }
@@ -2470,7 +2478,7 @@ function play(dt: number) {
       clear()
       layout()
       const row = m.scoreLog.at(-1)!
-      caption('Goal for ' + clubs[row.team], row.name + ' ' + row.minute + '′')
+      caption('Goal for ' + clubs[row.team], row.name + ' ' + minuteOf(row))
       setGoalBanner(row.team, m.lastGoalMeta)
       pitch.setScoringClub(row.team === Number(m.away) ? 0 : 1)
     }

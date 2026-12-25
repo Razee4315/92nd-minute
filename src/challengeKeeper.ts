@@ -367,12 +367,12 @@ export function solveChallengeKeeper(
         const landU = clamp(after / landDuration)
         y = Math.max(0, plan.peakLift * (1 - landU * landU))
 
+        const reached = capturedDives() ? poseHeight(plan.targetGloveY, plan.peakDive) : plan.targetGloveY
         if (plan.peakDive >= 0.36) {
           // Comes down, lies there for a moment and gets up through a knee, on the same clock as in a match.
           const recStart = 0.02
           const recDuration = riseSeconds(plan.peakDive)
           const recRaw = (after - recStart) / recDuration
-          const reached = capturedDives() ? poseHeight(plan.targetGloveY, plan.peakDive) : plan.targetGloveY
           if (recRaw < 0) {
             recovery = -1
             dive = plan.side * plan.peakDive
@@ -392,7 +392,7 @@ export function solveChallengeKeeper(
           // Standing / compact save or wide-miss step: crisp return to ready posture.
           const settle = smooth((after - 0.07) / 0.38)
           dive = plan.side * plan.peakDive * (1 - settle)
-          height = T.MathUtils.lerp(plan.targetGloveY, 0.96, settle)
+          height = T.MathUtils.lerp(reached, 0.96, settle)
           recovery = -1
         }
 

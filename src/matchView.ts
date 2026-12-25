@@ -273,6 +273,7 @@ export function capture(m: Match, frame = createEmptyFrame(m.players.length)): F
   cFrame.bend = m.bend
   cFrame.star = m.star
   frame.celebrationStyle = m.celebrationStyle
+  frame.seed = m.scoreLog.length * 3.1 + m.half
   frame.emotePlayer = m.emotePlayer
   frame.emoteKind = m.emoteKind
   frame.emoteAge = m.emotePlayer >= 0 ? Math.max(0, m.time - m.emoteAt) : 99
@@ -718,7 +719,7 @@ export function drawMatch(
     livePose.clock = time
     livePose.perform = perform
     livePose.relaxed = Boolean(scenery)
-    livePose.seed = m.scoreLog.length * 3.1 + m.half
+    livePose.seed = s.seed
     livePose.performTime = performTime
     livePose.watch = scenery && part
       ? gazeOf(scenery, part.now.look, runners, s.official.at, r.at, gaze)

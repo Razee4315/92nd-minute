@@ -1819,6 +1819,8 @@ export type CrowdMoment = 'wide' | 'corner' | 'offside' | 'block' | 'throw'
 export function crowd(moment: CrowdMoment, ours: boolean) {
   const loud = (level: number) => level * (0.88 + 0.24 * Math.random())
   if (moment === 'wide') {
+    // Close enough to have been gasped at already.
+    if (ac && ac.currentTime - lastNearMiss < 0.5) return
     // Our man has missed, or theirs has, and they let him hear it.
     if (ours) cheer('groan', loud(0.36 + pressure * 0.14))
     else {

@@ -205,6 +205,58 @@ for (const cause of ['side', 'line', 'wide', 'near', 'post', 'save', 'offside'] 
   assert.equal(bare.scenes, false)
 }
 
+// --- What the reviewers found: each of these went wrong once. ---
+{
+  // A change made while the ball is dead waits for the restart instead of being lost.
+  const m = fresh()
+  clear(m)
+  loose(m, [60, R, 33.6], [2, 0, 9], 5)
+  while (!m.dead) run(m, h)
+  const on = m.bench[0].number
+  m.substitute(7, on)
+  run(m, deadSeconds.side + 0.2)
+  assert.equal(m.players[7].number, on)
+
+  // A beaten keeper comes down and lies there. He does not hang in the air.
+  const g = fresh()
+  clear(g)
+  const d = g.dir(0)
+  const beaten = g.players[11]
+  beaten.pos.set(d > 0 ? 104 : 1, 0, 0)
+  beaten.dive = 1
+  beaten.height = 1
+  loose(g, [d > 0 ? 104.8 : 0.2, 1, 2.6], [d * 20, 0, 0], 9)
+  g.shot = true
+  run(g, 0.7)
+  assert.equal(g.phase, 'goal')
+  assert.ok(beaten.height < 0.5, `Still ${beaten.height.toFixed(2)} m up 0.7 s after the goal`)
+  assert.ok(beaten.dive > 0.95, 'He is up again at once')
+
+  // While you line up a penalty the goalkeeper keeps to his line.
+  const s = fresh()
+  s['begin']('Penalty', 0, s.dir(0) > 0 ? 94 : 11, 0)
+  run(s, 2)
+  assert.equal(s.phase, 'restart')
+  assert.ok(Math.min(s.players[11].pos.x, 105 - s.players[11].pos.x) < 0.5, 'He has come off his line')
+
+  // And it is taken, however late it was given.
+  const late = fresh()
+  late.half = 2
+  late.addedMinutes = 2
+  late.elapsed = late.halfEnd + 2.9
+  late['begin']('Penalty', 0, late.dir(0) > 0 ? 94 : 11, 0)
+  assert.equal(late.phase, 'restart')
+  late.press('shot', { ...neutral, z: 0.5 })
+  run(late, 0.3)
+  late.release()
+  let decided = false
+  for (let i = 0; i < 240 && late.phase !== 'full'; i++) {
+    late.tick(h, neutral)
+    decided ||= late.phase === 'goal' || late.lastShot.end !== '' || late.dead !== null || late.players[11].holding
+  }
+  assert.ok(decided, 'The whistle went before the penalty was decided')
+}
+
 // --- Whole matches between computers with everything switched on: they end, and nothing breaks. ---
 const causes = new Set<string>()
 for (const seed of [0.9, 2.2, 4.4]) {

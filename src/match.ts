@@ -10,7 +10,7 @@ import { advance, R, smooth, slideDuration, playerHeight, throwCenter } from './
 import { jump, sweet } from './freekick'
 import { dominantFoot } from './motionHelpers'
 import { catchBall } from './netShape'
-import { diveStretch, diveThrown, gloveAhead, gloveHeight, riseAt, riseSeconds } from './captured'
+import { diveStretch, diveThrown, downSeconds, gloveAhead, gloveHeight, riseAt, riseSeconds } from './captured'
 import { PenaltyDuel, runUpSeconds } from './penaltyDuel'
 import {
   clearSpin,
@@ -375,6 +375,8 @@ export class Match {
     team: number
     name: string
     minute: number
+    /** Minutes into added time, 0 in the ordinary run of play. */
+    extra?: number
     speedKmh?: number
     distanceM?: number
     shotType?: ShotType
@@ -809,7 +811,7 @@ export class Match {
     return this._helpers
   }
   substitute(slot: number, number: number) {
-    if (!this.live && this.phase !== 'interval') return
+    if (!this.live && !this.dead && this.phase !== 'interval') return
     if (this.players[slot]?.sentOff || !this.players[slot]?.role || this.players[slot].team !== 0)
       return
     if (!this.bench.some((r) => r.number === number) || [...this.changes.values()].includes(number))
@@ -907,7 +909,7 @@ export class Match {
       p.lunge = 0
       if (this.scenes && this.isDown(p) && kind !== 'Kick-off' && kind !== 'Penalty') {
         // He gets up in his own time. Setting the scene does not stand him on his feet.
-        p.bank = p.stun = p.tackle = 0
+        p.bank = p.stun = p.tackle = p.slide = p.fall = 0
         p.holding = false
         continue
       }
@@ -2389,7 +2391,7 @@ export class Match {
       p.shield *= Math.exp(-h * 8)
       p.bank *= Math.exp(-h * 8)
       p.lunge = 0
-      if (p.pos.y > 0 && !p.wall) p.pos.y = Math.max(0, p.pos.y - 3.4 * h)
+      if (p.pos.y > 0) p.pos.y = Math.max(0, p.pos.y - 3.4 * h)
       if (p.header > -1) {
         p.header += h
         if (p.header > 0.85) p.header = -5
@@ -2694,7 +2696,7 @@ export class Match {
     const spot = this.ball.p
     const own = this.distance(1 - p.team, spot.x)
     const corner = this.restart === 'Corner' && own < 10
-    const out = corner ? 1.25 : this.hasWall && own < 34 ? 1.1 : cap(own * 0.09, 1.2, 7)
+    const out = this.restart === 'Penalty' && own < 20 ? 0.25 : corner ? 1.25 : this.hasWall && own < 34 ? 1.1 : cap(own * 0.09, 1.2, 7)
     const wish = _wish.set((d > 0 ? out : 105 - out) - p.pos.x, 0, (corner ? Math.sign(spot.z) * 1.3 : cap(spot.z * 0.08, -1.4, 1.4)) - p.pos.z)
     const far = wish.length()
     if (far < 0.3) wish.setScalar(0)
@@ -2722,6 +2724,13 @@ export class Match {
     for (const p of this.players) {
       p.pos.copy(scene.parts[p.i].home)
       p.stun = scene.parts[p.i].stun
+    }
+    // Skipped early, he is on his feet again as well.
+    victim.fall = 0
+    if (!victim.role) {
+      victim.recovery = -1
+      victim.dive = 0
+      victim.height = 1
     }
     offender.slide = 0
     this.incident = null
@@ -2969,8 +2978,10 @@ export class Match {
         continue
       }
       if (!p.role) {
+        // While a dive is still being built for a ball that nobody shot, it is not a finished save.
+        const planned = p.diveDue < 0.6
         p.diveDue = 9
-        if ((!this.shot || own || p.recovery >= 0) && !this.recoverKeeper(p, h) && !p.holding && !this.shot)
+        if ((p.recovery >= 0 || !planned) && (!this.shot || own || p.recovery >= 0) && !this.recoverKeeper(p, h) && !p.holding && !this.shot)
           p.height += (1 - p.height) * (1 - Math.exp(-h * 6))
         // Up for a cross and down again.
         if (this.time - this.leapAt[p.team] < leapSeconds) p.pos.y = leapHeight * Math.sin((Math.PI * (this.time - this.leapAt[p.team])) / leapSeconds)
@@ -4802,6 +4813,7 @@ export class Match {
         team: attack,
         name: this.players[this.lastTouch].name + (team === attack ? '' : ' (OG)'),
         minute: Math.ceil(this.clock / 60),
+        extra: this.stoppageSeconds > 0 ? Math.ceil(this.stoppageSeconds / 60) : 0,
         speedKmh,
         distanceM,
         shotType,
@@ -4900,10 +4912,14 @@ export class Match {
       p.shield *= Math.exp(-h * 8)
       if (p.shield < 0.01) p.shieldSide = 0
       p.trap = Math.max(0, p.trap - h * 6)
+      // Whoever was in the air when it went in comes down first.
+      if (p.pos.y > 0) p.pos.y = Math.max(0, p.pos.y - 3.4 * h)
       if (!p.role) {
         if (this.scenes && p.team !== lead.team) {
           // Beaten, he stays down a moment before he bothers to get up.
-          if (this.isDown(p) && (this.timer > 0.75 || p.recovery < 0)) this.recoverKeeper(p, this.timer > 0.75 ? h : 0, true)
+          const reach = Math.abs(p.saveReach)
+          const lying = p.recovery >= 0 && p.recovery * riseSeconds(reach) >= downSeconds(reach)
+          if (this.isDown(p) && (this.timer > 0.75 || !lying)) this.recoverKeeper(p, h)
           else if (!this.isDown(p)) p.height += (1 - p.height) * (1 - Math.exp(-h * 6))
         } else {
           p.height = Math.max(0.18, p.height - 4.7 * h)
@@ -5078,8 +5094,11 @@ export class Match {
     if (this.scenes && !this.addedMinutes && this.elapsed > this.minutes * 29.2)
       // What was lost, and never less than two in the second half: the 92nd minute is always played.
       this.addedMinutes = cap(Math.round(this.lost), this.half === 2 ? 2 : 1, 6)
+    // A penalty that has been given is taken, however late it is.
+    const spotKick = this.duel !== null || this.pending?.fromSet === 'Penalty' || (this.shot && this.shotFromSet === 'Penalty')
     if (
       this.elapsed >= this.halfEnd &&
+      !spotKick &&
       ((!this.shot && this.time >= this.postGrace && !this.promising) || this.elapsed > this.halfEnd + 3) &&
       this.checkTime()
     )

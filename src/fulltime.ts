@@ -366,10 +366,12 @@ export function fullTime(m: Match, time: number, champions = false) {
           slot.set(ring.x + file, 0, ring.z - strolled(time) + (style === 1 ? 0 : 1.5 * (luck(night, i, 92) - 0.5)))
         }
         start.copy(p.pos)
-        const run = travel(start, slot, time, gatherAt - 1.1 + late, 5.4)
+        // The man in the close-up sets off when it is over.
+        const go = (p === star ? gatherAt : gatherAt - 1.1) + late
+        const run = travel(start, slot, time, go, 5.4)
         speed = run.speed
         const inward = style ? Math.PI + (style === 2 ? 0.3 * Math.sin(own) : 0) : Math.atan2(ring.x - slot.x, ring.z - slot.z)
-        if (time < gatherAt - 1.1 + late) {
+        if (time < go) {
           perform = pick(joys[easy], night, i, 93)
           since = Math.max(0, time - late)
         } else if (time < run.done - 0.25) {
@@ -421,7 +423,8 @@ export function fullTime(m: Match, time: number, champions = false) {
       }
     } else {
       // A draw: tired hands on hips, then together, and applause for the crowd.
-      apart(at, i)
+      // The man in the opening close-up stays where the lens is looking.
+      if (p !== star) apart(at, i)
       start.copy(at)
       // Three loose rows on each side of the middle, filled in another order every time.
       const turn = (p.role * 7 + Math.floor(11 * luck(night, p.team, 99))) % 11

@@ -61,6 +61,8 @@ export type Frame = {
   bend: number
   star: boolean
   celebrationStyle: number
+  /** What chance gave the poses at this moment, so that a replay shows the same ones. */
+  seed: number
   emotePlayer: number
   emoteKind: number
   emoteAge: number
@@ -175,6 +177,7 @@ export function createEmptyFrame(count: number): Frame {
     bend: 0,
     star: false,
     celebrationStyle: 0,
+    seed: 0,
     emotePlayer: -1,
     emoteKind: 0,
     emoteAge: 99,
@@ -198,6 +201,7 @@ export function copyFrame(src: Frame, dst: Frame): Frame {
   dst.bend = src.bend
   dst.star = src.star
   dst.celebrationStyle = src.celebrationStyle
+  dst.seed = src.seed
   dst.emotePlayer = src.emotePlayer
   dst.emoteKind = src.emoteKind
   dst.emoteAge = src.emoteAge
@@ -552,6 +556,7 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     dst.hit.copy(a.hit)
   }
 
+  dst.seed = pickB ? b.seed : a.seed
   dst.owner = a.owner === b.owner ? a.owner : pickB ? b.owner : a.owner
   dst.shot = a.shot === b.shot ? a.shot : pickB ? b.shot : a.shot
 
@@ -677,7 +682,8 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     r.kickStyle = strike.kickStyle
     r.strikeHeight = starting ? q.strikeHeight : T.MathUtils.lerp(p.strikeHeight, q.strikeHeight, u)
     r.header = interpActionClock(p.header, q.header, dt, u, -0.45, 0.6)
-    r.stagger = T.MathUtils.lerp(p.stagger, q.stagger, u)
+    // A knock arrives at once. Blended in, slow motion would never see it happen.
+    r.stagger = q.stagger > p.stagger + 0.05 ? (pickB ? q.stagger : p.stagger) : T.MathUtils.lerp(p.stagger, q.stagger, u)
     const same = p.mood === q.mood && p.moodAge >= 0 && q.moodAge >= p.moodAge
     const felt = same || pickB ? q : p
     r.mood = felt.mood
