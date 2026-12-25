@@ -110,8 +110,6 @@
 }
 #playBreak i {
   background-image: url('/ui/places/break-raw.webp');
-  background-position: 50% 96%;
-  background-size: 175%;
 }
 #modes b {
   padding: 9px 12px 0;
@@ -486,10 +484,11 @@
     font-stretch: 94%;
   }
   #modes small {
-    min-height: 2.3em;
     padding: 2px 8px 0;
     font-size: clamp(12px, 3.3vw, 16px);
+    font-stretch: 94%;
     line-height: 1.15;
+    white-space: nowrap;
   }
   #teams {
     gap: clamp(12px, 3.4dvh, 40px);
@@ -611,6 +610,9 @@
   }
   .emblem button {
     width: 38px;
+  }
+  .emblem button::before {
+    inset: 0 -3px;
   }
   #help b {
     font-size: 16px;
@@ -768,11 +770,22 @@
   .chip > svg {
     display: none;
   }
+  /* The longest fixture fits beside the arrow. */
+  #playMatch {
+    gap: 8px;
+    padding: 6px 12px 8px 14px;
+  }
+  #playMatch > span {
+    min-width: 0;
+  }
   #playMatch b {
     font-size: 23px;
   }
   #playMatch small {
+    overflow: hidden;
     font-size: 13px;
+    font-stretch: 80%;
+    text-overflow: ellipsis;
   }
   #help {
     gap: 8px;

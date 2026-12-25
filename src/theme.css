@@ -252,6 +252,17 @@ dialog button {
 dialog .gold {
   background: var(--turquoise);
 }
+/* The cross is the same on every sheet: no plate of its own. */
+.menuHead #close,
+.choice .choiceClose {
+  background: none;
+}
+@media (hover: hover) {
+  .menuHead #close:hover,
+  .choice .choiceClose:hover {
+    background: var(--plaster);
+  }
+}
 .menuHead,
 dialog label {
   display: flex;
@@ -398,6 +409,36 @@ input[type='checkbox']:checked::before {
   }
 }
 
+/* One line of a sheet: what it is on the left, the choice on the right. */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+.segments {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 5px;
+  background: var(--plaster);
+}
+.segments button {
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 3px;
+  background: none;
+  font-size: 15px;
+  font-stretch: 98%;
+  white-space: nowrap;
+}
+.segments [aria-checked='true'] {
+  color: var(--ink);
+  background: var(--turquoise);
+  font-weight: 750;
+}
+
 /* Power: a plastered trough, painted as it fills */
 .meter {
   position: relative;
@@ -437,20 +478,49 @@ input[type='checkbox']:checked::before {
   background: var(--good);
 }
 
-@media (max-width: 760px), (max-height: 540px) {
+@media (pointer: coarse), (max-width: 760px), (max-height: 560px) {
+  dialog::before {
+    height: 8px;
+  }
   .menuHead {
-    padding: 6px 16px 4px;
+    padding: 4px 6px 2px 14px;
+  }
+  .menuHead:has(#menuBack:not([hidden])) {
+    padding-left: 6px;
+  }
+  .menuHead h2 {
+    font-size: 22px;
   }
   .menuBody {
-    padding: 4px 16px 14px;
+    padding: 6px 14px 10px;
   }
   .menuFoot {
-    padding: 8px 16px 10px;
+    padding: 6px 14px 8px;
+  }
+  .segments button {
+    padding: 0 10px;
+    font-size: 14px;
   }
   #resume,
   .menuFoot :is(#quit, .leave) {
     min-height: 48px;
     font-size: 16px;
+  }
+}
+/* Four choices need the whole width of a narrow phone. */
+@media (max-width: 480px) {
+  .row:has(.segments) {
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+  }
+  #options .row:has(.segments) {
+    padding-top: 8px;
+  }
+  .segments {
+    flex: 1 1 100%;
+  }
+  .segments button {
+    flex: 1 1 auto;
   }
 }
 @media (pointer: coarse) {

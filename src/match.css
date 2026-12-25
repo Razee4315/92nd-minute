@@ -386,6 +386,10 @@ body:has(.match) canvas {
   font-weight: 600;
   line-height: 1;
 }
+/* Four arrows are one key, on one line. */
+#shortcuts kbd {
+  white-space: nowrap;
+}
 #shortcuts.first span:not(.sr) {
   min-height: 38px;
   padding: 4px 13px 4px 5px;
@@ -995,38 +999,9 @@ body:has(.match) canvas {
   color: var(--ink-soft);
   background: none;
 }
-/* One line of a sheet: what it is on the left, the choice on the right. */
-.row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 14px;
-}
 #teamSheet .row {
   min-height: 50px;
   font-weight: 650;
-}
-.segments {
-  display: flex;
-  flex: 0 1 auto;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 5px;
-  background: var(--plaster);
-}
-.segments button {
-  min-height: 42px;
-  padding: 0 13px;
-  border-radius: 3px;
-  background: none;
-  font-size: 15px;
-  font-stretch: 98%;
-  white-space: nowrap;
-}
-.segments [aria-checked='true'] {
-  color: var(--ink);
-  background: var(--turquoise);
-  font-weight: 750;
 }
 #reserveName {
   min-height: 46px;
@@ -1137,6 +1112,11 @@ body:has(.match) canvas {
 #options a {
   font-weight: 600;
 }
+/* This one leads somewhere. */
+#options a svg {
+  margin-left: auto;
+  color: var(--ink-soft);
+}
 @media (hover: hover) {
   #options a:hover {
     color: #1f5f96;
@@ -1150,53 +1130,12 @@ body:has(.match) canvas {
     max-width: calc(100vw - var(--inset-left) - var(--inset-right) - 16px);
     max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - 16px);
   }
-  .match #menu::before {
-    height: 8px;
-  }
-  .match #menu .menuHead {
-    padding: 4px 6px 2px 14px;
-  }
-  .match #menu .menuHead:has(#menuBack:not([hidden])) {
-    padding-left: 6px;
-  }
-  .match #menu .menuHead #close {
-    background: none;
-  }
-  .match #menu .menuFoot {
-    padding: 6px 14px 8px;
-  }
-  .match #menu .menuBody {
-    padding: 6px 14px 10px;
-  }
-  .match #menuTitle {
-    font-size: 22px;
-  }
   .match #pauseStats {
     margin-bottom: 4px;
     font-size: 16px;
   }
   #options > section > :not(h3) {
     min-height: 48px;
-  }
-  .segments button {
-    padding: 0 10px;
-    font-size: 14px;
-  }
-}
-/* Four choices need the whole width of a narrow phone. */
-@media (max-width: 480px) {
-  .row:has(.segments) {
-    flex-wrap: wrap;
-    padding-bottom: 8px;
-  }
-  #options .row:has(.segments) {
-    padding-top: 8px;
-  }
-  .segments {
-    flex: 1 1 100%;
-  }
-  .segments button {
-    flex: 1 1 auto;
   }
 }
 @media (max-height: 560px) and (min-width: 500px) {
@@ -1223,8 +1162,10 @@ body:has(.match) canvas {
     columns: 2;
     column-gap: 26px;
   }
+  /* Room inside the heading, because room above it is lost at the top of the second column. */
   #menu #options > section:nth-child(n) h3 {
-    margin: 2px 0 0;
+    margin: 0;
+    padding-top: 2px;
   }
   #options > section > :not(h3) {
     min-height: 42px;
@@ -1248,7 +1189,6 @@ body:has(.match) canvas {
   }
   #options .segments button {
     flex: 1 1 auto;
-    min-height: 40px;
   }
   #teamSheet:not([hidden]) {
     display: grid;
@@ -1376,6 +1316,26 @@ body:has(.match) canvas {
     height: 13px;
   }
 }
+/* No room between the score and the buttons: the tip hangs under the bar, and other words make way for it. */
+@media (orientation: landscape) and (max-width: 790px), (min-width: 701px) and (max-width: 960px) and (min-height: 541px) {
+  #coach {
+    position: absolute;
+    top: calc(var(--under-bar) - var(--bar-top));
+    right: 0;
+    left: 0;
+    width: max-content;
+    max-width: min(100%, 420px);
+    height: auto;
+    min-height: 46px;
+    margin: 0 auto;
+  }
+  #coach:not([hidden]) + nav {
+    margin-left: auto;
+  }
+  .match:has(#coach:not([hidden])) :is(#onPitch #notice, #caption) {
+    top: calc(var(--under-bar) + 54px);
+  }
+}
 @media (max-aspect-ratio: 1/1) {
   .match.setPiece #notice {
     max-width: calc(100vw - 2 * var(--edge) - var(--dial-width) - 6px);
@@ -1444,7 +1404,8 @@ body:has(.match) canvas {
     top: 50px;
     right: 0;
     left: 108px;
-    height: 65px;
+    height: auto;
+    min-height: 65px;
     margin: 0;
     justify-content: space-between;
     font-size: 15px;
@@ -1465,6 +1426,19 @@ body:has(.match) canvas {
     width: 65vw;
   }
 }
+/* Drawn small, but as easy to hit as any other button. */
+.match nav button,
+.guideTurn button,
+.emblem button {
+  position: relative;
+}
+.match nav button::before,
+.guideTurn button::before,
+.emblem button::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+}
 @media (max-width: 370px) {
   #scorebug > * {
     padding: 0 6px;
@@ -1476,6 +1450,35 @@ body:has(.match) canvas {
     min-width: 46px;
   }
   #view {
+    display: none;
+  }
+}
+/* Pause has to stay on the screen, also when the added minutes stand beside the clock. */
+@media (orientation: portrait) and (max-width: 389px) {
+  .match header {
+    gap: 6px;
+  }
+  #scorebug > * {
+    padding: 0 5px;
+  }
+}
+@media (orientation: portrait) and (max-width: 399px) {
+  /* The sound is in Settings as well. */
+  .match header:has(#added:not([hidden])) #audio {
+    display: none;
+  }
+}
+@media (orientation: portrait) and (max-width: 350px) {
+  #scorebug {
+    font-size: 14px;
+  }
+  #scorebug time {
+    min-width: 42px;
+  }
+  #scoreline {
+    font-size: 17px;
+  }
+  #scorebug span::before {
     display: none;
   }
 }

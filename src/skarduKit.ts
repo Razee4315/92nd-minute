@@ -96,7 +96,20 @@ export function makeRandom(seed: number) {
 
 export const worldFile = (name: string) => `./world/${name}${mobileGpu ? '-m' : ''}.webp`
 
-const bitmaps = new T.ImageBitmapLoader().setOptions({
+// Counted apart from everything else that loads, so that a match can wait for its ground.
+const world = new T.LoadingManager()
+let coming = false
+let arrived: (() => void) | undefined
+world.onStart = () => { coming = true }
+world.onLoad = () => {
+  coming = false
+  arrived?.()
+}
+/** Settles when the pictures of the ground are all there, or after `limit` milliseconds. Nothing to wait for: undefined. */
+export const worldArrived = (limit: number) =>
+  coming ? new Promise<void>((done) => { setTimeout(arrived = done, limit) }) : undefined
+
+const bitmaps = new T.ImageBitmapLoader(world).setOptions({
   imageOrientation: 'none',
   premultiplyAlpha: 'none',
   colorSpaceConversion: 'none',

@@ -4,7 +4,7 @@ import './challenge.css'
 import { wordmark } from './brand'
 import { deviceUsed, onDevice } from './device'
 import type { Device } from './guide'
-import { art, feelPad, pauseControls, pauseSheet } from './pauseSheet'
+import { art, feelPad, graphicsRow, pauseControls, pauseSheet } from './pauseSheet'
 import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
 import { controller, hasGamepad, onGamepadConnect } from './pad'
@@ -99,7 +99,7 @@ ${pauseSheet([
  <div id="formats" data-view="formats" hidden>${modes.map((name, i) => '<button><b>' + name + '</b><span>' + modeNotes[i] + '</span></button>').join('')}</div>
  <div id="recordsPanel" data-view="records" hidden></div>
  <div id="instructions" data-view="instructions" hidden></div>
- <div id="options" data-view="options" hidden><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label></div>`)}`
+ <div id="options" data-view="options" hidden>${graphicsRow}</div>`)}`
 
 /** The same three steps in the words for his hands. */
 const steps: Record<Device, [aim: string, shoot: string, bend: string]> = {
@@ -400,6 +400,8 @@ function scoreboard() {
   $('bestLabel').textContent = duo ? 'Player ' + (2 - player) : 'Best'
   $('score').textContent = String(score)
   $('best').textContent = String(duo ? totalScore(1 - player) : Math.max(score, previousBest))
+  // There is no best to beat on the first visit.
+  $('best').parentElement!.hidden = !duo && !previousBest
   $('mode').textContent = contest.mode
 }
 
@@ -904,22 +906,26 @@ function tick(now: number) {
   const dt = Math.min(0.09, elapsed)
   const pad = controller()
   feelPad(pad)
-  if (dialog.open) sheet.pad(pad)
+  // The press that closes the sheet belongs to the sheet. It must not take a kick as well.
+  const inSheet = dialog.open
+  if (inSheet) sheet.pad(pad)
   if (pad.press(9)) {
     if (dialog.open) closeDialog()
     else pause()
   }
   if (!dialog.open && !document.hidden) {
-    if (pad.press(2)) replay()
-    if (pad.press(0)) {
-      if (phase === 'result') advance()
-      else if (phase === 'replay' || (phase === 'play' && shot && t > shot.event + 0.43)) finish()
-      else charge(-5)
-    }
-    if (pad.release(0)) release(-5)
-    if (phase === 'aim') {
-      if (pad.press(4)) curve(aim.curl - 1, true)
-      if (pad.press(5)) curve(aim.curl + 1, true)
+    if (!inSheet) {
+      if (pad.press(2)) replay()
+      if (pad.press(0)) {
+        if (phase === 'result') advance()
+        else if (phase === 'replay' || (phase === 'play' && shot && t > shot.event + 0.43)) finish()
+        else charge(-5)
+      }
+      if (pad.release(0)) release(-5)
+      if (phase === 'aim') {
+        if (pad.press(4)) curve(aim.curl - 1, true)
+        if (pad.press(5)) curve(aim.curl + 1, true)
+      }
     }
     clock += dt
     if (phase === 'aim') {

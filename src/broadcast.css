@@ -272,12 +272,12 @@
     from { transform: translateX(-24px); opacity: 0; }
   }
 }
-@media (max-height: 560px) and (min-aspect-ratio: 1/1) {
-  /* Between the scorer's card and Skip. */
+@media (min-aspect-ratio: 1/1) {
+  /* Between the scorer's card and Skip, whatever his name is. */
   #goalBurst strong {
     left: 42vw;
     width: 44vw;
-    font-size: min(16vw, 28dvh);
+    font-size: min(15vw, 28dvh);
   }
   #goalBurst:not([hidden]) ~ #highlight .hlCard {
     max-width: 38vw;
@@ -572,7 +572,8 @@
     bottom: calc(18.4vw + 14px);
   }
   #goalBurst strong {
-    bottom: calc(18.4vw + 112px);
+    /* Above the card, also when what it says about the goal takes two or three lines. */
+    bottom: calc(18.4vw + 146px);
     font-size: 33vw;
   }
 }

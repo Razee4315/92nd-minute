@@ -6,7 +6,7 @@ import './challenge.css'
 import { wordmark } from './brand'
 import { deviceUsed, onDevice } from './device'
 import { guide, guideSection } from './guide'
-import { art, feelPad, pauseControls, pauseSheet } from './pauseSheet'
+import { art, feelPad, graphicsRow, pauseControls, pauseSheet } from './pauseSheet'
 import { icon, keyArt, touchKey } from './touchKeys'
 import { paintTerrace } from './terrace'
 import { Vector3 as V, MathUtils } from 'three'
@@ -58,7 +58,7 @@ const logo = '<div class="logo">' + wordmark + '</div>'
 paintTerrace(document.documentElement)
 main.innerHTML = `
 <header>${logo}
- <div id="match"><b id="remaining">14.0</b><div><strong id="level"></strong><div id="attempts"></div></div><b id="goals">0</b></div>
+ <div id="match"><b id="remaining">14.0</b><div><strong id="level"></strong><div id="attempts"></div></div></div>
  <nav><button id="audio" aria-label="Toggle sound"></button><button id="pause" aria-label="Pause and controls"><svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12m8-12v12"/></svg></button></nav>
 </header>
 <div id="activeMark"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg><span id="number" class="sr"></span></div>
@@ -76,7 +76,7 @@ main.innerHTML = `
   <div id="breakObjective" class="challenge-pill"></div>
   <div id="breakStreak" class="challenge-pill challenge-streak" hidden></div>
  </div>
- <div id="intro"><div><h1>Counterattack</h1><p>Beat two defenders. Score in 14 seconds.</p><small id="introBest" hidden></small></div><button id="start" class="gold">Start</button></div>
+ <div id="intro"><div><h1>Counterattack</h1><p><span>Beat two defenders.</span> <span>Score in 14 seconds.</span></p><small id="introBest" hidden></small></div><button id="start" class="gold">Start</button></div>
  <div class="moveKeys"><span><kbd>↑↓←→</kbd> Move</span><span><kbd>W</kbd> Sprint</span><span><kbd>S</kbd> Pass</span><span><kbd>A</kbd> Lob</span><span><kbd>D</kbd> Hold to shoot</span><span><kbd>Z / C</kbd> Bend</span></div>
  <div id="onPitch">
   <div id="stick"><i></i></div>
@@ -94,7 +94,7 @@ ${pauseSheet([
 ], `
  <div data-view="guide" hidden><p class="scoring">Five attacks, 14 seconds each. The star is you. The ring is who gets your pass.</p>${guideSection('break')}</div>
  <div id="breakRecords" class="challenge-records" data-view="records" hidden></div>
- <div id="options" data-view="options" hidden><label>Graphics<select id="graphics"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label><label class="forTouch">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label></div>`)}`
+ <div id="options" data-view="options" hidden>${graphicsRow}<div class="row forTouch">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></div></div>`)}`
 touchKey('lob', 'Lob', 'lob')
 touchKey('dash', 'Sprint', 'sprint')
 touchKey('pass', 'Pass', 'pass')
@@ -295,9 +295,8 @@ function updateBreakBrief(pulse = false) {
   $('breakScore').innerHTML =
     '<span>Score</span><strong>' +
     runScore +
-    '</strong><small>Best ' +
-    bestDisplay +
-    '</small>'
+    '</strong>' +
+    (previousBest ? '<small>Best ' + bestDisplay + '</small>' : '')
   const armed = isObjectiveArmed()
   const objEl = $('breakObjective')
   objEl.classList.toggle('done', armed)
@@ -399,7 +398,6 @@ $('audio').onclick = () => {
 
 function score() {
   $('level').textContent = 'Attack ' + (attempt.level + 1) + ' / 5'
-  $('goals').textContent = String(goals.filter(Boolean).length)
   $('attempts').innerHTML = Array.from(
     { length: 5 },
     (_, i) =>
@@ -641,6 +639,7 @@ function end() {
   $('cue').hidden = true
   $('review').hidden = true
   $('result').hidden = false
+  resultAt = performance.now()
   $('playHud').hidden = true
   accumulator = 0
   dirty = true
@@ -712,6 +711,13 @@ $('start').onclick = () => {
   keys.add('ArrowUp')
   setTimeout(() => keys.delete('ArrowUp'), 280)
 }
+// The result lies where Pass and Shoot were. A thumb that was still busy with those chooses nothing here.
+let resultAt = 0
+let touchedAt = 0
+addEventListener('pointerdown', () => { touchedAt = performance.now() }, true)
+$('result').addEventListener('click', (e) => {
+  if (deviceUsed() === 'touch' && touchedAt < resultAt + 350) e.stopPropagation()
+}, true)
 $('next').onclick = () => {
   audio.select(true)
   reset()
@@ -740,7 +746,8 @@ function cancel() {
   for (const id of ['lob', 'pass', 'dash', 'shoot']) $(id).classList.remove('held')
 }
 
-const hands = () => (main.dataset.hands = deviceUsed())
+// On the root, where the shared touch controls look for it.
+const hands = () => (document.documentElement.dataset.hands = deviceUsed())
 onDevice(hands)
 hands()
 const howTo = guide(menu)
@@ -1126,19 +1133,23 @@ function tick(now: number) {
   last = now
   const pad = controller()
   feelPad(pad)
-  if (menu.open) sheet.pad(pad)
+  // The press that closes the sheet belongs to the sheet. It must not take a shot as well.
+  const inSheet = menu.open
+  if (inSheet) sheet.pad(pad)
   if (pad.press(9)) menu.open ? closeMenu() : pause()
   if (!menu.open && !document.hidden) {
     clock += dt
-    if (pad.press(0)) {
-      if (attempt.result) review >= 0 ? end() : reset()
-      else charge()
+    if (!inSheet) {
+      if (pad.press(0)) {
+        if (attempt.result) review >= 0 ? end() : reset()
+        else charge()
+      }
+      if (pad.release(0)) release()
+      if (pad.press(2)) attempt.result ? replay() : pass(false)
+      if (pad.press(3)) pass(true)
+      if (pad.press(4)) bend(-1)
+      if (pad.press(5)) bend(1)
     }
-    if (pad.release(0)) release()
-    if (pad.press(2)) attempt.result ? replay() : pass(false)
-    if (pad.press(3)) pass(true)
-    if (pad.press(4)) bend(-1)
-    if (pad.press(5)) bend(1)
     if (review >= 0) {
       review += dt * 0.55
       if (review >= tapeAt(tapeCount - 1).time) end()

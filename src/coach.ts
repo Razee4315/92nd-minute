@@ -68,6 +68,10 @@ export class Coach {
   get lesson() {
     return this.on && !this.farewell ? this.shown : null
   }
+  /** The line on the screen again, for somebody who has just picked up something else. */
+  line(device: Device) {
+    return this.lesson ? words[device][this.lesson] : ''
+  }
   /** What to say now, or an empty string. */
   step(dt: number, device: Device, attacking: boolean, toGoal: number, moving: boolean): string {
     if (!this.on) return ''

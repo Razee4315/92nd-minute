@@ -410,8 +410,8 @@ footer {
     height: 11px;
   }
   nav button {
-    width: 42px;
-    min-height: 42px;
+    width: 44px;
+    min-height: 44px;
   }
   #scores {
     padding: 5px 10px 6px;
@@ -478,7 +478,16 @@ footer {
   }
 }
 @media (max-height: 540px) and (min-aspect-ratio: 1/1) {
+  /* Over the crowd, because above the button there is no room without hiding the ball.
+     Nothing around it may have a transform, or it would be placed from there. */
+  .shootbox {
+    left: calc(50% - 118px);
+    transform: none;
+  }
   #hint {
+    position: fixed;
+    top: var(--under-bar);
+    bottom: auto;
     padding: 5px 13px 6px 10px;
     font-size: 15px;
   }

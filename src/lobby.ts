@@ -55,7 +55,7 @@ export const lobby = `
     <div id="modes">
       <button id="playLeague"><i></i><b>League</b><small id="leagueTag"></small></button>
       <a id="playKicks" href="?kick"><i></i><b>Free kicks</b><small>Beat the wall</small></a>
-      <a id="playBreak" href="?break"><i></i><b>Counterattack</b><small>Score in 14 seconds</small></a>
+      <a id="playBreak" href="?break"><i></i><b>Counterattack</b><small>Beat the clock</small></a>
     </div>
   </section>
   ${leaguePanel}
@@ -114,7 +114,7 @@ export function lobbyControls(
     try { localStorage.setItem('92.' + key, value) } catch { /* Session only. */ }
   }
   // Somebody who has never played meets the gentle side first. He sees it on the plate and can change it.
-  if (stored('difficulty') === null && stored('club') === null) store('difficulty', '0')
+  const fresh = stored('difficulty') === null && stored('club') === null
 
   const sky = () => (el('weather') as HTMLInputElement).value
   const ground = setting(root, 'ground', {
@@ -391,6 +391,7 @@ export function lobbyControls(
     const value = stored(id)
     if (value !== null) plate.set(value)
   }
+  if (fresh) difficulty.set('0')
   setup.onChange(showGround)
   showGround()
   let ready = false

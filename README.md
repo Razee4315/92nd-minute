@@ -96,7 +96,7 @@ Hold shoot, aim with up or down and release in the green zone for a glowing Star
 
 Release Sprint before cutting inside for a tighter touch. The receiver goes to meet a pass on their own. Move the stick in a new direction and they are yours at once; the direction you were holding when you passed is ignored until you change it. Point into space just as the ball arrives to carry it straight into your run. Sprinting never costs you the ball unless an opponent is close enough to win it. From the wing, lob into the box and queue a shot as the ball approaches your striker to go for a header.
 
-**Pause** lists everything in one place: Team, Replay last play, How to play, Settings and **Leave match**, which asks before it ends the game. Every screen inside it has **Back**, and Escape or the Android Back button does the same.
+**Pause** lists everything in one place: Team, Replay last play, How to play, Settings and **Leave**, which asks before it ends the game. Every screen inside it has **Back**, and Escape or the Android Back button does the same.
 
 Open **Team** from pause, or **Manage team** at half-time, to switch formation or replace up to five outfield players. Select a player on the pitch diagram, choose a substitute and press **Replace**. The bars show stamina. Changes queued during play take effect at the next stoppage and can be cancelled before then. At a restart or half-time, a substitution is immediate. Replays keep the lineup from the original goal.
 
