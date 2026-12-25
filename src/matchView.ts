@@ -412,10 +412,13 @@ function keepApart({ runners, time, owner }: Frame, on: number) {
           meetRival(i, j, d2)
           meetRival(j, i, d2)
         }
-        if (d2 > 0.5) continue
+        // After a header both come down with their trunks bent forward, and that takes more room.
+        const aloft = Math.abs(a.header) < 0.6 && Math.abs(b.header) < 0.6
+        const room = 0.7 + (aloft ? 0.2 * smooth(Math.max(a.header, b.header) / 0.12) : 0)
+        if (d2 > room * room) continue
         const d = Math.sqrt(d2)
         // Face to face they need less room than shoulder to shoulder.
-        const by = Math.min(0.34, 0.7 - d)
+        const by = Math.min(0.34, room - d)
         const nx = d > 0.02 ? x / d : Math.cos(a.heading), nz = d > 0.02 ? z / d : -Math.sin(a.heading)
         // Whoever is on the ball stays with it, and so does a man in the middle of his kick or header.
         const firm = (r: Runner, k: number) => (k === owner || Math.abs(r.kicking) < 0.25 || Math.abs(r.header) < 0.2 ? 0.25 : 1)

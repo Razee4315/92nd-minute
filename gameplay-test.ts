@@ -129,8 +129,11 @@ for (const hz of [90, 120]) {
         assert.ok((runner.pos.x - before) * d * hz > 0.62 * pace, 'Stride stalled during a kick')
         if (m.pending)
           assert.ok(Math.abs(runner.pos.x - m.ball.p.x) < 1.45, 'Ball left boot before impact')
-        else if (m.time - kick.at < 1 / hz)
-          assert.ok(Math.abs((foot - runner.pos.x) * d - 0.56) < 0.1, 'Contact missed boot')
+        else if (m.time - kick.at < 1 / hz) {
+          // The strike falls on a whole step, so the ball may have gone on with him for half of one.
+          assert.ok(Math.abs(kick.spot.x - foot) < (0.51 * pace) / hz + 0.02, 'Ball carried along by the kick')
+          assert.ok(Math.abs((kick.spot.x - runner.pos.x) * d - 0.56) < 0.1, 'Contact missed boot')
+        }
       }
       assert.ok(runner.cycle > cycle + 0.2)
       assert.equal(m.pending, null)

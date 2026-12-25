@@ -3,6 +3,7 @@
 //   node tools/action-strips.mjs <folder> [run,pass,...] [frames for each]
 // handsidle, handsrun and handshold are close-ups of the right hand, from outside, in front and behind.
 // Needs the dev server (MATCH_URL). MOTION=<file> looks at another motion.bin, VIEWS=side keeps to one view.
+// GROUND and WEATHER play it elsewhere (city, skardu; sunny, rain, snow).
 // A gap below zero means the ball is inside a leg, a boot, a glove or the head.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
@@ -21,11 +22,11 @@ try {
     const body = readFileSync(process.env.MOTION)
     await page.route('**/players/motion.bin', (r) => r.fulfill({ body, contentType: 'application/octet-stream' }))
   }
-  await page.addInitScript(() => {
-    localStorage.setItem('92.ground', 'skardu')
-    localStorage.setItem('92.weather', 'sunny')
+  await page.addInitScript(([ground, weather]) => {
+    localStorage.setItem('92.ground', ground)
+    localStorage.setItem('92.weather', weather)
     localStorage.setItem('92.quality', '2')
-  })
+  }, [process.env.GROUND ?? 'skardu', process.env.WEATHER ?? 'sunny'])
   await page.route('**/src/matchGame.ts*', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()) + '\nwindow.getFixture=()=>m;\n' })
@@ -169,7 +170,7 @@ try {
         firsttime: [() => { const q = m.players[9]; q.pos.set(G - d * 14, 0, 0); q.stun = 0; loose([G - d * 13, 0.11, -13], [0, 0, 13], 9); q.face.set(d * 0.7, 0, -0.7).normalize(); return q }, () => ({}), 'kick', (i) => { if (i === 14) m.press('shot', { ...neutral, x: d }); if (i === 30 && m.charge >= 0) m.release() }],
         block: [() => { own(9, G - d * 20, 0); const q = m.players[14]; q.pos.set(G - d * 16.2, 0, 0.3); q.stun = 0; q.face.set(-d, 0, 0); return q }, () => ({}), 'blocked', (i) => { m.players[14].vel.set(0, 0, 0); if (i === 6) m.press('shot', { ...neutral, x: d }); if (i === 22 && m.charge >= 0) { m.aim = 0; m.release() } }],
         intercept: [() => { own(9, 60, 0); m.players[8].pos.set(60 + d * 16, 0, 0); m.players[8].stun = 0; const q = m.players[14]; q.pos.set(60 + d * 8, 0, 0.25); q.stun = 0; q.face.set(-d, 0, 0); return q }, () => ({}), 'blocked', (i) => { if (i < 80 && m.lastTouch !== 14 && Math.hypot(m.ball.p.x - 60 - d * 8, m.ball.p.z) > 2.4) { m.players[14].pos.set(60 + d * 8, 0, 0.25); m.players[14].vel.set(0, 0, 0); m.players[14].face.set(-d, 0, 0) } if (i === 10) m.press('pass', { ...neutral, x: d }) }],
-        headerduel: [() => { const q = drop(9, G - d * 9, 0, 12, 2.1, 1.2); const o = m.players[13]; o.pos.set(G - d * 8.1, 0, 0.3); o.stun = 0; o.face.set(0, 0, -1); return q }, () => ({}), 'header', (i) => { if (i === 30) m.press('shot', { ...neutral, x: d }); if (i === 44 && m.charge >= 0) m.release() }],
+        headerduel: [() => { const q = drop(9, G - d * 9, 0, 12, 2.1, 1.2); const o = m.players[16]; o.pos.set(G - d * 8.1, 0, 0.3); o.stun = 0; o.face.set(0, 0, -1); const as = (heading) => ({ pace: 1, agility: 1, strength: 1, technique: 1, finishing: 1, heading, engine: 1, flair: 0.5, aggression: 0.5, risk: 0.5, word: '', base: null, traits: { pace: 1, agility: 1, staminaDrain: 1, strength: 1, technique: 1 } }); q.skill = as(5); o.skill = as(0); return q }, () => ({}), 'header', (i) => { if (i === 30) m.press('shot', { ...neutral, x: d }); if (i === 44 && m.charge >= 0) m.release() }],
         tackle: [() => { own(20, 60, 0); m.players[20].face.set(-d, 0, 0); m.ball.p.set(60 - d * 0.5, 0.11, 0); m.control = 6; const q = m.players[6]; q.pos.set(60 - d * 1.9, 0, 0.1); q.face.set(d, 0, 0); return q }, () => ({ x: d }), 'tackle', (i) => { if (i === 2) { m.control = 6; m.press('shot', { ...neutral, x: d }) } }],
         slide: [() => { own(20, 60, 0, d * 2, 0); const q = m.players[6]; m.control = 6; q.pos.set(60 - d * 3.2, 0, 0.2); q.vel.set(d * 6, 0, 0); q.face.set(d, 0, 0); return q }, () => ({ x: d, sprint: true }), 'slide', (i) => { if (i === 2) { m.control = 6; m.press('lob', { ...neutral, x: d, sprint: true }) } }],
         header: [() => drop(9, G - d * 9, 0, 12, 2.15, 1.2), () => ({}), 'header', (i) => { if (i === 30) m.press('shot', { ...neutral, x: d }); if (i === 44 && m.charge >= 0) m.release() }],
@@ -375,6 +376,7 @@ try {
       // Numbers: where ball and body are at the contact, the deepest overlap, and boots that slide while down.
       const lines = []
       const f0 = frames[contact]
+      if (q.headLost) lines.push('the other man won it')
       const say = (v) => `${(v * 100).toFixed(0)}`
       if (f0) lines.push(`contact ${contact}: nearest ${f0.gap[0]} ${say(f0.gap[1])} cm; ball height ${f0.ball.y.toFixed(2)}, forehead gap ${say(f0.all.forehead)}, head ${f0.head.y.toFixed(2)}`)
       if (f0 && name.startsWith('header')) lines.push(`ball from the head joint, as the drawn face looks: ${say(f0.seen[0])} cm in front, ${say(f0.seen[1])} to his left, ${say(f0.seen[2])} above`)
