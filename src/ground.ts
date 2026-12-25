@@ -16,6 +16,7 @@ import type { Weather } from './weather'
 import { pitchArt, pitchLight } from './weatherPitch'
 import { dressWeather } from './weatherView'
 import { skyRim } from './playerShaders'
+import { bystanders } from './playerBatch'
 
 /** The low blue light from the right that arena.ts adds. Only a night match wants it as it is. */
 let side: T.DirectionalLight | undefined
@@ -256,6 +257,7 @@ function buildSkardu() {
   const { horse } = buildStand(kit, far)
   // Photographers behind the goals, stewards along the wall, ball boys and girls between them.
   for (const [x, z, who, tall] of touchline) far.staff(x, z, who, tall)
+  bystanders.list = touchline.map(([x, z, , tall]) => [x, z, tall] as const)
   cuts.add('horse', ...horse, 2.7, 0xffffff, [1, 0])
   const fence = new Kit()
   buildTown(kit, near, cuts, fence)

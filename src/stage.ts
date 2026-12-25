@@ -21,14 +21,17 @@ const limited = (() => {
   const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
   return navigator.hardwareConcurrency <= 4 || (ram !== undefined && ram <= 4)
 })()
-/** A phone that has nothing to spare: no smoothed edges, only the cheapest of everything. */
-export const weakPhone = mobileGpu && limited
-export const throttleShadows = mobileGpu
+/** A phone that has nothing to spare: only the cheapest of everything. */
+const weakPhone = mobileGpu && limited
+/** Real shadows only every other picture. */
+export const throttleShadows = mobileGpu || limited
 /** How much bright lamps spill over their edges on High. setGround picks it for the light of the day. */
 export const glow = { value: 0.22 }
 /** 1 while the picture is drawn with several samples to a pixel, so cut-outs can end softly. */
 export const softEdges = { value: 0 }
 
+/** Where real shadows fade out, as shares of the way from the middle of the shadow box to its edge. */
+export const shadowFade = [0.8, 0.97] as const
 // Three's own shader pieces, changed before anything compiles.
 function patchChunk(name: 'tonemapping_pars_fragment' | 'shadowmap_pars_fragment', from: string, to: string) {
   const before = T.ShaderChunk[name]
@@ -52,6 +55,23 @@ patchChunk(
 // Three turns its five shadow reads by chance in every pixel, for a later step that averages
 // frames. There is no such step here, so it only left grain along the edges of shadows.
 patchChunk('shadowmap_pars_fragment', 'interleavedGradientNoise( gl_FragCoord.xy ) * PI2', '0.6')
+// The pitch fills the screen and most of it asks for its shadow. Three soft looks in place of five are
+// hardly to be told apart, and pay for the smooth edges on phones and simple computers.
+if (mobileGpu || limited) {
+  const look = (i: number, n: number) => `vogelDiskSample( ${i}, ${n}, 0.6 )`
+  const whole = (i: number) => `texture( shadowMap, vec3( shadowCoord.xy + ${look(i, 5)} * radius, shadowCoord.z ) ) +`
+  patchChunk('shadowmap_pars_fragment', 'float phi = 0.6;', '')
+  patchChunk('shadowmap_pars_fragment', ', 5, phi )', ', 5, 0.6 )')
+  patchChunk('shadowmap_pars_fragment', whole(1), '')
+  patchChunk('shadowmap_pars_fragment', whole(3), '')
+  for (const i of [0, 2, 4]) patchChunk('shadowmap_pars_fragment', look(i, 5), look(i / 2, 3))
+  patchChunk('shadowmap_pars_fragment', ') * 0.2;', ') / 3.;')
+}
+// Three's shadows end in a straight cut where the lit box ends. Let them fade out towards it: from
+// there on players have a streak on the ground instead (playerBatch.ts).
+patchChunk('shadowmap_pars_fragment', 'return mix( 1.0, shadow, shadowIntensity );', `
+ vec2 rim = abs( shadowCoord.xy - .5 ) * 2.;
+ return mix( 1., shadow, shadowIntensity * ( 1. - smoothstep( ${shadowFade[0].toFixed(2)}, ${shadowFade[1].toFixed(2)}, max( rim.x, rim.y ) ) ) );`)
 export const scene = new T.Scene()
 // The scene never moves. Leaving this on would force every child matrix to rebuild each frame.
 scene.matrixAutoUpdate = false
@@ -62,11 +82,10 @@ export const soil = { value: false }
 export const daylight = { value: false }
 export const weather: { value: Weather } = { value: 'sunny' }
 export const camera = new T.PerspectiveCamera(36, 1, 0.05, 300)
-// Phones draw play straight to the screen, so the screen itself has to smooth the edges, which
-// costs their graphics chips little. A weak one keeps its speed instead. Computers get smooth
-// edges in lens.ts.
+// Phones and simple computers draw play straight to the screen, so the screen itself has to smooth
+// the edges, which costs their graphics chips little. Other computers get smooth edges in lens.ts.
 export const renderer = new T.WebGLRenderer({
-  antialias: mobileGpu && !weakPhone,
+  antialias: mobileGpu || limited,
   powerPreference: mobileGpu ? 'default' : 'high-performance',
 })
 // Reading shader logs forces the driver to finish compiling on the spot. Ask with ?debug.

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { flat as pixel, has, planes, readBytes, readImage, readJson } from './looks'
-import { mobileGpu, renderer, weakPhone } from './stage'
+import { mobileGpu, renderer } from './stage'
 import { stadiumUniforms } from './stadiumAtmosphere'
 
 // Everything solid at the outdoor grounds goes through one builder and one
@@ -50,14 +50,14 @@ export const outlineGlsl = `
  * The colour is written as it is. The canvas keeps its own alpha, or the page would show through.
  * Asked for when a material is made: stage.ts and this file need each other while they load.
  */
-export const softCutout = (): T.MaterialParameters => weakPhone ? {} : {
+export const softCutout = (): T.MaterialParameters => ({
   alphaToCoverage: true,
   blending: T.CustomBlending,
   blendSrc: T.OneFactor,
   blendDst: T.ZeroFactor,
   blendSrcAlpha: T.ZeroFactor,
   blendDstAlpha: T.OneFactor,
-}
+})
 
 /** Slices of the surface array, in the order tools/art/build-world.py stacks them. */
 export const Layer = {

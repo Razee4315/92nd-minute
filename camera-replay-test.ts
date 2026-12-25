@@ -4,6 +4,7 @@ import { Vector3 as V } from 'three'
 import { castDead, deadShot, type DeadCause } from './src/deadBall'
 import { chargeSeconds, Match, neutral } from './src/match'
 import { foulCues, foulShot } from './src/foulScene'
+import { goalCut } from './src/moments'
 import { R, slideDuration } from './src/play'
 import { createEmptyFrame, interpolateFrame, type Frame } from './src/replayMotion'
 import {
@@ -419,7 +420,8 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
 
   for (const [label, w, h] of viewports) {
     const aspect = w / h
-    for (const angle of angles) {
+    // Once with the stadium's stands close behind, once at the open ground.
+    for (const [angle, open] of angles.flatMap((a) => [[a, false], [a, true]] as const)) {
       for (const [bx, by, bz] of testPoints) {
         const m = new Match()
         m.phase = 'play'
@@ -429,15 +431,15 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
         f.owner = -1
         f.ball.set(bx, by, bz)
         f.runners[m.control].at.set(T.MathUtils.clamp(bx - 3, 2, 103), 0, T.MathUtils.clamp(bz, -32, 32))
-        const out = updateCameraRig(rig, makeInput(m, f, { angle, aspect, phase: 'play', live: true }))
+        const out = updateCameraRig(rig, makeInput(m, f, { angle, aspect, open, small: h < 480, phase: 'play', live: true }))
 
         // Stadium bowl clearance: never clip Tier 1/2 overhangs (z=54..72) or roof lip (y=40).
         assert.ok(
-          out.eye.z <= 52.35,
+          out.eye.z <= (open ? 60.15 : 52.35),
           `${label}/${angle} at (${bx},${by},${bz}) clipped near stands: eye.z=${out.eye.z}`,
         )
         assert.ok(
-          out.eye.y <= 37.0,
+          open || out.eye.y <= 37.0,
           `${label}/${angle} at (${bx},${by},${bz}) clipped stadium roof: eye.y=${out.eye.y}`,
         )
         // Sightline ray from eye to focus must clear perimeter boards (z=40.6, y=1.06) and lower wall (z=44, y=2.1).
@@ -464,8 +466,8 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
 
   // The ground looks as big as it is: a wide screen shows as much of it as a television picture does,
   // and as much near the stand as in the middle, where the gantry has no room to move back.
-  for (const [angle, least, most] of [['Close', 26, 36], ['Broadcast', 38, 48], ['Wide', 46, 60]] as const)
-    for (const z of [-20, 0, 12, 24]) {
+  for (const [angle, least, most] of [['Close', 26, 36], ['Broadcast', 36, 46], ['Wide', 46, 60]] as const)
+    for (const [z, open] of [[-20, false], [0, false], [12, false], [24, false], [-20, true], [0, true], [12, true], [24, true]] as const) {
       const m = new Match()
       m.phase = 'play'
       const f = createEmptyFrame(22)
@@ -473,11 +475,18 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
       f.owner = -1
       f.ball.set(52.5, R, z)
       f.runners[m.control].at.set(52.5, 0, z)
-      const out = updateCameraRig(createCameraRig(), makeInput(m, f, { angle, aspect: 16 / 9, phase: 'play', live: true }))
+      const out = updateCameraRig(createCameraRig(), makeInput(m, f, { angle, aspect: 16 / 9, open, phase: 'play', live: true }))
       const a = projectPoint(out.eye, out.focus, out.fov, 16 / 9, out.near, new V(47.5, R, z))
       const b = projectPoint(out.eye, out.focus, out.fov, 16 / 9, out.near, new V(57.5, R, z))
       const metres = 20 / Math.abs(b.x - a.x)
       assert.ok(metres > least && metres < most, `${angle} shows ${metres.toFixed(1)} m across at z=${z}`)
+      // A long lens: a man fifteen metres nearer than the ball is not much more than twice one at the far line.
+      if (angle !== 'Broadcast' || z !== 0) continue
+      const tall = (at: number) => {
+        const [feet, crown] = [0, 1.8].map((y) => projectPoint(out.eye, out.focus, out.fov, 16 / 9, out.near, new V(52.5, y, at)).y)
+        return crown - feet
+      }
+      assert.ok(tall(15) / tall(-30) < 2.3, `Near men are ${(tall(15) / tall(-30)).toFixed(2)} times the size of far ones`)
     }
 
   // Penalty framing: both penalty taker AND goalkeeper must fit inside screen on desktop AND portrait phone!
@@ -870,8 +879,9 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
         assert.equal(updateCameraRig(createCameraRig(), makeInput(m, f, { reducedMotion: true, phase: 'play', dead })).mode, 'Broadcast')
       }
 
-  // 5f. A throw-in is reached without a cut: the gantry has glided to its place by the time it is set
-  {
+  // 5f. A throw-in is reached without a cut: the gantry has glided to its place by the time it is set.
+  // Unless the taker cannot be there in time: then it stays where it is and cuts, so nobody sees him put there.
+  for (const late of [false, true]) {
     const m = new Match()
     const dead = castDead({
       players: m.players, referee: m.referee, kind: 'Throw-in', team: 0, x: 60, z: 34, reason: '', taker: 2, cause: 'side', by: 16, other: -1, from: 5, dir: 1, seed: 2, heat: 0,
@@ -879,6 +889,7 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
     const rig = createCameraRig()
     const f = createEmptyFrame(22)
     f.owner = -1
+    f.runners[2].at.set(late ? 40 : 57, 0, 33)
     let last = new V()
     for (dead.age = 0; dead.age < dead.length; dead.age += 1 / 60) {
       f.time = 5 + dead.age
@@ -891,7 +902,11 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
     f.owner = 2
     f.ball.set(60, 2, 34)
     const set = updateCameraRig(rig, makeInput(m, f, { phase: 'restart', restart: 'Throw-in', ownerTeamDir: 1 }))
-    assert.ok(set.eye.distanceTo(last) < 0.6, `Restart cut by ${set.eye.distanceTo(last).toFixed(2)} m`)
+    if (late) assert.ok(set.eye.distanceTo(last) > 5, `Glided ${set.eye.distanceTo(last).toFixed(2)} m short of a taker who is not there`)
+    else assert.ok(set.eye.distanceTo(last) < 0.6, `Restart cut by ${set.eye.distanceTo(last).toFixed(2)} m`)
+    // He is a man in this picture, at least a sixth of its height, and in the near half of it.
+    const [feet, crown] = [0, 1.8].map((y) => projectPoint(set.eye, set.focus, set.fov, 16 / 9, set.near, new V(60, y, 34)).y)
+    assert.ok(crown - feet > 0.34 && feet > -0.95, `The thrower takes ${((crown - feet) / 2).toFixed(2)} of the picture`)
     assert.equal(set.fade, 1)
   }
 
@@ -909,7 +924,10 @@ function projectPoint(eye: V, focus: V, fov: number, aspect: number, near: numbe
         f.runners[11].at.set(52.5 + side * 50, 0, -1)
         f.runners[11].height = 1
         let seen = ''
-        for (let t = 0.57; t < goalSceneLength(version); t += 1 / 60) {
+        // The net, the beaten keeper and the stand come first.
+        f.goal = goalCut - 0.05
+        assert.equal(updateCameraRig(createCameraRig(), makeInput(m, f, { phase: 'goal', aspect, celebrationRun: run, goalVersion: version })).mode, 'Broadcast')
+        for (let t = goalCut + 0.01; t < goalSceneLength(version); t += 1 / 60) {
           f.time = 60 + t
           f.goal = t
           f.runners[9].at.copy(run).multiplyScalar(6.2 * Math.min(t, 2.6)).add(new V(52.5 + side * 42, 0, 2))
