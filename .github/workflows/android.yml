@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: Universal APK or simulation tests only
+        description: Universal APK, mixed match study, or short match study
         type: choice
-        options: [universal, simulation]
+        options: [universal, simulation, quick]
         default: universal
       checks:
         description: Also run the complete gameplay regression suite
@@ -149,7 +149,7 @@ jobs:
 
   simulation:
     name: Full match and quick-match regression tests (${{ matrix.shape }})
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'simulation'
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'simulation' || inputs.package == 'quick')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -159,12 +159,15 @@ jobs:
           - shape: 4-4-2
             seeds: '94,97'
             additional: '701,708'
+            start: 810
           - shape: 3-5-2
             seeds: '92,95'
             additional: '703,706'
+            start: 820
           - shape: 4-3-3
             seeds: '93,96'
             additional: '702,710'
+            start: 830
     steps:
       - uses: actions/checkout@v7
         with:
@@ -176,8 +179,10 @@ jobs:
       - run: npm ci
       - run: node_modules/.bin/tsc --noEmit
       - name: Test both halves on the reference fixtures
+        if: inputs.package == 'simulation'
         run: node_modules/.bin/tsx tools/season-study.ts "${{ matrix.seeds }}" 90 endurance src evidence/reference
       - name: Test other fixtures at display cadence
+        if: inputs.package == 'simulation'
         env:
           SHAPE: ${{ matrix.shape }}
         run: |
@@ -185,6 +190,17 @@ jobs:
           for minutes in 2 4 6 10; do
             node_modules/.bin/tsx tools/season-study.ts "${{ matrix.seeds }},${{ matrix.additional }}" "$minutes" 30 src "evidence/quick-$minutes"
           done
+      - name: Compare short matches across formations and frame rates
+        if: inputs.package == 'quick'
+        env:
+          SHAPE: ${{ matrix.shape }}
+          FIRST: ${{ matrix.start }}
+        run: |
+          seeds=$(seq -s, "$FIRST" "$((FIRST + 9))")
+          for minutes in 2 4 6 10; do
+            node --import tsx tools/season-study.ts "$seeds" "$minutes" 30 src "evidence/quick-$minutes"
+          done
+          SOIL=1 node --import tsx tools/season-study.ts "$seeds" 2 60 src evidence/soil-2
       - if: always()
         uses: actions/upload-artifact@v7
         with:
