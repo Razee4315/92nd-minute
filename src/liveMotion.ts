@@ -444,7 +444,7 @@ const hands: HandShape = { fist: [], spread: [], grip: [], point: [], flat: [], 
 const defaultGk: GoalkeepingPose = { dive: 0, height: 1 }
 const kickOut = createKickKinematics()
 const header = createHeaderKinematics()
-const getting: Rising = { hips: 0, ahead: 0, bow: 0, tip: 0, front: 0, back: 0, backOut: 0, backUp: 0, hand: 0 }
+const getting: Rising = { hips: 0, ahead: 0, bow: 0, tip: 0, front: 0, back: 0, backOut: 0, backUp: 0, knee: 0, kneeOut: 0, hand: 0 }
 const cheer: Cheer = { time: 0, weight: 0, style: 0, star: false, near: 9, slide: 0, jump: 0, running: 0 }
 const mix = T.MathUtils.lerp
 const cap = T.MathUtils.clamp
@@ -2127,7 +2127,7 @@ export function animateLive(
       // On his way again the back leg comes through first and the front one pushes.
       const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
       const at = near ? backDown : frontDown
-      const sweep = smooth((upAt - 0.27) / 0.09)
+      const sweep = smooth((upAt - 0.26) / 0.08)
       if (near) turned(mix(0.3, 0.95, sweep), heading + side * mix(-0.9, 0.06, sweep), q, side * 1.25 * (1 - sweep))
       else turned(-0.5 * (1 - smooth((upAt - 0.02) / 0.08)), heading + side * 0.14, q)
       if (!s.risenOn[mark] || jumped) {
@@ -2143,8 +2143,11 @@ export function animateLive(
       boot.lerp(goal, w)
       qBoot.slerp(qAux, w)
       if (near) {
-        aux.copy(dir).addScaledVector(left, side * mix(1.6, 0.16, smooth((upAt - 0.12) / 0.2)))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.3) / 0.09)))
+        // The knee stays on the turf out beside him while the shin turns under him about it.
+        aux.copy(live.at).addScaledVector(dir, getting.knee * scale).addScaledVector(left, side * getting.kneeOut * scale).addScaledVector(up, 0.1 * scale)
+          .sub(aux2.copy(body.pos(leg[j])).add(goal).multiplyScalar(0.5)).normalize()
+          .lerp(aux2.copy(dir).addScaledVector(left, side * 0.16), smooth((upAt - 0.3) / 0.08))
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.16) / 0.07)))
         kneeFloor = 0.1
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
