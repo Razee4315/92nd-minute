@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
 import { choose } from './choose.mjs'
@@ -10,10 +11,16 @@ const browser = await chromium.launch({
   args: [...gpu, '--enable-precise-memory-info'],
 })
 try {
+  const desktop = process.env.PROFILE_SCREEN === 'desktop'
+  const w = Number(process.env.WIDTH ?? (desktop ? 1366 : 844))
+  const h = Number(process.env.HEIGHT ?? (desktop ? 768 : 390))
+  const deviceScaleFactor = Number(process.env.DPR ?? (desktop ? 1 : 2))
+  const weather = process.env.MATCH_WEATHER ?? 'sunny'
   const p = await browser.newPage({
-    viewport: {width: 844, height: 390}, hasTouch: true, deviceScaleFactor: 2,
-    reducedMotion: 'reduce',
+    viewport: {width: w, height: h}, hasTouch: !desktop, deviceScaleFactor,
+    reducedMotion: desktop ? 'no-preference' : 'reduce',
   })
+  p.setDefaultTimeout(120000)
   const errors = []
   p.on('pageerror', e => errors.push(e.message))
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0,400)) })
@@ -21,21 +28,25 @@ try {
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()) + '\nwindow.getFixture=()=>m;\n' })
   })
-  await p.addInitScript(() => {
-    localStorage.setItem('92.quality','0')
-    localStorage.setItem('92.sound','off')
-  })
+  const sound=process.env.MATCH_AUDIO==='1'
+  await p.addInitScript(([sound,initial]) => {
+    performance.setResourceTimingBufferSize(3000)
+    localStorage.setItem('92.quality',initial)
+    localStorage.setItem('92.sound',sound?'on':'off')
+  },[sound,process.env.MENU_QUALITY??'-1'])
+  const start=Date.now()
   await p.goto(process.env.MATCH_URL ?? 'http://localhost:4339/')
   await p.locator('#playMatch').click()
   const ground = process.env.MATCH_GROUND ?? 'night'
   await choose(p, 'ground', ground)
-  await choose(p, 'weather', process.env.MATCH_WEATHER ?? 'sunny')
+  await choose(p, 'weather', weather)
   await choose(p, 'duration', '2')
   await p.locator('#next').click()
   await p.locator('#start').click()
-  await p.locator('#pause').waitFor({timeout: 60000})
+  await p.locator('#pause').waitFor()
   await p.evaluate(() => { getFixture().auto = true })
-  await p.waitForFunction(() => getFixture().phase === 'play', null, {timeout:60000})
+  await p.waitForFunction(() => getFixture().phase === 'play')
+  const readySeconds=(Date.now()-start)/1000
   const seconds = Number(process.env.SAMPLE_SECONDS ?? 15)
   assert.ok(Number.isFinite(seconds) && seconds >= 1)
   // Script time tells the processor's share from the graphics chip's.
@@ -58,7 +69,10 @@ try {
     }
     const scriptBefore = await script()
     const sample = await p.evaluate(async seconds => {
-      const { renderer } = await import('/src/stage.ts')
+      const { renderer, modestGpu, mobileGpu, autoQuality } = await import('/src/stage.ts')
+      const gl=renderer.getContext()
+      const infoExt=gl.getExtension('WEBGL_debug_renderer_info')
+      const adapter = infoExt && gl.getParameter(infoExt.UNMASKED_RENDERER_WEBGL)
       const info = renderer.info
       const data = []
       const start = performance.now()
@@ -87,6 +101,9 @@ try {
       data.sort((a,b)=>a-b)
       const percentile = f => +data[Math.floor(f * (data.length - 1))].toFixed(1)
       return {
+        adapter, modestGpu, mobileGpu, auto: autoQuality(),
+        lighting:performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname)
+          .filter(path=>/\/looks\/(hd|phone)\/light\/.*webp/.test(path)),
         frames: data.length, fps: +(data.length*1000/(prev-start)).toFixed(1),
         medianMs: percentile(0.5), p95Ms: percentile(0.95), p99Ms: percentile(0.99),
         over100ms: data.filter(t=>t>100).length,
@@ -97,7 +114,11 @@ try {
       }
     }, seconds)
     sample.scriptMs = +(((await script()) - scriptBefore) * 1000 / sample.frames).toFixed(2)
-    console.log(JSON.stringify({ground,tier,seconds,...sample}))
+    console.log(JSON.stringify({ground,weather,tier,seconds,w,h,deviceScaleFactor,sound,readySeconds,...sample}))
+    if(process.env.FRAME_SNAP && process.env.REVIEW_DIR) {
+      mkdirSync(process.env.REVIEW_DIR,{recursive:true})
+      await p.screenshot({path:process.env.REVIEW_DIR+'/'+ground+'-'+weather+'-'+tier+'.jpg',quality:94})
+    }
     if (process.env.PROFILE) {
       // Where the processor's time goes: each function's own share, in microseconds a frame.
       const { profile } = await cdp.send('Profiler.stop')

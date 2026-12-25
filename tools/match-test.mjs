@@ -39,7 +39,7 @@ try {
   const snap = async (n) => {
     if (process.env.REVIEW) await p.screenshot({ path: '.capture/' + n + '.png' })
   }
-  await p.goto(process.env.MATCH_URL ?? 'http://localhost:4339/', { waitUntil: 'networkidle' })
+  await p.goto(process.env.MATCH_URL ?? 'http://localhost:4339/', { waitUntil: 'networkidle', timeout:120000 })
   await p.waitForFunction(() => window.getFixture)
   await p.waitForTimeout(680)
   await snap('menu')
@@ -270,6 +270,14 @@ try {
   await finger.down(pass.x + pass.width / 2, pass.y + pass.height / 2)
   await finger.move(pass.x + pass.width / 2 + 28, pass.y + pass.height / 2 - 63)
   await p.waitForFunction(() => document.querySelector('#strength small').textContent.startsWith('MANUAL PASS'))
+    .catch(async error=>{
+      console.error('Manual touch pass',await p.evaluate(()=>{
+        const m=getFixture(), b=document.getElementById('pass')
+        return {phase:m.phase,owner:m.owner,controlled:m.control,button:b.className,
+          label:document.querySelector('#strength small').textContent,progress:m.stats[0]}
+      }))
+      throw error
+    })
   await finger.up()
   const flight = await p.evaluate(() => getFixture().pending.velocity.toArray())
   assert.ok(flight[0] > 0 && flight[2] < -1.5 * flight[0], 'Pass follows the thumb off the button')

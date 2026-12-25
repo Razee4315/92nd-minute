@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { wordmark } from './brand'
+import { paintStore, storeName } from './storeBoards'
 import { teams } from './clubs'
 import { crest } from './crests'
 import { backdrop } from './karakoram'
@@ -432,8 +433,9 @@ const boardLong = 16
  * the vector art once, well before any change of score or fixture. */
 function boardArt() {
   const width = mobileGpu || modestGpu ? 1024 : 2048
-  const { ctx: c, tex } = canvas(width, width / 2)
+  const { ctx: c, tex } = canvas(width, 9 * width / 16)
   tex.name = 'Night boards'
+  tex.userData.advertiser = storeName
   tex.flipY = false
   const k = c.canvas.width / 2048
   const palette = ['#56c2e0', '#f2b82e', '#e23b2e', '#3e9c5c', '#7a4fa3', '#3f86c4']
@@ -517,6 +519,10 @@ function boardArt() {
       if (badges[i]) c.drawImage(badges[i], 42, 9, 100, 110)
       c.restore()
     })
+    c.save()
+    c.translate(0, 1024)
+    paintStore(c)
+    c.restore()
     tex.needsUpdate = true
   }
   draw()
@@ -545,9 +551,11 @@ function buildBoards(parent: T.Object3D) {
   const board = (x0: number, z0: number, x1: number, z1: number) => {
     const i = pos.length / 3, long = Math.hypot(x1 - x0, z1 - z0)
     pos.push(x0, 0.03, z0, x1, 0.03, z1, x1, 0.98, z1, x0, 0.98, z0)
-    uv.push(run, 0, run + long / boardLong, 0, run + long / boardLong, 1, run, 1)
+    // Complete signs between the corners and either side of the tunnel.
+    const panels = Math.max(1, Math.round(long / boardLong))
+    uv.push(run, 0, run + panels, 0, run + panels, 1, run, 1)
     index.push(i, i + 1, i + 2, i, i + 2, i + 3)
-    run += long / boardLong
+    run += panels
   }
   // Left to right as seen from the pitch, with a gap for the players.
   board(-6.5, -40.7, 49.4, -40.7)
@@ -582,15 +590,16 @@ function buildBoards(parent: T.Object3D) {
         // names. The high-contrast goal band takes priority for either side.
         float turn = mod(ledScroll * 2., 4.);
         float panel = floor(turn);
-        float from = panel < .5 ? 0. : panel < 1.5 ? 2. + clubs.x : panel < 2.5 ? 0. : 2. + clubs.y;
-        float to = panel < .5 ? 2. + clubs.x : panel < 1.5 ? 0. : panel < 2.5 ? 2. + clubs.y : 0.;
+        float from = panel < .5 ? 8. : panel < 1.5 ? 2. + clubs.x : panel < 2.5 ? 0. : 2. + clubs.y;
+        float to = panel < .5 ? 2. + clubs.x : panel < 1.5 ? 0. : panel < 2.5 ? 2. + clubs.y : 8.;
         float wipe = smoothstep(.86, .96, fract(turn) - .04 * fract(vUv.x));
-        vec2 q = vec2(vUv.x + ledScroll * .5, (.968 - .936 * vUv.y) * .125);
-        vec3 c = texture2D(art, q + vec2(0., from * .125)).rgb;
-        if (wipe > .0) c = mix(c, texture2D(art, q + vec2(0., to * .125)).rgb, wipe);
+        float row = .968 - .936 * vUv.y;
+        float scroll = vUv.x + ledScroll * .5;
+        vec3 c = texture2D(art, vec2(from > 7.5 ? vUv.x : scroll, (row + from) / 9.)).rgb;
+        if (wipe > .0) c = mix(c, texture2D(art, vec2(to > 7.5 ? vUv.x : scroll, (row + to) / 9.)).rgb, wipe);
         // The goal band is a mask: background, triangles and letters.
         if (ledGoal > .05) {
-          float mask = texture2D(art, q + vec2(0., .125)).g;
+          float mask = texture2D(art, vec2(scroll, (row + 1.) / 9.)).g;
           vec3 party = mix(scoringPrimary * .42, mix(scoringSecondary, vec3(1., .98, .92), smoothstep(.4, .9, mask)), smoothstep(.05, .2, mask));
           c = mix(c, party, smoothstep(.05, .61, ledGoal));
         }

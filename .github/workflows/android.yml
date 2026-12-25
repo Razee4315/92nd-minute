@@ -106,8 +106,9 @@ jobs:
           expected = os.environ['EXPECTED_CERT'].strip().lower()
           if not re.fullmatch('[0-9a-f]{64}', expected):
               sys.exit('Expected certificate fingerprint missing or malformed')
-          # V3 and V3.1 can print signer SDK ranges as well as a signer number.
-          values = {s.lower() for s in re.findall(r'^Signer .*?certificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$', reports, re.M)}
+          # Depending on the build tools this can start with "Signer #1:"
+          # or "V3.0 Signer:". Never match the separate public-key digest.
+          values = {s.lower() for s in re.findall(r'^(?:V\d+\.\d+\s+)?Signer\b[^\r\n]*?\bcertificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$', reports, re.M)}
           if values != {expected}:
               sys.exit(f'Expected one pinned test certificate. Found {sorted(values)}')
           print('Signing identity verified')
@@ -141,6 +142,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run test:scoring
       - run: npm run test:passes
       - run: npm run build
       - run: npm run test:production

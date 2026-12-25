@@ -2,6 +2,7 @@ import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
 import { choose } from './choose.mjs'
 import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
 
 const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
@@ -17,6 +18,11 @@ try {
   })
   const el = (id) => page.locator('#' + id)
   const snap = async (name) => {
+    if (process.env.REVIEW_DIR) {
+      const dir = process.env.REVIEW_DIR + '/broadcast'
+      mkdirSync(dir,{recursive:true})
+      await page.screenshot({path:dir + '/' + name + '.jpg',quality:94})
+    }
     if (process.env.REVIEW) await page.screenshot({ path: '.capture/' + name + '.png' })
   }
   // Fixtures are injected in the test browser only.
@@ -84,8 +90,8 @@ try {
     await el('next').tap()
     await page.locator('[data-shape="3-5-2"]').tap()
     await page.waitForTimeout(400)
-    await checkVisible(['start', 'back', 'resetXI'])
     await snap('shape-' + width)
+    await checkVisible(['start', 'back', 'resetXI'])
     await el('back').tap()
     await el('back').tap()
   }
@@ -120,7 +126,8 @@ try {
   await el('skip').tap()
   await page.waitForFunction(() => fixture().phase === 'play')
   assert.equal(await el('scorebug').locator('span').first().textContent(), 'KPL')
-  await checkVisible(['pass', 'shoot', 'dash', 'lob', 'stick', 'pause'])
+  assert.equal(await el('dash').count(), 0)
+  await checkVisible(['pass', 'shoot', 'lob', 'stick', 'pause'])
   await el('pause').tap()
   await el('quit').tap()
   await el('leave').waitFor()
@@ -134,11 +141,11 @@ try {
   await page.locator('[data-shape="4-3-3"]').tap()
   await el('start').tap()
   await el('skip').tap()
-  await checkVisible(['pass', 'shoot', 'dash', 'lob', 'through', 'stick', 'pause'])
+  await checkVisible(['pass', 'shoot', 'lob', 'through', 'stick', 'pause'])
   await el('pass').tap()
   await page.waitForFunction(() => fixture().stats[0].completed === 1)
   await page.setViewportSize({ width: 844, height: 390 })
-  await checkVisible(['pass', 'shoot', 'dash', 'lob', 'through', 'stick', 'pause'])
+  await checkVisible(['pass', 'shoot', 'lob', 'through', 'stick', 'pause'])
   await snap('landscape')
   await page.evaluate(() => {
     const m = fixture()
@@ -241,6 +248,9 @@ try {
     if (!(await page.evaluate(() => reviewing()))) continue
     shown++
     assert.equal(await el('highlight').locator('small').textContent(), 'So close')
+    assert.equal(await el('reviewRate').textContent(), 'Auto')
+    assert.match(await el('replayCamTag').textContent(), /[0-9]×/)
+    assert.equal(await page.locator('.hlClub').isVisible(), false)
     await snap('so-close')
     await page.waitForFunction(() => !reviewing())
     assert.equal(await page.evaluate(() => fixture().restart), 'Goal kick')

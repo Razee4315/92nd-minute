@@ -1,31 +1,39 @@
-# Android test builds on GitHub
+# 92nd Minute · First Touch
 
-The [Android test APK workflow](.github/workflows/android.yml) runs on GitHub's Ubuntu runners. The computer used to edit or play the web game needs no Android SDK, NDK, Java installation or signing key.
+This is the **android/first-touch** test branch. First Touch runs offline and installs as `app.minute92.firsttouch`. The regular game and First Touch keep separate saves. Use Android 8.0 or newer with an up-to-date Android System WebView and hardware WebGL 2 support.
 
-## Get the game
+## Install the test build
 
-1. Open the [latest release](https://github.com/Razee4315/92nd-minute/releases/latest) and download the file ending in `android.apk`. `SHA256SUMS` lists its checksum.
-2. For a build of newer work, sign in to GitHub, open a successful [**Android test APK** run](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml) and extract **92nd-Minute-Android-universal** from **Artifacts**.
-3. Transfer the APK to the test phone and open it with Android's package installer. The package ID is `app.minute92.game`. Use Android 8.0 or newer with a current Android System WebView and hardware WebGL 2 support.
-4. Start **Play match** or **Valley league**. A match should work in airplane mode, including audio and replays. Rotate between the two landscape orientations to check the camera cutout and gesture bar.
+1. Sign in to GitHub and open [Android test APK runs for this branch](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml?query=branch%3Aandroid%2Ffirst-touch). Choose a run for the commit you want. Check **Build and verify signed test APK** and the separate **Play the signed APK on Android 15** result. Simulation-only runs produce no APK.
+2. Under **Artifacts**, download **92nd-Minute-FirstTouch-Android** and extract the ZIP. The artifact expires after 30 days. The ordinary Releases page carries a different build.
+3. Open `92nd-Minute-universal-test.apk` on the phone. If prompted, allow installation from the file manager you used, then turn that permission off again. The APK covers ARM64, ARMv7 and x86-64.
 
-The universal package includes 64-bit ARM, 32-bit ARM and x86-64. A smaller ARM64 build is available through the workflow's architecture option. These packages use a development key. The runner caches it to allow updates, but a cache eviction can produce a new key. Android rejects an update with a different key. Uninstalling the app erases saved seasons, records and settings.
+To check the download in PowerShell, run `Get-FileHash .\92nd-Minute-universal-test.apk -Algorithm SHA256` in the extracted folder. Compare the hash with the run summary or the included `SHA256SUMS`. If an update fails, check that the run is newer and on this branch. Uninstalling First Touch erases its saves and settings.
 
-## Build path
+## First match
 
-Pushing to `android/match-night` starts a universal test build. Once the workflow is on the default branch, **Actions → Android test APK → Run workflow** also supports a manual build. The workflow has read-only repository permissions and uploads a run artifact. It does not publish to Google Play or deploy the website.
+- Tap **Play match**, pick two clubs, then **Kick off**. Choose **Formation** first if you want to change the lineup.
+- Tap **Pass** to start play. Drag the stick gently to walk and push to the gold rim to sprint. Hold a direction through a short pass and watch the highlighted receiver meet the ball. Release and steer again to take over.
+- Hold **Shoot** and release in the green. Use **Pause → Replay last play → Inspect** to check the contact. Change the angle or step through the frames.
+- Try switching apps mid-match and returning. The game should wait for **Resume**. Check audio and touch response on the phone. For slow play, try **Pause → Settings → Picture → Graphics → Fast**.
 
-1. The runner sets up Node 24, Java 17 and Rust with Android targets, selects its preinstalled Android SDK and NDK, then runs the game tests and APK verifier tests.
-2. Tauri generates the Android project. [The preparation script](tools/android.mjs) copies the [activity](src-tauri/android/MainActivity.kt) and launcher artwork into the generated tree, sets landscape orientation, requests graphics acceleration and drops the network permission from packaged builds. Permanent changes belong in these source files, as the generated tree is disposable.
-3. [The packaging script](tools/android-apk.mjs) enables test signing only for that invocation. Vite builds the offline assets and Tauri bundles them with the native library.
-4. [The verifier](tools/verify-android.mjs) checks Android package identity, SDK levels, permissions, CPU architectures, native library alignment, ZIP alignment and APK signature. A separate check verifies the renderer recovery hook made it into the generated Wry client. GitHub uploads the APK and checksum after those checks pass.
+## Request a fresh build
 
-## Device checks
+The repository owner can start the [GitHub Actions workflow](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml) manually. Choose **Run workflow**, select **android/first-touch** and choose **universal**. If the form omits the gameplay checks option, use GitHub CLI to request those checks explicitly.
 
-- Press Back during play to pause. Inside the pause menu, Back goes up one screen and then returns to the match. From the main menu, Back hands control to Android.
-- Hold Sprint or Shoot and switch apps. Audio should stop and play should stay paused after returning. Resume and confirm no action is still held.
-- In Settings, swap the movement stick, change camera and adjust stadium volume. Reopen the app and check the saved preferences.
-- Finish a league match, close the game, then reopen Valley league. Verify that points were counted once. A completed fixture survives a restart. An unfinished fixture starts over.
-- Test **Free kicks** and **Counterattack** in airplane mode. Music and sound credits open inside the app. The data credit includes the project address.
+```sh
+gh workflow run android.yml --repo Razee4315/92nd-minute --ref android/first-touch -f package=universal -f checks=true
+```
 
-The production web smoke test emulates app-origin asset requests, safe areas, blocked storage, Back, pause and a lost WebGL context in Chrome. The universal build also runs a separate Android 15 emulator job on GitHub. It installs the exact artifact, checks the menus, starts a match, passes the ball and switches away and back. Screenshots and a log are attached to the run for seven days. A physical device is still needed to evaluate Android WebView performance, gestures and audio interruptions.
+GitHub handles Android compilation, signing and verification. The emulator job uses the uploaded APK. Its **FirstTouch-Android-evidence** artifact contains screenshots and logs when available and expires after seven days. Check installation, frame pacing and sound on real hardware too.
+
+## Play in a desktop browser
+
+Start from the [First Touch source](https://github.com/Razee4315/92nd-minute/tree/android/first-touch) using **Code → Download ZIP** or an existing branch checkout. With Node.js 24 installed, run these commands in the folder containing `package.json`. No Android SDK is needed.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open [the local game](http://localhost:4339/) in Chrome or Edge. Use the arrow keys to move, **S** to pass, **Shift** to sprint, **D** to charge and release a shot, **P** to pause and **R** for replay. Stop the server with **Ctrl+C**.

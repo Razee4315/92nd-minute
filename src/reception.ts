@@ -85,6 +85,7 @@ const tmp = new V(), near = new V(), hit = new V(), normal = new V(), tri = new 
 const velocity = new V(), rotation = new V()
 const supporting = new V(), pole = new V()
 const orientation = new Quaternion(), inverse = new Quaternion()
+const oldHip = new Quaternion(), oldAnkle = new Quaternion()
 function probe(body: Body, patch: Patch, ball: V) {
   const { vertices, triangles, world } = patch
   for (let i = 0; i < vertices.length; i++) {
@@ -110,11 +111,47 @@ function probe(body: Body, patch: Patch, ball: V) {
 
 /** An interception can arrive while the support leg is still in
  * mid-stride. Check its shin and shoe too, preserving the ankle roll. */
-export function clearReceivingLeg(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean, weight: number) {
+export function clearReceivingLeg(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean, weight: number,
+  previous?: { thigh: Quaternion; foot: Quaternion }, limit = 0) {
   const thigh = leg[j], foot = thigh + 2
   if (body.pos(foot).distanceToSquared(ball) > .58 ** 2) return false
   const patch = surface.boot[j]
   let adjusted = false
+  if (previous) {
+    // A last-instant interception can exhaust the ankle's turn budget.
+    // Correct the remaining distance about the hip, keeping the knee
+    // hinge intact and staying inside the same frame's angular bounds.
+    let gap = probe(body, patch, ball)
+    let room = .21
+    while (Math.abs(gap) > .002 && gap < (playing ? .22 : 0) && room > .001) {
+      const low = body.pos(foot).y < .155
+      if (low) normal.setY(0).normalize()
+      rotation.subVectors(hit, body.pos(thigh)).cross(normal)
+      const slope = rotation.length()
+      if (slope < .04) break
+      oldHip.copy(body.q[thigh])
+      oldAnkle.copy(body.q[foot])
+      orientation.copy(body.rot(foot))
+      const turn = clamp(gap / slope, -room, room)
+      body.turn(thigh, rotation.normalize(), turn)
+      body.q[thigh].rotateTowards(previous.thigh, Math.max(0, previous.thigh.angleTo(body.q[thigh]) - limit))
+      body.touch(thigh)
+      body.setWorld(foot, orientation)
+      body.q[foot].rotateTowards(previous.foot, Math.max(0, previous.foot.angleTo(body.q[foot]) - limit))
+      body.touch(foot)
+      const next = probe(body, patch, ball)
+      if (Math.abs(next) > Math.abs(gap) - .0005) {
+        body.q[thigh].copy(oldHip)
+        body.q[foot].copy(oldAnkle)
+        body.touch(thigh)
+        break
+      }
+      gap = next
+      room -= Math.max(.055, Math.abs(turn))
+      adjusted = true
+    }
+    return adjusted
+  }
   for (let i = 0; i < 3; i++) {
     const gap = probe(body, patch, ball)
     if (Math.abs(gap) < .002 || gap > (playing ? .105 : 0) || !Number.isFinite(gap)) break

@@ -425,7 +425,13 @@ function buildFullLengthShot(
     0.48,
   )
 
-  const lateralSigma = Math.max(cleanBox ? 1.72 : 2.25, distToGoal * Math.tan(angularSigma))
+  // A settled boot can pick out the corner. Previously range amplified
+  // the full angular penalty again, even with a clear sight of goal,
+  // and a two-metre minimum applied to close chances.
+  const settled = setPiece ? 0 : smooth((bodyAlign - 0.35) / 0.55) *
+    smooth((pressure - 0.9) / 2.1) * (1 - 0.45 * smooth((p.vel.length() - 4) / 3))
+  const scatter = setPiece ? angularSigma : angularSigma * (0.88 - 0.18 * settled)
+  const lateralSigma = Math.max(setPiece ? 2.25 : cleanBox ? 1.1 : 1.7, distToGoal * Math.tan(scatter))
   const aimNoise = bellNoise(seedA, seedB, seedC, 12.4)
 
   const composure = setPiece ? 0.84 : cleanBox ? 0.95 : cap(1 - (pressRad + offBalanceRad) * 3.2, 0.2, 0.92)
@@ -443,9 +449,10 @@ function buildFullLengthShot(
   const rushFactor = setPiece ? 0.24 : cap((4.1 - pressure) / 2.4, 0, 1.4) + offBalanceRad * 3.1
   const rangeFactor = smooth((distToGoal - 12.5) / 11.5)
 
-  const skyProb = cleanBox
+  const skyProb = (cleanBox
     ? 0.12
-    : cap(0.15 + 0.22 * rangeFactor + 0.18 * Math.min(1.2, rushFactor), 0.12, 0.52)
+    : cap(0.15 + 0.22 * rangeFactor + 0.18 * Math.min(1.2, rushFactor), 0.12, 0.52)) *
+    (1 - 0.32 * settled)
   let power: number
   if (elevRoll < skyProb) {
     power = cap(0.94 + hash01(seedA, seedB, seedC, 59.3) * 0.115, 0.94, 1.055)

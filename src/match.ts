@@ -1638,18 +1638,20 @@ export class Match {
       }
     }
     const pressPenalty = nearestOpp < 2.2 ? (2.2 - nearestOpp) * 0.22 : 0
+    // A header from the penalty spot is much easier to read than a
+    // strike from the same spot. At point-blank range that gap narrows.
     const typeBonus =
       shotType === 'header'
-        ? -0.45
+        ? -0.65 - 0.95 * smooth((dist - 6) / 5)
         : shotType === 'volley'
           ? -0.2
           : shotType === 'chip'
             ? -0.1
             : 0
     const logit =
-      -0.35 +
-      2.35 * goalAngle -
-      0.135 * dist -
+      -0.93 +
+      1.94 * goalAngle -
+      0.12 * dist -
       0.48 * Math.min(3, blockers) -
       pressPenalty +
       typeBonus
@@ -1747,7 +1749,7 @@ export class Match {
     const shape = shotProfile(style, power, range, this.distance(1 - p.team, keeper.pos.x),
       this.spin, p.pos.z, z, sweet(power), volley, this.aimY)
     const y = lineHeight(style, power, range, shape.height, this.aimY >= 0, volley)
-    const spread = 0.12 + this.shotError(p, style, power) * range
+    const spread = 0.12 + this.shotError(p, style, power, z) * range
     return { z, y, spread, style, tap, power }
   }
   release(shotStyle?: ShotStyle) {
@@ -1789,10 +1791,10 @@ export class Match {
     return this.shotGuide(this.pendingShotStyle).spread
   }
   /** Standard angular error in radians. A balanced player with time on the ball has almost none. */
-  private shotError(p: Footballer, style: ShotStyle, power: number) {
+  private shotError(p: Footballer, style: ShotStyle, power: number, targetZ = this.aim) {
     const gx = this.dir(p.team) > 0 ? 105 : 0
     const dx = gx - p.pos.x
-    const dz = this.aim - p.pos.z
+    const dz = targetZ - p.pos.z
     const len = Math.max(1, Math.hypot(dx, dz))
     const square = (p.face.x * dx + p.face.z * dz) / len
     const speed = p.vel.length()
@@ -1822,6 +1824,10 @@ export class Match {
     const roll = (salt: number) => wobble(this.time * 1.31 + salt, p.i + this.elapsed)
     aim.z += vary * roll(1.7)
     height = Math.max(0.12, height + vary * 0.7 * roll(4.9))
+    // The reticle already accounts for the player's balance and
+    // technique. Let an aimed finish graze or miss the actual frame
+    // without drawing it back onto the upright a second time.
+    if (p.team === 0 && !this.auto && (this.aimed || this.placed)) return height
     const wide = Math.abs(Math.abs(aim.z) - POST_Z)
     const high = Math.abs(height - CROSSBAR_Y)
     const chance = (roll(8.3) + 1) / 2
@@ -4955,18 +4961,28 @@ export class Match {
     const lift = b.v.y
     this.rollWithPlayer(old, h)
     b.v.y = lift
+    // A running touch can hit the frame before the next swing. Sweep
+    // from the actual previous centre, including the sideways boot
+    // correction which is intentionally excluded from rollWithPlayer.
+    const struckPost = resolveWoodworkCollision(b, _prevBallPos)
+    if (struckPost) {
+      this.lastImpactSpeed = b.v.length()
+      this.tickSounds.push('post')
+      this.postGrace = this.time + 0.55
+      this.cancelInput()
+    }
     // A touch that has run away belongs to whoever gets there first.
     // With nobody near enough to take it, it is still theirs to catch up with.
-    if (p.role && (near > 3.6 || (near > 2.3 && this.contested(p, 3.2)))) {
-      const spare = this.assistCandidate
+    if (struckPost || (p.role && (near > 3.6 || (near > 2.3 && this.contested(p, 3.2))))) {
       this.owner = -1
       this.played(p)
       this.kickerTeam = p.team
       this.target = -1
       this.intendedPass = this.shot = false
-      this.flight = 0.3
+      // Let the rebound separate from the boot before the same player
+      // can gather it. A teammate or defender can play it immediately.
+      this.flight = struckPost ? 0.12 : 0.3
       this.passSpot = null
-      this.assistCandidate = spare
       clearSpin(this.ballSpin)
     }
   }
@@ -5504,7 +5520,7 @@ export class Match {
         (!floored || (dist < 0.62 && p.y < 0.7 && ahead > 0.08 &&
           (Math.abs(actor.saveReach) < 0.45 || actor.recovery * riseSeconds(Math.abs(actor.saveReach)) > 0.22))) &&
         (met ??
-          (!pastKeeper &&
+          ((sweep || !pastKeeper) &&
             // A shot is saved where the gloves are, not a metre before it gets to them.
             (!this.shot || ahead <= shotPlane) &&
             saveDist < 0.66 + reaching * (0.56 + 0.13 * longShot) &&

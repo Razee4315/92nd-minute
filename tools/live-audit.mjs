@@ -1,0 +1,195 @@
+// A continuous game at real rendering speed. The only match input is to
+// let the engine play both teams. Never move a player, ball or clock here.
+import assert from 'node:assert/strict'
+import { writeFileSync, mkdirSync } from 'node:fs'
+import { chromium } from 'playwright-core'
+import { gpu } from './chrome.mjs'
+import { choose } from './choose.mjs'
+
+const folder = process.env.REVIEW_DIR
+if (folder) mkdirSync(folder,{recursive:true})
+const ground = process.env.MATCH_GROUND ?? 'skardu'
+const weather = process.env.MATCH_WEATHER ?? 'sunny'
+const duration = process.env.MINUTES ?? '2'
+const browser=await chromium.launch({channel:'chrome',args:[...gpu,'--enable-precise-memory-info']})
+const errors = []
+try {
+  const p = await browser.newPage({viewport:{width:1366,height:768}})
+  p.setDefaultTimeout(130000)
+  p.on('pageerror',e=>{errors.push(e.message); console.error(e.stack?.slice(0,600))})
+  p.on('console',m=>{
+    if(m.type()==='error'){errors.push(m.text().slice(0,400)); console.error(m.text().slice(0,400))}
+    if(m.text().startsWith('AUDIT '))console.log(m.text())
+  })
+  await p.route('**/src/matchGame.ts*',async route=>{
+    const response=await route.fetch()
+    const code=(await response.text()).replace(/if\s*\(frames\.at\(-1\) === s\)\s*pitch\.recordPoses\(s\)/,
+      'window.inspectSquad?.(m,s); if (frames.at(-1) === s) pitch.recordPoses(s)')
+    assert.ok(code.includes('window.inspectSquad'))
+    await route.fulfill({response,body:code+'\nwindow.fixture=()=>({m,review,summary,pitch});\n'})
+  })
+  await p.addInitScript(tier=>{
+    localStorage.setItem('92.quality',tier)
+    localStorage.setItem('92.sound','on')
+  },process.env.TIER??'-1')
+  const el=id=>p.locator('#'+id)
+  const shot = async label=>{
+    if (folder) await p.screenshot({path:folder+'/'+label+'.jpg',quality:94,timeout:12000})
+  }
+  await p.goto(process.env.MATCH_URL??'http://127.0.0.1:4339/',{waitUntil:'domcontentloaded'})
+  await el('playMatch').click()
+  for(const [id,value] of Object.entries({duration,ground,weather})) await choose(p,id,value)
+  await el('next').click()
+  await el('start').click()
+  await el('skip').waitFor()
+  await p.evaluate(async()=>{
+    const paths=performance.getEntriesByType('resource').map(x=>x.name)
+    const load=name=>import(paths.find(file=>file.includes('/src/'+name+'.ts'))??'/src/'+name+'.ts')
+    const {byNumber}=await load('arena')
+    const {camera,scene,renderer}=await load('stage')
+    const {crush}=await load('strike')
+    const {surfaceProbe}=await import('/tools/surface-probe.mjs')
+    const {m}=fixture()
+    m.auto=true
+    const data=window.results={version:1,variation:m.variation,events:[],players:{},steps:[],leaders:{},frames:0,screen:0,out:0,
+      visible:0,pairs:0,invalid:0,skeletons:0,skirts:0,over60:0,over90:0,teleports:[],phaseCounts:{},memory:[],bones:0}
+    const probes=new Map(), previous=new Map()
+    const place=camera.position.clone()
+    const pose=(r,f)=>r.fall>0?'down':r.slide>0?'slide':r.holding?'hold':r.recovery>=0?'recover'
+      :Math.abs(r.dive)>.04?'dive':r.header>0?'head':Math.abs(r.kicking)<.35?'kick':Math.abs(r.throwing)<.68?'throw'
+      :Math.abs(r.distribute)<.58?'delivery':r.claiming>-.4&&r.claiming<.4?r.claim:r.tackle?'tackle'
+      :r.stagger>.01?'stun':r.pace>4?'run':r.pace>.6?'walk':'idle'
+    const round=n=>Math.round(n*1000)/1000
+    const largest=(list,item,n)=>{
+      if(list.length===n && list[n-1].rate>=item.rate) return
+      list.push(item);list.sort((x,y)=>y.rate-x.rate);if(list.length>n)list.pop()
+    }
+    let nextClock=0
+    window.inspectSquad=(m,s)=>{
+      data.frames++
+      const phase=m.incident?'incident':m.dead?'dead':m.phase
+      data.phaseCounts[phase]=(data.phaseCounts[phase]??0)+1
+      if(s.time>=nextClock) {
+        nextClock=s.time+15
+        const memory=Math.round(performance.memory.usedJSHeapSize/1048576)
+        data.memory.push(memory)
+        console.log('AUDIT '+JSON.stringify({half:m.half,t:round(s.time),clock:round(m.clock),frames:data.frames,events:data.events.length,MB:memory}))
+      }
+      if(phase==='play') {
+        const pt=place.copy(s.ball).project(camera)
+        data.screen++
+        if(Math.max(Math.abs(pt.x),Math.abs(pt.y))>1 || Math.abs(pt.z)>1)data.out++
+      }
+      if(!Number.isFinite(s.time+s.ball.x+s.ball.y+s.ball.z+s.velocity.length()+s.spin.length())) data.invalid++
+      for(const r of s.runners) {
+        const a=byNumber.get(r.number)
+        if(!a?.group.visible)continue
+        const {bones}=a.pose
+        data.visible++
+        if(bones.length!==81)data.skeletons++
+        const state=pose(r,s)
+        const player=data.players[r.number]??={frames:0,here:{},head:a.headId(),worst:0}
+        player.frames++;player.here[state]=(player.here[state]??0)+1
+        let last=previous.get(r.number)
+        if(!last) {
+          last={quats:new Float64Array(4*bones.length),at:r.at.clone(),t:-5}
+          previous.set(r.number,last)
+        }
+        const dt=s.time-last.t, dist=last.at.distanceTo(r.at)
+        const near=dt>=.006 && dt<=.055 && last.phase===phase && last.frame===data.frames-1
+        if(near && phase==='play' && dist>1.25) data.teleports.push({shirt:r.number,at:s.time,state,dist})
+        const compare=near && dist<=1.25
+        const q=last.quats
+        let min=1, worst=-1
+        for(let j=0;j<bones.length;j++) {
+          const b=bones[j], u=b.quaternion
+          if(!Number.isFinite(u.x+u.y+u.z+u.w+b.position.x+b.position.y+b.position.z))data.invalid++
+          const k=j*4
+          if(compare){
+            const dot=Math.abs(u.x*q[k]+u.y*q[k+1]+u.z*q[k+2]+u.w*q[k+3])
+            if(dot<min){min=dot;worst=j}
+          }
+          q[k]=u.x;q[k+1]=u.y;q[k+2]=u.z;q[k+3]=u.w
+        }
+        data.bones+=bones.length
+        if(compare) {
+          data.pairs++
+          if(worst>=0) {
+            const angle=2*Math.acos(min)*180/Math.PI
+            const rate=angle/(60*dt)
+            player.worst=Math.max(player.worst,round(rate))
+            if(angle>60)data.over60++
+            if(angle>90)data.over90++
+            if(rate>12) {
+              const entry={rate:round(rate),angle:round(angle),joint:bones[worst].name,at:round(s.time),dt:round(dt),phase,shirt:r.number,previous:last.state,state,owner:s.owner,
+                speed:round(r.pace),k:round(r.kicking),claim:round(r.claiming),x:round(r.at.x),z:round(r.at.z),ball:round(r.at.distanceTo(s.ball))}
+              largest(data.steps,entry,60)
+              largest(data.leaders[state]??=[],entry,3)
+            }
+          }
+        }
+        last.at.copy(r.at);last.frame=data.frames;last.phase=phase;last.state=state;last.t=s.time
+      }
+      const c=s.cue
+      if(!c)return
+      const r=s.runners[c.by]
+      const event={at:round(s.time),half:m.half,kind:c.kind,name:c.name,player:c.player,index:c.by,number:r?.number,position:s.ball.toArray().map(round),speed:round(s.velocity.length())}
+      if(r && ['play','touch','shot','save'].includes(c.kind)){
+        const actor=byNumber.get(r.number)
+        if(actor?.group.visible){
+          if(!probes.has(r.number))probes.set(r.number,surfaceProbe(actor,r.number,scene))
+          const face=place.set(Math.sin(r.heading),0,Math.cos(r.heading))
+          const power=Math.max(.18,Math.min(1,s.velocity.length()/24))
+          const hit=probes.get(r.number)(s.ball,face,r.at,s.velocity,crush(Math.abs(r.kicking))*power)
+          event.gapMM=round(hit.gap*1000)
+          event.contact=hit.nearest
+          event.tick=round(r.kicking)
+          event.claim=round(r.claiming)
+          event.hold=r.holding
+          event.mode=pose(r,s)
+          event.xy=[r.at.x,r.at.z].map(round)
+        }
+      }
+      data.events.push(event)
+      if(c.kind==='shot'||c.kind==='goal'||Math.abs(event.gapMM)>25) console.log('AUDIT '+JSON.stringify(event))
+    }
+    window.auditSnapshot=()=>{
+      const {m}=fixture()
+      return {...data,stats:m.stats,score:m.scoreLog,phase:m.phase,half:m.half,elapsed:m.elapsed,clock:m.clock,contextLost:renderer.getContext().isContextLost()}
+    }
+  })
+  await el('skip').click()
+  await el('scorebug').waitFor()
+  const check=async label=>{
+    const data=await p.evaluate(()=>auditSnapshot())
+    if(folder)writeFileSync(folder+'/'+label+'.json',JSON.stringify({ground,weather,duration,...data},null,2))
+    console.log(label,data.phase,data.frames,data.pairs,data.bones,data.invalid,data.teleports.length,data.events.length,JSON.stringify(data.stats))
+    console.log('Largest',JSON.stringify(data.steps.slice(0,3)))
+    return data
+  }
+  await p.waitForFunction(()=>results.frames>120)
+  await shot('opening')
+  for(const half of ['interval','full']){
+    if(half==='full') {
+      await el('continue').click()
+      await el('summary').waitFor({state:'hidden'})
+      await p.waitForFunction(()=>fixture().m.half===2 && fixture().m.phase==='play')
+      await shot('second-half')
+    }
+    await p.waitForFunction(phase=>fixture().summary && fixture().m.phase===phase,half,{timeout:Math.max(220000,Number(duration)*76000)})
+    await shot(half)
+    const r=await check(half)
+    assert.equal(r.invalid,0)
+    assert.equal(r.skeletons,0)
+    assert.equal(r.contextLost,false)
+    assert.ok(r.pairs>2000 && Object.keys(r.players).length>=22)
+    assert.ok(r.events.length>2)
+    assert.equal(r.teleports.length,0)
+  }
+  await el('exit').click()
+  await el('playMatch').waitFor()
+  assert.deepEqual(errors,[])
+  console.log('Both halves and return to home passed.')
+} finally {
+  await browser.close()
+}

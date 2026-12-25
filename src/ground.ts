@@ -7,7 +7,8 @@ import { clubPeople } from './nightStadium'
 import { Crowd, localPeople } from './skarduCrowd'
 import { buildDust } from './skarduDust'
 import { air, bakeLight, dropLight, Kit, lightFiles, sunDirection, type Place } from './skarduKit'
-import { buildStand, skarduScreen } from './skarduStand'
+import { buildStand, skarduScreen, stand } from './skarduStand'
+import { addStoreBoards } from './storeBoards'
 import { buildScreens } from './stadiumDetails'
 import { buildSupporters } from './supporters'
 import { openNight, raiseRange } from './stadium'
@@ -265,6 +266,7 @@ function buildSkardu() {
   const far = new Crowd(92), near = new Crowd(1987)
   const { horse } = buildStand(kit, far)
   buildScreens(group, skarduScreen)
+  addStoreBoards(group, stand.wall)
   // Photographers behind the goals, stewards along the wall, ball boys and girls between them.
   for (const [x, z, who, tall] of touchline) far.staff(x, z, who, tall)
   bystanders.list = touchline.map(([x, z, , tall]) => [x, z, tall] as const)

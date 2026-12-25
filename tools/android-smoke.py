@@ -115,11 +115,18 @@ try:
     find("pass", 150)
     screenshot("02-match")
     tap("pass")
+    # Give WebView time to display the ball in flight and the receiving
+    # team before asking Android to send this activity to the background.
+    time.sleep(4)
+    find("pause match")
+    screenshot("02-after-pass")
     shell("input", "keyevent", "HOME")
     time.sleep(3)
     launch()
     find("resume")
     screenshot("03-paused")
+    # Keep the real pause menu in the test evidence even after resuming.
+    (out / "03-pause-menu.xml").write_bytes((out / "last-screen.xml").read_bytes())
     tap("resume")
     find("pause match")
     screenshot("04-resumed")
