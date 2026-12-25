@@ -5,7 +5,7 @@ import { wordmark } from './brand'
 import { terraceColumns } from './terrace'
 import { sweet } from './freekick'
 import { teams } from './clubs'
-import { identityForRosterSlot } from './rosterIdentities'
+import { clubReserves, identityForRosterSlot } from './rosterIdentities'
 import { crest } from './crests'
 import { fixture } from './fixture'
 import { lobby, backButton, grounds, leagueGround, menuTools, lobbyControls } from './lobby'
@@ -37,6 +37,11 @@ import { FrameBudget, FramePacer } from './frameBudget'
 import * as audio from './gameAudio'
 import * as commentary from './commentary'
 import { surfaceOf, type Weather } from './weather'
+import { choose } from './choice'
+import { deviceUsed, onDevice, useDevice } from './device'
+import { choices, moveFocus } from './focus'
+import { aimKeys, dressed, howToTake, keyBar, say, setPiece, toDive, toStart, type Moment } from './hints'
+import { segments } from './segments'
 import { guide, guideHtml } from './guide'
 import { Coach } from './coach'
 import { icon, touchKey } from './touchKeys'
@@ -50,6 +55,7 @@ const logo = '<div class="logo">' + wordmark + '</div>'
 main.innerHTML = `
 <header>${backButton}
  <div id="scorebug" hidden><b id="period">1H</b><time id="clock">00:00</time><em id="added" hidden></em><span>MAR</span><strong id="scoreline">0 – 0</strong><span>NOR</span></div>
+ <section id="coach" hidden role="status"><span></span><button id="coachOff" aria-label="Hide tips">${icon('M6 6l12 12M6 18L18 6')}</button></section>
  <nav>${menuTools}
  <button id="view" aria-label="Change camera" hidden>${icon('M3 6h12v12H3zM15 10l6-3v10l-6-3Z')}</button>
  <button id="audio" aria-label="Toggle sound"></button>
@@ -59,14 +65,13 @@ ${lobby}
 <div id="onPitch" hidden>
  <span id="carrierName"></span>
  <section id="notice" hidden><i id="keeperClock" hidden></i><b></b><span></span></section>
- <section id="coach" hidden role="status"><span></span><button id="coachOff">Hide tips</button></section>
  <div id="subToast" hidden role="status" aria-live="polite"></div>
  <div id="marker"><svg viewBox="-2 -2 28 28"><path d="M12 1l3.3 7.1L23 9l-5.7 5.4 1.5 7.6L12 18.2 5.2 22l1.5-7.6L1 9l7.7-.9Z"/></svg></div><div id="bull" hidden>${icon('M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 2v6M12 16v6M2 12h6M16 12h6')}</div>
  <div id="strength" hidden><small></small><div class="meter"><i id="power"></i><em></em><b id="needle"></b></div></div>
  <section id="flightControls" hidden aria-label="Set piece">
   <label><span>Height</span><input type="range" id="lift" min="0" max="60" step="0.1" aria-label="Launch angle in degrees"><output id="degrees" for="lift"></output></label>
   <label><span>Speed</span><input type="range" id="pace" min="8" max="125" step="1" aria-label="Speed in kilometres per hour"><output id="kmh" for="pace"></output></label>
-  <small><span><kbd>←↑↓→</kbd> Target</span><span><kbd>J</kbd><kbd>L</kbd> Bend</span><span><kbd>−</kbd><kbd>+</kbd> Speed</span></small>
+  <small></small>
  </section>
  <div id="hud">
   <div id="whoWrap"><div id="tacticBadge" hidden></div><div id="who"><b></b><span></span><i></i></div></div>
@@ -96,13 +101,13 @@ ${lobby}
   <button id="skip">Skip</button>
 </div>
 <section id="summary" hidden>
- <img id="cupPhoto" src="./ui/trophy.webp" alt="" width="500" height="620" loading="lazy" decoding="async">
  <div id="resultCard"><h2></h2><div class="fixture"></div>
  <p id="leagueResult" hidden></p><div id="scorers"></div><div id="motm" hidden></div></div>
  <div id="report"></div>
  <div id="resultActions">
- <button id="halfTeam">Manage team</button>
- <div class="matchActions"><button class="gold" id="continue"></button><button id="again">Watch last goal</button><button id="exit">Main menu</button></div>
+ <button class="gold" id="continue"></button>
+ <div class="matchActions"><button id="halfTeam">Team</button><button id="halfSettings">Settings</button><button id="again">Watch last goal</button><button id="exit"></button></div>
+ <p class="steerHint" aria-hidden="true"></p>
  </div>
 </section>
 <p id="caption" hidden></p>
@@ -112,39 +117,42 @@ ${lobby}
 <div class="menuBody">
 <section id="pauseList" hidden>
  <div id="pauseStats"></div>
- <button id="manage">${icon('M8 4l4 2 4-2 5 4-3 4-2-1v9H8v-9l-2 1-3-4z')}<span><b>Team</b><small>Substitutes and formation</small></span></button>
- <button id="recent" hidden>${icon('M4 12a8 8 0 1 0 3-6.2M4 4v5h5M11 9l4 3-4 3z')}<span><b>Replay last play</b><small>Slow it down and look again</small></span></button>
+ <button id="manage">${icon('M8 4l4 2 4-2 5 4-3 4-2-1v9H8v-9l-2 1-3-4z')}<span><b>Team</b><small></small></span></button>
+ <button id="recent">${icon('M4 12a8 8 0 1 0 3-6.2M4 4v5h5M11 9l4 3-4 3z')}<span><b>Replay last play</b><small></small></span></button>
  <button id="toGuide">${icon('M9.5 9a2.6 2.6 0 1 1 3.6 2.4c-.8.4-1.1 1-1.1 2M12 17h.1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0')}<span><b>How to play</b><small>Every button, explained</small></span></button>
- <button id="toSettings">${icon('M4 7h9m5 0h2M4 17h2m5 0h9M13 4v6M9 14v6')}<span><b>Settings</b><small>Sound, camera, graphics and controls</small></span></button>
+ <button id="toSettings">${icon('M4 7h9m5 0h2M4 17h2m5 0h9M13 4v6M9 14v6')}<span><b>Settings</b><small>Sound, controls and picture</small></span></button>
 </section>
 <section id="leave" hidden><p id="leaveNote"></p></section>
 <section id="teamSheet" hidden>
- <label>Formation<select id="shape"><option>4-3-3</option><option>4-4-2</option><option>3-5-2</option></select></label>
- <label>Tactics<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High press</option></select></label>
+ <div class="row">Formation<select id="shape"><option>4-3-3</option><option>4-4-2</option><option>3-5-2</option></select></div>
+ <div class="row">Tactics<select id="mentality"><option value="counter">Counter</option><option value="balanced" selected>Balanced</option><option value="press">High press</option></select></div>
  <div id="lineup"></div>
- <div id="playerDetails" aria-live="polite"></div>
- <label>Coming on<select id="reserve"></select></label>
- <button id="replace" class="gold"></button>
- <p id="changes" aria-live="polite"></p>
+ <div id="substitute">
+  <div id="playerDetails" aria-live="polite"></div>
+  <div class="row">Coming on<select id="reserve" hidden></select><button id="reserveName"><span></span>${icon('M6 9l6 6 6-6')}</button></div>
+  <button id="replace" class="gold"></button>
+  <p id="changes" aria-live="polite"></p>
+ </div>
 </section>
 ${guideHtml}
 <div id="options" hidden>
-<h3>Picture</h3>
-<label>Camera<select id="angle"><option>Broadcast</option><option>Close</option><option>Wide</option></select></label>
-<label>Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Performance</option></select></label>
-<label>Lightning flashes<input id="lightning" type="checkbox"></label>
-<h3>Controls</h3>
-<label>Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></label>
-<label>Tips while playing<input id="tips" type="checkbox"></label>
-<h3>Sound</h3>
-<label>Stadium volume<input id="mix" type="range" min="0" max="100" value="80"></label>
+<section><h3>Sound</h3>
+<label>Stadium<input id="mix" type="range" min="0" max="100" value="80"></label>
 <label>Commentary<input id="commentary" type="checkbox"></label>
 <label>Commentary volume<input id="commentaryMix" type="range" min="0" max="100" step="5"></label>
-<label>Commentary captions<input id="captions" type="checkbox"></label>
-<h3>Credits</h3>
+<label>Commentary in words<input id="captions" type="checkbox"></label></section>
+<section><h3>Controls</h3>
+<div class="row" id="stickRow">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></div>
+<label>Tips while playing<input id="tips" type="checkbox"></label></section>
+<section><h3>Picture</h3>
+<div class="row">Camera<select id="angle"><option>Close</option><option selected>Broadcast</option><option>Wide</option></select></div>
+<div class="row">Graphics<select id="quality"><option value="-1">Auto</option><option value="2">High</option><option value="1">Balanced</option><option value="0">Fast</option></select></div>
+<label>Lightning flashes<input id="lightning" type="checkbox"></label></section>
+<section><h3>Credits</h3>
 <a href="https://github.com/hudl/open-data" target="_blank" rel="noopener">Match data <img src="./statsbomb.png" alt="StatsBomb" width="132" height="28"></a>
-<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound</a></div></div>
-<div class="menuFoot"><button id="quit" hidden>${icon('M14 4H5v16h9M10 12h11m-4-4 4 4-4 4')}Leave match</button><button class="gold" id="resume">Resume</button></div></dialog>`
+<a href="./music/CREDITS.txt" target="_blank" rel="noopener">Music</a><a href="./audio/CREDITS.txt" target="_blank" rel="noopener">Match sound</a></section></div></div>
+<div class="menuFoot"><button id="quit" hidden>${icon('M14 4H5v16h9M10 12h11m-4-4 4 4-4 4')}Leave match</button><button class="gold" id="resume">Resume</button></div>
+<p class="steerHint" aria-hidden="true"></p></dialog>`
 
 const setup = fixture(main)
 const flight = aimControls(main)
@@ -232,6 +240,8 @@ const replayWipeEl = $('replayWipe')
 const reviewAngleBtn = $('reviewAngle')
 const markStrikeEl = $('markStrike')
 const markGoalEl = $('markGoal')
+/** Is there a screen to put a thumb on at all? What is in use now is deviceUsed(). */
+const touching = matchMedia('(any-pointer: coarse)')
 const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)')
 const isMobile =
   matchMedia('(any-pointer: coarse)').matches ||
@@ -307,13 +317,12 @@ function haptic(pattern: number | number[]) {
 function thud(pattern: number | number[], strong: number, weak: number, ms: number) {
   if (prefersReduced.matches) return
   haptic(pattern)
-  if (hasPad) rumble(strong, weak, ms)
+  if (deviceUsed() === 'pad') rumble(strong, weak, ms)
 }
 const aimPoint = new V()
 const spreadPoint = new V()
 const held = new Set<string>()
 let m = new Match(),
-  hasPad = false,
   home = true,
   summary = false,
   sprint = false,
@@ -376,8 +385,7 @@ let frames: Frame[] = [],
   leagueResult: string | false | undefined
 const pendingSubLog = new Map<number, { outName: string; inName: string; inNumber: number }>()
 let toast = '',
-  until = 0,
-  previousTip = ''
+  until = 0
 /** The match itself is on screen. */
 const onPitch = () => intro < 0 && finale < 0 && !home && !summary && !menu.open && review < 0 && !wiping
 const live = () => onPitch() && m.live
@@ -556,6 +564,7 @@ $('coachOff').onclick = () => {
   coach.stop()
   coachEl.hidden = true
 }
+for (const id of ['stickSide', 'angle', 'quality', 'shape', 'mentality']) segments(select(id))
 commentary.onWords((_who, words, seconds) => {
   if (!captionsOn.checked) return
   hideCaption()
@@ -565,6 +574,7 @@ commentary.onWords((_who, words, seconds) => {
 })
 function syncMentalityUI(val: TacticalMentality) {
   select('mentality').value = val
+  select('mentality').dispatchEvent(new Event('sync'))
   tacticBadgeEl.dataset.mentality = val
   tacticBadgeEl.hidden = val === 'balanced'
   if (val !== 'balanced') setText(tacticBadgeEl, MENTALITY_LABELS[val])
@@ -746,6 +756,7 @@ function layout() {
   $('view').hidden = home || summary || watching
   $('pause').hidden = home || summary
   $('onPitch').hidden = home || summary || watching
+  if (home || summary || watching) coachEl.hidden = true
   $('highlight').hidden = home || summary || !watching
   $('transport').hidden = review < 0
   replayBugEl.hidden = home || summary || review < 0
@@ -889,7 +900,9 @@ async function start() {
   review = -1
   reviewAuto = false
   reviewClipInfo = null
-  previousTip = ''
+  shownMoment = ''
+  asked = false
+  pointAt('')
   until = 0
   intro = prefersReduced.matches ? -1 : 0
   finale = -1
@@ -915,7 +928,8 @@ main.addEventListener(
   },
   true,
 )
-$('exit').onclick = () => toMenu()
+// At half time there is a match to lose, so leaving asks first, as it does during play.
+$('exit').onclick = () => (m.phase === 'interval' ? openMenu('leave') : toMenu())
 // One dialog, one thing at a time. Every screen below the first has Back, and the first says how to leave.
 type View = 'pause' | 'guide' | 'settings' | 'team' | 'leave'
 const views: Record<View, [part: string, title: string]> = {
@@ -930,6 +944,7 @@ let view: View = 'pause'
 let firstView: View = 'pause'
 const howTo = guide(menu)
 function show(next: View) {
+  const last = view
   view = next
   for (const [name, [part]] of Object.entries(views)) $(part).hidden = name !== next
   menu.dataset.view = next
@@ -939,25 +954,51 @@ function show(next: View) {
   $('quit').lastChild!.textContent = next === 'leave' ? 'Leave' : 'Leave match'
   $('quit').classList.toggle('danger', next === 'leave')
   $('resume').textContent = next === 'leave' ? 'Keep playing' : home ? 'Done' : summary ? 'Back to half time' : 'Resume'
+  if (next === 'pause') pauseRows()
   if (next === 'guide') howTo.open()
+  if (next === 'settings') {
+    $('stickRow').hidden = !touching.matches
+    for (const id of ['stickSide', 'angle', 'quality']) $(id).dispatchEvent(new Event('sync'))
+  }
   if (next === 'team') openTeam()
   if (next === 'leave')
     $('leaveNote').textContent = flow.league.current
       ? 'This match will not count. You can play it again from the league table.'
       : 'The score is ' + clubs[0] + ' ' + m.stats[0].goals + ' – ' + m.stats[1].goals + ' ' + clubs[1] + '. It will not be kept.'
-  menu.querySelector('.menuBody')!.scrollTop = 0
+  const body = menu.querySelector('.menuBody')!
+  body.scrollTop = 0
+  // The row that was pressed has gone. Whoever steers goes on from the top of the new page, or from
+  // the row he came from. The way back to the game is the safe place on the first and the last page.
+  if (menu.open && deviceUsed() !== 'touch') {
+    const from = next === 'pause' ? { guide: 'toGuide', settings: 'toSettings', team: 'manage', pause: '', leave: '' }[last] : ''
+    const to = from ? $(from) : next === 'pause' || next === 'leave' ? $('resume') : choices(body)[0]
+    to?.focus({ preventScroll: true })
+  }
+}
+/** The same four rows whenever the match is paused. One that is no use just now says why. */
+function pauseRows() {
+  $('pauseStats').textContent = home
+    ? ''
+    : clubs[0] + ' ' + m.stats[0].goals + ' – ' + m.stats[1].goals + ' ' + clubs[1]
+  const row = (id: string, on: boolean, words: string) => {
+    const b = $(id) as HTMLButtonElement
+    b.disabled = !on
+    setText(b.querySelector('small')!, words)
+  }
+  const started = intro < 0 && (finale < 0 || m.phase === 'interval')
+  const team = started && review < 0 && (m.live || !!m.dead || !!m.incident || m.phase === 'interval')
+  row('manage', team, team ? 'Substitutes and formation' : started ? 'When play goes on' : 'Once the match has started')
+  // At half time the last goal has its own button on the sheet.
+  $('recent').hidden = summary
+  const seen = team && !m.incident && justNow().length > 2
+  row('recent', seen, seen ? 'Slow it down and look again' : review >= 0 ? 'You are watching it' : m.incident ? 'When the referee has finished' : 'Nothing to replay yet')
 }
 function openMenu(first: View) {
   if (menu.open) return
   clear()
   owed = 0
   firstView = first
-  $('pauseStats').textContent = home
-    ? ''
-    : clubs[0] + ' ' + m.stats[0].goals + ' – ' + m.stats[1].goals + ' ' + clubs[1]
-  const playing = m.live || !!m.dead
-  $('manage').hidden = intro >= 0 || !playing || review >= 0
-  $('recent').hidden = home || summary || !playing || review >= 0 || justNow().length < 3
+  view = first
   show(first)
   menu.showModal()
   // A closed dialog cannot be scrolled, so a long page is put back to its top here.
@@ -976,6 +1017,7 @@ const pause = () => openMenu('pause')
 let selected = 9
 function openTeam() {
   select('shape').value = m.shape
+  $('shape').dispatchEvent(new Event('sync'))
   selected = m.players
     .slice(1, 11)
     .filter((p) => !p.sentOff)
@@ -1020,6 +1062,7 @@ function teamSheet() {
   if (available.some((r) => String(r.number) === choice)) select('reserve').value = choice
   const queued = m.changes.has(selected)
   $('reserve').parentElement!.hidden = !available.length || queued
+  $('reserveName').firstElementChild!.textContent = select('reserve').selectedOptions[0]?.text ?? ''
   $('replace').hidden = !available.length && !queued
   $('replace').textContent = queued
     ? 'Cancel change for ' + m.players[selected].name
@@ -1031,9 +1074,26 @@ function teamSheet() {
     ? 'At the next stoppage: ' + pending.join(', ')
     : !available.length
       ? 'All five substitutes used'
-      : m.phase === 'play'
-        ? 'Select a player. Changes take effect at the next stoppage.'
-        : 'Select a player. Substitutions take effect immediately.'
+      : m.phase === 'play' || m.incident
+        ? 'Changes are made when play next stops.'
+        : 'Changes are made at once.'
+}
+const lineOf = (position = '') =>
+  /B$|^DF/.test(position) ? 'Defender' : /M$|^MF/.test(position) ? 'Midfielder' : position === 'GK' ? 'Goalkeeper' : position ? 'Forward' : ''
+$('reserveName').onclick = () => {
+  const bench = clubReserves(matchKits[0])
+  choose({
+    title: 'Coming on',
+    value: select('reserve').value,
+    options: Array.from(select('reserve').options, (o) => ({
+      value: o.value,
+      name: o.text,
+      note: lineOf(bench.find((r) => String(r.number) === o.value)?.position),
+    })),
+  }, (value) => {
+    select('reserve').value = value
+    teamSheet()
+  })
 }
 $('replace').onclick = () => {
   if (m.changes.delete(selected)) {
@@ -1061,6 +1121,7 @@ $('toSettings').onclick = () => show('settings')
 $('menuBack').onclick = menuBack
 $('quit').onclick = () => (view === 'leave' ? toMenu() : show('leave'))
 $('halfTeam').onclick = () => openMenu('team')
+$('halfSettings').onclick = () => openMenu('settings')
 $('pause').onclick = pause
 $('help').onclick = () => openMenu('guide')
 $('settings').onclick = () => openMenu('settings')
@@ -1069,7 +1130,33 @@ function closeMenu() {
   menu.close()
 }
 $('resume').onclick = $('close').onclick = closeMenu
+const arrows: Record<string, readonly [number, number]> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+}
+/** Says what chooses and what goes back, from the first time somebody steers a menu without a pointer. */
+function steering(by: 'keys' | 'pad' | '') {
+  const root = document.documentElement
+  if ((root.dataset.steer ?? '') === by) return
+  if (!by) delete root.dataset.steer
+  else {
+    root.dataset.steer = by
+    const words = by === 'pad' ? dressed('[down] Choose  [right] Back') : dressed('[Enter] Choose  [Esc] Back')
+    for (const hint of main.querySelectorAll('.steerHint')) hint.innerHTML = words
+  }
+}
+window.addEventListener('pointerdown', () => steering(''), true)
+/** The menu knows best what lies which way on its own pages. */
+const steerHome: (dx: number, dy: number) => void = (dx, dy) => (flow.navigate as (dx: number, dy?: number) => void)(dx, dy)
 menu.onkeydown = (e) => {
+  const step = arrows[e.key]
+  if (step) {
+    steering('keys')
+    // A slider keeps left and right for itself.
+    if (step[0] && e.target instanceof HTMLInputElement && e.target.type === 'range') return
+    e.preventDefault()
+    moveFocus(menu, ...step, $('resume'))
+    return
+  }
   // P pauses, so P also plays on.
   if (e.code !== 'KeyP' || home || e.repeat || e.target instanceof HTMLSelectElement) return
   e.preventDefault()
@@ -1135,6 +1222,51 @@ function breakScene(kind: 'off' | 'on') {
   caption(kind === 'on' ? 'Second half' : 'Half time', score())
   wake()
 }
+/** Where the picture of the match goes. Made when it is first needed: until the pitch is up there is no canvas on the page. */
+let photo: HTMLCanvasElement | undefined
+/** One frame of how it ended, kept as a flat picture behind the numbers, so the 3D view can rest. */
+function photograph(champions: boolean) {
+  if (!photo) {
+    photo = document.createElement('canvas')
+    photo.id = 'resultPhoto'
+    photo.setAttribute('aria-hidden', 'true')
+    main.append(photo)
+  }
+  const { clientWidth: w, clientHeight: h } = photo
+  const source = document.querySelector<HTMLCanvasElement>('body > canvas')!
+  const g = photo.getContext('2d')
+  // Without a frame the painted ground from the menu stands in for it.
+  photo.classList.add('empty')
+  if (!w || !h || !g || recovering) return
+  // The scenes frame themselves for the shape they are given, so they are given the shape of the
+  // space beside the sheet, and the picture is stretched back to it. Their film bars stay outside.
+  const bar = 0.045
+  const { camera } = pitch
+  const wide = camera.aspect
+  camera.aspect = (w / h) * (1 - 2 * bar)
+  try {
+    const half = m.phase === 'interval'
+    const at = half ? 5.8 : pitch.bestMoment(m, champions)
+    // A group is further from the camera than two men, and a still has no time to come closer.
+    if (!half && w > h * 0.7) camera.zoom = m.stats[0].goals > m.stats[1].goals ? 1.3 : 1.1
+    // The bodies are drawn in batches that need a frame or two to settle after a jump in time.
+    for (let k = 2; k >= 0; k--)
+      if (half) pitch.halfTime(m, at - k / 30, 'off')
+      else pitch.fullTime(m, at - k / 30, champions)
+    const scale = Math.min(devicePixelRatio, 1.5)
+    photo.width = Math.round(w * scale)
+    photo.height = Math.round(h * scale)
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(source, 0, source.height * bar, source.width, source.height * (1 - 2 * bar), 0, 0, photo.width, photo.height)
+    photo.classList.remove('empty')
+  } catch (error) {
+    console.error(error)
+  } finally {
+    camera.aspect = wide
+    camera.zoom = 1
+    camera.updateProjectionMatrix()
+  }
+}
 function report() {
   summary = true
   owed = 0
@@ -1144,6 +1276,7 @@ function report() {
   suspendIfIdle()
   main.scrollTop = 0
   audio.intensity(0.08)
+  photograph(leagueResult === 'League champions')
   const [a, b] = m.stats
   const summaryEl = $('summary')
   const homeTeam = Number(m.away)
@@ -1242,15 +1375,16 @@ function report() {
   $('leagueResult').hidden = !leagueResult
   $('leagueResult').textContent = leagueResult || ''
   const champions = leagueResult === 'League champions'
-  $('cupPhoto').hidden = !champions
   if (champions) {
     main.dataset.result = 'title'
     summaryEl.querySelector('h2')!.textContent = 'Champions'
   }
-  $('continue').textContent =
-    m.phase === 'interval' ? 'Start second half' : leagueResult ? 'League table' : 'Rematch'
-  $('halfTeam').hidden = m.phase !== 'interval'
+  const half = m.phase === 'interval'
+  $('continue').textContent = half ? 'Start second half' : leagueResult ? 'League table' : 'Rematch'
+  $('halfTeam').hidden = $('halfSettings').hidden = !half
   $('again').hidden = lastGoal.length < 2
+  $('exit').textContent = half ? 'Leave match' : 'Main menu'
+  if (deviceUsed() !== 'touch') $('continue').focus({ preventScroll: true })
 }
 function proceed() {
   if (m.phase === 'interval') {
@@ -1691,11 +1825,19 @@ function action(k: string, source = k) {
     return
   }
   if (home && k.startsWith('Arrow')) {
-    flow.navigate(k === 'ArrowUp' || k === 'ArrowLeft' ? -1 : 1)
+    steering('keys')
+    steerHome(...arrows[k])
+    return
+  }
+  if (summary && arrows[k]) {
+    steering('keys')
+    moveFocus($('summary'), ...arrows[k], $('continue'))
     return
   }
   if (k === 'Escape' || k === 'KeyP') {
-    if (!summary) pause()
+    if (!summary || m.phase === 'interval') pause()
+    // The match is over and saved. Escape goes home, as Back does on a phone.
+    else if (k === 'Escape') minuteBack()
     return
   }
   if (k === 'KeyR' && !home && finale < 0) {
@@ -1723,6 +1865,8 @@ function action(k: string, source = k) {
   }
   if (!live()) return
   if (m.duel?.nudge(k)) return
+  // The first pass of all is the kick-off. Whichever button he found, he has passed the ball.
+  if (m.phase === 'restart' && m.restart === 'Kick-off' && m.holder?.team === 0 && ['KeyS', 'Enter', 'KeyD', 'Space'].includes(k)) coach.did('pass')
   if (m.phase === 'play' && coach.on) {
     if (m.holder?.team === 0 || m.receiving) {
       if (k === 'KeyS' || k === 'Enter') coach.did('pass')
@@ -1989,10 +2133,42 @@ function score() {
   const first = Number(m.away)
   return m.stats[first].goals + ' – ' + m.stats[1 - first].goals
 }
+let shownMoment: Moment | '' = ''
+let shownFirst = false
+let asked = false
+let explain = false
+/** Is this one of the first three of its kind he has taken? Counted between visits. */
+function firstTimes(kind: string) {
+  let taken: Record<string, number> = {}
+  try { taken = JSON.parse(localStorage.getItem('92.taken') ?? '{}') ?? {} } catch { /* Count from now. */ }
+  const n = (Number(taken[kind]) || 0) + 1
+  if (n > 3) return false
+  taken[kind] = n
+  try { localStorage.setItem('92.taken', JSON.stringify(taken)) } catch { /* Told again next time. */ }
+  return true
+}
+/** The tip names a button, and that button shows itself. */
+let pointed = ''
+const lessonKeys: Record<string, string> = { move: 'stick', pass: 'pass', switch: 'pass', shoot: 'shoot', tackle: 'shoot' }
+function pointAt(lesson: string) {
+  if (lesson === pointed) return
+  pointed = lesson
+  main.dataset.lesson = lesson
+  for (const id of ['stick', 'pass', 'shoot']) $(id).classList.toggle('taught', lessonKeys[lesson] === id)
+}
+/** Words, pictures of buttons and the buttons themselves follow what is in his hands. */
+function inHand() {
+  document.documentElement.dataset.hands = deviceUsed()
+  $('flightControls').querySelector('small')!.innerHTML = aimKeys[deviceUsed()]
+  shownMoment = ''
+  stickRect = null
+  mapW = mapH = meterW = 0
+}
+onDevice(inHand)
+inHand()
 let nextMap = 0
 // Time since the tips were last looked at.
 let coachDt = 0
-const touching = matchMedia('(any-pointer: coarse)')
 function setText(node: Element, value: string) {
   if (node.textContent !== value) node.textContent = value
 }
@@ -2068,23 +2244,19 @@ function hud(point: { x: number; y: number }) {
   const hands = m.phase === 'play' && offence && Boolean(m.holder?.holding) && !m.keeperAI
   const facing = m.duel && !m.duel.struck ? m.duel : null
   const head = m.phase === 'play' && !hands && m.headIn >= 0
-  const tip = m.duel ? '← Left|→ Right|↑ High|↓ Low' : penalty ? 'D Shoot' : free ? 'S Pass|D Shoot' : throwing
-    ? 'S Throw|A Long throw'
-    : corner ? 'S Short|A Cross'
-    : goalKick ? 'S Pass|A Long kick'
-    : hands ? 'S Throw|E Roll|A Kick|D Long kick'
-    : head ? 'D Header|S Head pass|A Head clear'
-    : offence
-      ? 'W Sprint|S Pass|A Lob|E Through|D Shoot|T Tactics'
-      : 'D Tackle, hold to chase|A Slide|Q Switch|E Keeper out|C Contain'
-  shortcutsEl.classList.toggle('quiet', m.time > 75 && m.phase === 'play' && !hands && !head)
+  const kickOff = m.phase === 'restart' && m.restart === 'Kick-off' && offence
+  const device = deviceUsed()
+  const moment: Moment = m.duel ? 'dive' : penalty ? 'Penalty' : free ? 'Free kick' : throwing ? 'Throw-in' : corner ? 'Corner'
+    : goalKick ? 'Goal kick' : kickOff ? 'start' : hands ? 'hands' : head ? 'head' : offence ? 'attack' : 'defend'
+  // A first match begins with three keys, and the rest follow once those have been used for a while.
+  const first = coach.on && m.time < 75
+  shortcutsEl.classList.toggle('quiet', m.time > 75 && (moment === 'attack' || moment === 'defend'))
   // The buttons wait for the restart itself before they change their names.
-  if (tip !== previousTip && !dead) {
-    previousTip = tip
-    shortcutsEl.innerHTML = tip
-      .split('|')
-      .map((t) => '<span><kbd>' + t[0] + '</kbd>' + t.slice(1) + '</span>')
-      .join('')
+  if ((moment !== shownMoment || first !== shownFirst || !shownMoment) && !dead) {
+    shownMoment = moment
+    shownFirst = first
+    shortcutsEl.innerHTML = keyBar(device, moment, first)
+    shortcutsEl.classList.toggle('first', first)
     $('through').hidden = throwing || penalty || corner || goalKick || free
     $('lob').hidden = throwing || penalty || corner || goalKick || free
     $('dash').hidden = $('lob').hidden || hands
@@ -2132,17 +2304,14 @@ function hud(point: { x: number; y: number }) {
   main.classList.toggle('penaltyDuel', !!m.duel)
   main.classList.toggle('penaltyKick', penalty)
   diveZones.sync(m, live(), pitch.screen)
-  const instruction = throwing
-    ? 'Aim and throw'
-    : m.restart === 'Penalty'
-      ? 'Hold shoot'
-      : m.restart === 'Corner'
-        ? 'Short pass or cross'
-        : m.restart === 'Goal kick'
-          ? 'Pass or kick long'
-          : m.restart === 'Free kick'
-            ? 'Pass or shoot'
-            : hasPad ? 'Press the left button to start' : touching.matches ? 'Tap Pass to start' : 'Press S to start'
+  // How to take it is said the first few times. After that the buttons are enough.
+  if (!restart) asked = false
+  else if (!asked && offence && !dead) {
+    asked = true
+    explain = setPiece(m.restart) && firstTimes(m.restart)
+  }
+  main.classList.toggle('explain', restart && offence && explain)
+  const instruction = setPiece(m.restart) ? (explain ? howToTake(device, m.restart) : '') : toStart[device]
   // Offside is about the man who strayed, so his club leads. Every other restart is about who takes it.
   const strayed = m.restart === 'Offside' && (dead || restart) ? m.offsideCall : null
   const lead = m.keeperAI || hands
@@ -2158,7 +2327,7 @@ function hud(point: { x: number; y: number }) {
             : ''
   const more = hands ? 'Move, then throw, roll or kick' : m.keeperAI ? (m.holder?.holding && !offence ? 'Keeper has it, drop off and mark up' : 'Keeper has the ball') : facing ? (facing.choice
     ? 'Diving ' + diveName(facing.choice).toLowerCase()
-    : hasPad ? 'Pick your dive with the stick' : touching.matches ? 'Tap where to dive' : 'Pick your dive with the arrow keys')
+    : toDive[device])
     : strayed && (dead || !offence) ? strayed.name + (strayed.by < 0.3 ? ', by a boot' : ', ahead by ' + strayed.by.toFixed(1) + ' m')
       : dead ? dead.reason : restart ? (offence ? instruction : m.reason) : ''
   // Eight seconds in his hands is all he gets. The last five are counted.
@@ -2177,16 +2346,17 @@ function hud(point: { x: number; y: number }) {
   noticeEl.classList.toggle('keeper', m.keeperAI || hands)
   noticeEl.hidden = !lead
   setText(noticeLeadEl, lead)
-  setText(noticeMoreEl, more)
+  say(noticeMoreEl, more)
   const aiming = m.charge >= 0
   const attacking = m.holder ? m.holder.team === 0 : m.possession === 0
   if (coach.on && m.stats[0].shots > 0) coach.did('shoot')
   const advice = m.phase === 'play' && !dead && !hands && !aiming && !delivery && !m.keeperAI
-    ? coach.step(coachDt, hasPad ? 'pad' : touching.matches ? 'touch' : 'keys', attacking, m.dir(0) > 0 ? 105 - m.ball.p.x : m.ball.p.x, m.active.vel.lengthSq() > 4 && (sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0 || keyX !== 0 || keyZ !== 0))
+    ? coach.step(coachDt, device, attacking, m.dir(0) > 0 ? 105 - m.ball.p.x : m.ball.p.x, m.active.vel.lengthSq() > 4 && (sx !== 0 || sz !== 0 || axisX !== 0 || axisY !== 0 || keyX !== 0 || keyZ !== 0))
     : ''
   coachDt = 0
   coachEl.hidden = !advice
-  if (advice) setText(coachText, advice)
+  if (advice) say(coachText, advice)
+  pointAt(advice ? coach.lesson ?? '' : '')
   const inSweet = aiming && !m.manualAim && sweet(m.power)
   markerEl.classList.toggle('hot', inSweet)
   meterEl.classList.toggle('sweet', inSweet)
@@ -2254,7 +2424,31 @@ function hud(point: { x: number; y: number }) {
     lastPowerKey = -1
   }
 }
+/** Who would be shouting now. The words are not recorded yet, see calls in gameAudio.ts. */
+function voices(holder: Match['holder'] | undefined, chaser: Match['holder'] | undefined) {
+  const b = m.ball.p
+  const from = (p: Match['holder'], kind: audio.Call) => audio.call(kind, ballPan(p.pos.x), Math.hypot(p.pos.x - b.x, p.pos.z - b.z))
+  const header = m.tickSounds.includes('header')
+  if (header || m.tickSounds.includes('impact')) {
+    const p = m.players[m.lastTouch]
+    if (p && m.players.some((q) => q.team !== p.team && Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < 1)) from(p, 'effort')
+    else if (p && header && m.distance(p.team, b.x) > 75) from(p, 'away')
+  }
+  if (b.y > 1.9 && !m.shot) {
+    const keeper = m.players[(m.dir(0) > 0) === (b.x < 52.5) ? 0 : 11]
+    if (keeper.vel.lengthSq() > 9 && Math.hypot(keeper.pos.x - b.x, keeper.pos.z - b.z) < 7) from(keeper, 'keeper')
+  }
+  if (holder?.team !== 0) return
+  // The man on his heels is behind him, and he cannot see that.
+  if (chaser && (chaser.pos.x - holder.pos.x) * holder.face.x + (chaser.pos.z - holder.pos.z) * holder.face.z < -0.4) from(holder, 'behind')
+  else if (Math.random() < 0.004) {
+    const free = m.players.find((q) => !q.team && q.role && q !== holder && Math.hypot(q.pos.x - b.x, q.pos.z - b.z) < 24 &&
+      m.players.every((o) => !o.team || Math.hypot(o.pos.x - q.pos.x, o.pos.z - q.pos.z) > 5))
+    if (free) from(free, chaser ? 'ball' : Math.random() < 0.5 ? 'time' : 'ball')
+  }
+}
 let stride = 0
+let chase = 0
 function sounds() {
   const d = Math.min(m.ball.p.x, 105 - m.ball.p.x)
   const calm = m.holder?.role === 0 || (m.phase === 'restart' && m.restart === 'Goal kick')
@@ -2273,13 +2467,34 @@ function sounds() {
     : (m.ball.p.x > 52.5) === (m.dir(homeTeam) > 0)
   audio.intensity(energy, pan, lateDrama)
   pitch?.setLateDrama?.(lateDrama)
-  // Half a gait cycle is one footfall of whoever has the ball, or of the player being steered.
+  // Half a gait cycle is one footfall of whoever has the ball, or of the player being steered. The man
+  // on his heels is heard too, a little softer and on his own beat, so a chase sounds like two.
   const runner = m.holder ?? m.players[m.control]
+  const moving = m.phase === 'play' && !m.incident && !m.dead
+  let chaser: typeof runner | undefined
+  if (runner && moving) {
+    let nearest = 9
+    for (const q of m.players) {
+      if (q.team === runner.team || q.sentOff || q.slide) continue
+      const dx = q.pos.x - runner.pos.x, dz = q.pos.z - runner.pos.z
+      const far = dx * dx + dz * dz
+      if (far < nearest) {
+        nearest = far
+        chaser = q
+      }
+    }
+  }
   const beat = runner ? runner.i * 2 + Math.floor(runner.cycle * 2) : 0
   if (runner && beat !== stride) {
     stride = beat
-    if (m.phase === 'play' && !m.incident && !m.dead && !runner.slide) audio.step(Math.hypot(runner.vel.x, runner.vel.z), pan)
+    if (moving && !runner.slide) audio.step(Math.hypot(runner.vel.x, runner.vel.z), pan)
   }
+  const second = chaser ? chaser.i * 2 + Math.floor(chaser.cycle * 2) : -1
+  if (chaser && second !== chase) {
+    chase = second
+    audio.step(Math.hypot(chaser.vel.x, chaser.vel.z), ballPan(chaser.pos.x), 1)
+  }
+  if (audio.canCall && moving) voices(m.holder, chaser)
   if (m.clock > 4500) audio.prepareCues(!!flow.league.current)
   for (const k of m.tickSounds) {
     switch (k) {
@@ -2493,38 +2708,35 @@ function play(dt: number) {
 // Keep native focus visible so keyboard, controller and touch agree on the
 // selected item, including after opening a dialog or changing orientation.
 function menuPad(pad: ReturnType<typeof controller>) {
-  const panel = menu.open ? menu : summary ? $('summary') : $('lobby')
+  // Whatever lies on top answers first, so Back is asked for by the name the whole page uses.
   if (pad.press(1)) {
-    minuteBack()
+    steering('pad')
+    ;(window as typeof window & { minuteBack(): boolean }).minuteBack()
     return
   }
-  const focused = document.activeElement
-  const current = focused instanceof HTMLElement && panel.contains(focused) ? focused : null
   const across = Number(pad.press(15)) - Number(pad.press(14))
   const down = Number(pad.press(13)) - Number(pad.press(12))
   const confirm = pad.press(0)
   if (!across && !down && !confirm) return
-  if (current instanceof HTMLSelectElement && (across || confirm)) {
-    const n = current.options.length
-    current.selectedIndex = (current.selectedIndex + (across || 1) + n) % n
-    current.dispatchEvent(new Event('change', { bubbles: true }))
-  } else if (current instanceof HTMLInputElement && current.type === 'range' && across) {
+  steering('pad')
+  const panel = menu.open ? menu : summary ? $('summary') : $('lobby')
+  const focused = document.activeElement
+  const current = focused instanceof HTMLElement && panel.contains(focused) ? focused : null
+  if (across && current instanceof HTMLInputElement && current.type === 'range') {
     const steps = 5 / (Number(current.step) || 1)
     if (across > 0) current.stepUp(steps)
     else current.stepDown(steps)
     current.dispatchEvent(new Event('input'))
-  } else if (confirm || (across && current instanceof HTMLInputElement)) {
+  } else if (current instanceof HTMLSelectElement && (across || confirm)) {
+    const n = current.options.length
+    current.selectedIndex = (current.selectedIndex + (across || 1) + n) % n
+    current.dispatchEvent(new Event('change', { bubbles: true }))
+  } else if (confirm) {
     if (current) current.click()
     else if (menu.open) closeMenu()
     else action('Enter')
-  } else {
-    const items = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, a, select, input:enabled, summary'))
-      .filter(el => el.getClientRects().length)
-    const index = current ? items.indexOf(current) : -1
-    const next = items[index < 0 ? 0 : (index + (down || across) + items.length) % items.length]
-    next?.focus({ preventScroll: true })
-    next?.scrollIntoView({ block: 'nearest' })
-  }
+  } else if (home && !menu.open) steerHome(across, across ? 0 : down)
+  else moveFocus(panel, across, across ? 0 : down, menu.open ? $('resume') : $('continue'))
 }
 function shouldRun() {
   if (document.hidden || recovering) return false
@@ -2566,15 +2778,15 @@ function tick(now: number) {
   prev = now
   const pad = controller()
   if (!pad.connected && delivery?.source.startsWith('pad')) cancelPass()
+  if (pad.connected && (pad.any || Math.abs(pad.forward) + Math.abs(pad.right) > 0.4)) useDevice('pad')
   const usingMenu = home || menu.open || summary
   if (pad.connected && usingMenu && !document.hidden && !starting) menuPad(pad)
-  if (pad.press(9)) menu.open ? closeMenu() : !summary && pause()
+  if (pad.press(9)) menu.open ? closeMenu() : (!summary || m.phase === 'interval') && !home && pause()
   if (!home && !menu.open && !document.hidden) {
     clock += dt
     storm(dt)
     axisX = pad.right
     axisY = -pad.forward
-    hasPad = pad.connected
     padRun = pad.sprint
     if (!pad.connected || usingMenu || review >= 0) {
       padFinesse = padDriven = padShield = padStrike = false

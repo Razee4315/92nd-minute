@@ -4,34 +4,40 @@ import type { Device } from './guide'
 export const lessons = ['move', 'pass', 'shoot', 'tackle', 'switch'] as const
 export type Lesson = (typeof lessons)[number]
 
+// A name in square brackets is drawn as that button. See hints.ts.
 const words: Record<Device, Record<Lesson, string>> = {
   touch: {
     move: 'Push the stick to run. Push it further to sprint.',
-    pass: 'Tap Pass to find a teammate. Hold it to pass further.',
-    shoot: 'Near the goal, hold Shoot and let go in the green.',
-    tackle: 'They have the ball. Hold Tackle to chase it, tap to win it.',
-    switch: 'Tap Switch to take the player nearest the ball.',
+    pass: 'Tap [pass] Pass to find a teammate. Hold it to pass further.',
+    shoot: 'Shoot! Hold [shoot] and let go in the green.',
+    tackle: 'Hold [tackle] Tackle to chase the ball. Tap it when you are close.',
+    switch: 'Tap [swap] Switch to take the player nearest the ball.',
   },
   keys: {
-    move: 'Run with the arrow keys. Hold W to sprint.',
-    pass: 'Tap S to pass to a teammate. Hold it to pass further.',
-    shoot: 'Near the goal, hold D and let go in the green.',
-    tackle: 'They have the ball. Hold D to chase it, tap D to win it.',
-    switch: 'Press Q to take the player nearest the ball.',
+    move: 'Run with the arrow keys. Hold [W] to sprint.',
+    pass: 'Tap [S] to pass to a teammate. Hold it to pass further.',
+    shoot: 'Shoot! Hold [D] and let go in the green.',
+    tackle: 'Hold [D] to chase the ball. Tap it when you are close.',
+    switch: 'Press [Q] to take the player nearest the ball.',
   },
   pad: {
-    move: 'Run with the left stick. Hold the right trigger to sprint.',
-    pass: 'Tap the left button to pass. Hold it to pass further.',
-    shoot: 'Near the goal, hold the bottom button and let go in the green.',
-    tackle: 'They have the ball. Hold the bottom button to chase it, tap to win it.',
-    switch: 'Press the left button to take the player nearest the ball.',
+    move: 'Run with the left stick. Hold [RT] to sprint.',
+    pass: 'Tap [left] to pass to a teammate. Hold it to pass further.',
+    shoot: 'Shoot! Hold [down] and let go in the green.',
+    tackle: 'Hold [down] to chase the ball. Tap it when you are close.',
+    switch: 'Press [left] to take the player nearest the ball.',
   },
 }
 export const ready = 'That is all you need. Pause at any time for the full guide.'
 
-/** Which lesson fits the moment. Nothing is said about shooting from the wrong half. */
-export function nextLesson(done: ReadonlySet<Lesson>, attacking: boolean, toGoal: number): Lesson | null {
-  const fits: Lesson[] = attacking ? ['move', 'pass', ...(toGoal < 34 ? (['shoot'] as const) : [])] : ['tackle', 'switch']
+/** So near the goal nothing else is worth saying. Once it has been said it stands a little further out. */
+const near = 26
+const still = 30
+
+/** Which lesson fits the moment. In front of goal that is shooting, whatever has been learned so far. */
+export function nextLesson(done: ReadonlySet<Lesson>, attacking: boolean, toGoal: number, shown: Lesson | null = null): Lesson | null {
+  if (attacking && !done.has('shoot') && toGoal < (shown === 'shoot' ? still : near)) return 'shoot'
+  const fits: Lesson[] = attacking ? ['move', 'pass'] : ['tackle', 'switch']
   return fits.find((l) => !done.has(l)) ?? null
 }
 
@@ -58,6 +64,10 @@ export class Coach {
     this.on = false
     this.finished()
   }
+  /** What the line on the screen is about, so that the button can be pointed at. */
+  get lesson() {
+    return this.on && !this.farewell ? this.shown : null
+  }
   /** What to say now, or an empty string. */
   step(dt: number, device: Device, attacking: boolean, toGoal: number, moving: boolean): string {
     if (!this.on) return ''
@@ -67,10 +77,11 @@ export class Coach {
       return this.on ? ready : ''
     }
     if (moving && attacking && (this.ran += dt) > 1.2) this.did('move')
-    const next = nextLesson(this.done, attacking, toGoal)
-    // Possession can change hands every second. Leave a line up long enough to be read.
+    const next = nextLesson(this.done, attacking, toGoal, this.shown)
+    // Possession can change hands every second. Leave a line up long enough to be read, unless there
+    // is a goal to be scored this moment or that chance has gone.
     this.since += dt
-    if (next !== this.shown && (this.since > 1.6 || !this.shown || this.done.has(this.shown))) {
+    if (next !== this.shown && (this.since > 1.6 || !this.shown || this.done.has(this.shown) || next === 'shoot' || this.shown === 'shoot')) {
       this.shown = next
       this.since = 0
     }

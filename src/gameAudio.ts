@@ -25,10 +25,23 @@ const effects = [
 ] as const
 // Only fetched when the ground is dirt.
 const soilEffects = ['dirtslide', 'dirtbounce', 'soil1', 'soil2', 'soil3'] as const
+// What players call to each other. Our own people have still to record them: tools/audio/calls.txt has
+// the list. A name goes in `recorded` once its file is in public/audio, and until then it stays quiet.
+const calls = {
+  ball: ['call-ball-1', 'call-ball-2'],
+  behind: ['call-behind'],
+  time: ['call-time'],
+  keeper: ['call-keeper'],
+  away: ['call-away'],
+  effort: ['call-grunt', 'call-breath'],
+} as const
+export type Call = keyof typeof calls
+type CallClip = (typeof calls)[Call][number]
+const recorded: readonly CallClip[] = []
 const cues = ['sting', 'victory', 'defeat', 'trophy'] as const
 export type Cue = (typeof cues)[number]
 type SynthEffect = 'net' | 'crunch1' | 'crunch2' | 'crunch3' | 'thunderNear' | 'thunderFar'
-type Effect = (typeof effects)[number] | (typeof soilEffects)[number] | Cue | SynthEffect
+type Effect = (typeof effects)[number] | (typeof soilEffects)[number] | Cue | SynthEffect | CallClip
 type CooldownKey = Effect | 'header' | 'save'
 type Clip = Bed | Effect
 type BusKind = 'music' | 'bed' | 'reaction' | 'field' | 'turf' | 'whistle' | 'ui' | 'speech'
@@ -165,7 +178,8 @@ let cueTimer = 0
 let wantCue: Cue | undefined
 let riseArmed = true
 let riseAt = -Infinity
-let lastStep = -Infinity
+// When each of the two men who can be heard running last put a foot down.
+const lastSteps = [-Infinity, -Infinity]
 let stepTurn = 0
 const tracks: readonly Bed[] = ['menu', 'entrance', 'halftime', 'stands', 'pressure', 'rain', 'wind']
 
@@ -1367,6 +1381,7 @@ export function prepareMatch(ceremony: boolean) {
     ;[1, 2, 3].forEach((n) => samples.set(`crunch${n}` as Effect, createCrunchBuffer(ac!, 0x9e3779b1 * n)))
   }
   for (const name of effects) load(name)
+  for (const name of recorded) load(name)
   if (place === 'skardu') for (const name of soilEffects) load(name)
   load('sting')
 }
@@ -1444,22 +1459,39 @@ export function thunder(delay: number, far: number, side = 0) {
   play('thunderFar', 0.36 + 0.24 * near, variedRate('impact', 0.94, 0.1), clampPan(side * 0.7), delay + (near > 0.45 ? 0.5 : 0), undefined, 'reaction', 4, true)
 }
 
-/** One running stride of the player on the ball. */
-export function step(speed: number, side = pan) {
+/** One running stride of the player on the ball, or of the man chasing him: `who` is 1, and he is softer. */
+export function step(speed: number, side = pan, who: 0 | 1 = 0) {
   if (!ac || ac.state !== 'running' || mode !== 'match') return
   const now = ac.currentTime
-  if (speed < 2.2 || now - lastStep < 0.13) return
-  lastStep = now
+  if (speed < 2.2 || now - lastSteps[who] < 0.13) return
+  lastSteps[who] = now
+  const level = who ? 0.55 : 1
   stepTurn = (stepTurn + 1 + Number(Math.random() < 0.4)) % 3
   if (sky === 'snow' && samples.has('crunch1')) {
     const crunch = `crunch${stepTurn + 1}` as Effect
-    play(crunch, 0.15 + clamp((speed - 2) / 7) * 0.16, variedRate(crunch, 0.96, 0.14), clampPan(side), 0, undefined, 'turf', 0, true)
+    play(crunch, level * (0.15 + clamp((speed - 2) / 7) * 0.16), variedRate(crunch, 0.96, 0.14), clampPan(side), 0, undefined, 'turf', 0, true)
     return
   }
   const soil = place === 'skardu'
   const name = ((soil ? 'soil' : 'turf') + (stepTurn + 1)) as Effect
   const effort = clamp((speed - 2) / 7)
-  play(name, (soil ? 0.1 : 0.08) + effort * 0.13, variedRate(name, 0.94 + effort * 0.12, 0.1), clampPan(side), 0, undefined, 'turf', 0, true)
+  play(name, level * ((soil ? 0.1 : 0.08) + effort * 0.13), variedRate(name, 0.94 + effort * 0.12, 0.1), clampPan(side), 0, undefined, 'turf', 0, true)
+}
+
+/** Is there a voice for this? Nobody needs to look for a reason to shout otherwise. */
+export const canCall = recorded.length > 0
+const calledAt = new Map<Call, number>()
+const callGap: Record<Call, number> = { ball: 4, behind: 5, time: 6, keeper: 6, away: 3, effort: 0.8 }
+/** A player calls out, `far` metres from where the camera is looking. */
+export function call(kind: Call, side = pan, far = 0) {
+  if (!canCall || !ac || ac.state !== 'running' || mode !== 'match') return
+  const now = ac.currentTime
+  if (now - (calledAt.get(kind) ?? -Infinity) < callGap[kind]) return
+  const clips = calls[kind].filter((name) => samples.has(name))
+  if (!clips.length) return
+  calledAt.set(kind, now)
+  const name = clips[Math.floor(Math.random() * clips.length)]
+  play(name, 0.5 / (1 + far / 18), variedRate(name, 1, 0.05), clampPan(side), 0, undefined, 'field', 1, true)
 }
 
 /** Clapping that sits on top of the murmur, for a save, a clean tackle or a player leaving the pitch. */

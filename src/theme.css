@@ -153,6 +153,14 @@ button:disabled {
   outline: 3px solid var(--turquoise);
   outline-offset: 3px;
 }
+/* A controller moves the focus by itself, and that has to be seen as well. */
+:root[data-steer] :focus {
+  outline: 3px solid var(--turquoise);
+  outline-offset: 3px;
+}
+:root[data-steer] dialog :focus {
+  outline-color: var(--blue);
+}
 /* Turquoise is the wall's main colour and always means "go on". */
 .gold,
 .primary {
@@ -167,8 +175,8 @@ button:disabled {
     background: var(--turquoise-lit);
   }
 }
-.gold:focus-visible,
-.primary:focus-visible {
+:is(.gold, .primary):focus-visible,
+:root[data-steer] :is(.gold, .primary):focus {
   outline-color: var(--limewash);
   box-shadow: 0 0 0 7px var(--ink);
 }
@@ -338,27 +346,6 @@ dialog dl {
 dialog dt {
   font-weight: 750;
   color: var(--ink);
-}
-#options > * {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-}
-#options > :is(button, a) {
-  justify-content: flex-start;
-  background: none;
-  font-weight: 600;
-  font-stretch: 100%;
-}
-@media (hover: hover) {
-  #options > :is(button, a):hover {
-    color: #1f5f96;
-  }
 }
 select {
   min-height: 42px;

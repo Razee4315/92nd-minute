@@ -182,7 +182,7 @@ try {
   await page.waitForFunction(() => {
     const m = fixture()
     if (!m.dead || m.dead.age < 0.7) return false
-    document.querySelector('#pass').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, bubbles: true }))
+    document.querySelector('#pass').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, pointerType: 'touch', bubbles: true }))
     return !m.dead && m.phase === 'restart' && m.owner >= 0 && !m.pending
   })
   assert.equal(await page.evaluate(() => fixture().restart), 'Corner')

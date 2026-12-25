@@ -126,12 +126,13 @@ try {
       assert.equal(await body.evaluate(e => e.scrollWidth - e.clientWidth), 0)
       assert.equal(await body.evaluate(e => e.scrollTop), 0)
       assert.ok((await page.locator('#menu .menuHead').boundingBox()).height <= 56)
-      const quality = page.locator('#quality')
-      const graphics = await quality.boundingBox()
-      assert.ok(graphics.y + graphics.height <= box.y + box.height, JSON.stringify({ trigger, width, box, graphics }))
-      await quality.selectOption('0')
+      // Sound comes first, and the pictures' own choices are buttons side by side.
+      const volume = await page.locator('#mix').boundingBox()
+      assert.ok(volume.y + volume.height <= box.y + box.height, JSON.stringify({ trigger, width, box, volume }))
+      await page.locator('#quality + .segments').getByText('Fast').tap()
       assert.equal(await page.evaluate(() => localStorage.getItem('92.quality')), '0')
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      await body.evaluate(e => { e.scrollTop = 0 })
       const x = box.x + 20
       for (let i = 0; i <= 6; i++) {
         await cdp.send('Input.dispatchTouchEvent', {
@@ -145,7 +146,9 @@ try {
       assert.ok(image.height <= 32 && image.width <= 132)
       await body.evaluate(e => { e.scrollTop = e.scrollHeight })
       assert.equal(await page.locator('#menuBack').isVisible(), trigger === '#pause')
-      await page.tap(width < 500 ? '#close' : '#resume')
+      // On a low screen the page has all the room, and the way out is at the top.
+      assert.equal(await page.locator('#resume').isVisible(), height > 560)
+      await page.tap(width < 500 && height > 560 ? '#resume' : '#close')
       assert.equal(await page.locator('#menu').isVisible(), false)
       console.log(trigger, width, height, 'passed')
     }
