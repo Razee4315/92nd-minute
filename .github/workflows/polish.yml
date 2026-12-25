@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   # A push that only runs tests must not cancel the pictures of an earlier one.
-  group: polish-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[pictures]') }}-${{ contains(github.event.head_commit.message, '[probe]') }}
+  group: polish-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[pictures]') }}-${{ contains(github.event.head_commit.message, '[probe]') }}-${{ contains(github.event.head_commit.message, '[look]') }}
   cancel-in-progress: true
 
 jobs:
@@ -33,9 +33,41 @@ jobs:
       - run: npm ci
       - run: for f in probe*.ts; do npx tsx "$f" & done; wait
 
+  look:
+    # A few pictures quickly: runs the lines of .github/look.sh against the real game.
+    name: Look
+    if: contains(github.event.head_commit.message, '[look]')
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      MATCH_URL: http://127.0.0.1:4391/
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: |
+          mkdir -p .capture shots
+          npx vite --host 127.0.0.1 --port 4391 --strictPort > shots/vite.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null "$MATCH_URL" && break; sleep 1; done
+      - run: bash .github/look.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: look
+          path: |
+            shots
+            .capture/*.png
+          include-hidden-files: true
+          retention-days: 7
+
   tests:
     name: Types, unit tests and web build
-    if: ${{ !contains(github.event.head_commit.message, '[probe]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[look]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -66,7 +98,7 @@ jobs:
 
   balance:
     name: Balance, before and after
-    if: ${{ !contains(github.event.head_commit.message, '[probe]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[look]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
