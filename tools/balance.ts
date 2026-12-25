@@ -73,14 +73,23 @@ if (what === 'shots') {
   for (const level of [0, 1, 2]) {
     let goals = 0, shots = 0, target = 0, saves = 0, headers = 0, longest = 0
     let passes = 0, completed = 0, offsides = 0, fouls = 0, corners = 0, posts = 0, turnovers = 0
+    let throwIns = 0, goalKicks = 0
     const count = 24
     for (let k = 0; k < count; k++) {
       const m = new Match(4, level, '4-3-3', false, false, k * 0.73 + 0.1)
       m.auto = true
-      let run = 0, had = -1
-      for (let i = 0; i < 60 * 480 && m.phase !== 'full'; i++) {
+      m.scenes = true
+      let run = 0, had = -1, was = ''
+      for (let i = 0; i < 60 * 700 && m.phase !== 'full'; i++) {
         if (m.phase === 'interval') m.secondHalf()
+        // Without this a match would end with its first goal.
+        if (m.phase === 'goal' && m.timer > 1) m.resumeGoal()
         m.tick(h, neutral)
+        if (m.phase === 'restart' && was !== 'restart') {
+          if (m.restart === 'Throw-in') throwIns++
+          if (m.restart === 'Goal kick') goalKicks++
+        }
+        was = m.phase
         if (m.tickSounds.includes('header')) { headers++; longest = Math.max(longest, ++run) }
         if (m.owner >= 0 || m.phase !== 'play' || m.ball.p.y < 0.2) run = 0
         if (m.tickSounds.includes('post')) posts++
@@ -98,7 +107,8 @@ if (what === 'shots') {
     table.push({ level, matches: count, 'goals a match': +(goals / count).toFixed(2), 'shots a match': +(shots / count).toFixed(1),
       'on target %': Math.round((100 * target) / shots), 'saves a match': +(saves / count).toFixed(1), headers, 'headers in a row': longest,
       'passes a match': Math.round(passes / count), 'pass %': Math.round((100 * completed) / Math.max(1, passes)), 'lost in play': +(turnovers / count).toFixed(1),
-      'offsides': +(offsides / count).toFixed(1), 'fouls': +(fouls / count).toFixed(1), 'corners': +(corners / count).toFixed(1), 'off the frame': +(posts / count).toFixed(2) })
+      'offsides': +(offsides / count).toFixed(1), 'fouls': +(fouls / count).toFixed(1), 'corners': +(corners / count).toFixed(1), 'throw-ins': +(throwIns / count).toFixed(1), 'goal kicks': +(goalKicks / count).toFixed(1),
+      'off the frame': +(posts / count).toFixed(2) })
   }
   console.table(table)
 }
