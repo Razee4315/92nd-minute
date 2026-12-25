@@ -25,6 +25,9 @@ export function moveFocus(panel: ParentNode, dx: number, dy: number, first?: HTM
     const ox = b.left + b.width / 2 - x, oy = b.top + b.height / 2 - y
     const along = ox * dx + oy * dy
     if (along < 4) continue
+    // Left from a setting must not end at the button in the far corner. This much to the side is another way.
+    const aside = dx ? Math.max(b.top - a.bottom, a.top - b.bottom) : Math.max(b.left - a.right, a.left - b.right)
+    if (aside > along * 1.2) continue
     const cost = along + 2.2 * Math.abs(ox * dy) + 2.2 * Math.abs(oy * dx)
     if (cost < least) {
       least = cost

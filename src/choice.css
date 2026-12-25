@@ -1,7 +1,7 @@
 /* The sheet of choices: a plastered plate with large pictures, or a short list of rows. */
 .choice {
   --gap: 14px;
-  width: min(calc(var(--n) * 330px + 48px), 1080px, 100vw - 2 * max(var(--sides), 16px));
+  width: min(calc(var(--n) * 440px + 34px), 1080px, 100vw - 2 * max(var(--sides), 16px));
   max-width: none;
   max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - 16px);
 }
@@ -52,6 +52,9 @@
 .choiceList button {
   position: relative;
   display: grid;
+  /* Buttons put their content in the middle. These lists start at the left. */
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
   align-content: start;
   justify-items: start;
   gap: 0;
@@ -227,6 +230,11 @@
   .choiceHead {
     padding: 8px 8px 6px 16px;
   }
+  .choice .choiceHead h2 {
+    font-size: clamp(20px, 6.2vw, 28px);
+    font-stretch: 112%;
+    white-space: nowrap;
+  }
   .choice .choiceNote {
     margin: -2px 16px 10px;
   }
@@ -350,5 +358,17 @@
     padding: 0;
     font-size: 13px;
     line-height: 1.2;
+  }
+}
+/* The smallest phones on their side */
+@media (max-height: 360px) and (min-aspect-ratio: 1/1) {
+  [data-kind='rows'] .choiceNote {
+    display: none;
+  }
+  [data-kind='crests'] .choiceTick {
+    top: 4px;
+    right: 4px;
+    width: 20px;
+    height: 20px;
   }
 }

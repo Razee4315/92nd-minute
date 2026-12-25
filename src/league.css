@@ -14,6 +14,10 @@
   color: var(--ink);
   background: var(--limewash);
 }
+/* Before the first match there is one question on one plate, and the cup beside it. */
+#league.draft {
+  grid-template-columns: minmax(0, 600px);
+}
 #leagueBrief {
   display: flex;
   flex-direction: column;
@@ -27,6 +31,9 @@
 #leagueStake {
   margin-top: 3px;
   color: var(--ink-soft);
+}
+#leagueStake:empty {
+  display: none;
 }
 #leagueCup {
   display: none;
@@ -62,8 +69,11 @@
   background: var(--plaster);
   font-size: clamp(14px, 1.2vw, 17px);
 }
-#leagueClubs button:hover {
-  background: #d8cfbb;
+@media (hover: hover) {
+  /* Pointing at a club makes it lighter. Only a tap paints it in its colours. */
+  #leagueClubs button:hover {
+    background: #efe9dc;
+  }
 }
 #leagueClubs .badge {
   width: clamp(38px, 7.4dvh, 70px);
@@ -74,6 +84,10 @@
   color: var(--club-ink);
   background: var(--club-primary);
   box-shadow: 0 0 0 3px var(--ink);
+}
+#leagueClubs button:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 4px;
 }
 /* A club that has already won the league keeps a painted corner. */
 #leagueClubs .winner::after {
@@ -90,18 +104,47 @@
   gap: 8px;
   margin-top: 8px;
 }
-#league .stepper {
+#league .chip {
+  color: var(--ink);
   background: var(--plaster);
 }
-#league .stepper i:hover {
-  background: #d8cfbb;
+#league .chip i .plain {
+  background: #14201c1a;
 }
-#leagueAction {
-  width: 100%;
-  min-height: 60px;
+#league .chip i .bars {
+  background: var(--ink);
+}
+#league .chip i .off {
+  stroke: var(--limewash);
+}
+@media (hover: hover) {
+  #league .chip:hover {
+    background: #d8cfbb;
+  }
+}
+#leagueGo {
+  display: flex;
+  gap: 8px;
   margin-top: clamp(10px, 2dvh, 20px);
 }
-#league #leagueAction:focus-visible {
+#leagueAction {
+  flex: 1;
+  min-height: 60px;
+  font-size: 19px;
+}
+#leagueGo button {
+  white-space: nowrap;
+}
+#leagueShape {
+  color: var(--ink);
+  background: var(--plaster);
+}
+@media (hover: hover) {
+  #leagueShape:hover {
+    background: #d8cfbb;
+  }
+}
+#league :is(#leagueAction, #leagueShape, #leagueReset, .chip):focus-visible {
   outline-color: var(--blue);
   box-shadow: none;
 }
@@ -114,6 +157,9 @@
   margin-top: 4px;
   font-size: 14px;
   color: var(--ink-soft);
+}
+#leagueFooter:not(:has(#leagueReset:not([hidden]), #saveState:not(:empty))) {
+  display: none;
 }
 #leagueReset {
   min-height: 44px;
@@ -336,6 +382,13 @@
   }
   #leagueAction {
     min-height: 50px;
+    padding: 0 10px;
+    font-size: 17px;
+  }
+  #leagueShape {
+    padding: 0 14px;
+  }
+  #leagueGo {
     margin-top: 8px;
   }
 }
@@ -386,11 +439,22 @@
     gap: 5px;
     margin-top: 5px;
   }
-  #league .stepper > span {
-    padding-top: 2px;
+  #league.draft {
+    grid-template-columns: minmax(0, 520px);
+  }
+  /* The two settings and the start share one row. */
+  #league .chip {
+    height: 48px;
   }
   #leagueAction {
-    min-height: 44px;
+    min-height: 46px;
+    padding: 0 10px;
+    font-size: 17px;
+  }
+  #leagueShape {
+    padding: 0 14px;
+  }
+  #leagueGo {
     margin-top: 5px;
   }
   #leagueFooter {
@@ -479,11 +543,11 @@
   #leagueClubs button {
     min-height: 34px;
   }
-  #league .stepper {
-    min-height: 0;
+  #league .chip {
+    height: 42px;
   }
   #leagueAction {
-    min-height: 40px;
+    min-height: 42px;
   }
   #otherScores {
     display: none;
