@@ -1659,36 +1659,6 @@ const playTo = (p: AIPlayer, r: AIPlayer, action: AIAction, power: number): Kick
   type: 'kick', action, dir: r.pos.clone().sub(p.pos).setY(0).normalize(), power, targetId: r.i,
 })
 
-/** Confirm the runner is still going before leading him into the box. */
-function releaseRunner(
-  p: AIPlayer, r: AIPlayer, power: number, players: AIPlayer[], helpers: ContextHelpers, keeper?: AIPlayer,
-): Kick {
-  const play = playTo(p, r, 'through', power)
-  if (helpers.attackTempo !== 1 || helpers.distance(p.team, p.pos.x) > 40 ||
-      Math.abs(r.pos.z) > 16 || helpers.isOffside(r, p.pos)) return play
-
-  // The shortlist uses a nominal lead. Check the actual route once,
-  // after choosing the runner, without changing his run or the pass weight.
-  const d = helpers.dir(p.team)
-  const { targetSpot } = planThroughBall(p, r, play.dir, d, players, keeper)
-  if (helpers.distance(p.team, targetSpot.x) > 16.5 || Math.abs(targetSpot.z) > 16) return play
-  const run = _runSpot.subVectors(targetSpot, r.pos).setY(0).normalize()
-  if (r.vel.dot(run) > 1.6) {
-    // A genuine run still gets a through ball. Beyond 30 m that ball
-    // would be lofted, so check for a defender waiting where it lands.
-    if (gap(p.pos, targetSpot) <= 30 ||
-        laneDanger(p.pos, targetSpot, p.team, players).receiverPressure <= 3.2) return play
-  }
-
-  // A checked run can take a pass to feet if there is a clear lane.
-  // Match the standard pass projection and leave room for the wind-up.
-  const feet = _runSpot.copy(r.pos).addScaledVector(r.vel, Math.min(0.76, gap(p.pos, r.pos) / 26))
-  if ((feet.x - p.pos.x) * d < 3 || gap(p.pos, feet) > 29) return play
-  const { laneBlock, receiverPressure } = laneDanger(p.pos, feet, p.team, players)
-  if (!laneBlock && receiverPressure <= 3.2) play.action = 'pass'
-  return play
-}
-
 /** Set pieces with some choice in them. */
 function restartChoice(
   p: AIPlayer, set: string, goalDir: V, distToGoal: number, players: AIPlayer[], gk: AIPlayer | undefined,
@@ -2165,7 +2135,7 @@ export function chooseAIDecision(
       if (time - run.calledAt < 2.1 - 0.85 * tempo && pressure > 1.2 && seenBeyond(r, line, p.pos.x, d, late) < 0) return { type: 'hold' }
       run.called = -1
       if (!r.sentOff && r.stun <= 0 && gap(r.pos, p.pos) < 40 && laneDanger(p.pos, r.pos, p.team, players).laneBlock < 9)
-        return releaseRunner(p, r, weight(profile, dice!) + 0.04, players, helpers, oppGK)
+        return { type: 'kick', action: 'through', dir: r.pos.clone().sub(p.pos).setY(0).normalize(), power: weight(profile, dice!) + 0.04, targetId: r.i }
     }
     for (const r of players) {
       if (r.sentOff || r.team !== p.team || r === p || r.role < 5 || r.stun > 0) continue
@@ -2216,8 +2186,8 @@ export function chooseAIDecision(
         callFor(mind!, run, p, dice!)
         return { type: 'hold' }
       }
-      const power = dice && mind ? weight(profile, dice) + 0.04 : 0.64
-      return releaseRunner(p, r, power, players, helpers, oppGK)
+      const dir = r.pos.clone().sub(p.pos).setY(0).normalize()
+      return { type: 'kick', action: 'through', dir, power: dice && mind ? weight(profile, dice) + 0.04 : 0.64, targetId: bestThroughId }
     }
     if (coming) {
       if (near) callFor(mind!, run!, p, dice!)

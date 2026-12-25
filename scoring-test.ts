@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
 import { Match, neutral, chargeSeconds } from './src/match'
 import { R } from './src/play'
-import { chooseAIDecision, difficultyProfile, laneDanger } from './src/matchAI'
+import { laneDanger } from './src/matchAI'
 import { crossLine, headingIn } from './src/goalLine'
 import { POST_Z, CROSSBAR_Y } from './src/matchPhysics'
 
@@ -228,40 +228,6 @@ for (const half of [1, 2]) {
     }
     m.tick(1 / 60)
     assert.equal(m.phase, end, scenario)
-    cases++
-  }
-}
-
-// The same onside runner can check, break away or be closely marked.
-// Confirm that the final choice keeps the intended runner, direction
-// and weight in either direction of play.
-for (const team of [0, 1]) {
-  for (const [minutes, pace, markerDepth, markerZ, expected] of [
-    [2, 0, 6, 24, 'pass'],
-    [2, -3, 6, 24, 'pass'],
-    [2, 6.2, 6, 24, 'through'],
-    [2, 6.2, 8.5, 1.5, 'pass'],
-    [2, 0, 16, 2.4, 'through'],
-    [4, 0, 6, 24, 'through'],
-  ] as const) {
-    const m = new Match(minutes, 1, '4-3-3', true)
-    m.phase = 'play'
-    const d = m.dir(team), goal = d > 0 ? 105 : 0
-    const passer = m.players[team * 11 + 6], runner = m.players[team * 11 + 9]
-    const keeper = m.players[(1 - team) * 11], marker = m.players[keeper.i + 2]
-    for (const q of m.players) q.sentOff = ![passer, runner, keeper, marker].includes(q)
-    passer.pos.set(goal - d * 38, 0, 0)
-    runner.pos.set(goal - d * 16, 0, 0)
-    runner.vel.set(d * pace, 0, 0)
-    keeper.pos.set(goal - d * 0.65, 0, 0)
-    marker.pos.set(goal - d * markerDepth, 0, markerZ)
-    const kick = chooseAIDecision(passer, null, 1.2, false, 0, m.players,
-      difficultyProfile(1, team, true), m['contextHelpers'](), -1, 8)
-    assert.ok(kick.type === 'kick')
-    assert.equal(kick.action, expected, `team ${team}, speed ${pace}, marker ${markerDepth}, ${markerZ}`)
-    assert.equal(kick.targetId, runner.i)
-    assert.equal(kick.power, 0.64)
-    assert.ok(kick.dir.x * d > 0.99)
     cases++
   }
 }

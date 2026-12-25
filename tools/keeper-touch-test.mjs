@@ -342,7 +342,8 @@ try {
   await tap('playMatch')
   await tap('kickNow')
   await find('scorebug').waitFor()
-  await find('onPitch').waitFor()
+  // The wrapper has no layout box of its own. Its children are individually positioned.
+  await p.waitForFunction(() => !document.getElementById('onPitch').hidden)
   await p.waitForFunction(() => {
     const g = keeperGame()
     const pass = document.getElementById('pass')
