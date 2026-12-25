@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { camera, canvas, daylight, renderer, scene, weather } from './stage'
+import { camera, canvas, daylight, lights, renderer, scene, shadowFade, weather } from './stage'
 import { sculpt } from './expressions'
 import {
   PARAMS,
@@ -281,8 +281,9 @@ const blobs = new T.Mesh(
     vertexShader: `
 attribute vec4 aPlace; attribute vec3 aShape; varying vec2 vAt; varying float vFade, vStreak;
 void main(){
-  // Below zero it is a streak, which runs from the feet to the head.
-  vAt=vec2(position.x,position.y/.6)*2.; vFade=abs(aPlace.w); vStreak=aPlace.w<0.?1.:0.;
+  // Below zero it is a streak, which runs from the feet to the head. Below minus one it is the sun's.
+  vAt=vec2(position.x,position.y/.6)*2.; vFade=abs(aPlace.w); vStreak=aPlace.w<-1.?2.:aPlace.w<0.?1.:0.;
+  if(vStreak>1.5)vFade-=1.;
   vec2 p=position.xy*aShape.xy; float c=cos(aShape.z), s=sin(aShape.z);
   gl_Position=projectionMatrix*viewMatrix*vec4(aPlace.x+c*p.x-s*p.y,aPlace.y,aPlace.z-s*p.x-c*p.y,1.);
 }`,
@@ -290,7 +291,12 @@ void main(){
 varying vec2 vAt; varying float vFade, vStreak;
 void main(){
   float a;
-  if(vStreak>.5){
+  if(vStreak>1.5){
+    // Legs, shoulders and a head: from across the pitch it passes for the real one.
+    float t=vAt.x*.5+.5;
+    float wide=mix(.34,.86,smoothstep(.12,.66,t))*(1.-.55*smoothstep(.78,.86,t));
+    a=smoothstep(0.,.05,t)*(1.-smoothstep(.9,1.,t))*(1.-smoothstep(wide*.55,wide,abs(vAt.y)))*mix(1.,.8,t);
+  }else if(vStreak>.5){
     // Narrow and firm at the feet, wide and lost at the head.
     float t=vAt.x*.5+.5, wide=mix(.45,1.,smoothstep(0.,.55,t));
     a=smoothstep(0.,.06,t)*(1.-smoothstep(.45,1.,t))*(1.-smoothstep(wide*.25,wide,abs(vAt.y)));
@@ -421,6 +427,31 @@ function shadeStar(actor: Drawn, distance: number, power: number) {
     addBlob(x + ux * long * 0.5, 0.006, z + uz * long * 0.5, -strength * Math.min(1, Math.max(0.35, 1.25 - away / 150)), long + 0.2, 0.95, Math.atan2(-uz, ux))
   }
 }
+/** The people beside the pitch are cards, which throw no shadow. x, z and height of each, set with the ground. */
+export const bystanders = { list: [] as (readonly [number, number, number])[] }
+/** The light that has the shadow map: the sun, or the brightest pylon. */
+const sun = lights[0]
+/**
+ * How far a man at x, z has left the box that real shadows are kept for: 0 well inside, 1 outside.
+ * The shader in stage.ts takes the real one away over the same stretch.
+ */
+function outsideShadow(x: number, z: number) {
+  const to = sun.target.position, from = sun.position
+  const ox = from.x - to.x, oz = from.z - to.z, flat = Math.hypot(ox, oz), long = Math.hypot(flat, from.y)
+  const dx = x - to.x, dz = z - to.z
+  const u = Math.abs(dx * oz - dz * ox) / flat
+  // Half way up him, which is where the middle of his shadow comes from.
+  const v = Math.abs((-(dx * ox + dz * oz) / flat) * (from.y / long) + 0.9 * (flat / long))
+  const reach = sun.shadow.camera.right
+  return step(shadowFade[0] * reach, shadowFade[1] * reach, Math.max(u, v))
+}
+function shadeSun(x: number, z: number, tall: number, strength: number) {
+  if (strength < 0.02) return
+  const ox = sun.target.position.x - sun.position.x, oz = sun.target.position.z - sun.position.z
+  const away = Math.hypot(ox, oz), long = (tall * away) / sun.position.y
+  const ux = ox / away, uz = oz / away
+  addBlob(x + ux * long * 0.5, 0.006, z + uz * long * 0.5, -1 - strength, long, 0.95, Math.atan2(-uz, ux))
+}
 /**
  * The level of detail for a player this many pixels tall. Going to another one takes a little
  * more than reaching its limit, so nobody at the border flickers between two of them.
@@ -439,8 +470,15 @@ function flush() {
   const tan = Math.tan((camera.fov * Math.PI) / 360) * lodBias.value
   const pixels = renderer.domElement.height
   const star = !streaks || daylight.value ? 0 : weather.value === 'snow' ? 0.1 : weather.value === 'rain' ? 0.18 : 0.32
+  // What a real shadow takes away here, so that the drawn one is as dark.
+  const dark = weather.value === 'sunny' ? (daylight.value ? 0.78 : 0.4) : 0.3
   let row = 0
   blob = 0
+  if (daylight.value)
+    for (const [x, z, tall] of bystanders.list) {
+      shadeSun(x, z, tall, dark)
+      addBlob(x, 0.006, z, 0.5, 0.7, 0.8, 0)
+    }
   for (const actor of actors) {
     if (!actor.group.visible || !actor.root.visible) {
       actor.lod = -1
@@ -463,6 +501,10 @@ function flush() {
     }
     shadeBody(actor)
     if (star > 0) shadeStar(actor, distance, star)
+    if (actor.crown >= 0) {
+      const gone = outsideShadow(world[3], world[11])
+      if (gone > 0) shadeSun(world[3], world[11], Math.max(0.3, world[actor.crown * 12 + 7] + 0.14), dark * gone)
+    }
     row++
   }
   row = 0

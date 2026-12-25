@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {
-  camera, scene, renderer, lights, detail, glow, gradeGlsl, mobileGpu, modestGpu, resurface, softEdges, throttleShadows, weakPhone,
+  camera, scene, renderer, lights, detail, glow, gradeGlsl, mobileGpu, modestGpu, resurface, softEdges, throttleShadows,
 } from './stage'
 import { lawn, stadium, type NetHit } from './stadium'
 import { stepWeather } from './weatherView'
@@ -244,8 +244,9 @@ export function render(
   renderer.toneMapping = T.NoToneMapping
   renderer.toneMappingExposure = 1
   if (output.width !== w || output.height !== h) output.setSize(w, h)
-  softEdges.value = output.samples > 0 && !weakPhone ? 1 : 0
-  uniforms.smoothEdges.value = quality > 0 && output.samples === 0 ? 1 : 0
+  softEdges.value = output.samples > 0 ? 1 : 0
+  // Close-ups and scenes show every step along an arm, so they are smoothed on the lowest level too.
+  uniforms.smoothEdges.value = output.samples === 0 ? 1 : 0
   uniforms.glow.value = output.texture.generateMipmaps ? glow.value : 0
   uniforms.film.value.set(bars, fade, aperture, 0)
   uniforms.pixel.value.set(1 / w, 1 / h)
