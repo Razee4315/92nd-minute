@@ -149,6 +149,10 @@ export class ShotSurface {
   /** Show the exact pose at which the shot changed direction for one
    * picture. The recoil animates from that pose on the next picture. */
   atImpact(now: number) {
-    return this.contact === now ? this.impact : undefined
+    if (this.contact === now) return this.impact
+    // Redrawing the impact frame is valid. Once play advances, a reused
+    // shirt must not repeat the block at the same clock in another match.
+    this.contact = -9
+    return undefined
   }
 }

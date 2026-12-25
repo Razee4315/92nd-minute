@@ -2964,7 +2964,7 @@ export function animateLive(
     // committed to a low collect, even if the ball is nearly still.
     // Use the time he has left to lower both palms in front of him.
     const untilLow = gk.due ?? 9
-    if (recovery < 0 && dived < .08 && !live.holding && !live.saveContact &&
+    if (recovery < 0 && dived < .08 && !live.holding && !live.saveContact && !live.velocity && diveMag <= .14 &&
         untilLow >= 0 && untilLow <= .17 && Math.abs(gk.full ?? 0) <= .14 &&
         live.watch.y < .66 && ahead2 < 2.8) {
       const weight = smooth((.17 - untilLow) / .145)
@@ -3007,12 +3007,12 @@ export function animateLive(
       }
     }
     if (recovery >= 0 || drive > 0.01 || tossing > 0.01) meeting = 0
-    if (live.holding && s.caught >= 0 && s.caught < .4 && s.catchHeight < .41 &&
+    if (live.holding && s.caught >= 0 && s.caught < .58 && s.catchHeight < .41 &&
         s.diveSize <= .14 && dived < .08 && drive <= .01 && tossing <= .01) {
       // Keep the wrists with the ball as it leaves the turf. A short
       // recovery changes the goalkeeper's balance, not his grip.
       s.saveAt.subVectors(live.ballTarget ?? live.watch, live.at)
-      meeting = toGloves = 1 - smooth((s.caught - .29) / .11)
+      meeting = toGloves = 1 - smooth((s.caught - .47) / .11)
     }
     if (live.saveContact && recovery < 0) {
       // At a parry the outgoing velocity is already away from the keeper.
@@ -4270,7 +4270,8 @@ function keep(
       }
     }
   }
-  if (planned && plan <= .14 && due <= .17 && live.watch && live.watch.y < .66 && ahead < 3.2) {
+  if (planned && plan <= .14 && size <= .14 && !live.velocity && due <= .17 &&
+      live.watch && live.watch.y < .66 && ahead < 3.2) {
     soon = Math.max(0, due)
     s.catchHeight = Math.max(R, live.watch.y)
   }

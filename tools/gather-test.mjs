@@ -87,10 +87,12 @@ try {
           const hit = probes.get(gk.number)(ball,gk.face,r.at,frame.velocity,0)
           const sample = { t:round(m.time), mm:round(1000*hit.gap), part:hit.nearest,
             depth:round(ball.clone().sub(r.at).dot(gk.face)), gloves:hit.gloves.map(g=>round(1000*g)),
-            y:round(ball.y), hold:r.holding, dive:r.dive, due:r.diveDue, floor:round(Math.min(...hit.low)*1000) }
+            y:round(ball.y), hold:r.holding, dive:r.dive, due:r.diveDue, floor:round(Math.min(...hit.low)*1000),
+            chest:hit.spine[2].map(round),ball:ball.toArray().map(round),wrists:[hit.L.hand.map(round),hit.R.hand.map(round)],
+            angle:round(Math.max(0,...Object.values(hit.step))*hz/60) }
           row.samples.push(sample)
           if (r.saveContact) row.contact=sample
-          if (r.holding && m.held >= .25) break
+          if (r.holding && m.held >= .65) break
         }
       }
       rows.push(row)
@@ -108,4 +110,8 @@ try {
   assert.equal(cases.length, 24)
   assert.equal(fixtures.length, 24, 'Every approach required a recorded keeper contact')
   assert.ok(cases.every(c => c.contact.hold && c.contact.gloves.every(Number.isFinite)))
+  for (const c of cases) {
+    assert.ok(c.contact.gloves.every(g => Math.abs(g) <= 3), 'Missed a glove at pickup '+JSON.stringify(c.contact))
+    assert.ok(Math.abs(c.contact.mm) <= 3, 'Clipping into the keeper '+JSON.stringify(c.contact))
+  }
 } finally { await browser.close() }

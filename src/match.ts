@@ -4893,7 +4893,15 @@ export class Match {
       const met = _carryTo.copy(p.pos).add(this.caught)
       const off = met.distanceTo(hands)
       const bring = cap(off / 2.2, 0.22, 0.34)
-      if (this.held < bring) {
+      if (full <= .14 && this.caught.y < .38 && this.held < .5) {
+        // The keeper has gathered on one knee. Keep the ball out in
+        // front as he straightens. A changing distance-based duration
+        // pulled it through his chin before his arms could fold.
+        const lift = smooth(this.held / .5)
+        hands.addScaledVector(p.face, .19 * (1 - lift))
+        b.p.lerpVectors(met, hands, smooth(this.held / .34))
+        b.p.y = MathUtils.lerp(met.y, 1.14, lift)
+      } else if (this.held < bring) {
         // His hands stop it where it came to them, and then bring it in. It never jumps into them.
         b.p.lerpVectors(met, hands, smooth(this.held / bring))
       } else {

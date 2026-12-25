@@ -131,6 +131,8 @@ try {
   assert.ok(before.offsetMS < 0 && contact.offsetMS === 0 && after.offsetMS > 0)
   assert.deepEqual([before, contact, after].map(r => r.frameContact), [false, true, false])
   assert.ok(Math.abs(inPlay.gloveGapMM - contact.gloveGapMM) < .5, 'Replay changed the glove position')
+  assert.ok(Math.abs(inPlay.gloveGapMM) < 15 && Math.abs(contact.gloveGapMM) < 15, 'Keeper missed the ball')
+  assert.ok(Math.abs(contact.bodyGapMM) < 15, 'Ball clipping the keeper')
   await el('stepBack').click()
   await el('stepBack').click()
   await el('freeze').click()
