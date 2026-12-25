@@ -54,6 +54,7 @@ function build(number: number) {
   }
   return {
     at,
+    turn: (name: string) => { const i = name.startsWith('L') ? 0 : 1; return lookup['_' + name].getWorldQuaternion(new Q()).multiply(feet[i].q.clone().invert()) },
     step(live: LivePose) {
       animateLive(rig, state, -1.3, live)
       root.updateMatrixWorld(true)
@@ -164,6 +165,10 @@ for (const [away, aside, who, run, strip] of [[3.2, 0.2, 6, 1, 1], [2.6, -0.25, 
     const shins = apart(...seg('L_', 'Calf', 'Foot'), ...seg('R_', 'Calf', 'Foot'))
     const mixed = Math.min(apart(...seg(fold, 'Calf', 'Foot'), body.at(front + 'Foot'), tip(front)), apart(...seg(front, 'Calf', 'Foot'), body.at(fold + 'Foot'), tip(fold)))
     const thighs = apart(...seg(fold, 'Calf', 'Foot'), ...seg(front, 'Thigh', 'Calf'))
-    console.log(`+${String(k - hit).padEnd(2)} up ${(p.slide > 0 ? 0.28 - p.slide : 0.28 + cool).toFixed(2)} v${p.vel.length().toFixed(1)} hips ${see('Pelvis')} | front ankle ${see(front + 'Foot', so)} toe ${see(front + 'Toe0', so)} knee ${see(front + 'Calf', so)} | fold hip ${see(fold + 'Thigh', so)} ankle ${see(fold + 'Foot', so)} toe ${see(fold + 'Toe0', so)} knee ${see(fold + 'Calf', so)} | hand ${c(body.at(fold + 'Hand').y)} | boots ${c(boots)} tips ${c(long)} shins ${c(shins)} bootshin ${c(mixed)} shinthigh ${c(thighs)}`)
+    const shin = body.at(fold + 'Foot').sub(body.at(fold + 'Calf')).normalize(), fq = body.turn(fold + 'Foot')
+    const sole = new V(0, -1, 0).applyQuaternion(fq), fwd = new V(0, 0, 1).applyQuaternion(fq)
+    const deg = (a: V, b: V) => Math.round(T.MathUtils.radToDeg(a.angleTo(b)))
+    const bootthigh = apart(body.at(fold + 'Foot'), tip(fold), ...seg(front, 'Thigh', 'Calf'))
+    console.log(`+${String(k - hit).padEnd(2)} up ${(p.slide > 0 ? 0.28 - p.slide : 0.28 + cool).toFixed(2)} v${p.vel.length().toFixed(1)} hips ${see('Pelvis')} | front ankle ${see(front + 'Foot', so)} toe ${see(front + 'Toe0', so)} knee ${see(front + 'Calf', so)} | fold hip ${see(fold + 'Thigh', so)} ankle ${see(fold + 'Foot', so)} toe ${see(fold + 'Toe0', so)} knee ${see(fold + 'Calf', so)} | hand ${c(body.at(fold + 'Hand').y)} | boots ${c(boots)} tips ${c(long)} shins ${c(shins)} bootshin ${c(mixed)} shinthigh ${c(thighs)} bootthigh ${c(bootthigh)} ankle: sole ${deg(shin, sole)} toes ${deg(shin, fwd)}`)
   }
 }

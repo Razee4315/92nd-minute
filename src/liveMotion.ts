@@ -877,12 +877,13 @@ export function animateLive(
       riseTo(upAt, getting)
       upW = smooth(upAt / 0.1) * (1 - smooth((upAt - 0.52) / 0.24)) * (1 - 0.9 * away) * staged * (1 - drive)
       a.up.set(a.calm)
+      a.up[0] = 0.02 * (fallSide === 1 ? -1 : 1)
       a.up[1] = getting.hips
       a.up[2] = a.restZ + getting.ahead
       act.put(a.up, upW)
       // A ball he may still win keeps the boot out for it.
       const ahead = live.watch && live.watch.y < 0.6 ? aux.subVectors(live.watch, live.at).dot(stretchDir.set(Math.sin(rawHeading), 0, Math.cos(rawHeading))) : 9
-      upReach = slideTime > 0 ? smooth((1.42 - ahead) / 0.2) * smooth((ahead - 0.3) / 0.2) * (1 - smooth((slideAge - 0.46) / 0.05)) : 0
+      upReach = slideTime > 0 ? smooth((1.42 - ahead) / 0.2) * smooth((ahead - 0.3) / 0.2) * (1 - smooth((slideAge - 0.46) / 0.065)) : 0
       act.meet *= 1 - upW
     }
     const off = live.stagger ?? 0
@@ -2120,7 +2121,7 @@ export function animateLive(
         goal.copy(live.at).addScaledVector(dir, 0.2 * scale).addScaledVector(left, side * 0.02 * scale)
         goal.y = 0.12 * scale
         boot.lerp(goal, hipped)
-        qBoot.slerp(turned(0.5, heading - side * 0.9, q, side * 0.9), hipped * 0.8)
+        qBoot.slerp(turned(0.5, heading - side * 0.9, q, -side * 0.9), hipped * 0.8)
         pole.lerp(aux.copy(left).multiplyScalar(side * 1.6).addScaledVector(up, 0.2).addScaledVector(dir, 0.7), hipped)
         kneeling = hipped
         kneeFloor = 0.1
@@ -2137,7 +2138,7 @@ export function animateLive(
       const at = near ? backDown : frontDown
       const sweep = smooth((upAt - 0.13) / 0.135)
       if (near) {
-        turned(mix(0.3, 0.8, sweep), heading + side * mix(-0.9, 0.12, sweep), q, side * 1.25 * (1 - sweep))
+        turned(mix(0.3, 0.8, sweep), heading + side * mix(-0.9, 0.12, sweep), q, -side * 1.25 * (1 - sweep))
         o.curl = sweep * w
         aux3.copy(feet[j].toe.position).multiplyScalar(scale).applyQuaternion(qAux)
       } else turned(-0.5 * (1 - smooth((upAt - 0.02) / 0.08)), heading + side * 0.14, q)
@@ -2168,8 +2169,8 @@ export function animateLive(
         // The knee stays on the turf while the shin turns under him about it, until the toes are down.
         aux.copy(live.at).addScaledVector(dir, getting.knee * scale).addScaledVector(left, side * getting.kneeOut * scale).addScaledVector(up, 0.1 * scale)
           .sub(aux2.copy(body.pos(leg[j])).add(goal).multiplyScalar(0.5)).normalize()
-          .lerp(aux2.copy(dir).addScaledVector(left, side * 0.16), smooth((upAt - 0.24) / 0.08))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.215) / 0.05)))
+          .lerp(aux2.copy(dir).addScaledVector(left, side * 0.16), smooth((upAt - 0.26) / 0.08))
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.24) / 0.05)))
         kneeFloor = 0.1
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
