@@ -12,12 +12,30 @@ permissions:
 
 concurrency:
   # A push that only runs tests must not cancel the pictures of an earlier one.
-  group: polish-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[pictures]') }}
+  group: polish-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[pictures]') }}-${{ contains(github.event.head_commit.message, '[probe]') }}
   cancel-in-progress: true
 
 jobs:
+  probe:
+    # One small question answered in a minute: tsx runs every probe*.ts in the root and prints what it finds.
+    name: Probe
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: for f in probe*.ts; do npx tsx "$f" & done; wait
+
   tests:
     name: Types, unit tests and web build
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -48,6 +66,7 @@ jobs:
 
   balance:
     name: Balance, before and after
+    if: ${{ !contains(github.event.head_commit.message, '[probe]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

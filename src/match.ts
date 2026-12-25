@@ -905,7 +905,7 @@ export class Match {
       p.diveFull = 0
       p.mood = ''
       p.lunge = 0
-      if (this.isDown(p) && kind !== 'Kick-off' && kind !== 'Penalty') {
+      if (this.scenes && this.isDown(p) && kind !== 'Kick-off' && kind !== 'Penalty') {
         // He gets up in his own time. Setting the scene does not stand him on his feet.
         p.bank = p.stun = p.tackle = 0
         p.holding = false
@@ -1013,7 +1013,7 @@ export class Match {
         }
       })
       const keeper = this.players[(1 - team) * 11]
-      if (!this.isDown(keeper)) this.place(keeper, x - d * 1.25, side * 1.3)
+      if (!this.scenes || !this.isDown(keeper)) this.place(keeper, x - d * 1.25, side * 1.3)
       keeper.face.copy(spot).sub(keeper.pos).setY(0).normalize()
     }
     if (kind === 'Free kick') {

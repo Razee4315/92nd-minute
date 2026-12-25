@@ -206,21 +206,21 @@ for (const cause of ['side', 'line', 'wide', 'near', 'post', 'save', 'offside'] 
 }
 
 // --- Whole matches between computers with everything switched on: they end, and nothing breaks. ---
+const causes = new Set<string>()
 for (const seed of [0.9, 2.2, 4.4]) {
   const m = new Match(2, 1, '4-3-3', true, false, seed)
   m.scenes = true
-  const seen = new Set<string>()
   let ticks = 0
   while (m.phase !== 'full' && ticks++ < 60 * 900) {
     m.tickSounds.length = 0
     m.tick(1 / 30, neutral)
-    if (m.dead) seen.add(m.dead.cause)
+    if (m.dead) causes.add(m.dead.cause)
     if (m.phase === 'interval') m.secondHalf()
     if (m.phase === 'goal' && m.timer > 3) m.resumeGoal()
     if (ticks % 30 === 0) for (const p of m.players) assert.ok(Number.isFinite(p.pos.x + p.pos.z + p.face.x + p.vel.x) && Math.abs(p.pos.x - 52.5) < 58 && Math.abs(p.pos.z) < 40, `#${p.i} left the ground in match ${seed}`)
   }
   assert.equal(m.phase, 'full', `Match ${seed} never ended`)
-  assert.ok(seen.size > 1, `Only ${[...seen].join()} in match ${seed}`)
   assert.ok(new V().copy(m.assistants[0].pos).x >= 52.4)
 }
+assert.ok(causes.size > 2, `Only ${[...causes].join()} in three matches`)
 console.log('Dead balls, offside, keeper in possession, getting up and added time passed')
