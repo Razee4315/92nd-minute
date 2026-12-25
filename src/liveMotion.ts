@@ -2174,10 +2174,10 @@ export function animateLive(
       qBoot.slerp(qAux, w)
       if (near) {
         // The knee stays on the turf while the shin turns under him about it, until the toes are down.
-        aux.copy(live.at).addScaledVector(dir, getting.knee * scale).addScaledVector(left, side * getting.kneeOut * scale).addScaledVector(up, 0.1 * scale)
+        aux.copy(live.at).addScaledVector(dir, getting.knee * scale).addScaledVector(left, side * getting.kneeOut * scale).addScaledVector(up, 0.055 * scale)
           .sub(aux2.copy(body.pos(leg[j])).add(goal).multiplyScalar(0.5)).normalize()
           .lerp(aux2.copy(dir).addScaledVector(left, side * 0.16), smooth((upAt - 0.26) / 0.08))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.25) / 0.09)))
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.2) / 0.05)))
         kneeFloor = mix(0.1, 0.06, smooth(upAt / 0.14))
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
