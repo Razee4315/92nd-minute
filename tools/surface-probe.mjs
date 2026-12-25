@@ -2,7 +2,7 @@
 // skin itself for signed ball clearance, including toe bend and ankle weights.
 import { Vector3, Triangle } from 'three'
 
-export function surfaceProbe(actor, number, scene) {
+export function surfaceProbe(actor, number, scene, { gloves = false } = {}) {
   const { group } = actor
   const { skeleton, geometry } = group.getObjectByName('kit-' + number)
   const bones = skeleton.bones
@@ -25,7 +25,11 @@ export function surfaceProbe(actor, number, scene) {
     const boots=labels.map((label,i)=>p.getY(i)<.14 ? label[0]==='L'?0:1 : -1)
     const distances = new Float32Array(p.count)
     const indices = g.index.array
-    return {points,labels,boots,indices,p,j,w,distances}
+    // Goalkeeper audit only. Keep hand clearance separate from the closest
+    // body surface so a ball at the hip cannot count as glove contact.
+    const hands = gloves ? labels.map(name => /^[LR]_(Hand|Finger|Thumb|Index|Middle|Ring|Pinky)/.test(name)
+      ? name[0] === 'L' ? 0 : 1 : -1) : undefined
+    return {points,labels,boots,hands,indices,p,j,w,distances}
   })
   return (ball, facing, player, impulse, compression = 0) => {
     group.updateMatrixWorld(true)
@@ -36,9 +40,10 @@ export function surfaceProbe(actor, number, scene) {
     const along = 1/(1-compression)-radial
     const low = [9,9], clearance=[9,9], step={}
     const result = {low, clearance, step, face:facing.toArray(), pos:player.toArray()}
+    const gloveSq = gloves ? [Infinity, Infinity] : undefined
     let d=Infinity
     // Skip distant triangles only after including each vertex in the bound.
-    for(const {points,labels,boots,indices,p,j,w,distances} of skins) {
+    for(const {points,labels,boots,hands,indices,p,j,w,distances} of skins) {
       const nearBoot = Math.max(.32,(Math.abs(ball.y)+.15)**2)
       for(let i=0;i<points.length;i++) {
         const x=p.getX(i), y=p.getY(i), z=p.getZ(i)
@@ -62,6 +67,7 @@ export function surfaceProbe(actor, number, scene) {
           point.multiplyScalar(radial).addScaledVector(axis,along*length).add(ball)
         }
         const dist=distances[i]=point.distanceToSquared(ball)
+        if (hands && hands[i] >= 0 && dist < gloveSq[hands[i]]) gloveSq[hands[i]] = dist
         if (dist<d) {
           d=dist
           result.nearest=labels[i]
@@ -73,9 +79,14 @@ export function surfaceProbe(actor, number, scene) {
       const limit=Math.min(d,nearBoot)+.03
       for(let k=0;k<indices.length;k+=3) {
         const a=indices[k], b=indices[k+1], c=indices[k+2]
-        if (distances[a]>limit && distances[b]>limit && distances[c]>limit)continue
+        // Require two hand vertices at the wrist seam. Test those faces
+        // even when another body part is already closer to the ball.
+        const hand = !hands ? -1 : hands[a] === hands[b] || hands[a] === hands[c]
+          ? hands[a] : hands[b] === hands[c] ? hands[b] : -1
+        if (hand < 0 && distances[a]>limit && distances[b]>limit && distances[c]>limit)continue
         tri.set(points[a],points[b],points[c]).closestPointToPoint(ball,near)
         const dist=near.distanceToSquared(ball)
+        if (hand >= 0 && dist < gloveSq[hand]) gloveSq[hand] = dist
         if(dist<d) {
           d=dist
           result.nearest=labels[a]
@@ -90,6 +101,7 @@ export function surfaceProbe(actor, number, scene) {
     }
     first=false
     result.gap=Math.sqrt(d)-.11
+    if (gloves) result.gloves = gloveSq.map(d => Math.sqrt(d) - .11)
     for(const [k,side] of ['L','R'].entries()) {
       clearance[k]=Math.sqrt(clearance[k])-.11
       const hip=at(side+'_Thigh'), knee=at(side+'_Calf'), ankle=at(side+'_Foot'), toe=at(side+'_Toe0')

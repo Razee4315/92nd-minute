@@ -255,6 +255,14 @@ const bufferSeconds = 1.1
 /** A standing tackle from outside touching distance steps in for this long. */
 const lungeSeconds = 0.24
 const smotherSeconds = 0.16
+
+// A carrier's last touch is close to the keeper. He steps forward
+// and scoops with both hands, with only a small lean towards the side
+// of the ball. A wide save would send the ball under his hips.
+function gatherLean(p: Footballer, ball: V) {
+  const side = (ball.x - p.pos.x) * p.face.z - (ball.z - p.pos.z) * p.face.x
+  return (Math.sign(side) || 1) * cap(.055 + .13 * Math.abs(side), .055, .14)
+}
 const _refTarget = new V()
 const _aheadBall = { p: new V(), v: new V(), q: new Quaternion() }
 const _aheadSpin: SpinState = { side: 0, top: 0, rate: 0, knuckle: 0 }
@@ -4536,7 +4544,7 @@ export class Match {
             }
             if (range > reach) continue
             p.height = 0.24
-            p.dive = (Math.sign((b.z - p.pos.z) * -d) || 1) * (this.scenes ? 0.62 : 0.41)
+            p.dive = gatherLean(p, b)
             const smotherSpeed = Math.max(8, this.ball.v.length(), this.holder.vel.length() + 5)
             this.lastSaveSpeed = smotherSpeed
             this.lastImpactSpeed = smotherSpeed
@@ -4655,12 +4663,10 @@ export class Match {
     const since = this.time - this.wentDown[p.team]
     if (since > 0.6) this.wentDown[p.team] = this.time
     const b = this.ball.p
-    const d = this.dir(p.team)
     const age = this.time - this.wentDown[p.team]
-    const side = Math.sign((b.z - p.pos.z) * -d) || 1
     p.height = MathUtils.lerp(p.height, 0.24, 1 - Math.exp(-h * 16))
     p.diveDue = Math.max(0, smotherSeconds - age)
-    p.diveFull = side * 0.62
+    p.diveFull = gatherLean(p, b)
     p.vel.lerp(_perp.subVectors(b, p.pos).setY(0).setLength(4.6), 1 - Math.exp(-h * 14))
     return age >= smotherSeconds
   }

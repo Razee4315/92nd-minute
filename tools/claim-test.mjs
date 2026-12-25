@@ -1,7 +1,7 @@
 // Run a dribble at the keeper in the rendered match. Only the test browser
 // sees these readouts. The game owns input, catches, tape, replay and audio.
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
 import { arrange } from './review-cases.mjs'
@@ -29,12 +29,45 @@ try {
   })
   await page.route('**/src/matchGame.ts*', async route => {
     const response = await route.fetch()
-    await route.fulfill({ response, body: await response.text() +
+    const code = (await response.text()).replace('pitch.recordPoses(s)',
+      '(pitch.recordPoses(s), window.measureClaim?.(s))')
+    assert.ok(code.includes('window.measureClaim'))
+    await route.fulfill({ response, body: code +
       '\nwindow.game=()=>({m,frames,marks,clip,selectedMark,review,reviewPaused,replayFrame,chance});\n' })
   })
   await page.goto(process.env.MATCH_URL ?? 'http://127.0.0.1:4339/', { waitUntil: 'domcontentloaded' })
   for (const id of ['playMatch', 'next', 'start', 'skip']) await el(id).click()
   await el('scorebug').waitFor()
+  await page.evaluate(async () => {
+    const paths = performance.getEntriesByType('resource').map(x => x.name)
+    const load = name => import(paths.find(p => p.includes('/src/' + name + '.ts')) ?? '/src/' + name + '.ts')
+    const { byNumber } = await load('arena')
+    const { camera, scene } = await load('stage')
+    const { surfaceProbe } = await import('/tools/surface-probe.mjs')
+    const round = x => Math.round(x * 1000) / 1000
+    const mm = x => round(x * 1000)
+    let probe
+    window.inspectKeeper = f => {
+      const r = f.runners[11], actor = byNumber.get(r.number)
+      probe ??= surfaceProbe(actor, r.number, scene, { gloves: true })
+      const face = f.ball.clone().set(Math.sin(r.heading), 0, Math.cos(r.heading))
+      const skin = probe(f.ball, face, r.at)
+      const screen = f.ball.clone().project(camera)
+      return {
+        time: f.time, offsetMS: round(1000 * (f.time - game().m.savedAt)), frameContact: !!r.saveContact,
+        visible: actor.group.visible, held: r.holding, dive: round(r.dive), height: round(r.height),
+        ball: f.ball.toArray().map(round), origin: r.at.toArray().map(round),
+        screen: screen.toArray().map(round),
+        nearest: skin.nearest, bodyGapMM: mm(skin.gap),
+        leftGloveMM: mm(skin.gloves[0]), rightGloveMM: mm(skin.gloves[1]),
+        gloveGapMM: mm(Math.min(...skin.gloves)),
+        leftWrist: skin.L.hand.map(round), rightWrist: skin.R.hand.map(round),
+      }
+    }
+    window.measureClaim = f => {
+      if (f.runners[11].saveContact) window.liveClaim = window.inspectKeeper(f)
+    }
+  })
   await arrange(page, 'claim', 19)
   await page.keyboard.down('ArrowRight')
   await page.waitForFunction(() => {
@@ -73,7 +106,32 @@ try {
   assert.deepEqual(replay.kinds, ['touch'])
   assert.equal(replay.by, 11)
   assert.ok(replay.contact && replay.exact && replay.gapMM < .36)
-  if (out) await page.screenshot({ path: out + '/keeper-claim.jpg', quality: 95 })
+  const sample = async (offset, suffix) => {
+    await page.waitForFunction(offset => {
+      const { reviewPaused, replayFrame, selectedMark, clip } = game()
+      return reviewPaused && replayFrame.time === clip[selectedMark.index + offset]?.time
+    }, offset)
+    const row = await page.evaluate(() => window.inspectKeeper(game().replayFrame))
+    if (out) await page.screenshot({ path: out + '/keeper-claim' + suffix + '.jpg', quality: 95 })
+    return row
+  }
+  const contact = await sample(0, '')
+  await el('stepBack').click()
+  const before = await sample(-1, '-before')
+  await el('stepNext').click()
+  await el('stepNext').click()
+  const after = await sample(1, '-after')
+  const inPlay = await page.evaluate(() => window.liveClaim)
+  const evidence = { live, replay, inPlay, before, contact, after }
+  console.log('Signed skinned-surface clearance in mm, negative inside ball', JSON.stringify(evidence))
+  if (out) writeFileSync(out + '/keeper-claim.json', JSON.stringify(evidence, null, 2) + '\n')
+  for (const row of [inPlay, before, contact, after]) {
+    assert.ok(row.visible && Number.isFinite(row.leftGloveMM) && Number.isFinite(row.rightGloveMM))
+  }
+  assert.ok(before.offsetMS < 0 && contact.offsetMS === 0 && after.offsetMS > 0)
+  assert.deepEqual([before, contact, after].map(r => r.frameContact), [false, true, false])
+  assert.ok(Math.abs(inPlay.gloveGapMM - contact.gloveGapMM) < .5, 'Replay changed the glove position')
+  await el('stepBack').click()
   await el('stepBack').click()
   await el('freeze').click()
   await page.waitForFunction(t => game().review < 0 && game().m.time > t, replay.clock)

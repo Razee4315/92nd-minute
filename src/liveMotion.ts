@@ -2960,6 +2960,20 @@ export function animateLive(
       s.saveAt.copy(live.ballTarget ?? live.watch).sub(live.at)
       meeting = 1
     } else if (due < 9 && due <= -0.02) meeting = (1 - dived) * (1 - smooth((-due - 0.02) / 0.05))
+    // A dribbler can be between touches. The keeper has already
+    // committed to a low collect, even if the ball is nearly still.
+    // Use the time he has left to lower both palms in front of him.
+    const untilLow = gk.due ?? 9
+    if (recovery < 0 && dived < .08 && !live.holding && !live.saveContact &&
+        untilLow >= 0 && untilLow <= .17 && Math.abs(gk.full ?? 0) <= .14 &&
+        live.watch.y < .66 && ahead2 < 2.8) {
+      const weight = smooth((.17 - untilLow) / .145)
+      s.saveAt.subVectors(live.watch, live.at)
+      const depth = s.saveAt.dot(dir)
+      s.saveAt.addScaledVector(dir, cap(depth, .38, .67) - depth)
+      s.saveAt.y = cap(s.saveAt.y, R, .38)
+      runningScoop = toGloves = meeting = weight
+    }
     // When he chases a dropping ball both are running in the same
     // direction. Meet it at the outer catch radius using their relative
     // velocity, rather than waiting for a shot to cross his glove plane.
@@ -4248,6 +4262,10 @@ function keep(
         s.catchHeight = Math.max(0.11, y)
       }
     }
+  }
+  if (planned && plan <= .14 && due <= .17 && live.watch && live.watch.y < .66 && ahead < 3.2) {
+    soon = Math.max(0, due)
+    s.catchHeight = Math.max(R, live.watch.y)
   }
   s.expect = jumped ? 0 : s.expect + ((soon < 0.32 ? 1 - smooth(soon / 0.32) : 0) - s.expect) * ease(dt, 0.04)
   const held = s.caught >= 0 && s.diveSize < 0.3 ? 1 - smooth((s.caught - 1.05) / 0.35) : 0

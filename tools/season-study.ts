@@ -28,6 +28,7 @@ for(const seed of seedList) {
   let frames=0, ticks=0, step=0,owed=0,prevT=0,prevOwner=-1,ownerSince=0,prevShot=m.lastShot
   let preceding='start',prevPass=-1,lastChange=-100,prevTeam=-1,lastPhase='',priorEvent=-99
   let live:any,delivery:any
+  let shotInPlay=false
   const deliveries:any[]=[]
   let lastKick=-100, lastSave=-100, lastGoals=0, lastXg=0
   const attack=(d:number,x:number)=>d>0?105-x:x
@@ -95,6 +96,9 @@ for(const seed of seedList) {
       if(live)live.saveKind=m.saveKind
     }
     const goal=m.scoreLog.length>lastGoals
+    // A previous goal can still be the last logged shot when a pass
+    // crosses the line. Only a flight ending this tick is a direct goal.
+    const activeAtGoal=goal && !!live
     if(live){
       const b=m.ball.p,d=m.dir(live.team),g=m.players[11*(1-live.team)]
       if(!live.cross && (attack(d,b.x)-attack(d,g.pos.x)<.49 || m.lastShot.end==='save')) {
@@ -112,11 +116,15 @@ for(const seed of seedList) {
       lastGoals=m.scoreLog.length
       const b=m.ball.p,q=m.scoreLog.at(-1),s=shots.at(-1)
       const p=m.players[m.lastTouch],d=m.dir(q.team),g=m.players[(1-q.team)*11]
-      goals.push({...q,at:round(m.time),team:q.team,i:m.lastTouch,shot:s?.id,fromShot:!!m.shot,
-        direct:s?.outcome==='goal',lastShot:s?round(m.time-s.at):null,lastStrike:m.lastDelivery,
+      const source=s && (activeAtGoal || shotInPlay) && s.i===m.scoredBy && s.team===q.team ? s : undefined
+      goals.push({...q,at:round(m.time),team:q.team,i:m.lastTouch,shot:source?.id,fromShot:!!m.shot,
+        direct:activeAtGoal && !!source,lastShot:s?round(m.time-s.at):null,lastStrike:m.lastDelivery,
         lastSave:round(m.time-lastSave),owner:m.owner,scorerTeam:p.team,
         position:[b.y,b.z,attack(d,g.pos.x),g.pos.z,g.dive,g.recovery].map(round)})
     }
+    // Launch metadata survives a post or deflection. A new possession
+    // clears it, as does scoring, so retain its state before crossing.
+    shotInPlay=m.shotSpeedMps>0
     if(!Number.isFinite(m.ball.p.y+m.ball.v.x))throw Error('Invalid ball')
   }
   while(m.phase!=='full'&&m.time<minutes*130+600){
@@ -132,6 +140,13 @@ for(const seed of seedList) {
   }
   assert.equal(m.phase,'full')
   assert.equal(m.stats[0].goals+m.stats[1].goals,goals.length)
+  // Includes seed 810 at ten minutes. Its second goal comes from a pass
+  // long after the first, with no intervening shot.
+  for(const goal of goals) if(goal.direct){
+    const launch=shots[goal.shot]
+    assert.equal(launch.outcome,'goal')
+    assert.ok(Math.abs(launch.at+launch.elapsed-goal.at)<.002, 'Goal linked to an earlier shot')
+  }
   assert.equal(m.clock,5400)
   const total=(k:string)=>m.stats[0][k]+m.stats[1][k]
   const summary={seed,minutes,difficulty,shape,cadence,surface:m.surface,frames,ticks,score:m.stats.map((s:any)=>s.goals).join('-'),
