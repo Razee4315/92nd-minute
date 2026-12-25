@@ -142,7 +142,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run test:scoring
+      - run: npm run test:scoring -- --range
       - run: npm run test:passes
       - run: npm run build
       - run: npm run test:production

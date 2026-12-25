@@ -794,26 +794,33 @@ export function computeOffBallTarget(
 
   // Goalkeeper positioning: angular goal-bisector with 1v1 breakaway angle narrowing.
   if (!p.role) {
-    if (!own && holder && !pending && fromGoal < 9.5 && Math.abs(ballPos.z) < 8.5) {
-      const depth = cap(fromGoal - 0.45, 0.65, 4.7)
-      return {
-        dest: v(d > 0 ? depth : 105 - depth, ballPos.z * (depth / Math.max(1, fromGoal))),
-        urgency: 1.0,
-      }
-    }
     if (!own && holder && !pending && fromGoal < 16.5 && Math.abs(ballPos.z) < 14.5) {
-      // Check if carrier is clean through 1v1 inside the box with no covering defender goal-side.
+      // A recovering defender behind the runner, or on the far side of
+      // the box, cannot cover the route from the ball to the near post.
       let covered = false
-      for (let i = 0; i < players.length; i++) {
-        const def = players[i]
-        if (def.sentOff || def.team !== p.team || !def.role) continue
-        const defFromGoal = helpers.distance(1 - p.team, def.pos.x)
-        if (defFromGoal < fromGoal + 0.8 && Math.abs(def.pos.z - holder.pos.z) < 5.5) {
+      for (const def of players) {
+        if (def.sentOff || def.stun || def.team !== p.team || !def.role) continue
+        const depth = helpers.distance(1 - p.team, def.pos.x)
+        if (depth > fromGoal + 0.25) continue
+        const laneZ = ballPos.z * cap(depth / Math.max(fromGoal, 1), 0, 1)
+        if (Math.abs(def.pos.z - laneZ) < 2.35) {
           covered = true
           break
         }
       }
       if (!covered) {
+        // Narrow the angle for an exposed runner. An attacker closing
+        // on goal should never make the keeper *back up* to his line.
+        const incoming = -d * holder.vel.x
+        const facingGoal = Math.abs(ballPos.z + holder.vel.z * 0.55) < 5.2
+        const close = fromGoal < 6.5 && Math.abs(ballPos.z) < 5.5
+        const attack = close || (facingGoal && incoming > 1.55 && fromGoal < 14)
+        if (attack) {
+          const depth = cap(fromGoal - 0.38, 0.6, 6.3)
+          const line = cap(depth / Math.max(0.7, fromGoal), 0, 1)
+          const lateral = ballPos.z * line
+          return { dest: v(d > 0 ? depth : 105 - depth, lateral), urgency: 1.2 }
+        }
         const depth = cap(fromGoal * 0.3, 2.0, 4.5)
         const lateral = cap(ballPos.z * (depth / Math.max(2, fromGoal)), -2.6, 2.6)
         return {
@@ -943,14 +950,6 @@ export function computeOffBallTarget(
   // Some sides defend higher up than others, and a back line steps out when the ball goes back.
   const style = mind ? mind.style[p.team] : null
   const lift = style && !own ? 5 * (style.press - 0.5) : 0
-  // A compact midfield makes the early press viable, at the cost of
-  // space for a diagonal run behind it. Drop back as the attack enters
-  // the defensive third. A side set to counter keeps its deeper block.
-  const direct = helpers.attackTempo === 1
-  if (direct && !own && mentality !== 'counter' && p.role <= 7) {
-    const push = p.role <= 4 ? 12 : 5
-    x += push * smooth((fromGoal - 22) / 24) * (mentality === 'press' ? 0.55 : 1)
-  }
   const stepOut = mind && !own && fromGoal > 30 && time - mind.step[p.team] < 1.2 ? 2.5 : 0
   x = cap(x + depth + lift, 5, 98)
 
@@ -1064,7 +1063,7 @@ export function computeOffBallTarget(
         // Offer the early switch, then tuck into the far channel while
         // the carrier advances. Leave the touchline for an overlap.
         const tuck = (helpers.attackTempo ?? 0) * smooth((fromGoal - 48) / 21)
-        z = wingSide * (25 - (direct ? 16 : 12) * tuck)
+        z = wingSide * (25 - 12 * tuck)
       }
       x = Math.min(97, x + 3.5)
     } else if (shape === '3-5-2' && (p.role === 4 || p.role === 8)) {
@@ -1082,16 +1081,6 @@ export function computeOffBallTarget(
       x = Math.min(97.5, x + 7)
     }
 
-    if (direct && holder && p.role >= 7 && fromGoal > 46 && mentality !== 'counter') {
-      // A second runner attacks the far channel while the first draws
-      // his marker toward the ball. Check the last line below.
-      const side = Math.sign(holder.pos.z || -z || 1)
-      if (z * side < 0 && Math.abs(z) < 23) {
-        const arrive = smooth((fromGoal - 46) / 24)
-        z = MathUtils.lerp(z, -side * 6, arrive)
-        x = Math.min(97, x + 8 * arrive)
-      }
-    }
     if (mind && holder && p.role > 7) {
       // Forwards play on the shoulder of the last man, so that there is somebody to run in behind.
       const last = Math.min(d > 0 ? oppLineX : 105 - oppLineX, fromGoal + 40)
@@ -1787,7 +1776,8 @@ function finishChoice(
   }
   if (wide > (distToGoal < 12 ? 12.5 : 15.5)) return null
   const range = Math.hypot(distToGoal, wide)
-  if (range > 16.5) {
+  const breakaway = helpers.attackTempo === 1 && wide < 12
+  if (range > (breakaway ? 13.5 : 16.5)) {
     // A straight sprint with the nearest marker behind him is worth
     // more than shooting early. Keep moving until the angle improves,
     // the keeper comes out or a defender closes the channel.
@@ -1799,7 +1789,7 @@ function finishChoice(
       const depth = x * goalDir.x + z * goalDir.z
       return depth > -0.3 && depth < 6.5 && Math.abs(x * goalDir.z - z * goalDir.x) < 2.3
     })
-    if (clear && keeperOut < 4 && range < 24 &&
+    if (clear && keeperOut < (breakaway ? 5 : 4) && range < (breakaway ? 33 : 24) &&
       (pressure > 2.2 || p.vel.dot(goalDir) > 3.6)) return { type: 'hold' }
 
     // Use the actual diagonal range. Decide how far he trusts himself
@@ -1809,7 +1799,7 @@ function finishChoice(
     const trust = 21.5 + 0.72 * (intent.shootFrom - 20) + 3.5 * (intent.appetite - 0.5)
     const stretch = 3 * smooth((keeperOut - 3) / 3) + 1.3 * smooth((pressure - 2) / 3)
     const cost = 1.35 * rushed + 1.65 * (1 - facing) + (blocked ? 2.4 : 0)
-    if (range > trust + stretch - cost) return null
+    if (range > 16.5 && range > trust + stretch - cost) return null
   }
   const sure = (distToGoal < 11 && wide < 7) || range < intent.shootFrom
   const long = !sure && range < intent.shootFrom + 7 && range < 31 && wide < 14.5 && p.role > 4
@@ -2126,24 +2116,6 @@ export function chooseAIDecision(
       const r = players[bestCrossTarget]
       const crossDir = r.pos.clone().sub(p.pos).setY(0).normalize()
       return { type: 'kick', action: 'lob', dir: crossDir, power: dice && mind ? 0.6 + 0.14 * dice.roll() : 0.66, targetId: bestCrossTarget }
-    }
-  }
-
-  // In a one-minute half an unmarked runner is worth releasing now.
-  // A checked run gets the ball to feet. A forward already moving
-  // beyond the midfield line gets space to run onto the pass.
-  if (intent && tempo === 1 && held > 0.2 && distToGoal > 25 && distToGoal < 79) {
-    const id = pickMate(p, players, helpers, dice!, 3.5, 2.5, (q, dist, toGoal, forward) => {
-      if (q.role < 5 || forward < 8 || dist > 31 || Math.abs(q.pos.z) > 24 ||
-          Math.hypot(toGoal, q.pos.z) > range - 7) return -Infinity
-      return 0.32 * forward + 0.6 * q.vel.x * d - 0.11 * Math.abs(q.pos.z)
-    })
-    if (id >= 0) {
-      const runner = players[id]
-      const through = runner.vel.x * d > 2.7 && helpers.distance(p.team, runner.pos.x) > 13
-      const play = playTo(p, runner, through ? 'through' : 'pass', weight(profile, dice!) + 0.04)
-      play.giveAndGo = !through && p.role >= 6 && gap(runner.pos, p.pos) < 20
-      return play
     }
   }
 
@@ -2473,6 +2445,7 @@ export function computeAIDribbleWish(
   clock = 0,
   variation = 0,
   dice?: Dice,
+  sprintPace = 0,
 ): V {
   if (fullLength) {
     return fullLengthDribbleWish(
@@ -2541,6 +2514,8 @@ export function computeAIDribbleWish(
   }
   // In the middle of a move he goes past his man, not away from him.
   const shy = beating ? 0.35 : 1
+  const drive = sprintPace > 0 && goalDist < 73 && goalDist > 12
+  let clearAhead = 9
 
   // Multi-defender evasion & shielding turn away from tight pressure.
   let minSpace = Infinity
@@ -2551,6 +2526,8 @@ export function computeAIDribbleWish(
     const dz = opp.pos.z - p.pos.z
     const space = Math.hypot(dx, dz)
     if (dx * d > -1.5) defendersBehind++
+    if (drive && dx * wish.x + dz * wish.z > -0.25 && Math.abs(dx * wish.z - dz * wish.x) < 3)
+      clearAhead = Math.min(clearAhead, space)
     if (space < minSpace) minSpace = space
     if (space < 6.2 && space > 0.05) {
       const weight = (1 - space / 6.2) * (1.25 + 0.35 * profile.pressTightness) * shy
@@ -2594,7 +2571,12 @@ export function computeAIDribbleWish(
   // A patient side walks the ball until it sees something. A direct one never does.
   if (idea && goalDist > 40 && minSpace > 5.5)
     speedScale *= idea.kind === 'patient' && time < idea.until ? 0.84 : idea.kind === 'direct' ? 1.1 : 1
-  return wish.multiplyScalar(pace * speedScale)
+  // Take the same sprint a human can make into an open channel. A
+  // marker in pursuit should not make the runner slow to a jog. Ease
+  // off before a challenge or a shot, leaving time to gather the ball.
+  const jog = pace * speedScale
+  const surge = drive ? smooth((clearAhead - 2) / 5) * smooth((goalDist - 12) / 6) : 0
+  return wish.multiplyScalar(MathUtils.lerp(jog, sprintPace * 0.96, surge))
 }
 
 /**

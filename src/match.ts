@@ -17,7 +17,7 @@ import { clubStarterNames } from './rosterIdentities'
 import { catchBall } from './netShape'
 import { kneesFrom, rollWind, throwWind } from './moments'
 import { distributeBall, releasePoint } from './keeperDelivery'
-import { tapPhase, tapTime, turning } from './dribble'
+import { carryLead, carryStride, tapPhase, tapTime, turning } from './dribble'
 import { diveStretch, diveThrown, downSeconds, gloveAhead, gloveHeight, riseAt, riseSeconds } from './captured'
 import { PenaltyDuel, runUpSeconds } from './penaltyDuel'
 import {
@@ -253,6 +253,7 @@ const hugAngles = [-1.4, 0.1, 0.98, 1.55, -0.55, 0.45, -1.15, 1.9]
 const bufferSeconds = 1.1
 /** A standing tackle from outside touching distance steps in for this long. */
 const lungeSeconds = 0.24
+const smotherSeconds = 0.16
 const _refTarget = new V()
 const _aheadBall = { p: new V(), v: new V(), q: new Quaternion() }
 const _aheadSpin: SpinState = { side: 0, top: 0, rate: 0, knuckle: 0 }
@@ -1252,10 +1253,6 @@ export class Match {
     for (const p of this.players) {
       if (p.sentOff) continue
       let [x, z] = this.base(p)
-      // The two-minute sides start closer to midfield. Preserve the
-      // formation, centre-circle clearance and the two kickoff players.
-      if (this.minutes === 2 && p.role && x < 40)
-        x += x < 27 ? 11 : 5
       if (p.team === team && p.role === 9) {
         x = 51.96
         z = 0
@@ -1768,18 +1765,24 @@ export class Match {
     const tap = this.time - this.charge < tapSeconds && this.phase === 'play' && style !== 'chip'
     const range = Math.hypot(this.distance(0, this.active.pos.x), this.active.pos.z)
     const power = tap ? cap(0.46 + (range - 8) * 0.013, 0.46, 0.7) : this.power
-    return { tap, power, z: tap && !this.aimed ? this.openSide() * 2.55 : this.aim }
+    // A plain tap on the ground is a side-foot finish. Aim low across
+    // the keeper rather than presenting the ball at catching height.
+    // Leave explicit placement, volleys and shot modifiers untouched.
+    const finish = tap && !this.aimed && style === 'normal' && this.ball.p.y <= 0.36
+    const z = tap && !this.aimed ? this.openSide() * (finish ? 2.88 : 2.55) : this.aim
+    const height = finish ? 0.5 + 0.24 * smooth((range - 10) / 12) : this.aimY
+    return { tap, power, z, height }
   }
   /** A modifier pressed before Shoot stays latched until release. */
   shotGuide(modifier: ShotStyle) {
     const style = modifier === 'normal' ? this.pendingShotStyle : modifier
-    const { tap, power, z } = this.releaseAim(style)
+    const { tap, power, z, height } = this.releaseAim(style)
     const p = this.active, keeper = this.players[(1 - p.team) * 11]
     const range = Math.hypot(this.distance(p.team, p.pos.x), z - p.pos.z)
     const volley = this.ball.p.y > 0.36 && this.ball.p.y < 1.45
     const shape = shotProfile(style, power, range, this.distance(1 - p.team, keeper.pos.x),
-      this.spin, p.pos.z, z, sweet(power), volley, this.aimY)
-    const y = lineHeight(style, power, range, shape.height, this.aimY >= 0, volley)
+      this.spin, p.pos.z, z, sweet(power), volley, height)
+    const y = lineHeight(style, power, range, shape.height, height >= 0, volley)
     const spread = 0.12 + this.shotError(p, style, power, z) * range
     return { z, y, spread, style, tap, power }
   }
@@ -1788,8 +1791,9 @@ export class Match {
     const style = shotStyle ?? this.pendingShotStyle
     this.pendingShotStyle = 'normal'
     // A tap is a natural finish: enough weight for the range, away from the keeper.
-    const { tap, power, z } = this.releaseAim(style)
+    const { tap, power, z, height } = this.releaseAim(style)
     this.aim = z
+    this.aimY = height
     if (this.receiving || this.looseApproach || this.headIn >= 0 || this.coming || (this.pending && this.possession === 0 && !this.shot))
       this.firstTouch = {
         action: 'shot',
@@ -2909,7 +2913,7 @@ export class Match {
    * One contact of the boot. The ball is struck so that, rolling out under its own drag,
    * it sits a stride ahead of the runner when the next touch is due.
    */
-  private touch(p: Footballer, dir: V, seconds: number, extra?: V) {
+  private touch(p: Footballer, dir: V, seconds: number, extra?: V, advanced = 0) {
     const b = this.ball
     const speed = Math.hypot(p.vel.x, p.vel.z)
     const pace = cap(speed / 8, 0, 1)
@@ -2948,8 +2952,10 @@ export class Match {
       runX += ((c * p.vel.x + s * p.vel.z) * scale - runX) * curve
       runZ += ((c * p.vel.z - s * p.vel.x) * scale - runZ) * curve
     }
-    let x = p.pos.x + runX + dir.x * this.touchGap + dir.z * side - b.p.x
-    let z = p.pos.z + runZ + dir.z * this.touchGap - dir.x * side - b.p.z
+    // In a live carry the runner has already stepped, but the ball is
+    // still at the start of this tick. Forecast both over the same span.
+    let x = p.pos.x - p.vel.x * advanced + runX + dir.x * this.touchGap + dir.z * side - b.p.x
+    let z = p.pos.z - p.vel.z * advanced + runZ + dir.z * this.touchGap - dir.x * side - b.p.z
     if (extra) {
       x += extra.x
       z += extra.z
@@ -4121,6 +4127,7 @@ export class Match {
           this.clock,
           this.variation,
           this.dice,
+          this.minutes === 2 ? (5.85 + 2.05 * p.energy) * traits.pace : 0,
         )
         closeControl = wish.length() < 5.0 || dribbleMove(p, this.time, this.dice) !== ''
       } else if (!own && (!manual || input.press || !p.role || (this.time < this.cornerUntil && !this.holder))) {
@@ -4481,18 +4488,30 @@ export class Match {
       ) {
         // Contain long enough and, below Pro, the foot goes in by itself once the ball is there to be won.
         const poke = hunting && this.ease > 0 && this.chaseTime > 1.5 - 0.9 * this.ease
-        if (this.holder.holding || (!manual && this.held < 0.48) || (manual && !input.press && !poke)) continue
+        if (this.holder.holding || (p.role && !manual && this.held < 0.48) || (manual && !input.press && !poke)) continue
         if (!p.role) {
-          const exposed = gap(this.holder.pos, p.pos) > gap(b, p.pos) + (rushing ? 0.1 : 0.24)
-          if (this.scenes && this.time - this.wentDown[p.team] > 0.4) p.diveDue = 9
+          const range = gap(b, p.pos)
+          const exposed = gap(this.holder.pos, p.pos) > range + (rushing ? 0.1 : 0.24)
           if (
             exposed &&
-            gap(b, p.pos) < (rushing ? 1 : 0.76) &&
             b.y < 0.65 &&
             this.distance(1 - p.team, b.x) <= 16.5 &&
             Math.abs(b.z) <= 20.16
           ) {
-            if (this.scenes && !rushing && p.recovery < 0 && !this.lunging(p, h)) continue
+            const reach = rushing ? 1 : 0.76
+            if (!rushing && p.recovery < 0) {
+              // Start getting down before the ball arrives. A sprinting
+              // player covers more than the entire reach in 0.16 s.
+              // Use the carrier's movement between boot touches, but
+              // check the *actual* ball again before closing the gloves.
+              const lead = smotherSeconds + 0.5 * h
+              const dx = b.x - p.pos.x + (this.holder.vel.x - p.vel.x) * lead
+              const dz = b.z - p.pos.z + (this.holder.vel.z - p.vel.z) * lead
+              const committed = this.time - this.wentDown[p.team] < 0.28
+              if (!committed && range > reach && dx * dx + dz * dz > reach * reach) continue
+              if (!this.lunging(p, h)) continue
+            }
+            if (range > reach) continue
             p.height = 0.24
             p.dive = (Math.sign((b.z - p.pos.z) * -d) || 1) * (this.scenes ? 0.62 : 0.41)
             const smotherSpeed = Math.max(8, this.ball.v.length(), this.holder.vel.length() + 5)
@@ -4613,10 +4632,10 @@ export class Match {
     const age = this.time - this.wentDown[p.team]
     const side = Math.sign((b.z - p.pos.z) * -d) || 1
     p.height = MathUtils.lerp(p.height, 0.24, 1 - Math.exp(-h * 16))
-    p.diveDue = Math.max(0, 0.16 - age)
+    p.diveDue = Math.max(0, smotherSeconds - age)
     p.diveFull = side * 0.62
     p.vel.lerp(_perp.subVectors(b, p.pos).setY(0).setLength(4.6), 1 - Math.exp(-h * 14))
-    return age >= 0.16
+    return age >= smotherSeconds
   }
   /** Follows a high ball into the area and decides, once for each, whether it is his. True while he goes for it. */
   private readCross(p: Footballer, wish: V) {
@@ -4892,16 +4911,25 @@ export class Match {
       const t = Math.max(cutting ? Math.min(left, 0.155) : left, 0.1)
       const ball = Math.max(0, v0 - 0.5 * this.touchDrag * t) * t
       const inv = v0 > 0.01 ? 1 / v0 : 0
-      let missX = p.pos.x + (p.vel.x * 0.4 + p.wantX * 0.6) * t + dir.x * this.touchGap + dir.z * this.touchSide - (b.p.x + b.v.x * inv * ball)
-      let missZ = p.pos.z + (p.vel.z * 0.4 + p.wantZ * 0.6) * t + dir.z * this.touchGap - dir.x * this.touchSide - (b.p.z + b.v.z * inv * ball)
+      const advanced = manual ? h : 0
+      const startX = p.pos.x - p.vel.x * advanced, startZ = p.pos.z - p.vel.z * advanced
+      let missX = startX + (p.vel.x * 0.4 + p.wantX * 0.6) * t + dir.x * this.touchGap + dir.z * this.touchSide - (b.p.x + b.v.x * inv * ball)
+      let missZ = startZ + (p.vel.z * 0.4 + p.wantZ * 0.6) * t + dir.z * this.touchGap - dir.x * this.touchSide - (b.p.z + b.v.z * inv * ball)
       // Already far enough in front, it only needs catching: correct its line, not its length.
       const short = missX * dir.x + missZ * dir.z
-      if (manual && spread > 0.8 && short > 0) {
+      // On a turn, a ball at the trailing foot is behind the new line
+      // of travel. Distance by itself used to cancel the recovery touch.
+      const ahead = (b.p.x - startX) * dir.x + (b.p.z - startZ) * dir.z
+      if (manual && ahead > 0.8 && short > 0) {
         missX -= dir.x * short
         missZ -= dir.z * short
       }
       const miss = Math.hypot(missX, missZ)
-      const reach = (sprinting ? 1.25 : 1.05) + (manual && !this.contested(p, 2.4) ? 0.35 : 0)
+      // Judge contact at the start of the same step as the rolling ball.
+      // A long push or a cut must come within a boot's reach before the
+      // next tap, even with no defender around.
+      const inReach = manual ? Math.hypot(b.p.x - startX, b.p.z - startZ) < .84 + .04 * smooth((speed - 3) / 4)
+        : spread < (sprinting ? 1.25 : 1.05)
       const free = !p.stun && b.p.y < 0.55
       // A change of direction can shorten a touch. Do not repeatedly
       // kick a ball that is already ahead of both feet on the same arc.
@@ -4914,24 +4942,21 @@ export class Match {
       const retouch = miss > (sprinting ? 0.42 : 0.24) &&
         (!manual || (spread < 0.78 && (cutting ? atBoot || spread < 0.51 : left < 0.18 && atBoot)))
       const due = left <= (manual ? h * 0.5 : 0) || (since > 0.13 && this.touchSettle <= 0 && (retouch || stepped))
-      if (free && due && spread < reach) {
+      if (free && due && inReach) {
         // Longer strides push it further. A touch lands on a foot strike, never mid-air.
         const rate = 0.62 + 0.536 * Math.sqrt(Math.max(speed, want * (manual ? 0.62 - 0.18 * smooth((want - 5) / 2) : 0.7)))
-        // Only a straight run earns the long push. Through a turn, or reaching for it, every stride takes a touch.
-        const cycles = curve > 0.35 || cutting ? 0.5 :
-          sprinting && speed > 6.3 && (!manual || (straight > 0.94 && spread < 1.1)) ? 2 : 1
-        // Under a challenge the touches come short and quick.
+        const cycles = manual ? carryStride(speed, want, curve, cutting, this.contested(p, 2.4))
+          : sprinting && speed > 6.3 ? 2 : 1
         const seconds = manual ? tapTime(p.cycle, Math.max(speed, want * 0.72), rate, cycles) : cap(cycles / rate, 0.3, 0.95)
-        const roll = !manual ? (sprinting ? 0.1 + 0.062 * speed : 0.045 + 0.026 * speed) :
-          cycles < 1 ? 0.052 + 0.003 * speed :
-          sprinting ? 0.068 + 0.047 * speed : 0.04 + 0.023 * speed
+        const roll = manual ? carryLead(speed, cycles, sprinting)
+          : sprinting ? 0.1 + 0.062 * speed : 0.045 + 0.026 * speed
         this.touchGap = manual ? 0.403 + 0.005 * speed : 0.44 + 0.012 * speed
         this.touchDrag = (8 * roll) / (seconds * seconds)
         // Hurried, tired or heavy-footed touches stray a little. They are how the ball is lost.
         const strain = sprinting ? 0.055 + 0.06 * smooth((0.5 - p.energy) / 0.4) : 0.012
         const stray = (strain * wobble(p.cycle, p.i)) / this.traits(p).technique
         dir.set(dir.x - dir.z * stray, 0, dir.z + dir.x * stray)
-        this.touch(p, dir, seconds)
+        this.touch(p, dir, seconds, undefined, advanced)
         if (speed > 2.6 && this.time > this.nextStep) {
           this.nextStep = this.time + 0.2
           this.tickSounds.push('touch')
