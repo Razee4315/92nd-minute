@@ -239,7 +239,7 @@ for (const away of [2.6, 3.2]) for (const aside of [-0.25, 0.05, 0.3]) {
   }, () => m.lastTouch === p.i, 'slide', { ...neutral, x: d, sprint: true })
   const gap = body.boot(m.ball.p)
   seen.push(`slide ${cm(gap)}`)
-  assert.ok(gap < 0.13, `The ball is won ${cm(gap)} cm from the sliding boot, ${away} m away and ${aside} aside`)
+  assert.ok(gap < 0.1, `The ball is won ${cm(gap)} cm from the sliding boot, ${away} m away and ${aside} aside`)
 }
 // --- Thrown out by the goalkeeper: it leaves his hand where the hand is. ---
 {
