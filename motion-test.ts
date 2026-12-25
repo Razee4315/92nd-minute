@@ -14,6 +14,7 @@ import { createKickKinematics, evaluateKick, dominantFoot, shareForearmTwist, so
 import { expression } from './src/expressions'
 import { riseAt, riseSeconds } from './src/captured'
 import { Match } from './src/match'
+import { kneesFrom, kneesTo } from './src/moments'
 import { players, slideDuration, smooth, throwCenter, throwLoad } from './src/play'
 
 const packed = fs.readFileSync(process.env.MOTION_BIN ?? 'public/players/motion.bin')
@@ -260,7 +261,7 @@ function buildRig(playerId: number) {
       const checks: Partial<LivePose>[] = [
         { reaction: 'disbelief', reactionTime: 1 },
         { reaction: 'hurt', reactionTime: 0.6 },
-        { celebrate: 2.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
+        { celebrate: 3.1, celebrationStyle: 1, lead: true, pace: 5.5, cycle: 0.3 },
         { anthem: 1 },
         { wall: true },
         { throwing: -0.3 },
@@ -836,9 +837,9 @@ function buildRig(playerId: number) {
     let cycle = 0
     let maxVel = 0
     let prevQ: Q[] = []
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 300; i++) {
       const t = i * dt
-      const speed = 6.5 * (1 - Math.max(0, Math.min(1, (t - 2.3) / 0.6)))
+      const speed = 6.5 * (1 - Math.max(0, Math.min(1, (t - 3.2) / 0.6)))
       x -= speed * dt
       cycle += dt * (0.62 + 0.536 * Math.sqrt(speed))
       celeb.step({
@@ -852,7 +853,8 @@ function buildRig(playerId: number) {
         celebrate: t,
         celebrationStyle: style,
       })
-      if (style === 3 && t >= 0.9 && t <= 1.8) {
+      // His own clock starts a quarter of a second after that of the match.
+      if (style === 3 && t >= kneesFrom + 0.15 && t <= kneesTo - 0.3) {
         for (const side of ['L_', 'R_']) {
           const height = celeb.pos(side + 'Calf').y
           assert.ok(height > 0.1 && height < 0.12, `Knee slide lost turf contact at ${t}s: ${height}`)
@@ -1139,6 +1141,25 @@ function buildRig(playerId: number) {
     }
     if (process.env.V) console.log(worst.toFixed(1), where)
     assert.ok(worst < 30, `Pose jumps between actions: ${worst.toFixed(1)} rad/s, ${where}`)
+  }
+
+  // Everybody leans into a run, whoever was captured for it, and the heel comes up behind him.
+  for (const [speed, low, high, heel] of [[3, 5, 13, 0.36], [5, 8, 17, 0.45], [8, 11, 20, 0.5]] as const) for (const id of [2, 7, 9, 10, 17]) {
+    const a = buildRig(id)
+    const at = new V(20, 0, 0)
+    let lean = 0
+    let top = 0
+    for (let i = 0; i < 180; i++) {
+      at.x += speed * dt
+      a.step({ at, heading: Math.PI / 2, clock: i * dt, idle: 0, pace: speed })
+      if (i < 60) continue
+      const hips = a.pos('Pelvis'), neck = a.pos('Neck')
+      lean += (Math.atan2(neck.x - hips.x, neck.y - hips.y) * 180) / Math.PI / 120
+      top = Math.max(top, a.pos('L_Foot').y, a.pos('R_Foot').y)
+    }
+    if (process.env.V) console.log(`#${id} at ${speed} m/s leans ${lean.toFixed(1)}, heel ${top.toFixed(2)}`)
+    assert.ok(lean > low && lean < high, `#${id} leans ${lean.toFixed(1)} degrees at ${speed} m/s`)
+    assert.ok(top > heel * a.rig.scale, `#${id} drags his heels at ${speed} m/s: ${top.toFixed(2)} m`)
   }
 
   // Arms swing at a jog as well as at a sprint, instead of being carried.

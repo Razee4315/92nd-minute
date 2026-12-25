@@ -156,25 +156,72 @@ if (has('tackle_stand')) for (const id of [9, 10]) for (const heading of [0, 1.1
   assert.ok(near < 0.3, `Tackle by #${id} stops ${near.toFixed(2)} m short of the ball`)
   meets.push(`tackle ${near.toFixed(2)}`)
 }
-if (has('header_jump')) for (const height of [1.62, 1.95, 2.2]) {
+if (has('header_jump')) for (const height of [1.62, 1.95, 2.2]) for (const from of [-0.8, 0, 0.8]) for (const run of [0, 3]) {
   const jumper = buildRig(9)
+  const label = `at ${height} m from ${from} rad, running at ${run}`
   const at = new V(30, 0, 5)
   const ball = new V()
   let gap = 9
   let feet = 0
-  for (let i = -20; i <= 30; i++) {
+  let back = 9
+  let through = -9
+  for (let i = -36; i <= 30; i++) {
     const h = i / 60
-    ball.set(30, height - 2 * h - 4.9 * h * h, 5.3 - 9 * h)
-    jumper.step({ at, heading: 0, clock: 2 + h, ...still, header: h, watch: ball })
+    at.z = 5 + run * Math.min(0, h)
+    const away = Math.max(0, h)
+    ball.set(30 - Math.sin(from) * 9 * Math.min(0, h) + 6 * away, height - 2 * h - 4.9 * h * h, 5 + 0.43 * jumper.rig.scale - Math.cos(from) * 9 * Math.min(0, h) + 12 * away)
+    jumper.step({ at, heading: 0, clock: 2 + h, idle: 1 - smooth(run / 2.9), pace: i < 0 ? run : 0, cycle: 0, header: h > -0.46 ? h : -9, watch: ball })
+    const hips = jumper.pos('Pelvis'), neck = jumper.pos('Neck')
+    const lean = Math.atan2(neck.z - hips.z, neck.y - hips.y)
+    if (h > -0.2 && h < 0) back = Math.min(back, lean)
+    if (h > 0 && h < 0.15) through = Math.max(through, lean)
     if (i === 0) {
+      // Seen from his own face: the ball rests on the hairline, never on the crown, the ear or the neck.
       const head = jumper.pos('Head')
-      gap = Math.abs(head.y + 0.1 - ball.y)
+      const turn = jumper.rig.lookup._Head.getWorldQuaternion(new Q()).multiply(jumper.rig.headRestQ.clone().invert()).invert()
+      const seen = ball.clone().sub(head).applyQuaternion(turn).divideScalar(jumper.rig.scale)
+      gap = seen.distanceTo(new V(0, 0.2, 0.21))
+      assert.ok(seen.z > 0.15 && seen.z < 0.27, `Header ${label}: the ball is ${seen.z.toFixed(2)} m in front of the head joint`)
       feet = Math.min(jumper.pos('L_Foot').y, jumper.pos('R_Foot').y)
     }
   }
-  assert.ok(gap < 0.2, `Header at ${height} m misses by ${gap.toFixed(2)} m`)
+  assert.ok(gap < 0.05, `Header ${label} is ${gap.toFixed(2)} m off the forehead`)
+  assert.ok(through - back > 0.45, `No snap in the header ${label}: ${(through - back).toFixed(2)} rad`)
   if (height > 1.9) assert.ok(feet > 0.14, `No jump for a ball at ${height} m: boots at ${feet.toFixed(2)}`)
-  meets.push(`header ${height} ${gap.toFixed(2)}`)
+  if (!from && !run) meets.push(`header ${height} ${gap.toFixed(2)}`)
+}
+// Boot, thigh and chest are where the ball comes to them, and a leg gets in the way of a shot.
+for (const [claim, y, ahead] of [['foot', 0.11, 0.46], ['foot', 0.4, 0.46], ['thigh', 0.78, 0.42], ['chest', 1.25, 0.29]] as const) for (const aside of [-0.1, 0, 0.12]) {
+  const player = buildRig(9)
+  const { scale } = player.rig
+  let gap = 9
+  for (let i = -36; i <= 24; i++) {
+    const t = i / 60
+    const ball = new V(aside, y - (y > 0.2 ? 1 * t + 4.905 * Math.min(0, t) ** 2 : 0), ahead * scale - 10 * Math.min(0, t))
+    player.step({ at: new V(), heading: 0, clock: 4 + t, ...still, claim, claiming: t, watch: ball, approach: t < 0 ? 1 : 0, trap: t >= 0 ? Math.max(0, 1 - t / 0.26) : 0, trapHeight: y })
+    if (i) continue
+    if (claim === 'foot') gap = Math.min(...['L_', 'R_'].flatMap((s) => [player.pos(s + 'Foot').distanceTo(ball), player.pos(s + 'Toe0').distanceTo(ball)])) - 0.19
+    else if (claim === 'chest') gap = player.pos('Spine2').distanceTo(ball) - 0.28
+    else gap = Math.min(...['L_', 'R_'].map((s) => {
+      const hip = player.pos(s + 'Thigh'), knee = player.pos(s + 'Calf').sub(hip)
+      const u = T.MathUtils.clamp(ball.clone().sub(hip).dot(knee) / knee.lengthSq(), 0, 1)
+      return ball.distanceTo(hip.addScaledVector(knee, u))
+    })) - 0.19
+  }
+  assert.ok(gap < 0.07, `The ${claim} is ${(gap * 100).toFixed(0)} cm short of a ball at ${y} m, ${aside} aside`)
+  if (!aside) meets.push(`${claim} ${y} ${gap.toFixed(2)}`)
+}
+for (const [aside, y] of [[0.55, 0.15], [-0.55, 0.15], [0.1, 0.35], [-0.3, 0.45]] as const) {
+  const player = buildRig(6)
+  let gap = 9
+  for (let i = -36; i <= 24; i++) {
+    const t = i / 60
+    const ball = new V(aside, y, 0.35 - 20 * t)
+    player.step({ at: new V(), heading: 0, clock: 4 + t, ...still, blocking: t > -0.3 ? t : -9, blockSide: aside > 0 ? -1 : 1, watch: ball })
+    if (!i) gap = Math.min(...['L_', 'R_'].flatMap((s) => [player.pos(s + 'Foot').distanceTo(ball), player.pos(s + 'Toe0').distanceTo(ball)])) - 0.11
+  }
+  assert.ok(gap < 0.14, `He blocks a ball ${(gap * 100).toFixed(0)} cm from his boot`)
+  meets.push(`block ${aside} ${gap.toFixed(2)}`)
 }
 if (has('catch_chest')) for (const height of [0.2, 1.2, 2.1]) {
   const keeper = buildRig(1)
@@ -210,7 +257,7 @@ if (has('catch_chest')) for (const height of [0.2, 1.2, 2.1]) {
   assert.ok(lowest > 0.66, `His feet do not keep up: hips down at ${lowest.toFixed(2)} m`)
   assert.ok(highest < 0.2, `A boot is ${highest.toFixed(2)} m up as the shot arrives`)
 }
-// A drop kick as the match plays it: he lets go, the ball falls for 0.46 s, and the leg swings right through it.
+// A punt as the match plays it: he lets go, the ball falls to the height of his knee, and the leg swings right through it.
 for (const [kickFoot, side] of [[1, 'R_'], [0, 'L_']] as const) {
   const keeper = buildRig(1)
   const at = new V(7, 0, 0)
@@ -218,10 +265,10 @@ for (const [kickFoot, side] of [[1, 'R_'], [0, 'L_']] as const) {
   const seen: string[] = []
   for (let i = -60; i <= 60; i++) {
     const k = i / 60
-    const falling = Math.max(0, k + 0.458)
+    const falling = Math.max(0, k + 0.378)
     const ball = k < 0
-      ? new V(7.36 + 0.2 * Math.min(1, falling / 0.458), 1.14 - 4.905 * falling ** 2, 0)
-      : new V(7.56 + 19 * k, 0.11 + 14 * k - 4.9 * k * k, 0)
+      ? new V(7.36 + 0.26 * Math.min(1, falling / 0.378), 1.14 - 4.905 * falling ** 2, 0)
+      : new V(7.62 + 19 * k, 0.44 + 14 * k - 4.9 * k * k, 0)
     const holding = falling <= 0
     keeper.step({
       at, heading: Math.PI / 2, clock: 5 + k, ...still, holding, ballTarget: holding ? ball : undefined, watch: ball,
