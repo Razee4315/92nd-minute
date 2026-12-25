@@ -103,6 +103,16 @@ assert.ok(spin.turn < 14.5, `Spins in the air: ${tell(spin)}`)
 const gone = seen.filter((s) => s.closing < -0.4).length
 assert.equal(gone, 0, `${gone} headers came after the ball had gone past him`)
 
+const free = (m: Match, i: number, p: V, v: V, meant = true) => {
+  m.owner = -1
+  m.lastTouch = 5
+  m['kickerTeam'] = m.possession = 0
+  m['flight'] = 0.3
+  m['intendedPass'] = meant
+  m.ball.p.copy(p)
+  m.ball.v.copy(v)
+  if (meant) m.control = m.target = i
+}
 // --- Feet, thigh, chest, volleys, blocks and tackles: the ball changes its way only where it is played. ---
 {
   type Touch = { ahead: number; aside: number; y: number; far: number; bent: number }
@@ -121,16 +131,6 @@ assert.equal(gone, 0, `${gone} headers came after the ball had gone past him`)
       if (free && m.owner < 0 && y > 0.25) bent = Math.max(bent, Math.hypot(m.ball.v.x - v.x, m.ball.v.z - v.z))
     }
     return null
-  }
-  const free = (m: Match, i: number, p: V, v: V, meant = true) => {
-    m.owner = -1
-    m.lastTouch = 5
-    m['kickerTeam'] = m.possession = 0
-    m['flight'] = 0.3
-    m['intendedPass'] = meant
-    m.ball.p.copy(p)
-    m.ball.v.copy(v)
-    if (meant) m.control = m.target = i
   }
   const all: string[] = []
   const say = (name: string, t: Touch | null) => {
@@ -156,6 +156,8 @@ assert.equal(gone, 0, `${gone} headers came after the ball had gone past him`)
     free(m, 9, new V(50 + Math.cos(from) * far, 0.6, Math.sin(from) * far), new V((-Math.cos(from) * far) / seconds, (high - 0.6) / seconds + 4.905 * seconds, (-Math.sin(from) * far) / seconds))
     m['passSpot'] = p.pos.clone()
     const t = say(`${part} from ${Math.round(from * 57)}`, until(m, 9))
+    assert.equal(p.claim, part, `He takes it with his ${p.claim}: ${all.at(-1)}`)
+    assert.ok(part === 'chest' ? t.y > 1.02 && t.y < 1.46 : t.y > 0.6 && t.y < 1.05, `Not on his ${part}: ${all.at(-1)}`)
     assert.ok(t.far < wide && t.ahead > near, `The ball stops before it gets to him: ${all.at(-1)}`)
     assert.ok(t.bent < 0.5, `Something moved it in the air: ${t.bent.toFixed(2)} m/s in a step`)
   }
@@ -213,6 +215,228 @@ assert.equal(gone, 0, `${gone} headers came after the ball had gone past him`)
     assert.ok(t.ahead > 0.15 && t.far < (slide ? 1.32 : 1.12), `Won before the boot is there: ${all.at(-1)}`)
   }
   console.log('Touches: ' + all.join(' | '))
+}
+
+// --- A ball struck first time stays anybody's until the boot is on it. ---
+{
+  // Rolling in from the side to a man who has been told to shoot, 13 m out.
+  const scene = (depth = 13, pace = 11) => {
+    const m = setup(), p = m.players[9], d = m.dir(0), x = (d > 0 ? 105 : 0) - d * depth
+    m.switchTime = 99
+    for (const q of m.players) q.stun = q === p ? 0 : 1e9
+    p.pos.set(x, 0, 0)
+    p.face.set(d * 0.7, 0, -0.7).normalize()
+    m.owner = -1
+    m.lastTouch = 5
+    m['kickerTeam'] = m.possession = 0
+    m['flight'] = 0.3
+    m['intendedPass'] = true
+    m.control = m.target = 9
+    m.ball.p.set(x + d * 0.6, 0.11, -11)
+    m.ball.v.set(0, 0, pace)
+    m['firstTouch'] = { action: 'shot', dir: new V(d, 0, 0), power: 0.6, until: m.time + 3 }
+    return { m, p, d, x }
+  }
+  {
+    const { m } = scene()
+    for (let k = 0; k < 90 && !m.shot; k++) m.tick(h)
+    assert.ok(m.shot && m.stats[0].shots === 1, 'with nobody in the way he shoots first time')
+  }
+  // A defender on the line of the ball, right in front of him: he gets it, and no shot is counted.
+  {
+    const { m, d, x } = scene(), q = m.players[14]
+    q.pos.set(x + d * 0.6, 0, -1.5)
+    q.face.set(0, 0, -1)
+    for (let k = 0; k < 90 && m.lastTouch !== 14; k++) {
+      q.stun = 0
+      q.vel.set(0, 0, 0)
+      m.tick(h)
+      assert.ok(m.lastTouch === 14 || m.ball.p.z < -0.6, `The ball goes through the defender: ${m.ball.p.z.toFixed(2)}`)
+    }
+    assert.equal(m.lastTouch, 14)
+    assert.equal(m.stats[0].shots, 0, 'a shot that never was is not counted')
+  }
+  // One who arrives when the leg is already swinging.
+  {
+    const { m, d, x } = scene(), q = m.players[14]
+    let came = false
+    for (let k = 0; k < 90 && m.lastTouch !== 14; k++) {
+      if (!came && m.pending && m.pending.at - m.time > 0.1) {
+        came = true
+        q.stun = 0
+        q.pos.copy(m.ball.p).setY(0).add(new V(0, 0, 0.8))
+        q.face.set(0, 0, -1)
+      }
+      m.tick(h)
+    }
+    assert.ok(came, 'he swings at it')
+    assert.equal(m.lastTouch, 14, 'and the other man gets there first')
+    assert.ok(m.stats[0].shots === 0 && m.stats[0].completed === 0 && m.stats[0].xg < 1e-9, 'and the books say so')
+    void d
+    void x
+  }
+  // The goalkeeper beside the striker picks it up.
+  {
+    const { m, d, x } = scene(3), keeper = m.players[11]
+    keeper.pos.set(x + d * 0.6, 0, -1.4)
+    keeper.face.set(0, 0, -1)
+    keeper.stun = 0
+    for (let k = 0; k < 90 && m.owner !== 11; k++) {
+      keeper.pos.set(x + d * 0.6, 0, -1.4)
+      m.tick(h)
+      assert.equal(m.stats[0].shots, 0, 'He shoots a ball that has gone through the goalkeeper')
+    }
+    assert.ok(keeper.holding, 'the goalkeeper has it in his hands')
+  }
+  // Along the goal line and against the post, with the striker waiting on the other side of it.
+  {
+    const { m, p, d, x } = scene(0.7)
+    p.pos.z = -2.9
+    m.ball.p.set(x + d * 0.68, 0.11, -9)
+    let post = false
+    for (let k = 0; k < 90 && !post && !m.shot; k++) {
+      m.tickSounds.length = 0
+      m.tick(h)
+      post = m.tickSounds.includes('post')
+    }
+    assert.ok(post, 'the ball comes off the post, not through it')
+  }
+}
+
+// --- Shoot, pressed at a ball that is nobody's: he goes for it, and so does everybody else. ---
+{
+  const scene = (press: boolean) => {
+    const m = new Match(4, 2, '4-3-3', false, false, 0.7), d = m.dir(0), G = d > 0 ? 105 : 0
+    m.phase = 'play'
+    m.players.forEach((p, i) => p.pos.set(G - d * (40 + (i % 11) * 2), 0, p.team ? -24 : 24))
+    const p = m.players[9], q = m.players[14], keeper = m.players[11]
+    p.pos.set(G - d * 16, 0, 5)
+    q.pos.set(G - d * 13, 0, -5.5)
+    keeper.pos.set(G - d * 2, 0, 0)
+    m.owner = m.target = -1
+    m.lastTouch = 11
+    m['kickerTeam'] = m.possession = 1
+    m['flight'] = 0.5
+    m.control = 9
+    m.switchTime = 99
+    m.ball.p.set(G - d * 11, 0.11, 0)
+    m.ball.v.set(-d * 1.2, 0, 0)
+    if (press) {
+      m.press('shot', { ...neutral, x: d })
+      m.release()
+      assert.equal(m.target, -1, 'the ball is still nobody\'s')
+    }
+    const from = q.pos.distanceTo(m.ball.p), mine = p.pos.distanceTo(m.ball.p)
+    for (let k = 0; k < 24; k++) m.tick(h)
+    return { they: from - q.pos.distanceTo(m.ball.p), you: mine - p.pos.distanceTo(m.ball.p) }
+  }
+  const left = scene(false), asked = scene(true)
+  assert.ok(asked.they > 0.8 && asked.they > left.they * 0.8, `They stop going for it when you press Shoot: ${asked.they.toFixed(2)} against ${left.they.toFixed(2)} m`)
+  assert.ok(asked.you > 0.8, `Your own man goes for it: ${asked.you.toFixed(2)} m`)
+}
+
+// --- A ball that rolls away is run down at full pace. ---
+{
+  const m = setup(0.7), p = m.players[14]
+  m.auto = true
+  for (const q of m.players) if (q !== p) q.stun = 1e9
+  p.pos.set(50, 0, 0)
+  p.vel.set(6.8, 0, 0)
+  p.face.set(1, 0, 0)
+  free(m, 9, new V(51.3, 0.11, 0), new V(6.6, 0, 0), false)
+  m.target = -1
+  m.players[9].pos.set(20, 0, 20)
+  let slowest = Infinity, k = 0
+  for (; k < 150 && m.owner !== 14; k++) {
+    m.tick(h)
+    if (m.owner < 0) slowest = Math.min(slowest, p.vel.length())
+  }
+  assert.equal(m.owner, 14, 'he catches it')
+  assert.ok(slowest > 5.9, `He slows down as he gets to it: ${slowest.toFixed(1)} m/s`)
+}
+
+// --- A goalkeeper who cannot reach the ball does not stop a header. ---
+for (const down of [false, true]) {
+  const m = setup(), p = m.players[20], d = m.dir(1), keeper = m.players[0]
+  const at = new V((d > 0 ? 105 : 0) - d * 4, 0, 1)
+  p.pos.copy(at)
+  p.face.set(d, 0, 0)
+  cross(m, at, Math.PI / 2, 2.1)
+  m['kickerTeam'] = m.possession = 1
+  m.lastTouch = 16
+  m.target = 20
+  m['passSpot'] = at.clone()
+  let headed = false
+  for (let k = 0; k < 100 && !headed && m.owner < 0; k++) {
+    // Beside him in the last moment, so that he does not go round him first.
+    if (p.header < 0 && p.header > -0.14) keeper.pos.set(p.pos.x + d * 0.6, 0, p.pos.z - 0.6)
+    else keeper.pos.set(at.x + d * 3, 0, at.z - 3)
+    if (down) keeper.stun = 1
+    else {
+      keeper.recovery = 0.05
+      keeper.saveReach = 1
+    }
+    m.tickSounds.length = 0
+    m.tick(h)
+    headed = m.tickSounds.includes('header')
+  }
+  assert.ok(headed, `nobody plays the ball over a goalkeeper who is ${down ? 'out of it' : 'on the ground'}`)
+}
+
+// --- On the turn a man can still be robbed, and the pass he was about to hit is not counted. ---
+{
+  const m = setup(), q = m.players[17], p = m.players[9]
+  for (const o of m.players) o.stun = o === p ? 0 : 1e9
+  m.switchTime = 99
+  q.pos.set(60, 0, 0)
+  q.face.set(-1, 0, 0)
+  q.stun = 0
+  m.players[16].pos.set(74, 0, 3)
+  p.pos.set(58.6, 0, 0.1)
+  p.face.set(1, 0, 0)
+  m.owner = m.lastTouch = 17
+  m.possession = 1
+  m.control = 9
+  m.held = 1
+  m.ball.p.set(59.45, 0.11, 0)
+  m['kick']('pass', new V(1, 0, 0), 0.6, true, 16)
+  assert.ok(m.pending && m.pending.at - m.time > 0.25 && m.stats[1].passes === 1, 'it takes him a while to turn round on it')
+  m.press('shot', { ...neutral, x: 1 })
+  assert.ok(p.lunge > 0, 'he puts his foot in')
+  for (let k = 0; k < 14 && m.lastTouch !== 9; k++) m.tick(h)
+  assert.equal(m.lastTouch, 9, 'and in that time he loses it')
+  assert.ok(!m.pending && Number(m.stats[1].passes) === 0)
+  // Nobody stands in the other man's legs afterwards.
+  for (let k = 0; k < 18; k++) m.tick(h)
+  assert.ok(p.pos.distanceTo(q.pos) > 0.7, `The two of them stand in one place: ${p.pos.distanceTo(q.pos).toFixed(2)} m`)
+}
+
+// --- Whoever made the pass that was headed down or on has the assist. ---
+{
+  const start = () => {
+    const m = setup(), p = m.players[9]
+    p.pos.set(52, 0, 0)
+    free(m, 9, new V(52.3, 1.9, 0), new V(3, -2, 0))
+    m['prevPasser'] = m.lastTouch = 8
+    return { m, p }
+  }
+  const down = start()
+  down.m['headDown'](down.p)
+  down.m['take'](down.p)
+  assert.equal(down.m['assistCandidate'], 8, 'he heads the pass down for himself: the man who passed it')
+  const on = start(), mate = on.m.players[10]
+  on.p.face.set(1, 0, 0)
+  on.p.pos.x -= 12
+  on.m.ball.p.x -= 12
+  mate.pos.set(46, 0, 1)
+  on.m.control = 5
+  on.m.target = -1
+  on.m['headIt'](on.p, true)
+  assert.equal(on.m.target, 10, 'nodded on to a friend')
+  assert.equal(on.m.stats[0].passes, 1)
+  on.m['take'](mate)
+  assert.equal(on.m['assistCandidate'], 9, 'the man who headed it on')
+  assert.equal(on.m.stats[0].completed, 2)
 }
 
 // --- In whole matches as well, whoever heads it and however crowded it is. ---

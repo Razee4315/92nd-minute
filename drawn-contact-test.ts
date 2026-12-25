@@ -77,6 +77,7 @@ function pose(m: Match, p: Footballer): LivePose {
     kicking: m.time - p.kick, kickStyle: p.kickStyle, kickFoot: p.kickFoot as 0 | 1, strikeHeight: p.strikeHeight, holding: p.holding,
     slide: p.slide, slideAside: p.slideAside, load: p.tackle * 0.7, stagger: p.stun, header: p.header, headLost: p.headLost,
     trap: p.trap, trapHeight: p.trapHeight, claim: p.claim, claiming: p.claim && Math.abs(claiming) < 0.6 ? claiming : -9,
+    distribute: m.time - p.distribute, windup: p.windup,
     blocking: blocking > -0.4 && blocking < 0.6 ? blocking : -9, blockSide: p.blockSide,
     watch: m.ball.p, ballTarget: p.holding ? m.ball.p : undefined, lead: p.i === m.owner,
     approach: m.owner < 0 && p.i === m.target ? 1 : 0,
@@ -104,6 +105,7 @@ const lob = (m: Match, x: number, z: number, far: number, high: number, seconds:
   m.owner = -1
   m.lastTouch = 5
   m['flight'] = 0.4
+  m['intendedPass'] = true
   m.possession = m['kickerTeam'] = 0
   m.control = m.target = i
   m.ball.p.set(x + m.dir(0) * 0.3, 0.6, z - far)
@@ -216,5 +218,39 @@ for (const up of [0.2, 0.55, 0.75, 0.9]) for (const aside of [-0.25, 0.1, 0.3]) 
   const gap = Math.min(body.boot(m.ball.p), body.leg(m.ball.p))
   seen.push(`block at ${m.ball.p.y.toFixed(2)} m ${cm(gap)}`)
   assert.ok(gap < 0.08, `A shot at ${m.ball.p.y.toFixed(2)} m, ${aside} aside, is blocked ${cm(gap)} cm from his leg`)
+}
+// --- A slide: the sole is on the ball when it is won. ---
+for (const away of [2.6, 3.2]) for (const aside of [-0.25, 0.05, 0.3]) {
+  const m = setup(), d = m.dir(0)
+  const q = place(m.players[20], 60, 0, -d, 0), p = place(m.players[6], 60 - d * away, aside, d, 0)
+  p.vel.set(d * 6, 0, 0)
+  m.owner = m.lastTouch = q.i
+  m.possession = 1
+  m.ball.p.set(60 - d * 0.6, 0.11, 0)
+  const [body] = until(m, [p], (k) => {
+    q.stun = 0.1
+    m.control = p.i
+    if (k === 2) m.press('lob', { ...neutral, x: d, sprint: true })
+  }, () => m.lastTouch === p.i, 'slide', { ...neutral, x: d, sprint: true })
+  const gap = body.boot(m.ball.p)
+  seen.push(`slide ${cm(gap)}`)
+  assert.ok(gap < 0.08, `The ball is won ${cm(gap)} cm from the sliding boot, ${away} m away and ${aside} aside`)
+}
+// --- Thrown out by the goalkeeper: it leaves his hand where the hand is. ---
+{
+  const m = setup(), d = m.dir(0), k = place(m.players[0], (d > 0 ? 0 : 105) + d * 7, 0, d, 0)
+  place(m.players[6], k.pos.x + d * 26, 4, -d, 0)
+  k.holding = true
+  k.height = 1
+  m.owner = m.lastTouch = m.control = 0
+  m.possession = 0
+  m['manualKeeper'] = 0
+  m.held = 1
+  m.ball.p.set(k.pos.x + d * 0.36, 1.14, 0)
+  const [body] = until(m, [k], (i) => { if (i === 20) m.press('pass', { ...neutral, x: d }) }, () => m.strikeAt === m.time, 'throw')
+  const hand = body.at('R_Hand'), gap = m.ball.p.distanceTo(hand) - 0.19, off = m.ball.p.clone().sub(k.pos)
+  const at = hand.clone().sub(k.pos)
+  seen.push(`throw ${cm(gap)} (ball ${off.toArray().map(cm)}, hand ${at.toArray().map(cm)})`)
+  assert.ok(gap < 0.08, `The keeper throws it ${cm(gap)} cm from his hand`)
 }
 console.log('From the ball in centimetres: ' + seen.join(', '))
