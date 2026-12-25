@@ -4061,7 +4061,7 @@ export function animateLive(
             aux.copy(bodyLeft).multiplyScalar(side).addScaledVector(dir, -.36)
             seatHand(rig.palms, a.fingers, body, j, aux2, aux, a.glove[j], dt, toGloves, true, true)
           }
-          if (live.saveContact) {
+          if (live.saveContact || (live.holding && s.diveSize <= .14 && s.catchHeight < .41)) {
             aux.copy(bodyLeft).multiplyScalar(side).addScaledVector(dir, -.32)
             seatHand(rig.palms, a.fingers, body, j, aux2, aux, a.glove[j], dt, 1, true, true, true)
           }
@@ -4286,8 +4286,9 @@ function keep(
   }
   s.expect = jumped ? 0 : s.expect + ((soon < 0.32 ? 1 - smooth(soon / 0.32) : 0) - s.expect) * ease(dt, 0.04)
   const held = s.caught >= 0 && s.diveSize < 0.3 ? 1 - smooth((s.caught - 1.05) / 0.35) : 0
-  const stayLow = live.holding && live.watch && s.diveSize <= .14 && s.caught < .36
-    ? (1 - smooth((live.watch.y - .24) / .54)) * (1 - smooth((s.caught - .23) / .13)) : 0
+  // Let the scoop follow through while he brakes. Fading it out and
+  // straight back in as his speed falls pulls his elbows off the ball.
+  const stayLow = live.holding && s.diveSize <= .14 ? 1 - smooth((s.caught - .37) / .16) : 0
   const lowGather = (1 - smooth((s.catchHeight - .35) / .31)) * Math.max(stayLow, smooth((s.expect - .25) / .4))
   const w = Math.max(held, s.caught < 0 ? s.expect : 0) * Math.max(calm, lowGather) * share * (1 - full)
   if (w > 0.002) {

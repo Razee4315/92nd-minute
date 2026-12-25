@@ -4886,6 +4886,12 @@ export class Match {
         // He tucks a stationary catch in. Starting to run leans his
         // chest forward, so the elbows need to open slightly as well.
         hands.addScaledVector(p.face, .36 + .102 * smooth((p.vel.length() - .3) / 2.5))
+        if (full <= .14 && this.caught.y < .38) {
+          // Allow for his shoulders leaning over the top of the ball
+          // before he finishes the rise and tucks his elbows in.
+          const cradle = smooth((this.held - .12) / .19) * (1 - smooth((this.held - .61) / .19))
+          hands.addScaledVector(p.face, .063 * cradle)
+        }
         hands.x += p.face.z * p.dive * 0.53
         hands.z -= p.face.x * p.dive * 0.53
         hands.y = MathUtils.lerp(p.height, 1.14, rise * (1 - Math.abs(p.dive)))
