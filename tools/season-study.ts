@@ -19,7 +19,7 @@ const round=(x:number)=>Math.round(x*1000)/1000
 const shapes=['4-3-3','4-4-2','3-5-2']
 const len=(x:number,z:number)=>Math.hypot(x,z)
 for(const seed of seedList) {
-  const shape=shapes[Math.floor(seed)%3],difficulty=+(process.env.LEVEL??Math.floor(seed)%3)
+  const shape=process.env.SHAPE??shapes[Math.floor(seed)%3],difficulty=+(process.env.LEVEL??Math.floor(seed)%3)
   const m=new Match(minutes,difficulty,shape,true,!!(seed%2),seed)
   m.scenes=true
   if(process.env.SOIL==='1')m.surface='soil'
@@ -27,7 +27,8 @@ for(const seed of seedList) {
   const timers={play:0,held:0,unclaimed:0,stoppage:0,keeper:0}
   let frames=0, ticks=0, step=0,owed=0,prevT=0,prevOwner=-1,ownerSince=0,prevShot=m.lastShot
   let preceding='start',prevPass=-1,lastChange=-100,prevTeam=-1,lastPhase='',priorEvent=-99
-  let live:any
+  let live:any,delivery:any
+  const deliveries:any[]=[]
   let lastKick=-100, lastSave=-100, lastGoals=0, lastXg=0
   const attack=(d:number,x:number)=>d>0?105-x:x
   const after=()=>{
@@ -61,7 +62,9 @@ for(const seed of seedList) {
         speed:round(m.ball.v.length()),vx:round(d*m.ball.v.x),vy:round(m.ball.v.y),vz:round(m.ball.v.z),
         aim:round(m.aim),xg:round(xg-lastXg),gk:[attack(d,g.pos.x),g.pos.z,g.recovery,g.dive].map(round),
         control:round(m.time-ownerSince),possession:round(m.time-lastChange),prev:preceding,passer:prevPass,
-        since:round(m.time-lastKick),sinceSave:round(m.time-lastSave),source:priorEvent,outcome:'live'}
+        since:round(m.time-lastKick),sinceSave:round(m.time-lastSave),source:priorEvent,
+        delivery:delivery?.id,origin:delivery?.spot,outcome:'live'}
+      if(delivery&&m.time-lastKick<5) delivery.shot=live.id
       lastXg=xg
       shots.push(live)
     }
@@ -70,8 +73,27 @@ for(const seed of seedList) {
       preceding=m.lastDelivery
       prevPass=m.lastTouch
       priorEvent=round(m.time)
+      if(!m.shot&&m.lastTouch>=0) {
+        const q=m.players[m.lastTouch], d=m.dir(q.team), b=m.ball.p
+        const opp=m.players.filter((p:any)=>p.team!==q.team && p.role&&!p.sentOff)
+        const near=Math.min(50,...opp.map((p:any)=>p.pos.distanceTo(q.pos)))
+        const to=m.passSpot
+        delivery={id:deliveries.length,t:priorEvent,team:q.team,i:q.i,kind:preceding,target:m.target,
+          set:m.direct,spot:[attack(d,b.x),b.z].map(round),pressure:round(near),held:round(m.time-ownerSince),
+          to:to?[attack(d,to.x),to.z].map(round):null}
+        deliveries.push(delivery)
+      } else delivery=null
     }
-    if(m.savedAt>lastSave)lastSave=m.savedAt
+    if(delivery&&delivery.first===undefined&&m.time>lastKick+.01&&
+       (m.owner>=0||m.headerAt>lastKick||m.impactAt>lastKick||m.savedAt>lastKick||m.phase!=='play')){
+      delivery.first=m.owner>=0?m.owner:m.lastTouch
+      delivery.result=m.headerAt>lastKick?'header':m.savedAt>lastKick?'keeper':m.impactAt>lastKick?'block':
+        m.owner>=0?(m.holder.team===delivery.team?'team':'turnover'):'dead'
+    }
+    if(m.savedAt>lastSave){
+      lastSave=m.savedAt
+      if(live)live.saveKind=m.saveKind
+    }
     const goal=m.scoreLog.length>lastGoals
     if(live){
       const b=m.ball.p,d=m.dir(live.team),g=m.players[11*(1-live.team)]
@@ -96,7 +118,6 @@ for(const seed of seedList) {
         position:[b.y,b.z,attack(d,g.pos.x),g.pos.z,g.dive,g.recovery].map(round)})
     }
     if(!Number.isFinite(m.ball.p.y+m.ball.v.x))throw Error('Invalid ball')
-    m.tickSounds.length=0
   }
   while(m.phase!=='full'&&m.time<minutes*130+600){
     if(m.phase==='interval')m.secondHalf()
@@ -105,6 +126,7 @@ for(const seed of seedList) {
       const hz=[60,30,45,90][Math.floor(m.clock/300)%4]
       for(let left=1/hz;left>0;left-=1/90){m.tick(Math.min(left,1/90));after()}
     }else owed=stepPicture(m,owed,1/Number(cadence),neutral,after)
+    m.tickSounds.length=0
     frames++
     if(frames%600===0)assert.ok(m.players.every((p:any)=>Number.isFinite(p.pos.lengthSq()+p.vel.lengthSq()+p.energy)))
   }
@@ -116,5 +138,5 @@ for(const seed of seedList) {
     goals:total('goals'),shots:total('shots'),recorded:shots.length,target:total('target'),saves:total('saves'),xg:round(total('xg')),
     passes:total('passes'),complete:total('completed'),fouls:total('fouls'),secs:round((performance.now()-start)/1000)}
   console.log(JSON.stringify(summary))
-  writeFileSync(resolve(out,seed+'.json'),JSON.stringify({summary,timers,restarts,stats:m.stats,shots,goals},null,2))
+  writeFileSync(resolve(out,seed+'.json'),JSON.stringify({summary,timers,restarts,stats:m.stats,shots,goals,deliveries}))
 }
