@@ -90,10 +90,19 @@ try {
   async function pace(twoFingers=false) {
     const centre=await point('stick')
     const width=(await find('stick').boundingBox()).width
-    const state=()=>p.evaluate(()=>{
-      const {input:i}=mobileGame()
-      return {run:i.sprint,lit:document.querySelector('#stick').classList.contains('sprinting'),power:Math.hypot(i.x,i.z)}
+    const probe=await find('stick').evaluateHandle(stick=>{
+      const read=()=>{
+        const {input:i}=mobileGame()
+        return {run:i.sprint,lit:stick.classList.contains('sprinting'),power:Math.hypot(i.x,i.z)}
+      }
+      // CDP can acknowledge touchCancel before Chrome dispatches pointercancel.
+      // Sample in that event, after the game's handler, before a later frame
+      // or unrelated reset could hide a stuck stick.
+      const trace={read,cancelled:null}
+      stick.addEventListener('pointercancel',()=>{trace.cancelled=read()},{once:true})
+      return trace
     })
+    const state=()=>probe.evaluate(t=>t.read())
     await touch('Start',centre)
     for(const [f,run] of [[.02,false],[.21,false],[.35,false],[.51,true],[.42,true],[.34,false],[.52,true]]){
       const v={...centre,y:centre.y-f*width}
@@ -116,7 +125,12 @@ try {
       }
     }
     await touch('Cancel')
-    assert.deepEqual(await state(),{run:false,lit:false,power:0})
+    const delivered=await p.waitForFunction(t=>t.cancelled,probe,{timeout:8000})
+    const idle={run:false,lit:false,power:0}
+    assert.deepEqual(await delivered.jsonValue(),idle,'stick must clear during pointercancel')
+    assert.deepEqual(await state(),idle)
+    await delivered.dispose()
+    await probe.dispose()
   }
   const setRange=async (id,n)=>{
     await find(id).evaluate((e,n)=>{
