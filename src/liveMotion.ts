@@ -662,7 +662,9 @@ export function animateLive(
     if (high && afterNod && taking > -.12 && taking <= 0 &&
         (live.claim === 'chest' || (s.claim === 'chest' && live.claim === 'thigh'))) {
       chestNear = true
-    } else if (taking > .28 || (afterNod && taking < -.5)) {
+    } else if (Math.abs(headerTime) > .12 && (taking > .28 || (afterNod && taking < -.5))) {
+      // Without an imminent reception cue, a ball at forehead height
+      // still belongs to the header through impact and follow-through.
       const x = live.watch.x - live.at.x, z = live.watch.z - live.at.z
       const front = x * Math.sin(rawHeading) + z * Math.cos(rawHeading)
       const radius2 = (x*x + z*z) / (scale*scale)
@@ -2029,12 +2031,13 @@ export function animateLive(
           // ankle together, before the tucked leg takes the man's weight.
           if (sliding) {
             const leaving = s.seenVel.dot(dir) - s.smoothVel.dot(dir)
-            // Deflection changes the measured velocity immediately.
-            // Finish the sweep while the ball is still alongside the
-            // boot, then release when the ball really opens a gap.
-            const away = Math.max(smooth((far - 1.28) / .2), smooth((slideAge - .32) / .1))
+            // A wide deflection can change measured velocity before
+            // the toe completes its sweep. Central tackles can release
+            // immediately so the boot settles under the rising hips.
+            const wide = smooth((Math.abs(aside) - .32) / .13)
+            const away = Math.max(1 - wide, smooth((far - 1.28) / .2), smooth((slideAge - .32) / .1))
             lungeTo *= 1 - smooth((leaving - .3) / 1.5) * smooth((slideAge - .22) / .106) * away
-            const acrossBody = smooth((-side * aside - .1) / .24)
+            const acrossBody = smooth((-side * aside - .25) / .13)
             if (acrossBody > 0) {
               // Turn the toe towards a ball on the other side of the
               // body before the knee straightens.

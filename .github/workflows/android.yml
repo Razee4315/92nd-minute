@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, unseen, field, scenes, motion, records]
+        options: [universal, simulation, quick, unseen, field, scenes, motion, records, paired]
         default: universal
       checks:
         description: Also run the complete gameplay regression suite
@@ -284,6 +284,63 @@ jobs:
           path: evidence/
           if-no-files-found: ignore
           retention-days: 5
+
+  paired:
+    name: Matched two-minute games / ${{ matrix.shape }} at ${{ matrix.hz }} Hz
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'paired'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shape: [4-4-2, 3-5-2, 4-3-3]
+        hz: [30, 60]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 40a92f96f9a5c2c593bdbf0fd1f4f0be4a8a2755
+          sparse-checkout: src
+          path: .capture/base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 203217e9e8eecf913383d7ec13dbca224460314b
+          sparse-checkout: src
+          path: .capture/early
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Replay identical starts with the old APK, sprint update and candidate AI
+        env:
+          SHAPE: ${{ matrix.shape }}
+          HZ: ${{ matrix.hz }}
+        run: |
+          set -e
+          case "$SHAPE" in
+            4-4-2) FIRST=7812 ;;
+            3-5-2) FIRST=7836 ;;
+            4-3-3) FIRST=7860 ;;
+          esac
+          seeds=$(seq -s, "$FIRST" "$((FIRST+23))")
+          for version in base early candidate; do
+            source=".capture/$version/src"
+            if [[ "$version" == "candidate" ]]; then source=src; fi
+            for soil in 0 1; do
+              SOIL="$soil" node --import tsx tools/season-study.ts "$seeds" 2 "$HZ" "$source" "evidence/$version/$soil"
+            done
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paired-${{ matrix.shape }}-${{ matrix.hz }}
+          path: evidence/
+          retention-days: 7
 
   records:
     name: Replay the original nine matches with the revised player rig
