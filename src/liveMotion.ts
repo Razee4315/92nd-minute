@@ -2117,11 +2117,12 @@ export function animateLive(
     let kneeFloor = 0.084
     if (hipped > 0.001) {
       if (side === under) {
-        // Shin and knee on the turf, the boot on its outer edge behind the other knee.
+        // Shin and knee on the turf, the boot behind the other knee. Past a near ball it turns over on its outer edge.
+        const over = smooth((slideAge - 0.19) / 0.14)
         goal.copy(live.at).addScaledVector(dir, 0.2 * scale).addScaledVector(left, side * 0.02 * scale)
-        goal.y = 0.09 * scale
+        goal.y = mix(0.12, 0.09, over) * scale
         boot.lerp(goal, hipped)
-        qBoot.slerp(turned(0.05, heading - side * 0.9, q, -side * 0.9), hipped * 0.8)
+        qBoot.slerp(turned(mix(0.5, 0.05, over), heading - side * 0.9, q, side * mix(0.9, -1.1, over)), hipped * 0.8)
         pole.lerp(aux.copy(left).multiplyScalar(side * 1.6).addScaledVector(up, 0.2).addScaledVector(dir, 0.7), hipped)
         kneeling = hipped
         kneeFloor = 0.1
