@@ -250,9 +250,10 @@ for (const cause of ['side', 'line', 'wide', 'near', 'post', 'save', 'offside'] 
   run(late, 0.3)
   late.release()
   let decided = false
-  for (let i = 0; i < 240 && late.phase !== 'full'; i++) {
+  const phase = () => late.phase as string
+  for (let i = 0; i < 240 && phase() !== 'full'; i++) {
     late.tick(h, neutral)
-    decided ||= late.phase === 'goal' || late.lastShot.end !== '' || late.dead !== null || late.players[11].holding
+    decided ||= phase() === 'goal' || late.lastShot.end !== '' || late.dead !== null || late.players[11].holding
   }
   assert.ok(decided, 'The whistle went before the penalty was decided')
 }
