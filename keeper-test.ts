@@ -105,7 +105,7 @@ for (const hz of [60, 90, 120]) {
     const gk = lowCatch.players[11]
     gk.pos.set(103.4, 0, 0)
     // One firm shot in eight slips out of the gloves; this moment is one of the other seven.
-    lowCatch.time = 2
+    lowCatch.time = 2.1
     lowCatch.press('shot')
     lowCatch.aim = 1.6
     lowCatch.charge = lowCatch.time - chargeSeconds * 0.17
@@ -223,7 +223,8 @@ for (const hz of [60, 90, 120]) {
       const first = dropSamples[0]
       const last = dropSamples.at(-1)!
       assert.ok(first.y > 0.95)
-      assert.ok(last.y < 0.25)
+      // He meets it at the height of his knee, out of the air and not off the grass.
+      assert.ok(last.y > 0.4 && last.y < 0.6, `the ball has fallen to ${last.y.toFixed(2)} m`)
 
       // Free-fall profile: second half drops much further than first half, implied g ~ 9.81.
       const midTime = (first.t + last.t) / 2

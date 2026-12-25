@@ -212,6 +212,7 @@ tackle.owner = 16
 tackle.possession = 1
 tackle.holder.pos.set(52.68, 0, 0)
 tackle.press('shot')
+tick(tackle, 0.12)
 assert.equal(tackle.owner, tackle.control)
 const penalty = new Match()
 penalty.phase = 'play'

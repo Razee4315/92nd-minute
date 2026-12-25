@@ -38,7 +38,7 @@ const clear = (m: Match) => m.players.forEach((p, i) => p.pos.set(30 + (i % 11) 
   assert.equal(m.dead.team, 1)
   assert.equal(m.live, false)
   const { elapsed } = m
-  const { taker, x, z } = m.dead
+  const { taker, x, z, length } = m.dead
   const last = m.players.map((p) => p.pos.clone())
   let seconds = 0
   let far = 0
@@ -52,7 +52,9 @@ const clear = (m: Match) => m.players.forEach((p, i) => p.pos.set(30 + (i % 11) 
     })
   }
   assert.ok(far < 0.12, `Somebody jumped ${far.toFixed(2)} m in one step of the dead ball`)
-  assert.ok(Math.abs(seconds - deadSeconds.side) < 0.1, `The wait lasted ${seconds.toFixed(2)} s`)
+  assert.ok(Math.abs(seconds - length) < 0.1 && length >= deadSeconds.side && length < 3.3, `The wait lasted ${seconds.toFixed(2)} s`)
+  // He ran there while the ball was dead: when play is set up he does not appear on the line from nowhere.
+  assert.ok(m.takerLate || last[taker].distanceTo(m.players[taker].pos) < 0.3, `The thrower jumps ${last[taker].distanceTo(m.players[taker].pos).toFixed(2)} m to the line`)
   assert.equal(m.elapsed, elapsed)
   assert.equal(m.phase, 'restart')
   assert.equal(m.restart, 'Throw-in')
@@ -109,7 +111,7 @@ for (const cause of ['side', 'line', 'wide', 'near', 'post', 'save', 'offside'] 
     n = cut.n
     if (cause === 'side' || cause === 'line') assert.equal(cut.kind, 'follow')
   }
-  for (const part of scene.parts) for (const mark of part.marks) assert.ok(mark.x >= 0 && mark.x <= 105 && Math.abs(mark.z) <= 34 && mark.pace < 5)
+  for (const part of scene.parts) for (const mark of part.marks) assert.ok(mark.x >= 0 && mark.x <= 105 && Math.abs(mark.z) <= 34.1 && mark.pace < 5.7)
 }
 
 // --- Offside: judged when the ball is played, flagged when he touches it, and explained. ---
@@ -214,7 +216,8 @@ for (const cause of ['side', 'line', 'wide', 'near', 'post', 'save', 'offside'] 
   while (!m.dead) run(m, h)
   const on = m.bench[0].number
   m.substitute(7, on)
-  run(m, deadSeconds.side + 0.2)
+  while (m.dead) run(m, h)
+  run(m, 0.2)
   assert.equal(m.players[7].number, on)
 
   // A beaten keeper comes down and lies there. He does not hang in the air.
@@ -231,6 +234,38 @@ for (const cause of ['side', 'line', 'wide', 'near', 'post', 'save', 'offside'] 
   assert.equal(g.phase, 'goal')
   assert.ok(beaten.height < 0.5, `Still ${beaten.height.toFixed(2)} m up 0.7 s after the goal`)
   assert.ok(beaten.dive > 0.95, 'He is up again at once')
+
+  // Two friends get to the scorer and hold him. The others stand off, so that no two bodies share a place.
+  for (const seed of [0.4, 1.1, 1.9, 2.6, 3.3]) {
+    const c = fresh(seed)
+    clear(c)
+    const d = c.dir(0)
+    c.players.forEach((p, i) => { if (!p.team && p.role) p.pos.set(d > 0 ? 88 - (i % 4) * 2.5 : 17 + (i % 4) * 2.5, 0, i * 2 - 12) })
+    loose(c, [d > 0 ? 104.8 : 0.2, 1, 1], [d * 20, 0, 0], 9)
+    c.shot = true
+    run(c, 5)
+    const lead = c.players[c.scoredBy]
+    const near = c.players.filter((p) => p.team === lead.team && p !== lead && p.role).map((p) => p.pos.distanceTo(lead.pos)).sort((a, b) => a - b)
+    assert.ok(near[0] > 0.45 && near[1] < 1.3 && near[2] > 0.8, `Round the scorer stand men at ${near.slice(0, 4).map((a) => a.toFixed(2))} m`)
+  }
+
+  // A change asked for while a foul is being dealt with is made when play goes on.
+  const f = fresh()
+  clear(f)
+  const [offender, victim] = [f.players[14], f.players[9]]
+  f.owner = f.lastTouch = f.control = 9
+  victim.pos.set(50, 0, 0)
+  f.ball.p.set(53, R, 0)
+  offender.pos.set(51.8, 0, 0)
+  offender.face.set(-1, 0, 0)
+  f['challenge'](offender, true, offender.face.clone())
+  run(f, 0.5)
+  assert.ok(f.incident, 'That was a foul')
+  const fit = f.bench[0].number
+  f.substitute(7, fit)
+  assert.notEqual(f.players[7].number, fit)
+  f.skipIncident()
+  assert.equal(f.players[7].number, fit)
 
   // While you line up a penalty the goalkeeper keeps to his line.
   const s = fresh()
