@@ -932,12 +932,12 @@ export function animateLive(
           if (standHips + long * Math.cos(bowed) + 0.2 * Math.cos(0.5 * bowed) - 0.21 * Math.sin(0.5 * bowed) > low / scale) least = bowed
           else most = bowed
         }
-        const bell = smooth((h + 0.3) / 0.24) * (1 - smooth((h - 0.12) / 0.3)) * (1 - high)
+        const bell = smooth((h + 0.3) / 0.24) * (1 - smooth((h - 0.1) / 0.26)) * (1 - high)
         nod += (1 - high) * (standHips - act.hipsAt('header_stand', h))
         bow = (bowed - standBow) * bell
         const back = long * (Math.sin(bowed) - Math.sin(standBow))
         bowBack = back * bell
-        stood2 = w * (1 - high) * (1 - smooth((s.speed - 1.6) / 1.4)) * (1 - smooth((h - mix(0.24, 0.08, smooth(s.speed / 1.5))) / 0.16))
+        stood2 = w * (1 - high) * (1 - smooth((s.speed - 2.8) / 1.6)) * (1 - smooth((h - mix(0.24, 0.07, smooth(s.speed / 2.2))) / 0.15))
         stoodAt = -0.03 - 0.55 * back
       }
     }
@@ -2014,7 +2014,7 @@ export function animateLive(
       // He sets himself for it: one step back, one forward, and from there he heads it with both feet on the ground.
       if (s.stanceAt[0] === 9 && s.stanceAt[1] === 9 && !j) s.stanceLead = steps[0].ankle.dot(dir) > steps[1].ankle.dot(dir) ? 0 : 1
       const leads = j === s.stanceLead
-      if (s.stanceAt[j] === 9 && h! > (leads ? -0.24 : -0.4)) {
+      if (s.stanceAt[j] === 9 && h! > (leads ? -0.19 : -0.34)) {
         s.stanceAt[j] = jumped ? h! - 1 : h!
         s.stanceFrom[j].copy(jumped ? boot : aux.copy(live.at).add(a.limbs[j].last)).setY(0)
       }
@@ -2121,7 +2121,7 @@ export function animateLive(
       // On his way again the back leg comes through first and the front one pushes.
       const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
       const at = near ? backDown : frontDown
-      const sweep = smooth((upAt - 0.05) / 0.2)
+      const sweep = smooth((upAt - 0.15) / 0.15)
       if (near) turned(mix(0.5, 0.95, sweep), heading + side * mix(-0.9, 0.06, sweep), q, side * 0.9 * (1 - sweep))
       else turned(-0.5 * (1 - smooth((upAt - 0.02) / 0.08)), heading + side * 0.14, q)
       if (!s.risenOn[mark] || jumped) {
@@ -2138,7 +2138,7 @@ export function animateLive(
       qBoot.slerp(qAux, w)
       if (near) {
         aux.copy(dir).multiplyScalar(mix(0.7, 1, sweep)).addScaledVector(left, side * mix(1.6, 0.16, sweep)).addScaledVector(up, 0.2 * (1 - sweep))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.1) / 0.06)))
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.17) / 0.07)))
         kneeFloor = 0.1
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
@@ -2522,17 +2522,6 @@ export function animateLive(
     const lie = cap(wrapAngle(Math.atan2(aux2.y, aux2.dot(left)) - Math.atan2(aux.y, aux.dot(left))), -0.7, 0.7) *
       0.85 * smooth((atBall.y / scale - 0.3) / 0.3) * stretching
     body.turn(Pelvis, dir, lie)
-    // Square to it: his chest curves until neither shoulder is nearer the ball, so that neither arm has to fold.
-    for (let i = 0; i < 2; i++) {
-      betweenShoulders(body)
-      reaching2.subVectors(atBall, shoulder).normalize()
-      aux.subVectors(body.pos(arm[0] + 1), shoulder)
-      const nearer = aux.dot(reaching2), lever = aux2.crossVectors(dir, aux).dot(reaching2)
-      if (Math.abs(lever) < 0.05) break
-      const by = cap(-nearer / lever, -0.3, 0.3) * 0.8 * stretching
-      body.turn(Spine1, dir, by * 0.5)
-      body.turn(Spine2, dir, by * 0.5)
-    }
     betweenShoulders(body)
     aux.subVectors(shoulder, body.pos(Pelvis)).normalize()
     reaching2.subVectors(atBall, shoulder)
@@ -2963,6 +2952,13 @@ export function animateLive(
         across2.crossVectors(dir, reaching2).multiplyScalar(diveSign).normalize()
         goal.copy(atBall).addScaledVector(reaching2, -0.06 * scale).addScaledVector(dir, -0.05).addScaledVector(across2, side === diveSign ? -0.085 : 0.085)
         goal.y = Math.max(0.1, goal.y)
+        // The lower shoulder is nearer the ball. That arm stays long as well and the glove goes on a little under the ball,
+        // or the two arms would make a ring round it. Down by the grass there is no room for that.
+        shoulder.copy(body.pos(upper))
+        aux2.subVectors(goal, shoulder)
+        const near2 = aux2.length(), more = cap(0.968 * (body.upper + body.fore) * scale - near2, 0, 0.13 * scale)
+        if (more > 0) goal.addScaledVector(aux2, (more / near2) * smooth((s.diveHeight - 0.45) / 0.35))
+          .addScaledVector(across2, (side === diveSign ? -0.25 : 0.25) * more)
         // Elbows bend back and out, never in front of his face. In a flat dive the upper one goes behind his head.
         pole.copy(across2).multiplyScalar(side === diveSign ? -0.8 : mix(0.3, 0.8, smooth((s.diveHeight - 0.9) / 0.6))).addScaledVector(dir, -0.8)
         body.shift(j as 0 | 1, goal, pole, w)
@@ -3109,8 +3105,8 @@ export function animateLive(
         s.risenOn[2] = upAt >= handDown
       }
       goal.copy(s.risen[2])
-      goal.y = (0.063 + 0.03 * Math.sin(Math.PI * clamp(upAt / handDown)) + 0.3 * smooth((upAt - 0.2) / 0.12)) * scale
-      const on = smooth(upAt / 0.08) * (1 - smooth((upAt - 0.21) / 0.11))
+      goal.y = (0.063 + 0.03 * Math.sin(Math.PI * clamp(upAt / handDown)) + 0.3 * smooth((upAt - 0.21) / 0.12)) * scale
+      const on = smooth(upAt / 0.08) * (1 - smooth((upAt - 0.22) / 0.11))
       goal2.copy(body.pos(hand)).setY(goal.y)
       if (bracing > 0.001 && upAt < 0.1) goal.lerp(goal2, 1 - on)
       stage.hand(side, goal, 1, 0.36, -0.64, upAt < 0.1 ? 1 : on)

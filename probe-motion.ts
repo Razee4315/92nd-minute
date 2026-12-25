@@ -139,7 +139,7 @@ function rows(body: B, p: Footballer, m: Match, k: number) {
   const legs = ['L_', 'R_'].map((s) => `${s} k${rel(s + 'Calf')} a${rel(s + 'Foot')} t${f2(body.at(s + 'Toe0').y)} o${body.open(s + 'Thigh', s + 'Calf', s + 'Foot').toFixed(0)}`)
   const arms = ['L_', 'R_'].map((s) => `h${rel(s + 'Hand')} o${body.open(s + 'UpperArm', s + 'Forearm', s + 'Hand').toFixed(0)}`)
   const b = m.ball.p.clone().sub(p.pos)
-  console.log(`${String(k).padStart(3)} hips${rel('Pelvis')} | ${legs.join(' | ')} | ${arms.join(' | ')} | hd${rel('Head')} | ball${f2(b.x * fx + b.z * fz)}${f2(b.x * fz - b.z * fx)}${f2(b.y)}`)
+  console.log(`${String(k).padStart(3)} hips${rel('Pelvis')} | ${legs.join(' | ')} | ${arms.join(' | ')} | hd${rel('Head')} | sh${rel('L_UpperArm')} sh${rel('R_UpperArm')} v${p.vel.length().toFixed(1)} | ball${f2(b.x * fx + b.z * fz)}${f2(b.x * fz - b.z * fx)}${f2(b.y)}`)
 }
 /** Plays it twice: once to learn when the contact is, then again with the numbers of these frames. */
 function show(name: string, make: () => { m: Match; p: Footballer; act: (k: number) => void; done: (k: number) => boolean; input?: (k: number) => any }, from: number, to: number, every = 1) {
@@ -170,8 +170,7 @@ const slideCase = (num: number, vx = 6) => () => {
   return { m, p, act: (k: number) => { q.stun = 0.1; m.control = p.i; if (k === 2) m.press('lob', { ...neutral, x: d, sprint: true }) }, done: () => m.lastTouch === p.i, input: () => ({ ...neutral, x: d, sprint: true }) }
 }
 show('slide', slideCase(6), -8, 34, 2)
-show('slide', slideCase(7), 0, 24, 3)
-for (const style of ['normal', 'finesse', 'driven'] as const) show(style, () => {
+for (const style of ['normal'] as const) show(style, () => {
   const m = setup(), d = m.dir(0)
   const p = place(m.players[9], (d > 0 ? 105 : 0) - d * 22, -7, d, 0.15)
   p.vel.set(d * 3.4, 0, 0.6)
