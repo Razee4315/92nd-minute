@@ -194,6 +194,8 @@ const _headDir = new V()
 const _headTo = new V()
 /** Where the ball is met on the way down, at the top of an easy jump. */
 const headHeight = 2.02
+/** From the middle of a man to a ball resting against his forehead. */
+const browAhead = 0.21
 /** Above this nobody's forehead reaches it. */
 const highestHeader = 2.24
 const _markGoal = new V()
@@ -311,6 +313,13 @@ function runner(i: number) {
     /** Seconds until his gloves meet the ball, 9 when no dive is planned, and the signed size it will have. */
     diveDue: 9,
     diveFull: 0,
+    /** A header he is going up for: match time of the contact, where he has to be then, and which way he faces. */
+    headAt: -9,
+    headX: 0,
+    headZ: 0,
+    headYaw: 0,
+    /** Called at the last moment: he gets what he can on it. */
+    headLate: false,
     /** What sets him apart from the next man in his position. Given out with the squad. */
     skill: undefined as Character | undefined,
   }
@@ -610,24 +619,135 @@ export class Match {
   private wantsHeader(p: Footballer) {
     return !p.team && p.role > 0 && p.i === this.control && !this.auto && !this.holder && (this.firstTouch !== null || this.charge >= 0)
   }
-  /** Seconds until this player meets a high ball with his head, by the same rules as the contact itself, or -1. */
-  private headerDue(p: Footballer) {
+  /** Which way he means to head it. */
+  private headAim(p: Footballer, out: V) {
     const { p: at, v } = this.ball
-    if (Math.abs(p.pos.x - at.x) > 7 || Math.abs(p.pos.z - at.z) > 7) return -1
+    const d = this.dir(p.team)
+    const order = this.firstTouch
     const wants = this.wantsHeader(p)
-    const target = p.i === this.target
-    for (let t = 1 / 60; t < 0.42; t += 1 / 60) {
+    if (wants && order?.aimed && order.action !== 'shot') return out.copy(order.dir).setY(0).normalize()
+    if (this.distance(p.team, at.x) < 19 && Math.abs(at.z) < 15 && (wants || p.team === this.kickerTeam))
+      return out.set((d > 0 ? 105 : 0) - p.pos.x, 0, -p.pos.z * 0.8).normalize()
+    if (this.distance(1 - p.team, at.x) < 18.5 && Math.abs(at.z) < 21.5) return out.set(d * 0.78, 0, (Math.sign(at.z) || Math.sign(p.pos.z) || 1) * 0.62).normalize()
+    // Meant for him and nobody near: he takes it down for himself, so he looks at where it comes from.
+    if (p.i === this.target && Math.hypot(v.x, v.z) > 1) return out.set(-v.x, 0, -v.z).normalize()
+    return out.set(d, 0, -p.pos.z * 0.02).normalize()
+  }
+  /**
+   * Sees a header coming and settles when and where it is met. The ball has to come to his forehead, so he
+   * turns between where it comes from and where it is to go, stands a head's length behind it, and is there
+   * before it is. Nobody heads a ball that has already gone past his face.
+   */
+  private planHeader(p: Footballer, h: number) {
+    const { p: at, v } = this.ball
+    if (Math.abs(p.pos.x - at.x) > 8 || Math.abs(p.pos.z - at.z) > 8) return
+    const wants = this.wantsHeader(p)
+    const low = wants ? 1.45 : p.i === this.target ? 1.62 : 1.48
+    const high = wants ? highestHeader : 2.14
+    const last = 0.46
+    let best = Infinity
+    let when = -1
+    for (let t = h; t <= last; t += 1 / 60) {
       const y = at.y + v.y * t - 4.905 * t * t
-      if (y < 1.4) return -1
-      if (y > highestHeader) continue
-      const x = p.pos.x - at.x + (p.vel.x - v.x) * t
-      const z = p.pos.z - at.z + (p.vel.z - v.z) * t
-      const dist = Math.hypot(x, z)
-      if (wants) {
-        if (dist < 0.95 && ((dist < 0.36 && y < 2.16) || x * v.x + z * v.z <= 0 || (y < 1.72 && v.y < 9.81 * t))) return t
-      } else if (dist < (target ? 0.96 : 0.87) && y < 2.12) return y > (target ? 1.62 : 1.48) ? t : -1
+      if (y < low) break
+      if (y > high) continue
+      const away = Math.hypot(at.x + v.x * t - p.pos.x - p.vel.x * t, at.z + v.z * t - p.pos.z - p.vel.z * t)
+      if (away > 0.96) continue
+      const cost = away + 0.5 * Math.abs(y - headHeight)
+      if (cost < best) {
+        best = cost
+        when = t
+      }
     }
-    return -1
+    // Still getting better at the edge of what he can foresee: there is time yet.
+    if (when < 0 || when > last - 1 / 60) return
+    const speed = Math.hypot(v.x, v.z)
+    const spotX = at.x + v.x * when, spotZ = at.z + v.z * when
+    const from = speed > 1 ? Math.atan2(-v.x, -v.z) : Math.atan2(at.x - p.pos.x, at.z - p.pos.z)
+    const aim = this.headAim(p, _headDir)
+    const to = Math.atan2(aim.x, aim.z)
+    const open = Math.atan2(Math.sin(from - to), Math.cos(from - to))
+    const yaw = to + cap(open * 0.55, -1.22, 1.22)
+    const x = spotX - Math.sin(yaw) * browAhead, z = spotZ - Math.cos(yaw) * browAhead
+    const need = Math.hypot(x - p.pos.x - p.vel.x * when, z - p.pos.z - p.vel.z * when)
+    const late = when < 0.09
+    // Too far to get under it in time. Better to let it go than to nod at the air.
+    if (!late && need > 0.35 + 3 * when) return
+    p.headAt = this.time + when
+    p.headX = x
+    p.headZ = z
+    p.headYaw = yaw
+    p.headLate = late
+    p.header = -when
+  }
+  /** From the last step of his run to the landing he only does what a man can who is about to leave the ground. */
+  private jumpStep(p: Footballer, h: number) {
+    const left = p.headAt - this.time
+    if (p.header < 0 && left > 0) {
+      const wish = _wish.set(p.headX - p.pos.x, 0, p.headZ - p.pos.z).divideScalar(Math.max(left, h)).clampLength(0, 7.2)
+      p.vel.lerp(wish, 1 - Math.exp(-h * 22))
+      turnToward(p, p.headYaw, h, 13, 18)
+    } else {
+      p.vel.multiplyScalar(Math.exp(-h * 1.8))
+      p.turn *= Math.exp(-h * 12)
+    }
+    p.ax = p.az = 0
+    p.wantX = p.vel.x
+    p.wantZ = p.vel.z
+    p.bank *= Math.exp(-h * 8)
+    p.pos.addScaledVector(p.vel, h)
+    p.pos.x = cap(p.pos.x, -0.75, 105.75)
+    p.pos.z = cap(p.pos.z, -34.65, 34.65)
+    const pace = Math.hypot(p.vel.x, p.vel.z)
+    if (p.header < -0.28) p.cycle += h * Math.min(0.62 + 0.536 * Math.sqrt(pace), pace)
+  }
+  private aerialScore(c: Footballer) {
+    const { p } = this.ball
+    const dx = p.x - c.pos.x
+    const dz = p.z - c.pos.z
+    const away = Math.hypot(dx, dz)
+    const inv = away > 1e-4 ? 1 / away : 0
+    const approach = Math.max(0, (c.vel.x * dx + c.vel.z * dz) * inv)
+    // A runner who has timed his jump has the better of a marker who is watching two things.
+    const meeting = this.time < this.cornerUntil && c.team === this.kickerTeam
+    const targetBonus = (c.i === this.target ? 0.08 : 0) + (meeting ? 0.75 - 1.5 * this.cornerRead : 0)
+    const poise = Math.sin(this.time * 13.7 + c.i * 4.3 + this.variation) * 0.18
+    return this.traits(c).strength * 2.4 + Math.min(5.5, approach) * 0.24 + (1.55 - away) * 1.15 + targetBonus + poise + 0.5 * ((c.skill?.heading ?? 1) - 1)
+  }
+  /** Foreheads and balls: true when somebody has headed it on this step. */
+  private headers(h: number) {
+    const { p } = this.ball
+    if (this.flight < h * 1.5) for (const q of this.players) if (q.header < 0) q.headAt = -9
+    if (this.shot || this.headerBusy) return false
+    if (p.y > 1.3)
+      for (const q of this.players) {
+        if (q.sentOff || !q.role || q.slide || q.fall || q.wall || q.header > -0.5 || q.stun > 0.01 || this.time - q.kick < 0.2 || this.barred(q) ||
+          (q.i === this.lastTouch && this.flight < 0.26)) continue
+        this.planHeader(q, h)
+      }
+    for (const q of this.players) {
+      if (q.headAt < 0 || this.time < q.headAt - h * (q.headLate ? 1.02 : 0.5)) continue
+      q.headAt = -9
+      const gapX = p.x - q.pos.x - q.face.x * browAhead, gapZ = p.z - q.pos.z - q.face.z * browAhead
+      if (q.stun > 0.01 || p.y > 2.32 || p.y < 1.3 || Math.hypot(gapX, gapZ) > (q.headLate ? 1 : 0.5)) continue
+      // A goalkeeper who can get his hands to it has the better reach.
+      if (this.players.some((k) => !k.role && !k.sentOff && k.i !== this.noHands && this.distance(k.team, p.x) > 88.5 && Math.abs(p.z) < 20.16 && gap(k.pos, p) < 1.1)) continue
+      let rival: Footballer | null = null
+      for (const r of this.players)
+        if (r.team !== q.team && r.headAt > 0 && r.headAt < this.time + 0.16 && r.stun <= 0.01 && gap(r.pos, p) < 1.4 && (!rival || gap(r.pos, p) < gap(rival.pos, p))) rival = r
+      if (rival) {
+        // Two of them go up for it and one gets there.
+        const mine = this.aerialScore(q) >= this.aerialScore(rival)
+        const loser = mine ? rival : q
+        loser.stun = Math.max(loser.stun, 0.22)
+        loser.headAt = -9
+        // The other man's forehead is where the ball will be a moment later.
+        if (!mine) continue
+      }
+      this.headIt(q, rival !== null)
+      return true
+    }
+    return false
   }
   private get looseApproach() {
     if (this.holder || this.shot || this.phase !== 'play' || this.active.team !== 0) return false
@@ -907,6 +1027,7 @@ export class Match {
       p.diveFull = 0
       p.mood = ''
       p.lunge = 0
+      p.headAt = -9
       if (this.scenes && this.isDown(p) && kind !== 'Kick-off' && kind !== 'Penalty') {
         // He gets up in his own time. Setting the scene does not stand him on his feet.
         p.bank = p.stun = p.tackle = p.slide = p.fall = 0
@@ -2991,6 +3112,10 @@ export class Match {
         this.lungeStep(p, h)
         continue
       }
+      if (p.role && !own && ((p.header < 0 && p.headAt > this.time - h) || (p.header >= 0 && p.header < 0.28)) && !p.stun) {
+        this.jumpStep(p, h)
+        continue
+      }
       if (p.stun > 0) {
         // Beaten or knocked off stride: stagger out of it instead of freezing.
         p.vel.multiplyScalar(Math.exp(-h * 7.5))
@@ -4021,6 +4146,62 @@ export class Match {
     if (since < 0 || since > 2.2) return false
     return this.headerRun >= 3 || (since < 0.9 && gap(this.ball.p, this.headerFrom) < 1.6)
   }
+  /** The ball is on his forehead. What he does with it depends on where he is and who is with him. */
+  private headIt(actor: Footballer, contested: boolean) {
+    const { p, v: vel } = this.ball
+    if (this.offside.has(actor.i)) {
+      this.giveOffside(actor)
+      return
+    }
+    if (this.wantsHeader(actor)) {
+      this.headBall(actor)
+      return
+    }
+    // From a cross or a corner it goes at goal.
+    if (
+      this.distance(actor.team, p.x) < 14.5 &&
+      Math.abs(p.z) < 11.5 &&
+      ((actor.team === 0 && this.kickerTeam === 0 && this.ease > 0 && this.time < this.cornerUntil) ||
+        ((actor.team === 1 || this.auto) && actor.team === this.kickerTeam && this.flight > 0.35))
+    ) {
+      this.executeHeaderOnGoal(actor)
+      return
+    }
+    const home = this.distance(1 - actor.team, p.x) < 18.5 && Math.abs(p.z) < 21.5
+    if (actor.i === this.target && !contested && !home) {
+      // Meant for him and nobody near him: he heads it down in front of himself.
+      actor.header = 0
+      this.take(actor)
+      return
+    }
+    const opponent = actor.team !== this.kickerTeam
+    const aim = this.headAim(actor, _flyAway)
+    const { strength } = this.traits(actor)
+    if (home && contested) vel.copy(aim).multiplyScalar(11.5 + 2.2 * strength).setY(4.6 + 0.6 * strength)
+    else if (home) vel.multiplyScalar(0.24).addScaledVector(aim, 5.2).setY(2.1)
+    else if (contested) vel.copy(aim).multiplyScalar(6.4 + strength).setY(2.2)
+    else vel.multiplyScalar(opponent ? 0.24 : 0.18).addScaledVector(aim, opponent ? 2.6 : 1.7).setY(0.3)
+    actor.header = 0
+    this.played(actor)
+    this.possession = actor.team
+    if (opponent) {
+      this.kickerTeam = actor.team
+      this.playerMetrics[actor.i].tackles++
+    }
+    if (opponent || home) this.assistCandidate = this.assistTeam = -1
+    this.intendedPass = false
+    this.shot = false
+    this.flight = 0
+    this.bend = 0
+    clearSpin(this.ballSpin)
+    this.cancelInput()
+    this.target = -1
+    this.passSpot = null
+    this.lastKickSpeed = vel.length()
+    this.markHeader()
+    this.cornerUntil = this.marksAt = -1
+    this.tickSounds.push('header')
+  }
   /** Head it the way you asked: at goal, to a teammate, or up and away. */
   private headBall(p: Footballer) {
     const order = this.firstTouch
@@ -4049,7 +4230,6 @@ export class Match {
     const reach = Math.min(far, away ? 19 : 15)
     const time = away ? 1.45 : cap(reach / 11, 0.42, 1.15)
     b.v.set((x / far) * (reach / time) * 1.04, (0.25 - b.p.y) / time + 4.9 * time, (z / far) * (reach / time) * 1.04)
-    p.face.set(x / far, 0, z / far)
     p.header = 0
     this.played(p)
     if (!away) this.stats[p.team].passes++
@@ -4133,7 +4313,6 @@ export class Match {
     const dirToGoal = aimPt.sub(p).setY(0).normalize()
     vel.copy(dirToGoal).multiplyScalar(headerSpeed)
     vel.y = (targetH - p.y) / duration + 4.75 * duration
-    actor.face.copy(dirToGoal)
     actor.header = 0
     this.creditPass(actor)
     this.played(actor)
@@ -4238,29 +4417,8 @@ export class Match {
       this.passSpot = null
       this.target = -1
     }
-    // See the header coming, so that he crouches, takes off and winds up before it. This only sets
-    // the clock the picture runs on; who gets the ball is decided below as before.
     const busy = this.headerBusy
-    if (!this.shot && !busy && p.y > 1.15)
-      for (const cand of this.players) {
-        if (cand.sentOff || !cand.role || cand.slide || cand.header > -0.5 || cand.stun > 0.01 || this.time - cand.kick < 0.2 ||
-          (cand.i === this.lastTouch && this.flight < 0.26)) continue
-        const due = this.headerDue(cand)
-        if (due > 0) cand.header = -due
-      }
-    // On the way up he works himself under it: a step in the run-up, a lean and a stretch in the air. Without
-    // this a ball could be headed that never came near his forehead.
-    for (const cand of this.players) {
-      const t = -cand.header
-      if (t <= 0 || t > 0.45 || cand.sentOff || !cand.role) continue
-      const x = p.x + vel.x * t - cand.pos.x - cand.vel.x * t
-      const z = p.z + vel.z * t - cand.pos.z - cand.vel.z * t
-      const off = Math.hypot(x, z)
-      if (off < 0.12 || off > 1.3) continue
-      const pace = Math.min(2.3, (off - 0.1) / Math.max(t, 0.05)) / off
-      cand.pos.x += x * pace * h
-      cand.pos.z += z * pace * h
-    }
+    if (this.headers(h)) return
     // Resolve contested balls by proximity, independent of roster order.
     _flyNearby.length = 0
     _flyNearbyDist.length = 0
@@ -4280,145 +4438,6 @@ export class Match {
       }
       _flyNearby[pos] = a
       _flyNearbyDist[pos] = dSq
-    }
-    // Contested aerial duels (high ball > 1.35m with both attacker and defender within 1.55m):
-    // resolve using strength, approach momentum, and positioning rather than pure distance!
-    if (!busy && !this.shot && p.y > 1.35 && p.y < 2.18 && _flyNearby.length >= 2) {
-      let gkInReach = false
-      let c0: Footballer | null = null
-      let d0 = Infinity
-      let c1: Footballer | null = null
-      let d1 = Infinity
-      for (let ni = 0; ni < _flyNearby.length; ni++) {
-        const cand = _flyNearby[ni]
-        if (
-          this.barred(cand) ||
-          cand.stun > 0.01 ||
-          this.time - cand.kick < 0.2 ||
-          (cand.i === this.lastTouch && this.flight < 0.26)
-        )
-          continue
-        const cDist = Math.sqrt(_flyNearbyDist[ni])
-        if (!cand.role) {
-          const isGK =
-            cand.i !== this.noHands &&
-            this.distance(cand.team, p.x) > 88.5 &&
-            Math.abs(p.z) < 20.16
-          if (isGK && cDist < 1.15) gkInReach = true
-          continue
-        }
-        if (cDist > 1.55) continue
-        if (cand.team === 0 && !c0) {
-          c0 = cand
-          d0 = cDist
-        } else if (cand.team === 1 && !c1) {
-          c1 = cand
-          d1 = cDist
-        }
-      }
-      if (!gkInReach && c0 && c1 && Math.min(d0, d1) < 1.15) {
-        const aerialScore = (c: Footballer, cDist: number) => {
-          const tr = this.traits(c)
-          const dx = p.x - c.pos.x
-          const dz = p.z - c.pos.z
-          const inv = cDist > 1e-4 ? 1 / cDist : 0
-          const approach = Math.max(0, (c.vel.x * dx + c.vel.z * dz) * inv)
-          const posScore = (1.55 - cDist) * 1.15
-          const strengthScore = tr.strength * 2.4
-          const momentumScore = Math.min(5.5, approach) * 0.24
-          // A runner who has timed his jump has the better of a marker who is watching two things.
-          const meeting = this.time < this.cornerUntil && c.team === this.kickerTeam
-          const targetBonus = (c.i === this.target ? 0.08 : 0) + (meeting ? 0.75 - 1.5 * this.cornerRead : 0)
-          const poise = Math.sin(this.time * 13.7 + c.i * 4.3 + this.variation) * 0.18
-          return strengthScore + momentumScore + posScore + targetBonus + poise
-        }
-        const s0 = aerialScore(c0, d0)
-        const s1 = aerialScore(c1, d1)
-        const winner = s0 >= s1 ? c0 : c1
-        const loser = s0 >= s1 ? c1 : c0
-        loser.stun = Math.max(loser.stun, 0.22)
-        if (this.offside.has(winner.i)) {
-          this.giveOffside(winner)
-          return
-        }
-        if (this.wantsHeader(winner)) {
-          this.headBall(winner)
-          return
-        }
-        const wd = this.dir(winner.team)
-        // Defender winning an aerial duel in their own box (including second balls!) always clears AWAY from own goal!
-        if (this.distance(1 - winner.team, p.x) < 18.5 && Math.abs(p.z) < 21.5) {
-          const zSign = Math.sign(p.z) || Math.sign(winner.pos.z) || 1
-          const clearDir = unit(wd * 0.78, zSign * 0.62)
-          const clearSpeed = 11.5 + 2.2 * this.traits(winner).strength
-          vel.copy(clearDir).multiplyScalar(clearSpeed)
-          vel.y = 4.6 + 0.6 * this.traits(winner).strength
-          winner.face.copy(clearDir)
-          winner.header = 0
-          const wasOpponent = winner.team !== this.kickerTeam
-          this.played(winner)
-          this.kickerTeam = winner.team
-          this.possession = winner.team
-          this.intendedPass = false
-          this.shot = false
-          this.flight = 0
-          this.bend = 0
-          clearSpin(this.ballSpin)
-          this.cancelInput()
-          this.target = -1
-          this.passSpot = null
-          this.assistCandidate = -1
-          this.assistTeam = -1
-          if (wasOpponent) this.playerMetrics[winner.i].tackles++
-          this.lastKickSpeed = vel.length()
-          this.markHeader()
-          this.cornerUntil = this.marksAt = -1
-          this.tickSounds.push('header')
-          return
-        }
-        // Attacker winning an aerial duel in range of goal directs a header on target!
-        if (
-          this.distance(winner.team, p.x) < 14.5 &&
-          Math.abs(p.z) < 11.5 &&
-          ((winner.team === 0 && this.kickerTeam === 0 && this.ease > 0 && this.time < this.cornerUntil) ||
-((this.receiving || this.looseApproach) &&
-            winner.i === this.control &&
-            (this.firstTouch?.action === 'shot' || this.charge >= 0)) ||
-            ((winner.team === 1 || this.auto) &&
-              winner.team === this.kickerTeam &&
-              this.flight > 0.35))
-        ) {
-          this.executeHeaderOnGoal(winner)
-          return
-        }
-        // Midfield / general contested header nod.
-        const nodDir = _flyAway.copy(winner.face).setY(0)
-        if (nodDir.lengthSq() < 1e-4) nodDir.set(wd, 0, 0)
-        else nodDir.normalize()
-        vel.copy(nodDir).multiplyScalar(6.4 + this.traits(winner).strength).setY(2.2)
-        winner.header = 0
-        this.played(winner)
-        if (winner.team !== this.kickerTeam) {
-          this.kickerTeam = winner.team
-          this.possession = winner.team
-          this.assistCandidate = -1
-          this.assistTeam = -1
-          this.playerMetrics[winner.i].tackles++
-        }
-        this.intendedPass = false
-        this.shot = false
-        this.flight = 0
-        this.bend = 0
-        clearSpin(this.ballSpin)
-        this.cancelInput()
-        this.target = -1
-        this.passSpot = null
-        this.lastKickSpeed = vel.length()
-        this.markHeader()
-        this.cornerUntil = this.marksAt = -1
-        this.tickSounds.push('header')
-        return
-      }
     }
     for (let ni = 0; ni < _flyNearby.length; ni++) {
       const actor = _flyNearby[ni]
@@ -4582,15 +4601,8 @@ export class Match {
         this.take(actor, true)
         return
       }
-      if (!gk && !this.shot && p.y > 1.42 && dist < 1.3 && this.wantsHeader(actor) && !this.offside.has(actor.i)) {
-        // Meet it at the forehead: when it is on him, or at the last moment before it goes by.
-        const closing = (actor.pos.x - p.x) * vel.x + (actor.pos.z - p.z) * vel.z
-        if (p.y < highestHeader && dist < 0.95 && ((dist < 0.36 && p.y < 2.16) || closing <= 0 || (p.y < 1.72 && vel.y < 0))) {
-          this.headBall(actor)
-          return
-        }
-        if (closing > 0) continue
-      }
+      // Anything at head height is met with the head, when and where headers() says, or it goes over him.
+      if (!gk && !this.shot && p.y > (this.wantsHeader(actor) ? 1.45 : actor.i === this.target ? 1.62 : 1.48)) continue
       const facingBall = ((p.x - actor.pos.x) * actor.face.x +
         (p.z - actor.pos.z) * actor.face.z) / Math.max(0.01, dist)
       // Below Pro your side reads a loose pass a little sooner and theirs a little later.
@@ -4626,58 +4638,6 @@ export class Match {
           this.lastImpactSpeed = speed
           if (actor.team !== this.kickerTeam) this.playerMetrics[actor.i].tackles++
           this.tickSounds.push('impact')
-        } else if (
-          !this.shot &&
-          p.y > 1.4 &&
-          !this.offside.has(actor.i) &&
-          this.distance(actor.team, p.x) < 14.5 &&
-          Math.abs(p.z) < 11.5 &&
-          ((actor.team === 0 && this.kickerTeam === 0 && this.ease > 0 && this.time < this.cornerUntil) ||
-((this.receiving || this.looseApproach) &&
-            actor.i === this.control &&
-            (this.firstTouch?.action === 'shot' || this.charge >= 0)) ||
-            ((actor.team === 1 || this.auto) &&
-              actor.team === this.kickerTeam &&
-              this.flight > 0.42))
-        ) {
-          // Directed aerial header on goal from a cross or corner!
-          this.executeHeaderOnGoal(actor)
-        } else if (
-          !this.shot &&
-          actor.i !== this.target &&
-          p.y > 1.48 &&
-          !this.offside.has(actor.i)
-        ) {
-          // Cushion/knock down high aerial interceptions into a brief loose touch instead of glue-trapping at 2.1m.
-          const inOwnBox = this.distance(1 - actor.team, p.x) < 18.5 && Math.abs(p.z) < 21.5
-          const knockDir = _flyAway.copy(actor.face).setY(0)
-          if (inOwnBox) {
-            const zSign = Math.sign(p.z) || Math.sign(actor.pos.z) || 1
-            knockDir.set(d * 0.78, 0, zSign * 0.62).normalize()
-          } else if (knockDir.lengthSq() < 1e-4) knockDir.set(d, 0, 0)
-          else knockDir.normalize()
-          const opponent = actor.team !== this.kickerTeam
-          this.possession = actor.team
-          vel.multiplyScalar(opponent ? 0.24 : 0.18).addScaledVector(knockDir, inOwnBox ? 5.2 : opponent ? 2.6 : 1.7).setY(inOwnBox ? 2.1 : 0.3)
-          actor.header = 0
-          this.played(actor)
-          if (opponent) {
-            this.kickerTeam = actor.team
-            this.assistCandidate = -1
-            this.assistTeam = -1
-            this.playerMetrics[actor.i].tackles++
-          }
-          this.intendedPass = false
-          this.flight = 0
-          this.bend = 0
-          clearSpin(this.ballSpin)
-          this.cancelInput()
-          this.target = -1
-          this.passSpot = null
-          this.lastKickSpeed = vel.length()
-          this.markHeader()
-          this.cornerUntil = this.marksAt = -1
-          this.tickSounds.push('header')
         } else if (
           !this.shot &&
           actor.team !== this.kickerTeam &&
