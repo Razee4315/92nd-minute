@@ -4235,6 +4235,19 @@ export class Match {
         const due = this.headerDue(cand)
         if (due > 0) cand.header = -due
       }
+    // On the way up he works himself under it: a step in the run-up, a lean and a stretch in the air. Without
+    // this a ball could be headed that never came near his forehead.
+    for (const cand of this.players) {
+      const t = -cand.header
+      if (t <= 0 || t > 0.45 || cand.sentOff || !cand.role) continue
+      const x = p.x + vel.x * t - cand.pos.x - cand.vel.x * t
+      const z = p.z + vel.z * t - cand.pos.z - cand.vel.z * t
+      const off = Math.hypot(x, z)
+      if (off < 0.12 || off > 1.3) continue
+      const pace = Math.min(2.3, (off - 0.1) / Math.max(t, 0.05)) / off
+      cand.pos.x += x * pace * h
+      cand.pos.z += z * pace * h
+    }
     // Resolve contested balls by proximity, independent of roster order.
     _flyNearby.length = 0
     _flyNearbyDist.length = 0

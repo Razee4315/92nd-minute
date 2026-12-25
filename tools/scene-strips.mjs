@@ -38,6 +38,9 @@ try {
   })
   await page.evaluate(() => document.querySelector('#skip').click())
   await page.locator('#scorebug').waitFor()
+  // The ground, the crowd and the people on it arrive after the first frames. Let them land before the clock stops.
+  await page.waitForLoadState('networkidle').catch(() => {})
+  await page.waitForTimeout(2500)
   await page.evaluate(() => {
     window.requestAnimationFrame = () => 0
   })
@@ -101,6 +104,8 @@ try {
           m.players[9].face.set(d, 0, 0)
           loose(from, [(to[0] - from[0]) / seconds, (to[1] - from[1]) / seconds + 4.905 * seconds, (to[2] - from[2]) / seconds], 9)
           m.shot = true
+          // Just struck, so he cannot collect his own shot at once.
+          m.flight = 0
           m.lastShot = { by: 9, at: m.time, end: '', other: -1 }
           m.shotOrigin.copy(m.ball.p)
           ;[[91, -9], [88, 6], [80, 1]].forEach(([a, b], i) => m.players[8 - i].pos.set(d > 0 ? a : 105 - a, 0, b))
@@ -124,7 +129,9 @@ try {
             m.owner = m.lastTouch = m.control = 6
             m.possession = 0
             m.players[6].pos.set(end - d * 44, 0, 0)
-            m.players[8].pos.set(end - d * (24.3 - (seed % 4) * 0.5), 0, 1.5)
+            m.players[8].pos.set(end - d * (22.4 - (seed % 4) * 0.5), 0, 1.5)
+            // The back line holds for a moment, or it would play him onside before the pass is made.
+            for (const p of m.players) if (p.team && p.role) p.stun = 0.5
             m.ball.p.set(end - d * 43.5, 0.11, 0)
             m.ball.v.set(0, 0, 0)
           },
