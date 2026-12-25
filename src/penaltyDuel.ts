@@ -241,7 +241,7 @@ const upward = new V()
 /** Points that must be in the picture, as [metres out from the goal line, height, across]. */
 const framed = {
   save: [[0, 0, -goalHalf], [0, goalTop, -goalHalf], [0, 0, goalHalf], [0, goalTop, goalHalf], [14.7, 2, -1.7], [14.7, 2, 1.7], [11, 0, 0]],
-  score: [[0, 0, -goalHalf], [0, goalTop, -goalHalf], [0, 0, goalHalf], [0, goalTop, goalHalf], [11.8, 2, 0], [12.1, 0, 0]],
+  score: [[0, 0, -goalHalf], [0, goalTop, -goalHalf], [0, 0, goalHalf], [0, goalTop, goalHalf], [12.5, 1.95, -0.95], [12.5, 1.95, 0.95], [12.1, 0, 0]],
 }
 
 /**

@@ -203,7 +203,7 @@ const browAhead = 0.43
 const touchAhead = { foot: 0.46, thigh: 0.42, chest: 0.29 } as const
 /** How far out a thigh lifted into the way of a shot meets it. */
 const thighBlock = 0.56
-const footHeight = 0.55, thighHeight = 1, chestHeight = 1.5
+const footHeight = 0.58, thighHeight = 1.08, chestHeight = 1.5
 /** A leg stretched out to a ball that goes by. */
 const stretchAhead = 0.86
 /** Where a goalkeeper's boot meets the ball he has let fall. */
@@ -1273,10 +1273,12 @@ export class Match {
         : kind === 'Corner'
           ? unit(-d * 0.38, -Math.sign(z))
           : v(d, 0)
-    const runUp = kind === 'Goal kick' ? 1.88 : kind === 'Free kick' ? 1.58 : kind === 'Corner' ? 1.25 : 0.54
+    const runUp = kind === 'Goal kick' ? 1.88 : kind === 'Free kick' ? 1.58 : kind === 'Corner' ? 1.25 : kind === 'Penalty' && !team && !this.auto ? 1.5 : 0.54
     this.place(this.holder, x - runUp * facing.x, z - runUp * facing.z)
     // Set up on the field side of the flag, leaving a clear path to the ball.
     if (kind === 'Corner') this.holder.pos.x -= d * 1.05
+    // At your own penalty he waits a step to the side as well, so that the ball and the way to the goal are free to see.
+    if (kind === 'Penalty' && !team && !this.auto) this.holder.pos.z += (dominantFoot(this.holder.number) ? -d : d) * 0.95
     this.holder.face.copy(facing)
     if (kind === 'Throw-in') {
       this.holder.pos.z = Math.sign(z) * 34.02
@@ -2053,7 +2055,12 @@ export class Match {
       if (gap(spot, to) < 0.1) to.copy(r.pos)
       if (distribute) {
         const forward = to.clone().sub(p.pos).setY(0).normalize()
-        spot.copy(p.pos).addScaledVector(forward, bowl ? 0.66 : 0.5).setY(bowl ? R : 1.68)
+        spot.copy(p.pos).addScaledVector(forward, bowl ? 0.66 : 0.31 * sizeOf(p)).setY(bowl ? R : 2.05 * sizeOf(p))
+        // Out of his right hand, where that hand is as he lets go.
+        if (!bowl) {
+          spot.x -= forward.z * 0.31 * sizeOf(p)
+          spot.z += forward.x * 0.31 * sizeOf(p)
+        }
         // Thrown to a man near by it leaves at once. A long one takes the whole arm and a step.
         if (!bowl) windup = gap(spot, to) > 15 ? throwWind : rollWind
       } else if (throwIn) {
@@ -2115,11 +2122,11 @@ export class Match {
       this.stats[p.team].passes++
     }
     const facing = velocity.clone().setY(0).normalize()
-    const approach = set === 'Corner' || set === 'Goal kick' || set === 'Free kick' || this.duel
+    const approach = set === 'Corner' || set === 'Goal kick' || set === 'Free kick' || (set === 'Penalty' && !p.team && !this.auto) || this.duel
       ? {
           start: p.pos.clone(),
           plant: spot.clone().setY(0).addScaledVector(facing, -0.56),
-          duration: this.duel ? runUpSeconds : set === 'Goal kick' ? 0.45 : set === 'Free kick' ? 0.39 : 0.34,
+          duration: this.duel ? runUpSeconds : set === 'Goal kick' ? 0.45 : set === 'Free kick' ? 0.39 : set === 'Penalty' ? 0.45 : 0.34,
         }
       : undefined
     if (set && !throwIn && !approach) p.pos.copy(spot).setY(0).addScaledVector(facing, -0.56)
@@ -2345,9 +2352,9 @@ export class Match {
 
     const immediateKick = !hands && action && this.time <= action.until
     // Whoever else was getting ready for it can stop.
-    for (const q of this.players) if (q.claimAt > this.time) q.claim = ''
+    for (const q of this.players) if (q !== p && q.claimAt > this.time) q.claim = ''
     if (!hands) {
-      p.claim = this.partFor(incomingHeight)
+      if (!p.claim || Math.abs(p.claimAt - this.time) > 0.1 || within) p.claim = this.partFor(incomingHeight)
       p.claimAt = this.time + within
     }
     if (hands) this.caught.copy(this.ball.p).sub(p.pos)
@@ -2392,7 +2399,7 @@ export class Match {
     if (stickMag > 0.22) _touchDir.set(this.lastInput.x, 0, this.lastInput.z).normalize()
     else if (p.vel.lengthSq() > 1.4) _touchDir.copy(p.vel).setY(0).normalize()
     else _touchDir.copy(p.face)
-    const part = this.partFor(incomingHeight)
+    const part = p.claim || this.partFor(incomingHeight)
     // It goes where he means to go, but round the side of him that it came to and never through his body.
     const bx = this.ball.p.x - p.pos.x, bz = this.ball.p.z - p.pos.z
     const from = Math.atan2(bx, bz), wished = Math.atan2(_touchDir.x, _touchDir.z) - from
@@ -2419,7 +2426,13 @@ export class Match {
       const lift = part === 'chest' ? 0.8 : 0.6
       this.ball.v.y = lift
       this.touchDrag = 0
-      this.touchGap = 0.54
+      this.touchGap = 0.62
+      // Unless he is running on he stands still for it, so it has to drop where he is and not where he was going.
+      if (stickMag <= 0.22 && p.vel.lengthSq() < 6) {
+        p.vel.multiplyScalar(0.25)
+        p.wantX = p.vel.x
+        p.wantZ = p.vel.z
+      }
       this.touch(p, _touchDir, (lift + Math.sqrt(lift * lift + 19.62 * Math.max(0.05, incomingHeight - 0.2))) / 9.81, this.touchKick)
       return
     }
@@ -2446,6 +2459,10 @@ export class Match {
     Object.assign(_aheadSpin, this.ballSpin)
     const size = sizeOf(p)
     let near = Infinity
+    // A dropping ball is best met on the thigh or the chest, a little before it would get to him, if he can step up to it.
+    // Told to strike it as it comes, he lets it come.
+    const ordered = p.i === this.control && (this.firstTouch !== null || this.charge >= 0)
+    let best = 0.12
     for (let t = 0; t < 0.62; t += 1 / 30) {
       if (t) stepBallPhysics(ball, _aheadSpin, 1 / 30, false, this.surface)
       if (ball.p.y > chestHeight) continue
@@ -2454,14 +2471,26 @@ export class Match {
       if (far >= near) break
       near = far
       const part = this.partFor(ball.p.y)
-      if (far > 1.1) continue
+      const off = Math.abs(ball.p.y - (part === 'chest' ? 1.24 : 0.8))
+      if (part !== 'foot' && !ordered && off < best && far - touchAhead[part] * size < Math.min(0.45, 0.05 + 1.2 * t)) {
+        best = off
+        p.claim = part
+        p.claimAt = this.time + t
+        p.claimX = ball.p.x
+        p.claimZ = ball.p.z
+      }
+      if (far > 1.1 || (best < 0.12 && part !== p.claim && ball.v.y < 0)) continue
+      if (best < 0.12) {
+        if (far < touchAhead[part] * size + 0.04) return
+        continue
+      }
       p.claim = part
       p.claimAt = this.time + t
       p.claimX = ball.p.x
       p.claimZ = ball.p.z
       if (far < touchAhead[part] * size + 0.04) return
     }
-    if (near > 1.1 && p.claimAt > this.time) p.claim = ''
+    if (near > 1.1 && best >= 0.12 && p.claimAt > this.time) p.claim = ''
   }
   /**
    * True once the ball has reached the part of him that plays it. Until then it goes on as it was.
@@ -2477,7 +2506,10 @@ export class Match {
     const least = len > 1e-7 ? cap(-(x0 * dx + z0 * dz) / len, 0, 1) : 1
     const near = Math.hypot(x0 + dx * least, z0 + dz * least)
     const y = MathUtils.lerp(from.y, to.y, least)
-    const part = this.partFor(y)
+    // The part of him that is waiting for it plays it, unless it has gone well below or above that.
+    const ready = p.claim && Math.abs(p.claimAt - this.time) < 0.2 &&
+      (p.claim === 'foot' ? y < 0.7 : p.claim === 'thigh' ? y > 0.5 && y < 1.15 : y > 0.98)
+    const part = ready && p.claim ? p.claim : this.partFor(y)
     const zone = touchAhead[part] * size
     const facing = (u: number) => {
       const x = x0 + dx * u, z = z0 + dz * u

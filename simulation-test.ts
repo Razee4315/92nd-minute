@@ -180,7 +180,7 @@ for (const x of [65, 93]) {
     m.press('shot', { ...neutral, z: -1 })
     advance(m, 0.5)
     m.release()
-    advance(m, 0.24)
+    advance(m, 0.5)
     assert.ok(m.shot && m.ball.v.z < 0 && m.ball.v.x > 0)
   } else {
     const spot = m.ball.p.clone()
