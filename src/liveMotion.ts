@@ -937,7 +937,7 @@ export function animateLive(
         bow = (bowed - standBow) * bell
         const back = long * (Math.sin(bowed) - Math.sin(standBow))
         bowBack = back * bell
-        stood2 = w * (1 - high) * (1 - smooth((s.speed - 2.8) / 1.6)) * (1 - smooth((h - mix(0.24, 0.07, smooth(s.speed / 2.2))) / 0.15))
+        stood2 = w * (1 - high) * (1 - smooth((s.speed - 3.6) / 1.4)) * (1 - smooth((h - mix(0.24, 0.07, smooth(s.speed / 2.2))) / 0.15))
         stoodAt = -0.03 - 0.55 * back
       }
     }
@@ -2011,10 +2011,10 @@ export function animateLive(
       }
     }
     if (stood2 > 0.001) {
-      // He sets himself for it: one step back, one forward, and from there he heads it with both feet on the ground.
-      if (s.stanceAt[0] === 9 && s.stanceAt[1] === 9 && !j) s.stanceLead = steps[0].ankle.dot(dir) > steps[1].ankle.dot(dir) ? 0 : 1
+      // He sets himself for it: the boot that is in the air comes down behind, the other one ahead of it, and from there he heads it with both feet on the ground.
+      if (s.stanceAt[0] === 9 && s.stanceAt[1] === 9 && !j) s.stanceLead = steps[0].ankle.y < steps[1].ankle.y ? 0 : 1
       const leads = j === s.stanceLead
-      if (s.stanceAt[j] === 9 && h! > (leads ? -0.18 : -0.33)) {
+      if (s.stanceAt[j] === 9 && h! > (leads ? -0.2 : -0.35)) {
         s.stanceAt[j] = jumped ? h! - 1 : h!
         s.stanceFrom[j].copy(jumped ? boot : aux.copy(live.at).add(a.limbs[j].last)).setY(0)
       }
@@ -2032,7 +2032,8 @@ export function animateLive(
         // The heel of the back foot comes up as he goes into it.
         turned(0.4 * Math.sin(Math.PI * u) * smooth(far / 0.2) + (leads ? 0 : 0.35 * smooth((h! + 0.08) / 0.12)), heading + side * (leads ? 0.08 : 0.3), q)
         goal.y = sole(qAux, support, scale) + Math.min(0.1, 0.02 + 0.3 * far) * Math.sin(Math.PI * u) * smooth(far / 0.05) * scale
-        const w = stood2 * browed
+        // On the move the back foot goes on with the next stride at once.
+        const w = stood2 * browed * (leads ? 1 : 1 - smooth((h! - 0.02) / 0.12) * smooth(s.speed / 2))
         boot.lerp(goal, w)
         qBoot.slerp(qAux, w)
         pole.lerp(aux.copy(dir).addScaledVector(left, side * 0.2), w)
@@ -2126,8 +2127,8 @@ export function animateLive(
       // On his way again the back leg comes through first and the front one pushes.
       const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
       const at = near ? backDown : frontDown
-      const sweep = smooth((upAt - 0.15) / 0.15)
-      if (near) turned(mix(0.5, 0.95, sweep), heading + side * mix(-0.9, 0.06, sweep), q, side * 0.9 * (1 - sweep))
+      const sweep = smooth((upAt - 0.27) / 0.09)
+      if (near) turned(mix(0.3, 0.95, sweep), heading + side * mix(-0.9, 0.06, sweep), q, side * 1.25 * (1 - sweep))
       else turned(-0.5 * (1 - smooth((upAt - 0.02) / 0.08)), heading + side * 0.14, q)
       if (!s.risenOn[mark] || jumped) {
         goal.copy(live.at).addScaledVector(dir, (near ? getting.back : getting.front) * scale)
@@ -2143,7 +2144,7 @@ export function animateLive(
       qBoot.slerp(qAux, w)
       if (near) {
         aux.copy(dir).addScaledVector(left, side * mix(1.6, 0.16, smooth((upAt - 0.12) / 0.2)))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.26) / 0.09)))
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.3) / 0.09)))
         kneeFloor = 0.1
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
@@ -2291,7 +2292,8 @@ export function animateLive(
     // The leg he slides on goes with them.
     if (sliding) steps[act.boot ? 0 : 1].ankle.addScaledVector(stretchDir, stretch * scale)
   }
-  need = Math.min(need, 0.2)
+  // He does not sink to a ball he heads standing: the back heel comes up instead.
+  need = Math.min(need, 0.2 - 0.18 * stood2 * browed)
   s.drop = jumped ? need : damp(s.drop, need, need > s.drop ? 0.03 : 0.09)
   hips.y -= s.drop / scale
   // A jump leaves the ground at up to 3.5 metres a second. Anything else about his height is slower.
