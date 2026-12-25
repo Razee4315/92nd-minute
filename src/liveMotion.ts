@@ -672,7 +672,7 @@ export function animateLive(
     s.lean.set(0, 0, 0)
     s.yawRate = 0
     s.exertion = smooth((pace - 5.2) / 3.5) * 0.35
-    s.slideCooldown = slide > 0.01 ? 0.55 : 0
+    s.slideCooldown = slideTime > 0 ? 0.58 + slideTime : 0
     s.jockey = rawJockey
     s.shield = rawShield
     s.shieldSide = rawSide
@@ -734,7 +734,7 @@ export function animateLive(
     const work = smooth((s.speed - 5) / 3.2)
     s.exertion = work > 0.05 ? damp(s.exertion, 1, 3.2 / work) : s.exertion * Math.exp(-dt / 4.2)
     s.tired = work > 0.05 ? damp(s.tired, 1, 9 / work) : s.tired * Math.exp(-dt / 14)
-    s.slideCooldown = slide > 0.01 ? 0.58 : Math.max(0, s.slideCooldown - dt)
+    s.slideCooldown = slideTime > 0 ? 0.58 + slideTime : Math.max(0, s.slideCooldown - dt)
     s.jockey = damp(s.jockey, rawJockey, 0.095)
     s.shield = damp(s.shield, rawShield, 0.075)
     s.shieldSide = s.shield < 0.05 ? rawSide : damp(s.shieldSide, rawSide, 0.075)
@@ -1741,6 +1741,7 @@ export function animateLive(
     boot.copy(o.ankle)
     qBoot.copy(o.q)
     pole.copy(o.pole)
+    o.curl = 0
     let taken = 0
     const take = (w: number) => {
       if (w > taken) taken = w
@@ -2132,11 +2133,14 @@ export function animateLive(
     if (upW > 0.001) {
       const near = side === under, mark = near ? 1 : 0
       // On his way again the back leg comes through first and the front one pushes.
-      const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
+      const w = upW * (near ? 1 - smooth((upAt - 0.38) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
       const at = near ? backDown : frontDown
-      const sweep = smooth((upAt - 0.26) / 0.08)
-      if (near) turned(mix(0.3, 0.95, sweep), heading + side * mix(-0.9, 0.06, sweep), q, side * 1.25 * (1 - sweep))
-      else turned(-0.5 * (1 - smooth((upAt - 0.02) / 0.08)), heading + side * 0.14, q)
+      const sweep = smooth((upAt - 0.13) / 0.135)
+      if (near) {
+        turned(mix(0.3, 0.8, sweep), heading + side * mix(-0.9, 0.12, sweep), q, side * 1.25 * (1 - sweep))
+        o.curl = sweep * w
+        aux3.copy(feet[j].toe.position).multiplyScalar(scale).applyQuaternion(qAux)
+      } else turned(-0.5 * (1 - smooth((upAt - 0.02) / 0.08)), heading + side * 0.14, q)
       if (!s.risenOn[mark] || jumped) {
         goal.copy(live.at).addScaledVector(dir, (near ? getting.back : getting.front) * scale)
           .addScaledVector(left, side * (near ? getting.backOut : 0.11) * scale)
@@ -2149,18 +2153,23 @@ export function animateLive(
         if (upAt >= at && (near || upReach < 0.02)) {
           s.risenOn[mark] = true
           s.risen[mark].copy(goal)
+          // The back boot stands on its toes, and turns about them.
+          if (near) s.risen[mark].add(aux3)
         }
-      } else goal.copy(s.risen[mark])
-      goal.y = near ? Math.max(getting.backUp * scale, sole(qAux, support, scale))
+      } else {
+        goal.copy(s.risen[mark])
+        if (near) goal.sub(aux3)
+      }
+      goal.y = near ? Math.max(getting.backUp * scale, onToes(qAux, feet[j], body.rest[leg[j] + 3], scale, sweep))
         : sole(qAux, support, scale) + 0.05 * scale * Math.max(Math.sin(Math.PI * clamp(upAt / at)), 0.6 * upReach)
       boot.lerp(goal, w)
       qBoot.slerp(qAux, w)
       if (near) {
-        // The knee stays on the turf out beside him while the shin turns under him about it.
+        // The knee stays on the turf while the shin turns under him about it, until the toes are down.
         aux.copy(live.at).addScaledVector(dir, getting.knee * scale).addScaledVector(left, side * getting.kneeOut * scale).addScaledVector(up, 0.1 * scale)
           .sub(aux2.copy(body.pos(leg[j])).add(goal).multiplyScalar(0.5)).normalize()
-          .lerp(aux2.copy(dir).addScaledVector(left, side * 0.16), smooth((upAt - 0.3) / 0.08))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.16) / 0.07)))
+          .lerp(aux2.copy(dir).addScaledVector(left, side * 0.16), smooth((upAt - 0.24) / 0.08))
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.215) / 0.05)))
         kneeFloor = 0.1
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
@@ -2246,10 +2255,10 @@ export function animateLive(
     limb.q.copy(qAux.conjugate()).multiply(qBoot)
     boot.y = Math.max(boot.y, 0.091 * scale)
     if (boot.y < 0.3 * scale) {
-      const low = sole(qBoot, support, scale)
+      const low = o.curl > 0 ? onToes(qBoot, feet[j], body.rest[leg[j] + 3], scale, o.curl) : sole(qBoot, support, scale)
       if (boot.y < low) boot.y = low
       // Whatever moves a boot that is down, it is picked up to get there. Nobody's studs plough through the turf.
-      const quick = dt > 0 && !jumped && !down && (diveMag < 0.02 || recovery < 0) && filming < 0.01 && drive < 0.02 && (taken > 0.02 || act.legs > 0.01 || s.steady > 0)
+      const quick = dt > 0 && !jumped && !down && o.curl < 0.5 && (diveMag < 0.02 || recovery < 0) && filming < 0.01 && drive < 0.02 && (taken > 0.02 || act.legs > 0.01 || s.steady > 0)
         ? Math.hypot(boot.x - limb.ground.x, boot.z - limb.ground.z) / dt : 0
       const want = 0.075 * smooth((quick - 1.2) / 3)
       limb.up = jumped ? 0 : limb.up + (want - limb.up) * ease(dt, want > limb.up ? 0.012 : 0.05)
@@ -2606,7 +2615,7 @@ export function animateLive(
     const o = steps[j]
     const { support, occlusion } = feet[j]
     const thigh = leg[j]
-    const exact = Boolean(fall || slideTime || wall) || filming > 0.01 || o.toeBend > 0
+    const exact = Boolean(fall || slideTime || wall) || filming > 0.01 || o.toeBend > 0 || o.curl > 0
     body.reach(thigh, o.ankle, poles[j], 1, !exact, o.toeBend, o.pole.y)
     if (act.legs > 0.01 && gkReach <= 0.01) {
       const low = sole(o.q, support, scale) + 0.016 * act.legs
@@ -2666,7 +2675,7 @@ export function animateLive(
     qAux.copy(body.rest[thigh + 3])
     // A boot flexes at the ball of the foot, it does not curl up into a hook.
     const peel = cap(bootPitch(o.q), 0, 0.9)
-    const bend = o.down * (1 - level2) * Math.min(peel, 0.22 + 0.3 * peel)
+    const bend = Math.max(o.down * (1 - level2), o.curl) * Math.min(peel, 0.22 + 0.3 * peel)
     if (level2 > 0.001 || o.down > 0.001) {
       qAux.multiply(qHead.set(0, 0, Math.sin(bend / 2), Math.cos(bend / 2)))
       body.q[thigh + 3].slerp(qAux, Math.max(level2, o.down))
@@ -2745,7 +2754,7 @@ export function animateLive(
       hold(body, thigh + 2, limb.foot, 38 * dt)
     }
     // Whatever was asked of the leg, the boot ends on the turf and not in it.
-    if (body.pos(thigh + 2).y < 0.3 * scale) clear(body, j, feet[j].support, scale, left)
+    if (body.pos(thigh + 2).y < 0.3 * scale) clear(body, j, feet[j], scale, left, steps[j].curl)
     limb.thigh.copy(body.q[thigh])
     limb.calf.copy(body.q[thigh + 1])
     limb.foot.copy(body.q[thigh + 2])
@@ -3122,14 +3131,14 @@ export function animateLive(
       stage.arm(side, 0.62, -0.5, 0.55, 0.16, 0.02, 0.92, on)
       open[j] = Math.max(open[j], 0.6 * on)
     } else if (upW > 0.001) {
-      // The hand beside his hip carries him until the front boot does.
+      // The hand beside his hip carries him until his knee and the front boot do.
       if (!s.risenOn[2] || jumped) {
         s.risen[2].copy(live.at).addScaledVector(left, side * 0.38 * scale).addScaledVector(dir, getting.hand * scale)
         s.risenOn[2] = upAt >= handDown
       }
       goal.copy(s.risen[2])
-      goal.y = (0.063 + 0.03 * Math.sin(Math.PI * clamp(upAt / handDown)) + 0.3 * smooth((upAt - 0.21) / 0.12)) * scale
-      const on = smooth(upAt / 0.08) * (1 - smooth((upAt - 0.22) / 0.11))
+      goal.y = (0.063 + 0.03 * Math.sin(Math.PI * clamp(upAt / handDown)) + 0.3 * smooth((upAt - 0.19) / 0.12)) * scale
+      const on = smooth(upAt / 0.08) * (1 - smooth((upAt - 0.2) / 0.11))
       goal2.copy(body.pos(hand)).setY(goal.y)
       if (bracing > 0.001 && upAt < 0.1) goal.lerp(goal2, 1 - on)
       stage.hand(side, goal, 1, 0.36, -0.64, upAt < 0.1 ? 1 : on)
@@ -3441,12 +3450,12 @@ function hold(body: Body, i: number, last: Q, most: number) {
  * Lift a boot that is in the turf until its lowest stud, or the side of the ankle, rests on it. A leg
  * folded as far as it goes cannot lift it, so the boot then slides out from under the hip.
  */
-function clear(body: Body, j: number, support: V[], scale: number, left: V) {
+function clear(body: Body, j: number, foot: LiveRig['feet'][number], scale: number, left: V, curl: number) {
   const thigh = leg[j]
   const ankle = body.pos(thigh + 2)
   qAux.copy(body.rot(thigh + 2))
   // The studs do not know about the ankle itself, which is lowest when the boot lies on its side.
-  const low = Math.max(sole(qAux, support, scale), 0.064 * scale)
+  const low = Math.max(curl > 0 ? onToes(qAux, foot, body.rest[thigh + 3], scale, curl) : sole(qAux, foot.support, scale), 0.064 * scale)
   if (ankle.y > low - 0.0005) return
   goal.copy(ankle).y = low
   const hip = body.pos(thigh)
@@ -3488,6 +3497,23 @@ function play(clip: MotionClip, seconds: number, w: number, from = 0) {
 /** Downward tilt of a boot's toe. */
 function bootPitch(q: Q) {
   return Math.asin(cap(-2 * (q.x * q.y + q.w * q.z), -1, 1))
+}
+
+const toeIn = new V(), toeAt = new V(), toeQ = new Q(), toeTurn = new Q()
+/** Height of the ankle over a boot that stands on its bent toes. `curl` is how far they are let down flat, 0 to 1. */
+function onToes(q: Q, foot: LiveRig['feet'][number], rest: Q, scale: number, curl: number) {
+  const peel = cap(bootPitch(q), 0, 0.9), half = 0.5 * curl * Math.min(peel, 0.22 + 0.3 * peel)
+  toeTurn.copy(rest).multiply(toeQ.set(0, 0, Math.sin(half), Math.cos(half))).multiply(toeQ.copy(rest).conjugate())
+  toeQ.copy(foot.q).conjugate()
+  toeIn.set(0, 0, 1).applyQuaternion(toeQ)
+  let low = 0
+  for (const p of foot.support) {
+    toeAt.copy(p).sub(foot.toe.position)
+    // Only what lies in front of the joint bends with it.
+    if (toeAt.dot(toeIn) > 0) toeAt.applyQuaternion(toeTurn)
+    low = Math.min(low, toeAt.add(foot.toe.position).applyQuaternion(q).y)
+  }
+  return -low * scale
 }
 
 const bootCache = new WeakMap<LiveRig, { rest: Q[]; studs: V[][] }>()

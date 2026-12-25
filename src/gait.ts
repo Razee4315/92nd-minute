@@ -42,6 +42,8 @@ export type Step = {
   down: number
   pole: V
   toeBend: number
+  /** 1 while he stands on the toes of this boot with the heel up and they lie bent on the turf. */
+  curl: number
   age: number
 }
 type Boot = {
@@ -109,7 +111,7 @@ export class Gait {
     this.ready = live.ready
     this.stagger = (hash(id, 11) > 0.5 ? 1 : -1) * (0.02 + 0.05 * hash(id, 12))
     this.width = 0.115 + 0.035 * hash(id, 13)
-    const step = (): Step => ({ ankle: new V(), q: new Q(), down: 1, pole: new V(), toeBend: 0, age: 0 })
+    const step = (): Step => ({ ankle: new V(), q: new Q(), down: 1, pole: new V(), toeBend: 0, curl: 0, age: 0 })
     const boot = (): Boot => ({
       locked: false, lock: new V(), lockYaw: 0, off: new V(), offYaw: 0, shown: new V(), shownYaw: 0,
       step: 0, pace: 4, from: new V(), fromYaw: 0, lift: 0,
