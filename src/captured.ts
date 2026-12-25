@@ -93,6 +93,14 @@ export class Captured {
     this.legs = 1 - (1 - this.legs) * (1 - legs)
     this.head = 1 - (1 - this.head) * (1 - head)
   }
+  /** Lay a pose that was not captured over the hips, the trunk and the arms. The legs find their own way. */
+  put(pose: Float32Array, w: number) {
+    if (w <= 0.002) return
+    const all = 1 - (1 - this.body) * (1 - w)
+    if (this.body <= 0) this.row.set(pose)
+    else blendPose(this.row, pose, w / all, 0, 14)
+    this.body = all
+  }
   /** Turn what has been laid down into another clip, by `u`, without taking any more of the body. */
   into(name: string, seconds: number, u: number, mirror: boolean) {
     const clip = motionLibrary().live[name]

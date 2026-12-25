@@ -181,12 +181,12 @@ for (const style of ['normal', 'finesse', 'driven'] as const) show(style, () => 
   m.ball.v.copy(p.vel)
   return { m, p, act: (k: number) => { if (k === 6) m.press('shot', { ...neutral, x: d }); if (k === 26) m.release(style) }, done: (k: number) => k > 26 && m.strikeAt === m.time, input: (k: number) => ({ ...neutral, x: k < 24 ? d * 0.6 : 0 }) }
 }, -3, 26, 1)
-for (const high of [1.45, 1.5, 1.6, 1.7]) show('header ' + high, () => {
+for (const [who, high] of [[9, 1.6], [9, 1.7], [6, 1.6], [6, 1.75]]) show('header ' + high, () => {
   const m = setup(), d = m.dir(0), x = (d > 0 ? 105 : 0) - d * 9
-  const p = place(m.players[9], x, 0, d * 0.35, -1)
+  const p = place(m.players[who], x, 0, d * 0.35, -1)
   lob(m, x, 0, 12, high, high > 1.65 ? 1.1 : 1.05, p.i)
   return { m, p, act: (k: number) => { if (k === 26) m.press('shot', { ...neutral, x: d }); if (k === 40 && m.charge >= 0) m.release() }, done: () => m.tickSounds.includes('header') }
-}, -26, 16, 2)
+}, -26, 22, 2)
 for (const [across, up] of [[2.6, 1], [2.3, 2], [-2.6, 1.2], [2.6, 0.7], [-2.3, 0.25]]) show(`dive ${across} ${up}`, () => {
   const m = setup(), d = m.dir(0), goal = d > 0 ? 105 : 0
   const p = place(m.players[11], goal - d * 1.2, 0, -d, 0)
