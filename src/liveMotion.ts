@@ -812,6 +812,8 @@ export function animateLive(
   /** Share of getting up out of a slide, and seconds since it began. */
   let upW = 0
   let upAt = -1
+  /** How far the front boot is still out for a ball he can win. */
+  let upReach = 0
   // Captured actions take the place of the coded ones, as far as the motion file has them.
   const staged = (1 - anthem) * (1 - filming) * (wall ? 0 : 1)
   const quietly = 1 - smooth((s.speed - 0.5) / 1)
@@ -879,8 +881,9 @@ export function animateLive(
       a.up[2] = a.restZ + getting.ahead
       act.put(a.up, upW)
       // A ball he may still win keeps the boot out for it.
-      const ahead = live.watch ? aux.subVectors(live.watch, live.at).dot(stretchDir.set(Math.sin(rawHeading), 0, Math.cos(rawHeading))) : 9
-      act.meet *= 1 - upW * (1 - smooth((1.3 - ahead) / 0.25) * smooth(ahead / 0.2))
+      const ahead = live.watch && live.watch.y < 0.6 ? aux.subVectors(live.watch, live.at).dot(stretchDir.set(Math.sin(rawHeading), 0, Math.cos(rawHeading))) : 9
+      upReach = slideTime > 0 ? smooth((1.42 - ahead) / 0.2) * smooth((ahead - 0.3) / 0.2) * (1 - smooth((slideAge - 0.46) / 0.05)) : 0
+      act.meet *= 1 - upW
     }
     const off = live.stagger ?? 0
     if (upAt < 0) s.risenOn.fill(false)
@@ -2129,7 +2132,7 @@ export function animateLive(
     if (upW > 0.001) {
       const near = side === under, mark = near ? 1 : 0
       // On his way again the back leg comes through first and the front one pushes.
-      const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : (1 - smooth((upAt - 0.5) / 0.14)) * (1 - act.meet))
+      const w = upW * (near ? 1 - smooth((upAt - 0.4) / 0.16) : 1 - smooth((upAt - 0.5) / 0.14))
       const at = near ? backDown : frontDown
       const sweep = smooth((upAt - 0.26) / 0.08)
       if (near) turned(mix(0.3, 0.95, sweep), heading + side * mix(-0.9, 0.06, sweep), q, side * 1.25 * (1 - sweep))
@@ -2137,13 +2140,19 @@ export function animateLive(
       if (!s.risenOn[mark] || jumped) {
         goal.copy(live.at).addScaledVector(dir, (near ? getting.back : getting.front) * scale)
           .addScaledVector(left, side * (near ? getting.backOut : 0.11) * scale)
-        if (upAt >= at) {
+        if (!near && upReach > 0.001) {
+          aux.subVectors(live.watch!, live.at).setY(0)
+          const far = aux.length(), side2 = cap(aux.dot(left), -0.5, 0.5)
+          aux2.copy(live.at).addScaledVector(dir, (aux.dot(dir) * Math.min(far - 0.38, 0.86 * scale)) / far).addScaledVector(left, (side2 * (far - 0.38)) / far)
+          goal.lerp(aux2, upReach)
+        }
+        if (upAt >= at && (near || upReach < 0.02)) {
           s.risenOn[mark] = true
           s.risen[mark].copy(goal)
         }
       } else goal.copy(s.risen[mark])
       goal.y = near ? Math.max(getting.backUp * scale, sole(qAux, support, scale))
-        : sole(qAux, support, scale) + 0.05 * scale * Math.sin(Math.PI * clamp(upAt / at))
+        : sole(qAux, support, scale) + 0.05 * scale * Math.max(Math.sin(Math.PI * clamp(upAt / at)), 0.6 * upReach)
       boot.lerp(goal, w)
       qBoot.slerp(qAux, w)
       if (near) {
