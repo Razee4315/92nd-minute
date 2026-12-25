@@ -336,6 +336,8 @@ export class Gait {
         rel.lerp(home, this.stand)
       }
       if (this.standing) yaw = homeYaw
+      // Set for a shot but still drifting, he puts each boot down ahead of him.
+      if (this.standing && speed > 0.6) toe.addScaledVector(travel, 0.12 * (speed - 0.6) * scale)
       toe.add(shift)
       toe.y = 0
       // The leading leg of a side step lets go before the body has gone right over it.
@@ -387,9 +389,12 @@ export class Gait {
           const urge = miss / 0.13 + twisted / 0.5 + (fidget && j === (this.seed > 0.5 ? 1 : 0) ? 0.5 : 0)
           const mateUrge = mate.locked
             ? Math.hypot(mate.lock.x - at.x, mate.lock.z - at.z) / scale / 0.2 : 0
-          if (mate.step === 0 && urge > 1 && urge * 1.6 > mateUrge * 0.4) {
+          // On the move it is always the boot left behind that goes.
+          const behind = speed < 0.6 || !mate.locked ||
+            Math.hypot(b.lock.x - at.x, b.lock.z - at.z) >= Math.hypot(mate.lock.x - at.x, mate.lock.z - at.z)
+          if (mate.step === 0 && urge > 1 && behind && urge * 1.6 > mateUrge * 0.4) {
             b.step = 1e-3
-            b.pace = 1 / (0.31 - 0.13 * ramp((urge - 1) / 2))
+            b.pace = 1 / (0.31 - 0.13 * ramp((urge - 1) / 2) - 0.05 * ramp((speed - 0.6) / 1.2))
             b.from.copy(b.shown)
             b.fromYaw = b.shownYaw
             b.lift = 0

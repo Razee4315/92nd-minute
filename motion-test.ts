@@ -1051,8 +1051,10 @@ function buildRig(playerId: number) {
             }
           })
     for (const { id } of players)
-      for (const perform of ['crouch', 'sit', 'kneel', 'knees', 'lift'] as const)
+      for (const perform of ['crouch', 'sit', 'kneel', 'knees', 'lift', 'helped'] as const)
         play(id, perform, 1.2, (t) => ({ perform, performTime: t }))
+    // The first moment after a slide, with the legs still on their way back.
+    for (const id of [2, 9, 10]) play(id, 'slide', 1.5, (t) => ({ slide: Math.max(0, slideDuration - t), watch: new V(38, 0.11, 6) }))
     assert.ok(deepest > -0.008, `Hand or boot under the turf: ${deepest.toFixed(4)}, ${where}`)
   }
 
@@ -1090,6 +1092,20 @@ function buildRig(playerId: number) {
     if (process.env.V) console.log(speed, planted, (slid / planted).toFixed(3))
     assert.ok(planted > 15, `Boots never settle at ${speed} m/s: ${planted}`)
     assert.ok(slid / planted < limit, `Planted boot slides ${(slid / planted).toFixed(3)} m/s at ${speed} m/s`)
+  }
+
+  // A side step closes one boot up to the other, it never puts one leg through the other.
+  for (const speed of [1.5, 2.5, 3.5]) {
+    const a = buildRig(9)
+    const at = new V(20, 0, 0)
+    let nearest = 9
+    for (let i = 0; i < 240; i++) {
+      at.z += speed * dt
+      a.step({ at, heading: Math.PI / 2, clock: i * dt, idle: 0, pace: speed, watch: new V(30, 0.11, at.z) })
+      if (i > 30) nearest = Math.min(nearest, a.pos('L_Foot').distanceTo(a.pos('R_Foot')))
+    }
+    if (process.env.V) console.log('side step', speed, nearest.toFixed(3))
+    assert.ok(nearest > 0.1, `Ankles ${nearest.toFixed(3)} m apart in a side step at ${speed} m/s`)
   }
 
   // Starting, cutting, stopping and going to ground must flow: no bone may jump between frames.

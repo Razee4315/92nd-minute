@@ -244,6 +244,8 @@ const strikes = [
   { names: ['kick_curl', 'kick_curl'], open: 0.55, reach: 0.92, lift: 0.85, height: 0.143, other: 'kick_push' },
   { names: ['kick_drive', 'kick_drive'], open: 0.3, reach: 1, lift: 1, height: 0.143 },
 ]
+/** A drop kick is struck like a drive. The capture of a punt never draws the leg back; only its steps are used. */
+const dropKick: (typeof strikes)[number] = { names: ['kick_drive', 'kick_drive'], open: 0.26, reach: 1, lift: 1, height: 0.143 }
 /** How he stands when nothing is asked of him. */
 const habits: Performance[] = ['hips', 'behind', 'arms', 'onehip', 'belt', 'behind', 'arms', 'onehip']
 /** What idle hands do. The first few are for when the ball is about. */
@@ -255,8 +257,8 @@ const leanTo = (id: number, n: number) => {
 }
 const cheers = ['arms_up', 'crouch_clap', 'shout', 'arm_pump', 'come_on']
 /** The captures carry no fingers. How closed the hands are in each: -1 wide open, 1 a fist. */
-const closed: Record<string, number> = { arms_up: -1, crouch_clap: -0.8, shout: 0.7, arm_pump: 1, come_on: -0.8, goal_fists: 1 }
-const closedIn: Partial<Record<Performance, number>> = { headsave: -0.7, head: -0.6, clapfor: -0.7, rage: 0.95, innocent: -0.9, doubled: -0.3 }
+const closed: Record<string, number> = { arms_up: -1, crouch_clap: -0.7, applaud: -0.7, wave: -0.9, shout: 0.7, arm_pump: 1, come_on: -0.8, goal_fists: 1, goal_jump: 0.9 }
+const closedIn: Partial<Record<Performance, number>> = { headsave: -0.7, head: -0.6, clapfor: -0.7, rage: 0.9, innocent: -0.8, watchshot: -0.6, doubled: -0.3 }
 /** Captured gestures that take the whole body, so he has to stand still for them. */
 const stood = new Set<Performance>(['doubled', 'turnaway', 'watchshot'])
 /** What a beaten man does: hands on hips, on his knees, down on the grass, hands behind the head, doubled over, head in hands. */
@@ -398,7 +400,12 @@ export function animateLive(
   const dt = jumped ? 0 : since
 
   // --- What he is being asked to do -------------------------------------------------------
-  const gk = live.goalkeeping ?? (live.holding ? defaultGk : undefined)
+  const k = live.kicking ?? 9
+  // A drop kick runs from the hands to the end of the swing. The match calls him an ordinary player
+  // while the ball falls, but it is still the same man doing the same thing.
+  if (live.holding && k > -0.6 && k < 0) s.punt = true
+  else if (jumped || k > 1.2 || k < -0.6) s.punt = false
+  const gk = live.goalkeeping ?? (live.holding || s.punt ? defaultGk : undefined)
   const wall = Boolean(live.wall)
   const star = Boolean(live.lead)
   const stop = clamp(live.defeat ?? 0)
@@ -482,7 +489,6 @@ export function animateLive(
     return
   }
 
-  const k = live.kicking ?? 9
   const kickFoot = (k >= -0.6 && k <= 0.75 ? live.kickFoot : undefined) ?? dominantFoot(id)
   const kickSign = kickFoot === 0 ? 1 : -1
   if (k > 1.2 || k < -0.6) s.kickOn = false
@@ -494,9 +500,13 @@ export function animateLive(
     // The match clock is the same in a replay, so the same strike comes out of it.
     s.kickSeed = seed === undefined ? -1 : hash(id * 3.1 + Math.floor(s.kickAt * 2) * 1.7, 91)
   }
-  const runThrough = gk ? 0 : smooth((pace - 1.5) / 3.3)
-  const kickStart = Math.max(live.kickStyle === 4 ? -0.32 : -0.2, s.kickFrom)
-  const kickExit = 1 - smooth((k - mix(0.34, 0.12, runThrough)) / mix(0.4, 0.24, runThrough))
+  // After a drop kick he may set off at once, so the swing gives way to his stride.
+  const runThrough = gk && !(s.punt && k > 0) ? 0 : smooth((pace - 1.5) / 3.3)
+  const kickStart = Math.max(s.punt ? -0.34 : live.kickStyle === 4 ? -0.32 : -0.2, s.kickFrom)
+  // How long the swung leg stays up, and how long it takes to come down.
+  const kickStay = s.punt ? 0.2 : 0.34
+  const kickFade = s.punt ? 0.26 : 0.4
+  const kickExit = 1 - smooth((k - mix(kickStay, 0.12, runThrough)) / mix(kickFade, 0.24, runThrough))
   const drive = s.kickOn
     ? smooth((k - kickStart) / Math.max(0.045, Math.min(0.09, -kickStart * 0.55))) * kickExit * (1 - down)
     : 0
@@ -560,7 +570,6 @@ export function animateLive(
     s.fell = 0
     s.expect = 0
     s.caught = live.holding ? 9 : -1
-    s.punt = false
     s.stagger = live.stagger ?? 0
     s.staggered = 9
     s.duel = 0
@@ -683,10 +692,11 @@ export function animateLive(
   const quietly = 1 - smooth((s.speed - 0.5) / 1)
   let diveShift = 0
   let nod = 0
+  let cheerFist = 0
   // What losing a goal does to him: a different thing each time once the match has thrown its dice.
   const despair = seed === undefined ? Math.floor(hash(id, 15) * 4) : Math.floor(hash(id + seed * 7.7, 15) * 5.99)
   if (gk) {
-    if (staged > 0.01) diveShift = keep(act, s, live, gk, rawKeeperHeight, dt, scale, jumped, staged * (1 - throwWeight))
+    if (staged > 0.01) diveShift = keep(act, s, live, gk, rawKeeperHeight, dt, scale, jumped, staged * (1 - throwWeight), kickFoot === 0)
     s.beaten = stop > 0.01 ? s.beaten + dt : 0
     // Beaten, he first gets up, and then it comes over him as well.
     if (stop > 0.01) mourn(act, s, despair, stop * quietly * staged * (1 - smooth(diveMag / 0.14)), clock, id)
@@ -773,6 +783,7 @@ export function animateLive(
       const w = smooth((since + 0.8) / 0.42) * (1 - smooth((since - 0.45) / 0.5)) * staged
       // Still running, he keeps his stride until he leaves the ground.
       const flight = smooth((since + 0.3) / 0.12) * (1 - smooth((since - 0.22) / 0.12))
+      cheerFist = closed.goal_jump * w
       act.lay('goal_jump', since, w, id % 2 === 1, w * Math.max(quietly, flight))
     }
   }
@@ -803,6 +814,7 @@ export function animateLive(
   const gkReach = fullReach * (1 - dived)
   stage.fist[0] = stage.fist[1] = stage.spread[0] = stage.spread[1] = stage.grip[0] = stage.grip[1] = stage.point[0] = stage.point[1] = 0
   const speed = s.speed
+  if (cheerFist > 0.002) shape(stage, 1, cheerFist)
   if (performing < s.gestureWeight && perform && s.gestureClip) shape(stage, closedIn[perform] ?? 0, s.gestureWeight - performing)
   const ground = Math.hypot(s.smoothVel.x, s.smoothVel.z)
   if (ground > 0.25) travel.copy(s.smoothVel).divideScalar(ground)
@@ -890,13 +902,14 @@ export function animateLive(
   const spent = busy * gait.stand * (1 - s.alert) * smooth((s.tired - 0.22) / 0.2)
 
   // --- The stride -------------------------------------------------------------------------
-  const kicks = strikes[gk ? 1 : (live.kickStyle ?? 0)] ?? strikes[0]
+  const kicks = s.punt ? dropKick : strikes[gk ? 1 : (live.kickStyle ?? 0)] ?? strikes[0]
   if (drive > 0.02 && !gk) {
     // The kicking leg swings through while the other is mid-stance; it lands into the next stride.
     // On the run the swung leg lands in his stride, not after a long float.
     const phase = 0.46 + k * (k < 0 ? 1.4 : mix(live.kickStyle ? 0.95 : 1.25, 2.05, runThrough)) - 0.5 * kickFoot
     gait.guide(phase + 10, k < 0.36 ? smooth(drive / 0.7) : 0)
   }
+  let braced = false
   // A shot is on its way: the keeper hops and lands on both feet as it is struck, set to go either way.
   if (gk) {
     const closing = -s.seenVel.dot(dir)
@@ -904,11 +917,15 @@ export function animateLive(
     if (!jumped && s.set > 1.2 && closing > 10 && far > 3.5 && far < 28 && !live.holding && recovery < 0 && speed < 3 &&
       Math.abs(aux.dot(left) + (s.seenVel.dot(left) * far) / closing) < 5) s.set = 0
     else if (s.set < 9) s.set += dt
+    // Straight at him and nearly there: no more strides, he takes it off both feet.
+    const due = closing > 6 && far > 0 && !live.holding ? (far - gloveAhead) / closing : 9
+    braced = speed < 2.6 && diveMag < 0.06 && act.diving < 0.5 && ((s.caught >= 0 && s.caught < 0.35) ||
+      (due < 0.42 && Math.abs(aux.dot(left) + s.seenVel.dot(left) * due) < 0.7))
   }
   const upright = gk ? (1 - smooth(diveMag / 0.12)) * (1 - s.grip) * (1 - act.diving) * (1 - stop) : 0
   const hopUp = s.set < 0.13 ? Math.sin((Math.PI * s.set) / 0.13) * upright : 0
   const planted = smooth((s.set - 0.06) / 0.07) * (1 - smooth((s.set - 0.3) / 0.35)) * upright
-  const still = wall || anthem > 0.5 || filming > 0.5 || diveMag > 0.12 || Boolean(perform && speed < 0.6) || (upright > 0.5 && s.set < 0.26 && speed < 2.2)
+  const still = wall || anthem > 0.5 || filming > 0.5 || diveMag > 0.12 || Boolean(perform && speed < 0.6) || braced || (upright > 0.5 && s.set < 0.26 && speed < 2.2)
   gait.advance(dt, speed, angle, scale, s.cycle, star && !celebrating && speed > 1, still, dir)
   gait.sample(speed, burst)
 
@@ -973,6 +990,7 @@ export function animateLive(
   if (performing > 0.001) {
     const name = perform === 'clap' ? 'applaud' : perform === 'wave' ? 'wave' : perform === 'raise' ? 'arms_up'
       : perform === 'beckon' ? 'shout' : ''
+    if (name) shape(stage, closed[name], performing * (running > 0 ? 0.8 : 1))
     if (name) play(library[name], performAge * (0.94 + 0.12 * hash(id, 27)) + hash(id, 28) * 0.6, performing * (running > 0 ? 0.8 : 1), running > 0.5 ? 2 : 0)
   }
 
@@ -981,7 +999,7 @@ export function animateLive(
     const usual = hash(id, 17) > 0.6
     // Most of the time his own way of striking it, now and then the other one.
     const other = !gk && (s.kickSeed < 0 ? usual : s.kickSeed < 0.35 ? !usual : usual)
-    const clip = (s.punt && library.punt) || library[other ? (s.kickSeed >= 0 && kicks.other) || kicks.names[1] : kicks.names[0]]
+    const clip = library[other ? (s.kickSeed >= 0 && kicks.other) || kicks.names[1] : kicks.names[0]]
     const tc = k < 0 ? k * 1.22 : s.kickSeed < 0 ? k : k * (0.93 + 0.15 * loop01(s.kickSeed * 5.7))
     const mirror = kickSign > 0
     samplePose(kickRow, clip, clip.contact, mirror)
@@ -1027,8 +1045,8 @@ export function animateLive(
     // The weight comes over the standing leg and goes on through the ball.
     const over = 1 - smooth((speed - 0.8) / 2)
     const through = smooth((k + 0.03) / 0.2)
-    hips.z += (live.kickStyle === 4 ? 0 : 0.13 + (gk ? 0.04 : 0.2) * through * over) * drive * (1 - smooth((k - 0.2) / 0.3))
-    if (!gk && live.kickStyle !== 4) {
+    hips.z += (live.kickStyle === 4 ? 0 : 0.13 + (gk && !s.punt ? 0.04 : 0.2) * through * over) * drive * (1 - smooth((k - 0.2) / 0.3))
+    if ((!gk || s.punt) && live.kickStyle !== 4) {
       // The captured kickers sit deep. A standing leg gives a little and pushes back.
       hips.y += (0.085 * (1 - through) + 0.05 * through) * drive
       kickPitch = (live.kickStyle === 1 || live.kickStyle === undefined ? 0.2 : 0.12) * drive * (1 - 0.6 * runThrough)
@@ -1431,7 +1449,7 @@ export function animateLive(
     if (drive > 0.001) {
       if (kicking) {
         const legWeight = smooth((k - kickStart) / Math.max(0.04, -kickStart * 0.5)) *
-          (1 - smooth((k - mix(0.34, 0.02, runThrough)) / mix(0.4, 0.1, runThrough))) * (1 - down)
+          (1 - smooth((k - mix(kickStay, 0.02, runThrough)) / mix(kickFade, 0.1, runThrough))) * (1 - down)
         const volley = live.kickStyle === 4
         const yaw = volley ? -0.27 : kicks.open - 0.23
         const pitch = volley ? -0.68 : -0.09
@@ -1455,6 +1473,13 @@ export function animateLive(
           goal.x *= kicks.reach
           goal.z *= kicks.reach
           goal.y *= kicks.lift
+          if (s.punt && k > 0) {
+            // A punt goes through to the height of the hips.
+            const high = smooth(k / 0.12)
+            goal.x *= 1 + 0.35 * high
+            goal.z *= 1 + 0.35 * high
+            goal.y *= 1 + 0.55 * high
+          }
           // aux2 is where the capture meets the ball with the hips moved over.
           const keep = 0.55 + 0.45 * bell
           goal.add(aux2)
@@ -1695,7 +1720,8 @@ export function animateLive(
       let over = hip.y - boot.y - Math.sqrt(Math.max(0.09, long * long - flatGap))
       if (over > 0 && taken < 0.5 && (boot.x - hip.x) * dir.x + (boot.z - hip.z) * dir.z < 0) {
         // A trailing boot rolls up on to its toe before the hips have to give.
-        const peel = Math.min(0.5, over / (0.13 * scale))
+        // Only as it takes his weight: a boot still landing would snap over in one frame.
+        const peel = Math.min(0.5, over / (0.13 * scale)) * smooth((o.down - 0.3) / 0.4)
         aux.copy(feet[j].toe.position).multiplyScalar(scale)
         aux2.copy(aux).applyQuaternion(o.q)
         qBoot.setFromAxisAngle(left, peel).multiply(o.q)
@@ -2005,16 +2031,10 @@ export function animateLive(
       const upper = hold(body, thigh, limb.thigh, 34 * dt)
       const lower = hold(body, thigh + 1, limb.calf, 36 * dt)
       if (upper || lower) body.setWorld(thigh + 2, steps[j].q)
-      if (hold(body, thigh + 2, limb.foot, 38 * dt) || upper || lower) {
-        qAux.copy(body.rot(thigh + 2))
-        const deep = sole(qAux, feet[j].support, scale) - body.pos(thigh + 2).y
-        if (deep > 0.0005) {
-          goal.copy(body.pos(thigh + 2)).y += deep
-          body.reach(thigh, goal, poles[j])
-          body.setWorld(thigh + 2, qAux)
-        }
-      }
+      hold(body, thigh + 2, limb.foot, 38 * dt)
     }
+    // Whatever was asked of the leg, the boot ends on the turf and not in it.
+    if (body.pos(thigh + 2).y < 0.3 * scale) clear(body, j, feet[j].support, scale, left)
     limb.thigh.copy(body.q[thigh])
     limb.calf.copy(body.q[thigh + 1])
     limb.foot.copy(body.q[thigh + 2])
@@ -2447,7 +2467,7 @@ export function animateLive(
  * to move the hips sideways for the gloves to end up where the save was judged.
  */
 function keep(
-  act: Captured, s: LiveState, live: LivePose, gk: GoalkeepingPose, height: number, dt: number, scale: number, jumped: boolean, share: number,
+  act: Captured, s: LiveState, live: LivePose, gk: GoalkeepingPose, height: number, dt: number, scale: number, jumped: boolean, share: number, lefty: boolean,
 ) {
   const recovery = gk.recovery ?? -1
   const size = Math.min(1, Math.abs(Number.isFinite(gk.dive) ? gk.dive : 0))
@@ -2575,10 +2595,8 @@ function keep(
   if (send > -wind - 0.02 && send < 0.7)
     act.lay(live.kickStyle === 2 ? 'throw_over' : 'throw_under', send, smooth((send + wind + 0.01) / Math.min(0.2, 0.46 * wind)) * (1 - smooth((send - 0.32) / 0.34)) * share)
   const k = live.kicking ?? 9
-  // Two steps with the ball held out, until the strike itself takes over from the same capture.
-  if ((live.holding || s.punt) && k > -0.6 && k < 0) act.lay('punt', k, smooth((k + 0.57) / 0.16) * (1 - smooth((k + 0.2) / 0.1)) * share, false)
-  if (live.holding && k > -0.6 && k < 0) s.punt = true
-  else if (k > 1.2 || k < -0.6) s.punt = false
+  // Two steps with the ball held out, the last one on to the standing leg. Then the strike takes over.
+  if (s.punt && k < 0) act.lay('punt', k - 0.2, smooth((k + 0.57) / 0.16) * (1 - smooth((k + 0.36) / 0.12)) * share, lefty)
   return shift
 }
 
@@ -2618,6 +2636,31 @@ function hold(body: Body, i: number, last: Q, most: number) {
   q.copy(qHead.copy(last).slerp(q, most / turn))
   body.touch(i)
   return true
+}
+
+/**
+ * Lift a boot that is in the turf until its lowest stud, or the side of the ankle, rests on it. A leg
+ * folded as far as it goes cannot lift it, so the boot then slides out from under the hip.
+ */
+function clear(body: Body, j: number, support: V[], scale: number, left: V) {
+  const thigh = leg[j]
+  const ankle = body.pos(thigh + 2)
+  qAux.copy(body.rot(thigh + 2))
+  // The studs do not know about the ankle itself, which is lowest when the boot lies on its side.
+  const low = Math.max(sole(qAux, support, scale), 0.064 * scale)
+  if (ankle.y > low - 0.0005) return
+  goal.copy(ankle).y = low
+  const hip = body.pos(thigh)
+  const out = Math.sqrt(Math.max(0, (0.335 * scale) ** 2 - (hip.y - low) ** 2))
+  const x = goal.x - hip.x, z = goal.z - hip.z
+  const far = Math.hypot(x, z)
+  if (far < out) {
+    if (far > 0.02) goal.set(hip.x + (x * out) / far, low, hip.z + (z * out) / far)
+    else goal.addScaledVector(left, j ? -out : out)
+  }
+  // The knee stays on the side it was.
+  body.reach(thigh, goal, body.hinge(thigh, pole))
+  body.setWorld(thigh + 2, qAux)
 }
 
 const touchingTurf = (fall: number, slideTime: number) => (fall > 0.1 && fall < 0.6) || slideTime > 0

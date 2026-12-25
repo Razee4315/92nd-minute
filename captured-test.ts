@@ -192,6 +192,62 @@ if (has('catch_chest')) for (const height of [0.2, 1.2, 2.1]) {
   assert.ok(keeper.gloves().distanceTo(ball) < 0.26, `Ball at ${height} m not held`)
   meets.push(`catch ${height} ${gap.toFixed(2)}`)
 }
+// A shot straight at him while he is still walking back: he takes it off both feet, not in mid-stride.
+{
+  const keeper = buildRig(1)
+  const at = new V(4, 0, 0)
+  let highest = 0
+  let lowest = 9
+  for (let i = -60; i <= 0; i++) {
+    const t = i / 60
+    at.x -= (1.9 * smooth((t + 0.9) / 0.2) * (1 - smooth((t + 0.2) / 0.2))) / 60
+    const ball = new V(at.x + 0.3 - 21 * t, 1.1, 0)
+    const pace = 1.9 * smooth((t + 0.9) / 0.2) * (1 - smooth((t + 0.2) / 0.2))
+    keeper.step({ at, heading: Math.PI / 2, clock: 2 + t, idle: 1 - pace / 2.9, pace, watch: ball, goalkeeping: { dive: 0, height: 1, recovery: -1 } })
+    if (t > -0.25) highest = Math.max(highest, keeper.pos('L_Foot').y, keeper.pos('R_Foot').y)
+    if (t > -0.25) lowest = Math.min(lowest, keeper.pos('Pelvis').y)
+  }
+  assert.ok(lowest > 0.66, `His feet do not keep up: hips down at ${lowest.toFixed(2)} m`)
+  assert.ok(highest < 0.2, `A boot is ${highest.toFixed(2)} m up as the shot arrives`)
+}
+// A drop kick as the match plays it: he lets go, the ball falls for 0.46 s, and the leg swings right through it.
+for (const [kickFoot, side] of [[1, 'R_'], [0, 'L_']] as const) {
+  const keeper = buildRig(1)
+  const at = new V(7, 0, 0)
+  const boot = (ball: V) => Math.min(keeper.pos(side + 'Foot').distanceTo(ball), keeper.pos(side + 'Toe0').distanceTo(ball))
+  const seen: string[] = []
+  for (let i = -60; i <= 60; i++) {
+    const k = i / 60
+    const falling = Math.max(0, k + 0.458)
+    const ball = k < 0
+      ? new V(7.36 + 0.2 * Math.min(1, falling / 0.458), 1.14 - 4.905 * falling ** 2, 0)
+      : new V(7.56 + 19 * k, 0.11 + 14 * k - 4.9 * k * k, 0)
+    const holding = falling <= 0
+    keeper.step({
+      at, heading: Math.PI / 2, clock: 5 + k, ...still, holding, ballTarget: holding ? ball : undefined, watch: ball,
+      kicking: k < -0.54 ? 9 : k, kickStyle: 2, kickFoot,
+      // While the ball falls he is no longer posed as a goalkeeper.
+      goalkeeping: holding || k > 0 ? { dive: 0, height: 1, recovery: -1 } : undefined,
+    })
+    const foot = keeper.pos(side + 'Foot')
+    const other = keeper.pos((side === 'R_' ? 'L_' : 'R_') + 'Foot')
+    if (i >= -12 && i <= 9) assert.ok(other.y < 0.15, `He leaves the ground in a punt: ${other.y.toFixed(2)} m`)
+    if (i === -9) {
+      assert.ok(7.56 - foot.x > 0.35, `No backswing in a punt: ${(7.56 - foot.x).toFixed(2)} m`)
+      seen.push((7.56 - foot.x).toFixed(2))
+    }
+    if (i === 0) {
+      assert.ok(boot(ball) < 0.2, `Punt misses the ball by ${boot(ball).toFixed(2)} m`)
+      seen.push(boot(ball).toFixed(2))
+    }
+    if (i === 9) {
+      assert.ok(foot.y > 0.5, `No follow-through in a punt: ${foot.y.toFixed(2)} m`)
+      seen.push(foot.y.toFixed(2))
+    }
+    if (i === 36) assert.ok(foot.y < 0.2, `The punting leg hangs in the air: ${foot.y.toFixed(2)} m`)
+  }
+  meets.push(`punt ${seen.join(' ')}`)
+}
 if (meets.length) console.log('Metres from the ball at contact:', meets.join(', '))
 
 // --- Every action, at every frame rate: no pops, nothing under the grass, back to normal after. ---
