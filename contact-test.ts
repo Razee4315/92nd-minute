@@ -55,7 +55,8 @@ for (const kind of ['asked', 'run', 'computer', 'defender'] as const) for (let k
   const d = m.dir(0)
   const i = kind === 'computer' ? 20 : kind === 'defender' ? 13 : 9
   const side = m.dir(i < 11 ? 0 : 1)
-  const at = new V(kind === 'defender' ? (side > 0 ? 9 : 96) : side > 0 ? 96 : 9, 0, 2)
+  // Far enough from the lines for a ball from any side to have been in play.
+  const at = new V(kind === 'defender' ? (side > 0 ? 15 : 90) : side > 0 ? 90 : 15, 0, 2)
   const p = m.players[i]
   p.pos.copy(at)
   p.face.set(side, 0, 0)

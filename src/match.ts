@@ -643,14 +643,13 @@ export class Match {
     if (Math.abs(p.pos.x - at.x) > 8 || Math.abs(p.pos.z - at.z) > 8) return
     const wants = this.wantsHeader(p)
     const low = wants ? 1.45 : p.i === this.target ? 1.62 : 1.48
-    const high = wants ? highestHeader : 2.14
     const last = 0.46
     let best = Infinity
     let when = -1
     for (let t = h; t <= last; t += 1 / 60) {
       const y = at.y + v.y * t - 4.905 * t * t
       if (y < low) break
-      if (y > high) continue
+      if (y > highestHeader) continue
       const away = Math.hypot(at.x + v.x * t - p.pos.x - p.vel.x * t, at.z + v.z * t - p.pos.z - p.vel.z * t)
       if (away > 0.96) continue
       const cost = away + 0.5 * Math.abs(y - headHeight)
@@ -731,6 +730,9 @@ export class Match {
       q.headAt = -9
       const gapX = p.x - q.pos.x - q.face.x * browAhead, gapZ = p.z - q.pos.z - q.face.z * browAhead
       if (q.stun > 0.01 || p.y > 2.32 || p.y < 1.3 || Math.hypot(gapX, gapZ) > (q.headLate ? 1 : 0.5)) continue
+      // Never with the back of his head: called too late to turn round, he lets it go.
+      const x = p.x - q.pos.x, z = p.z - q.pos.z
+      if (Math.hypot(x, z) > 0.14 && x * q.face.x + z * q.face.z < 0.15 * Math.hypot(x, z)) continue
       // A goalkeeper who can get his hands to it has the better reach.
       if (this.players.some((k) => !k.role && !k.sentOff && k.i !== this.noHands && this.distance(k.team, p.x) > 88.5 && Math.abs(p.z) < 20.16 && gap(k.pos, p) < 1.1)) continue
       let rival: Footballer | null = null
