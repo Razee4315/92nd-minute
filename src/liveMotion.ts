@@ -220,6 +220,8 @@ export type LiveState = {
   /** Getting up out of a slide: where the front boot, the folded one and the hand were put down, and which of them are. */
   risen: V[]
   risenOn: boolean[]
+  /** How far the front boot is still held out for the ball meanwhile. */
+  reached: number
   /** The two boots of a standing header: where each came from and where it stands, and when it left. 9 while it is not on its way. */
   stance: V[]
   stanceFrom: V[]
@@ -275,7 +277,7 @@ export function createLiveState(): LiveState {
     alert: 0, drop: 0, lean: new V(), tired: 0, odd: false,
     diveSide: 1, diveSize: 0, diveHeight: 1, fell: 0, due: 9, dove: 0, rising: false, take: false, diveClock: 0, diveTop: 1, hangAt: 1, hangBy: 0, saveAt: new V(), saveNear: 0, set: 9, caught: -1, catchHeight: 1, expect: 0, punt: false,
     stagger: 0, staggered: 9, reelSize: 1, reelSide: 1, duel: 0, duelSide: 1, fallSide: 1, fallRoll: 0, falling: false,
-    headerAt: new V(), claimAt: new V(), blockAt: new V(), claim: '', risen: [new V(), new V(), new V()], risenOn: [false, false, false],
+    headerAt: new V(), claimAt: new V(), blockAt: new V(), claim: '', risen: [new V(), new V(), new V()], risenOn: [false, false, false], reached: 0,
     stance: [new V(), new V()], stanceFrom: [new V(), new V()], stanceAt: [9, 9], stanceLead: 0, headerBend: 0, headerUp: 0, headerFor: 0, headerFix: 0, chestUp: 0, headerHigh: 0, beaten: 0, seen: new V(), seenVel: new V(), seenAge: 0,
     captured: 0, capturedLegs: 0, calm: 0, gesture: undefined, gestureTime: 0, gestureWeight: 0, gestureClip: '', tackleFoot: 0, letting: undefined,
     lettingTime: 0, lettingClip: '', letGo: 0, grab: new V(), grabbed: false, steady: 0, kickSeed: -1, turn: 0,
@@ -881,12 +883,15 @@ export function animateLive(
       a.up[1] = getting.hips
       a.up[2] = a.restZ + getting.ahead
       act.put(a.up, upW)
-      // A ball he may still win keeps the boot out for it.
+      // A ball he may still win keeps the boot out for it, one that runs away from him does not.
       const ahead = live.watch && live.watch.y < 0.6 ? aux.subVectors(live.watch, live.at).dot(stretchDir.set(Math.sin(rawHeading), 0, Math.cos(rawHeading))) : 9
-      upReach = slideTime > 0 ? smooth((1.42 - ahead) / 0.2) * smooth((ahead - 0.3) / 0.2) * (1 - smooth((slideAge - 0.46) / 0.065)) : 0
+      const goes = ahead < 9 ? s.seenVel.dot(stretchDir) - s.smoothVel.dot(stretchDir) : 0
+      upReach = slideTime > 0 ? smooth((1.42 - ahead) / 0.2) * smooth((ahead - 0.3) / 0.2) * (1 - smooth(goes / 2.5)) * (1 - smooth((slideAge - 0.46) / 0.065)) : 0
+      if (!jumped) upReach = s.reached + cap(upReach - s.reached, -dt / 0.09, dt / 0.06)
       act.meet *= 1 - upW
     }
     const off = live.stagger ?? 0
+    s.reached = upReach
     if (upAt < 0) s.risenOn.fill(false)
     if (off > 0.1 && off > s.stagger + 0.08 && s.slideCooldown <= 0.01) {
       s.staggered = 0
