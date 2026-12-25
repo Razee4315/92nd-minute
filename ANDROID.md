@@ -4,8 +4,8 @@ The [Android test APK workflow](.github/workflows/android.yml) runs on GitHub's 
 
 ## Get the game
 
-1. Open [the Android branch runs](https://github.com/Razee4315/92nd-minute/actions?query=branch%3Aandroid%2Fmatch-night). Sign in to GitHub and choose a successful **Android test APK** run.
-2. Download **92nd-Minute-Android-universal** from **Artifacts**. Extract the ZIP. It contains the APK and a SHA-256 checksum.
+1. Open the [latest release](https://github.com/Razee4315/92nd-minute/releases/latest) and download the file ending in `android.apk`. `SHA256SUMS` lists its checksum.
+2. For a build of newer work, sign in to GitHub, open a successful [**Android test APK** run](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml) and extract **92nd-Minute-Android-universal** from **Artifacts**.
 3. Transfer the APK to the test phone and open it with Android's package installer. The package ID is `app.minute92.game`. Use Android 8.0 or newer with a current Android System WebView and hardware WebGL 2 support.
 4. Start **Play match** or **Valley league**. A match should work in airplane mode, including audio and replays. Rotate between the two landscape orientations to check the camera cutout and gesture bar.
 
