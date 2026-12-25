@@ -24,6 +24,10 @@ export function anticipate(ball: V, at: V, previous: V, from: V, dt: number, est
     if (inside || Math.abs(lead - t) < 0.12 || (lead < .09 && t < .35 && part === 'foot' && ball.y < .56)) t = lead
   }
   const vy = ball.y > R + 0.005 ? (ball.y - previous.y) / dt - 4.905 * dt : 0
+  // Let a low outside touch finish on the thigh before folding the
+  // knee for a hypothetical foot trap below the interception height.
+  if (part === 'thigh' && vy < -.6 && ball.y >= .55 && ball.y < .72 && t < .08)
+    t = Math.min(t, (ball.y - .55) / -vy)
   const y = Math.max(R, ball.y + vy * t - 4.905 * t * t)
   offset.set(x + vx * t, y - at.y, z + vz * t)
   return t
@@ -88,6 +92,7 @@ const tmp = new V(), near = new V(), hit = new V(), normal = new V(), tri = new 
 const velocity = new V(), rotation = new V()
 const supporting = new V(), pole = new V()
 const orientation = new Quaternion(), inverse = new Quaternion()
+let closestFace = 0
 function probe(body: Body, patch: Patch, ball: V) {
   const { vertices, triangles, world } = patch
   for (let i = 0; i < vertices.length; i++) {
@@ -104,6 +109,7 @@ function probe(body: Body, patch: Patch, ball: V) {
     const d = near.distanceToSquared(ball)
     if (d < best) {
       best = d
+      closestFace = k
       hit.copy(near)
     }
   }
@@ -147,7 +153,26 @@ const contactSlope = [new V(), new V(), new V()]
 const turfSlope = [new V(), new V(), new V()]
 const savedLeg = [new Quaternion(), new Quaternion(), new Quaternion()]
 const delta = new Quaternion(), jointAxis = new V()
+const surfaceWeights = new V()
 type LegFrame = { thigh: Quaternion; calf: Quaternion; foot: Quaternion }
+
+/** Differentiate the skinned point, including the ankle seam. An
+ * ankle turn cannot move a ball that actually meets the shin. */
+function skinSlope(body: Body, patch: Patch, start: number, joint: number, result: V) {
+  const { vertices, triangles } = patch
+  result.setScalar(0)
+  for (let corner = 0; corner < 3; corner++) {
+    const bary = surfaceWeights.getComponent(corner)
+    if (bary < 1e-6) continue
+    for (const { local, bone, weight } of vertices[triangles[closestFace + corner]]) {
+      if (bone < joint || bone >= start + 4) continue
+      tmp.copy(local).multiplyScalar(body.scale).applyQuaternion(body.rot(bone))
+        .add(body.pos(bone)).sub(body.pos(joint))
+      result.addScaledVector(tmp, bary * weight)
+    }
+  }
+  return result.cross(normal)
+}
 
 function lowestStud(body: Body, foot: number, support: V[]) {
   const q = body.rot(foot)
@@ -174,9 +199,12 @@ export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball:
   for (let iteration = 0; iteration < 6; iteration++) {
     // d(position) / d(rotation) dotted with each surface normal.
     let aa = 0, ab = 0, bb = 0
+    const { triangles, world } = patch
+    tri.set(world[triangles[closestFace]], world[triangles[closestFace+1]], world[triangles[closestFace+2]])
+    if (!tri.getBarycoord(hit, surfaceWeights)) break
     for (let k = 0; k < 3; k++) {
       const bone = hip + k
-      const a = contactSlope[k].subVectors(hit, body.pos(bone)).cross(normal)
+      const a = skinSlope(body, patch, hip, bone, contactSlope[k])
       const b = turfSlope[k].subVectors(stud, body.pos(bone)).cross(vertical)
       if (k === 1) {
         jointAxis.set(0, 0, 1).applyQuaternion(body.rot(bone))
@@ -213,8 +241,9 @@ export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball:
       const angle = Math.min(step.length(), .145)
       if (k === 1) {
         jointAxis.set(0, 0, 1).applyQuaternion(body.rot(bone))
-        const flex = 2 * Math.atan2(body.q[bone].z, body.q[bone].w)
-        body.roll(bone, 0, 0, 1, clamp(step.dot(jointAxis), Math.max(-angle, -2.35 - flex), Math.min(angle, -.03 - flex)))
+        const q = body.q[bone]
+        const flex = Math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
+        body.roll(bone, 0, 0, 1, clamp(clamp(step.dot(jointAxis), -2.35 - flex, -.03 - flex), -angle, angle))
       } else body.turn(bone, step.normalize(), angle)
       const last = k === 0 ? previous.thigh : k === 1 ? previous.calf : previous.foot
       const q = body.q[bone]
@@ -375,7 +404,14 @@ export function riseToBall(body: Body, surface: ReceivingSurface, j: number, bal
     supporting.copy(body.pos(foot))
     orientation.copy(body.rot(foot))
     body.hinge(planted, pole)
-    tmp.copy(normal).multiplyScalar(clamp(gap, -0.058, 0.064) * weight / body.scale)
+    // At a low outside trap leave the planted studs where they are.
+    // Sliding the hips a little sideways avoids pushing the ankle
+    // underground and then unfolding the knee again to clear it.
+    const ankle = body.pos(leg[j] + 2)
+    tmp.copy(normal)
+    if (gap * normal.y < 0) tmp.y *= clamp((ankle.y / body.scale - .145) / .095, .08, 1)
+    tmp.multiplyScalar(gap / Math.max(.18, normal.dot(tmp))).clampLength(0, gap < 0 ? .07 : .064)
+    tmp.multiplyScalar(weight / body.scale)
     tmp.applyQuaternion(inverse.copy(body.turnQ).conjugate())
     body.hips.add(tmp)
     body.moved()
@@ -389,11 +425,11 @@ export function riseToBall(body: Body, surface: ReceivingSurface, j: number, bal
     for (let i = 0; i < 3 && budget > .001; i++) {
       const shirt = probe(body, surface.chest, ball)
       if (shirt >= 0) break
-      rotation.subVectors(hit, body.pos(Spine)).cross(normal)
+      rotation.subVectors(hit, body.pos(Spine1)).cross(normal)
       const rate = rotation.length()
       if (rate < .02) break
       const turn = Math.min(budget, (.002 - shirt) * weight / rate)
-      body.turn(Spine, rotation.normalize(), -turn)
+      body.turn(Spine1, rotation.normalize(), -turn)
       budget -= turn
     }
   }

@@ -109,7 +109,7 @@ function crowdMaterial() {
         tall *= spot.w;
         float side = nerve > .5 && cell < 53.5 ? -1. : 1.;
 #endif
-        float beat = time * (5.2 + nerve * 1.8) + phase * turnOf;
+        float beat = time * (3.65 + nerve * 1.2) + phase * turnOf;
         float lift = motion * reaction.w * up;
         vec3 right = vec3(toEye.y, 0., -toEye.x);
         // The card is half as wide as it is tall, so a body height counts twice across it.

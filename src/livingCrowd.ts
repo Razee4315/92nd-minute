@@ -49,22 +49,32 @@ export const livingGlsl = `
   vec4 react(vec2 at, bool guest, float phase, float nerve) {
     float delay = abs(at.x - (celebrationEnd > 0. ? 105. : 0.)) * .0055
       + .051 + .18 * fract(phase * 5.93) + .018 * sin(at.y + at.x * .6);
-    float arrived = smoothstep(delay, delay + .15, goalWave * (1. / 2.55));
+    float age = goalWave * (1. / 2.55) - delay;
+    float arrived = smoothstep(0., .42, age);
     float yes = (scoringClubSide > 0.) == guest ? 0. : 1.;
     float goal = roar * arrived;
     float local = 1. - .46 * smoothstep(18., 104., length(ballSpot - at));
     float waiting = surge * .72 * local + tension * (.13 + lateDrama * .09);
     // The goal surge used to override loyalty and trigger the whole ground.
     waiting *= 1. - smoothstep(.015, .44, roar);
-    float song = walkoutScarf * (.48 + .22 * sin(time * 3. - at.x * .19));
+    float song = walkoutScarf * (.55 + .085 * sin(time * 1.85 - at.x * .19));
     float cheer = max(yes * goal, song);
     float threshold = nerve * .9 + .095;
-    float onFeet = smoothstep(threshold - .092, threshold + .08, max(waiting, cheer));
-    float tempo = mix(10.05, 11.85 + nerve * 2., fract(phase * 3.82));
-    float beat = fract((time - delay) * tempo * .159155 + phase * .53);
-    // A push off the ground, ballistic arc and short grounded beat on landing.
-    float flight = max(0., 1. - pow(abs(beat - .43) / .37, 2.));
-    float jump = flight * smoothstep(.43, .9, cheer) * (.095 + .18 * fract(phase * 1.37));
+    float onFeet = smoothstep(threshold - .15, threshold + .13, max(waiting, cheer));
+    // A wave starts at the net. Stand up before leaving the ground, then
+    // settle for a full beat. Only some supporters make a second jump.
+    // Use goal time so the same cheer is in sync on a slow-motion replay.
+    float jump = 0.;
+    if (yes * goal > .01 && nerve < .64) {
+      float elapsed = max(0., age - .42 - .26 * fract(phase * 3.82));
+      float period = 1.03 + .47 * fract(phase * 2.53);
+      float count = floor(elapsed / period);
+      float air = (.265 + .125 * fract(phase * 1.37)) * (1. - .12 * min(1., count));
+      float t = clamp(elapsed - count * period, 0., air);
+      // y(t) = 1/2 g t (T-t) keeps height consistent with hang time.
+      if (count < .5 || (count < 1.5 && nerve < .35))
+        jump = 4.905 * t * (air - t) * smoothstep(.3, .86, goal);
+    }
     return vec4(onFeet, cheer, goal * (1. - yes), jump);
   }
   float riseSize(float up, float base, float row, float loss, float phase) {
@@ -94,7 +104,7 @@ export const livingGlsl = `
     float own = phase * 41.7;
     if (up > .38) {
       // After a goal nearly all throw up their arms, and now and then one just stands and looks.
-      float pick = dice(floor(time * (.42 + .3 * nerve) + own) + own);
+      float pick = dice(floor(time * (.26 + .17 * nerve) + own) + own);
       if (roar > .18) return pick < .64 + .26 * roar ? 1. : 2.;
       // A near miss brings them to their feet, and a few cannot hold back their hands.
       return pick < .86 - .2 * surge ? 2. : 1.;

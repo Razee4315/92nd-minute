@@ -128,7 +128,7 @@ function crowdMaterial() {
         float cut = 1. - step(5.5, fan.x);
         float tall = mix(mix(1.36, .98, cut), 2.2, up) * spot.w;
 #endif
-        float beat = time * (5.2 + nerve * 1.8) + phase * 6.28318;
+        float beat = time * (3.65 + nerve * 1.2) + phase * 6.28318;
         float lift = motion * up * reaction.w + cut * (1. - up) * .34;
         vec2 toEye = cameraPosition.xz - spot.xz;
         toEye /= max(length(toEye), .001);

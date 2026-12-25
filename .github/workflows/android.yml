@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, unseen, field, motion]
+        options: [universal, simulation, quick, unseen, field, motion, records]
         default: universal
       checks:
         description: Also run the complete gameplay regression suite
@@ -281,6 +281,42 @@ jobs:
           path: evidence/
           if-no-files-found: ignore
           retention-days: 5
+
+  records:
+    name: Replay the original nine matches with the revised player rig
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'records'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 40a92f96f9a5c2c593bdbf0fd1f4f0be4a8a2755
+          sparse-checkout: src
+          path: .capture/reference
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Keep the first APK match engine and play all nine fixtures
+        run: |
+          cp .capture/reference/src/{dribble,match,matchAI}.ts src/
+          SEEDS=100,2.832091651203093,94,101,102,93,92,103,5.705337699112199 HZ=60 CAPTURE_TOUCH=1 REVIEW_DIR=evidence/paired node tools/browser-tests.mjs scrimmage
+      - name: Render the old rig on the same eleven recorded touches
+        if: ${{ !cancelled() }}
+        run: |
+          cp .capture/reference/src/{liveMotion,reception}.ts src/
+          FROM_PLAY=tools/fixtures/receiving CASE_PHOTOS=1 CELL=280 REVIEW_DIR=evidence/before node tools/browser-tests.mjs contacts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paired-evidence
+          path: evidence/
+          retention-days: 7
 
   emulator:
     name: Play the signed APK on Android 15

@@ -44,6 +44,10 @@ for (const hz of [60, 90, 120]) {
     // A match without a human leaves distribution to the keeper, and no button can hijack it.
     const auto = unattended(catchSetup(hz))
     const keeper = auto.players[0]
+    // Gathering an unattached ball takes it from nobody.
+    const catchCard = auto.playerRatings()[keeper.i]
+    assert.equal(catchCard.saves, 0)
+    assert.equal(catchCard.tackles, 0)
     assert.equal(auto.keeperAI, true)
     auto.press('pass')
     auto.press('lob')
@@ -128,6 +132,8 @@ for (const hz of [60, 90, 120]) {
     )
     assert.equal(gk.holding, true)
     assert.equal(lowCatch.stats[1].saves, 1)
+    assert.equal(lowCatch.playerRatings()[gk.i].saves, 1)
+    assert.equal(lowCatch.playerRatings()[gk.i].tackles, 0)
     assert.equal(lowCatch.stats[0].goals, 0)
     assert.equal(lowCatch.tickSounds.filter((s) => s === 'save').length, savesBefore + 1)
     assert.ok(minHeight < 0.5)
@@ -387,6 +393,11 @@ for (const hz of [30, 60, 120]) for (const away of [false, true]) {
     assert.equal(m.owner, gk.i)
     assert.equal(m.stats[team].goals, 0)
     assert.equal(m.stats[team].shots, 0)
+    assert.equal(m.stats[team].target, 0)
+    assert.equal(m.stats[gk.team].saves, 0)
+    const card = m.playerRatings()[gk.i]
+    assert.equal(card.saves, 0)
+    assert.equal(card.tackles, 1)
     assert.ok(range < 1.25, 'ball within reach ' + label)
     if (!rush) assert.ok(down > 0 && m.time - down >= 0.14, 'visible smother ' + label)
   }

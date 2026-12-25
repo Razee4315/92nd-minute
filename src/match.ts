@@ -4534,7 +4534,9 @@ export class Match {
             const smotherSpeed = Math.max(8, this.ball.v.length(), this.holder.vel.length() + 5)
             this.lastSaveSpeed = smotherSpeed
             this.lastImpactSpeed = smotherSpeed
-            this.playerMetrics[p.i].saves++
+            // He won the ball from a dribbler. Only an actual shot
+            // contributes to the team's and goalkeeper's save totals.
+            this.playerMetrics[p.i].tackles++
             this.tickSounds.push('save')
             this.take(p, true)
             return
@@ -4923,7 +4925,10 @@ export class Match {
       const left = this.touchTime - since
       // Predict where this roll will finish against where the runner will want it.
       const straight = speed > 0.1 ? (p.vel.x * dir.x + p.vel.z * dir.z) / speed : 0
-      const curve = manual ? turning(speed, p.turn, straight) : 0
+      // During a slalom the hips can still face straight while the
+      // planted foot is already steering his velocity onto a new arc.
+      const steer = manual && speed > 1.5 ? Math.abs(p.vel.z * p.ax - p.vel.x * p.az) / (speed * speed) : 0
+      const curve = manual ? turning(speed, steer + Math.abs(p.turn), straight) : 0
       const cutting = manual && (straight < 0.86 || (want < 1 && speed > 2))
       const t = Math.max(cutting ? Math.min(left, 0.155) : left, 0.1)
       const ball = Math.max(0, v0 - 0.5 * this.touchDrag * t) * t

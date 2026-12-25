@@ -28,7 +28,10 @@ export function turning(speed: number, yawRate: number, alignment: number) {
  * accelerate, brake or turn. At pace the same foot can take the next
  * touch after one full stride, with room to roll between the two. */
 export function carryStride(speed: number, want: number, turn: number, cutting: boolean, underPressure: boolean) {
-  return cutting || turn > .35 || Math.abs(want - speed) > 1.15 || (underPressure && speed > 5.7) ? .5 : 1
+  // A jog already keeps the ball close. Reserve the extra footfall
+  // for changes of sprint pace, so weighing a pass keeps its rhythm.
+  const changingPace = Math.max(speed, want) > 5.7 && Math.abs(want - speed) > 1.15
+  return cutting || turn > .35 || changingPace || (underPressure && speed > 5.7) ? .5 : 1
 }
 
 /** Extra lead halfway through a controlled roll, in metres. Shortening
@@ -37,7 +40,7 @@ export function carryStride(speed: number, want: number, turn: number, cutting: 
 export function carryLead(speed: number, stride: number, sprint: boolean) {
   const jog = .04 + .023 * speed
   if (stride < 1) return Math.min(jog, .052 + .003 * speed)
-  return sprint ? jog + .035 * smooth((speed - 4.6) / 2.8) : jog
+  return sprint ? jog + .17 * smooth((speed - 4.6) / 2.8) : jog
 }
 
 /** A roll already slowing into the next touch needs one last nudge
