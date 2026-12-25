@@ -2177,8 +2177,8 @@ export function animateLive(
         aux.copy(live.at).addScaledVector(dir, getting.knee * scale).addScaledVector(left, side * getting.kneeOut * scale).addScaledVector(up, 0.1 * scale)
           .sub(aux2.copy(body.pos(leg[j])).add(goal).multiplyScalar(0.5)).normalize()
           .lerp(aux2.copy(dir).addScaledVector(left, side * 0.16), smooth((upAt - 0.26) / 0.08))
-        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.2) / 0.05)))
-        kneeFloor = 0.1
+        kneeling = Math.max(kneeling, w * (1 - smooth((upAt - 0.25) / 0.05)))
+        kneeFloor = 0.06
       } else aux.copy(dir).addScaledVector(left, side * 0.2).addScaledVector(up, 0.4)
       pole.lerp(aux, w)
       take(w)
@@ -3139,14 +3139,14 @@ export function animateLive(
       stage.arm(side, 0.62, -0.5, 0.55, 0.16, 0.02, 0.92, on)
       open[j] = Math.max(open[j], 0.6 * on)
     } else if (upW > 0.001) {
-      // The hand beside his hip carries him until his knee and the front boot do.
+      // The hand beside his hip carries him until both boots do.
       if (!s.risenOn[2] || jumped) {
         s.risen[2].copy(live.at).addScaledVector(left, side * 0.38 * scale).addScaledVector(dir, getting.hand * scale)
         s.risenOn[2] = upAt >= handDown
       }
       goal.copy(s.risen[2])
-      goal.y = (0.063 + 0.03 * Math.sin(Math.PI * clamp(upAt / handDown)) + 0.3 * smooth((upAt - 0.19) / 0.12)) * scale
-      const on = smooth(upAt / 0.08) * (1 - smooth((upAt - 0.2) / 0.11))
+      goal.y = (0.063 + 0.03 * Math.sin(Math.PI * clamp(upAt / handDown)) + 0.3 * smooth((upAt - 0.255) / 0.12)) * scale
+      const on = smooth(upAt / 0.08) * (1 - smooth((upAt - 0.265) / 0.11))
       goal2.copy(body.pos(hand)).setY(goal.y)
       if (bracing > 0.001 && upAt < 0.1) goal.lerp(goal2, 1 - on)
       stage.hand(side, goal, 1, 0.36, -0.64, upAt < 0.1 ? 1 : on)

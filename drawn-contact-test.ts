@@ -302,7 +302,7 @@ for (const who of [6, 9]) for (const away of [2.6, 3.2]) for (const aside of [-0
     if (up > 0.45 * size && up < 0.7 * size) assert.ok(hand < 0.13 || toes < 0.04 * size, `He comes up on one leg: hips at ${cm(up)} cm, a hand at ${cm(hand)} and a boot at ${cm(toes)}`)
     if (up < 0.18 * size || up > 0.6 * size) continue
     const under = sides.some((s) => s.toe.y < 0.04 && Math.hypot(s.boot.x - hips.x, s.boot.z - hips.z) < 0.36)
-    assert.ok(hand < 0.13 || knee < 0.13 || under, `Getting up he sits in the air: hips at ${cm(up)} cm, a hand at ${cm(hand)} cm, a knee at ${cm(knee)} cm and no boot under him`)
+    assert.ok(hand < 0.13 || knee < 0.09 || under, `Getting up he sits in the air: hips at ${cm(up)} cm, a hand at ${cm(hand)} cm, a knee at ${cm(knee)} cm and no boot under him`)
     assert.ok(knee < 0.34, `He squats with both knees up, at ${cm(knee)} cm, hips at ${cm(up)} cm`)
   }
   seen.push(`up with boots ${cm(boots)} and shins ${cm(shins)} apart, ${fastest.toFixed(1)} m/s`)
