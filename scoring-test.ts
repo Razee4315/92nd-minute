@@ -51,6 +51,28 @@ for (const team of [0, 1]) {
     assert.deepEqual(m.ball.v, speed)
     cases++
   }
+  // A long pass rolling in counts, but the distance alone cannot turn
+  // that ball into a spectacular strike. Use actual speed at launch.
+  for (const [recorded, pace, badge] of [[false, 6.7, ''], [true, 7, ''], [true, 28, 'SCREAMER']] as const) {
+    const m = setup()
+    m.players[shooter].pos.set(x - d * 25, 0, 0)
+    m.ball.v.set(d * 6.7, 0, 0)
+    if (recorded) {
+      m.lastShot.by = shooter
+      m['shotSpeedMps'] = pace
+      m['shotOrigin'].copy(m.players[shooter].pos)
+      m.stats[team].shots = 1
+    } else {
+      m['intendedPass'] = true
+      m.stats[team].passes = 1
+    }
+    for (let i = 0; i < 8 && m.phase === 'play'; i++) m.tick(1 / 60)
+    assert.equal(m.scoreLog.length, 1)
+    assert.equal(m.scoreLog[0].badge, badge)
+    assert.equal(m.stats[team].shots, 1)
+    assert.equal(m.stats[team].passes, 0)
+    cases++
+  }
   for (const hz of [30, 60, 90, 120]) {
     for (const z of [-1, 1]) {
       // A running ball must rebound from the post before the next touch.

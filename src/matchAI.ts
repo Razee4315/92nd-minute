@@ -1550,8 +1550,13 @@ function strikeAt(
   const sure = profile.shotScatter
   let error = placed === 'Penalty' ? 0.32 + 0.16 * sure
     : range * (placed ? 0.03 + 0.03 * sure : 0.036 + 0.036 * sure + 0.05 * rushed + 0.02 * smooth((pace - 5) / 3))
-  // From distance it goes wrong much sooner than from close in.
-  if (!placed) error *= cap(range / 17, 0.45, 1.65)
+  // The angular error above already widens with distance. A balanced
+  // strike needn't pay the full distance penalty a second time.
+  if (!placed) {
+    const square = p.face.x * goalDir.x + p.face.z * goalDir.z
+    const settled = (1 - rushed) * smooth((square - 0.55) / 0.4)
+    error *= cap(range / 17, 0.45, 1.65 - 0.55 * settled)
+  }
   error = cap(error / skill.finishing, 0.25, 4.5)
   let intended = side * (2.5 + 0.75 * dice.roll())
   // Straight down the middle has beaten many a goalkeeper who had already gone.
@@ -1743,7 +1748,7 @@ function keeperChoice(p: AIPlayer, goalDir: V, players: AIPlayer[], helpers: Con
 function finishChoice(
   p: AIPlayer, goalDir: V, distToGoal: number, pressure: number, blocked: boolean, players: AIPlayer[], gk: AIPlayer | undefined,
   profile: DifficultyProfile, helpers: ContextHelpers, intent: Intent, dice: Dice,
-): Kick | null {
+): AIDecision | null {
   const d = helpers.dir(p.team)
   const wide = Math.abs(p.pos.z)
   // At the goal line the angle has gone. Pull it back to somebody arriving.
@@ -1753,8 +1758,33 @@ function finishChoice(
     if (id >= 0 && (wide > 10 || dice.roll() < 0.6)) return playTo(p, players[id], 'pass', 0.7)
   }
   if (wide > (distToGoal < 12 ? 12.5 : 15.5)) return null
-  const sure = (distToGoal < 11 && wide < 7) || distToGoal < intent.shootFrom
-  const long = !sure && distToGoal < intent.shootFrom + 7 && distToGoal < 31 && wide < 14.5 && p.role > 4
+  const range = Math.hypot(distToGoal, wide)
+  if (range > 16.5) {
+    // A straight sprint with the nearest marker behind him is worth
+    // more than shooting early. Keep moving until the angle improves,
+    // the keeper comes out or a defender closes the channel.
+    const keeperOut = gk ? helpers.distance(p.team, gk.pos.x) : 1
+    const facing = p.face.x * goalDir.x + p.face.z * goalDir.z
+    const clear = !blocked && facing > 0.5 && !players.some(q => {
+      if (q.team === p.team || q.sentOff || !q.role) return false
+      const x = q.pos.x - p.pos.x, z = q.pos.z - p.pos.z
+      const depth = x * goalDir.x + z * goalDir.z
+      return depth > -0.3 && depth < 6.5 && Math.abs(x * goalDir.z - z * goalDir.x) < 2.3
+    })
+    if (clear && keeperOut < 4 && range < 29 &&
+      (pressure > 2.2 || p.vel.dot(goalDir) > 3.6)) return { type: 'hold' }
+
+    // Use the actual diagonal range. Decide how far he trusts himself
+    // once per possession, then respond to pressure and the sight line.
+    // A long shot should come from a good look or an exposed keeper.
+    const rushed = smooth((3.1 - pressure) / 2)
+    const trust = 18.5 + 0.64 * (intent.shootFrom - 20) + 4 * (intent.appetite - 0.5)
+    const stretch = 3 * smooth((keeperOut - 3) / 3) + 1.3 * smooth((pressure - 2) / 3)
+    const cost = 2 * rushed + 2.6 * (1 - facing) + (blocked ? 2.4 : 0)
+    if (range > trust + stretch - cost) return null
+  }
+  const sure = (distToGoal < 11 && wide < 7) || range < intent.shootFrom
+  const long = !sure && range < intent.shootFrom + 7 && range < 31 && wide < 14.5 && p.role > 4
   if (blocked) {
     // Through a crowd, sometimes. It may hit anybody.
     if (!(distToGoal < 23 && wide < 11 && dice.roll() < 0.6 * intent.appetite)) return null
@@ -1945,6 +1975,19 @@ export function chooseAIDecision(
   const idea = mind ? mind.ideas[p.team] : null
   const style = mind ? mind.style[p.team] : null
   const line = mind ? secondDeepestX(players, 1 - p.team, helpers.dir(1 - p.team)) : 0
+  // Look up before committing to a speculative strike. A square ball
+  // across the box or an onside forward in space is often the finish.
+  const range = Math.hypot(distToGoal, p.pos.z)
+  if (intent && range > 16.5 && distToGoal > 10 && distToGoal < 38 && held > 0.3 && p.role > 3) {
+    const id = pickMate(p, players, helpers, dice!, 3.2, 2.5, (q, dist, toGoal, forward) => {
+      const targetRange = Math.hypot(toGoal, q.pos.z)
+      if (targetRange > 17 || targetRange > range - 3 || forward < -1 ||
+          dist < 4 || dist > 24 || Math.abs(q.pos.z) > 11) return -Infinity
+      return 6 - 0.2 * targetRange - 0.1 * Math.abs(q.pos.z)
+    })
+    if (id >= 0 && dice!.roll() < 0.6 + 0.28 * intent.vision)
+      return playTo(p, players[id], 'pass', weight(profile, dice!) + 0.06)
+  }
   if (intent) {
     const finish = finishChoice(p, goalDir, distToGoal, pressure, shotBlocked, players, oppGK, profile, helpers, intent, dice!)
     if (finish) return finish
@@ -2131,13 +2174,6 @@ export function chooseAIDecision(
       if (near) callFor(mind!, run!, p, dice!)
       return { type: 'hold' }
     }
-  }
-
-  // --- INTO THE AREA: somebody in front of goal has lost his marker ---
-  if (mind && distToGoal > 13 && distToGoal < 38 && held > 0.3 && p.role > 3) {
-    const id = pickMate(p, players, helpers, dice!, 3.2, 2.5, (q, dist, toGoal, forward) =>
-      toGoal > 17 || forward < 2 || dist < 5 || dist > 24 || Math.abs(q.pos.z) > 11 ? -Infinity : 6 - 0.15 * toGoal - 0.1 * Math.abs(q.pos.z))
-    if (id >= 0 && dice!.roll() < 0.4 + 0.5 * intent!.appetite) return playTo(p, players[id], 'pass', weight(profile, dice!) + 0.06)
   }
 
   // --- OPEN PLAY: 4. DIAGONAL SWITCH OF PLAY ---

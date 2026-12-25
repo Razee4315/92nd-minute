@@ -5895,7 +5895,7 @@ export class Match {
                   ? 'FINESSE'
                   : shotType === 'driven' && speedKmh >= 95
                     ? 'THUNDERBOLT'
-                    : distanceM >= 23
+                    : recorded && distanceM >= 23 && speedKmh >= 85
                       ? 'SCREAMER'
                       : Math.abs(b.z) > 2.65 && b.y > 1.72
                         ? 'TOP BINS'
