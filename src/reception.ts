@@ -18,7 +18,10 @@ export function anticipate(ball: V, at: V, previous: V, from: V, dt: number, est
     const zone = (part === 'foot' ? 0.46 : part === 'thigh' ? 0.42 : 0.29) * scale
     const c = x * x + z * z - zone * zone
     const lead = Math.max(0, (-b - Math.sqrt(Math.max(0, b * b - speed2 * c))) / speed2)
-    if (Math.abs(lead - t) < 0.12 || (lead < .09 && t < .35 && part === 'foot' && ball.y < .56)) t = lead
+    // A sharp turn over a ball already between the knees can leave
+    // the coarse forecast a whole stride ahead, across the wrong hip.
+    const inside = part === 'thigh' && c <= 0 && t < .24 && ball.y >= .55 && ball.y < 1.2
+    if (inside || Math.abs(lead - t) < 0.12 || (lead < .09 && t < .35 && part === 'foot' && ball.y < .56)) t = lead
   }
   const vy = ball.y > R + 0.005 ? (ball.y - previous.y) / dt - 4.905 * dt : 0
   const y = Math.max(R, ball.y + vy * t - 4.905 * t * t)
@@ -85,7 +88,6 @@ const tmp = new V(), near = new V(), hit = new V(), normal = new V(), tri = new 
 const velocity = new V(), rotation = new V()
 const supporting = new V(), pole = new V()
 const orientation = new Quaternion(), inverse = new Quaternion()
-const oldHip = new Quaternion(), oldAnkle = new Quaternion()
 function probe(body: Body, patch: Patch, ball: V) {
   const { vertices, triangles, world } = patch
   for (let i = 0; i < vertices.length; i++) {
@@ -111,47 +113,11 @@ function probe(body: Body, patch: Patch, ball: V) {
 
 /** An interception can arrive while the support leg is still in
  * mid-stride. Check its shin and shoe too, preserving the ankle roll. */
-export function clearReceivingLeg(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean, weight: number,
-  previous?: { thigh: Quaternion; foot: Quaternion }, limit = 0) {
+export function clearReceivingLeg(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean, weight: number) {
   const thigh = leg[j], foot = thigh + 2
   if (body.pos(foot).distanceToSquared(ball) > .58 ** 2) return false
   const patch = surface.boot[j]
   let adjusted = false
-  if (previous) {
-    // A last-instant interception can exhaust the ankle's turn budget.
-    // Correct the remaining distance about the hip, keeping the knee
-    // hinge intact and staying inside the same frame's angular bounds.
-    let gap = probe(body, patch, ball)
-    let room = .21
-    while (Math.abs(gap) > .002 && gap < (playing ? .22 : 0) && room > .001) {
-      const low = body.pos(foot).y < .155
-      if (low) normal.setY(0).normalize()
-      rotation.subVectors(hit, body.pos(thigh)).cross(normal)
-      const slope = rotation.length()
-      if (slope < .04) break
-      oldHip.copy(body.q[thigh])
-      oldAnkle.copy(body.q[foot])
-      orientation.copy(body.rot(foot))
-      const turn = clamp(gap / slope, -room, room)
-      body.turn(thigh, rotation.normalize(), turn)
-      body.q[thigh].rotateTowards(previous.thigh, Math.max(0, previous.thigh.angleTo(body.q[thigh]) - limit))
-      body.touch(thigh)
-      body.setWorld(foot, orientation)
-      body.q[foot].rotateTowards(previous.foot, Math.max(0, previous.foot.angleTo(body.q[foot]) - limit))
-      body.touch(foot)
-      const next = probe(body, patch, ball)
-      if (Math.abs(next) > Math.abs(gap) - .0005) {
-        body.q[thigh].copy(oldHip)
-        body.q[foot].copy(oldAnkle)
-        body.touch(thigh)
-        break
-      }
-      gap = next
-      room -= Math.max(.055, Math.abs(turn))
-      adjusted = true
-    }
-    return adjusted
-  }
   for (let i = 0; i < 3; i++) {
     const gap = probe(body, patch, ball)
     if (Math.abs(gap) < .002 || gap > (playing ? .105 : 0) || !Number.isFinite(gap)) break
@@ -169,6 +135,103 @@ export function clearReceivingLeg(body: Body, surface: ReceivingSurface, j: numb
     if (weight < .92) break
   }
   return adjusted
+}
+
+// A loose ball can arrive mid-stride, before the normal inside-foot
+// pose is available. Correct that residual on the articulated leg.
+// The two constraints are the boot's skin against the sphere and the
+// lowest stud against the grass. Preserve the knee hinge and angular
+// allowance of this frame, even if a target cannot be reached.
+const stud = new V(), vertical = new V(0, 1, 0)
+const contactSlope = [new V(), new V(), new V()]
+const turfSlope = [new V(), new V(), new V()]
+const savedLeg = [new Quaternion(), new Quaternion(), new Quaternion()]
+const delta = new Quaternion(), jointAxis = new V()
+type LegFrame = { thigh: Quaternion; calf: Quaternion; foot: Quaternion }
+
+function lowestStud(body: Body, foot: number, support: V[]) {
+  const q = body.rot(foot)
+  const y = tmp.copy(vertical).applyQuaternion(inverse.copy(q).conjugate())
+  let low = -.064
+  stud.copy(y).multiplyScalar(low)
+  for (const p of support) {
+    const level = p.dot(y)
+    if (level < low) {
+      low = level
+      stud.copy(p)
+    }
+  }
+  return stud.multiplyScalar(body.scale).applyQuaternion(q).add(body.pos(foot)).y
+}
+
+export function seatBoot(body: Body, surface: ReceivingSurface, j: number, ball: V, playing: boolean,
+  previous: LegFrame, limit: number, support: V[]) {
+  const hip = leg[j], foot = hip + 2, patch = surface.boot[j]
+  if (body.pos(foot).distanceToSquared(ball) > .57 ** 2) return
+  let gap = probe(body, patch, ball)
+  if (gap > (playing ? .23 : 0) || Math.abs(gap) < .002) return
+  let floor = lowestStud(body, foot, support)
+  for (let iteration = 0; iteration < 6; iteration++) {
+    // d(position) / d(rotation) dotted with each surface normal.
+    let aa = 0, ab = 0, bb = 0
+    for (let k = 0; k < 3; k++) {
+      const bone = hip + k
+      const a = contactSlope[k].subVectors(hit, body.pos(bone)).cross(normal)
+      const b = turfSlope[k].subVectors(stud, body.pos(bone)).cross(vertical)
+      if (k === 1) {
+        jointAxis.set(0, 0, 1).applyQuaternion(body.rot(bone))
+        a.projectOnVector(jointAxis)
+        b.projectOnVector(jointAxis)
+      }
+      // With a joint already up against its angular stop, only motion
+      // tangential to the limit or back towards the last pose is usable.
+      const last = k === 0 ? previous.thigh : k === 1 ? previous.calf : previous.foot
+      const current = savedLeg[k].copy(body.q[bone])
+      delta.copy(last).conjugate().multiply(current)
+      if (Math.abs(delta.w) < Math.cos(Math.max(0, limit - .012) / 2)) {
+        jointAxis.set(delta.x, delta.y, delta.z).normalize().applyQuaternion(body.rot(bone))
+        if (delta.w < 0) jointAxis.negate()
+        if (a.dot(jointAxis) * gap > 0) {
+          a.projectOnPlane(jointAxis)
+          b.projectOnPlane(jointAxis)
+        }
+      }
+      aa += a.lengthSq()
+      ab += a.dot(b)
+      bb += b.lengthSq()
+    }
+    if (aa < .0001) break
+    let travel = gap / aa, lift = 0
+    if (ab * travel + floor < .001 && bb > .0001) {
+      const det = Math.max(.0001, aa * bb - ab * ab)
+      lift = (aa * (.001 - floor) - ab * gap) / det
+      travel = (gap - ab * lift) / aa
+    }
+    for (let k = 0; k < 3; k++) {
+      const bone = hip + k
+      const step = tmp.copy(contactSlope[k]).multiplyScalar(travel).addScaledVector(turfSlope[k], lift)
+      const angle = Math.min(step.length(), .145)
+      if (k === 1) {
+        jointAxis.set(0, 0, 1).applyQuaternion(body.rot(bone))
+        const flex = 2 * Math.atan2(body.q[bone].z, body.q[bone].w)
+        body.roll(bone, 0, 0, 1, clamp(step.dot(jointAxis), Math.max(-angle, -2.35 - flex), Math.min(angle, -.03 - flex)))
+      } else body.turn(bone, step.normalize(), angle)
+      const last = k === 0 ? previous.thigh : k === 1 ? previous.calf : previous.foot
+      const q = body.q[bone]
+      q.rotateTowards(last, Math.max(0, last.angleTo(q) - limit))
+      body.touch(bone)
+    }
+    const next = probe(body, patch, ball)
+    const below = lowestStud(body, foot, support)
+    if (Math.abs(next) + 2 * Math.max(0, -below) >= Math.abs(gap) + 2 * Math.max(0, -floor)) {
+      for (let k = 0; k < 3; k++) body.q[hip + k].copy(savedLeg[k])
+      body.touch(hip)
+      break
+    }
+    gap = next
+    floor = below
+    if (Math.abs(gap) < .001 && floor >= -.0004) break
+  }
 }
 
 /** In a low catch the ball can still brush a knee as the keeper crouches.
@@ -234,7 +297,7 @@ export function cushionChest(body: Body, surface: ReceivingSurface, ball: V, for
 
 /** Lift the knee about the hip until the top of the thigh reaches the
  * dropping ball. The ankle gives with it. No bone length changes. */
-export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, ball: V, axis: V, weight: number) {
+export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, ball: V, axis: V, weight: number, receiving = false) {
   const thigh = leg[j]
   rotation.copy(axis).normalize()
   let used = 0
@@ -249,7 +312,16 @@ export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, b
     if (Math.abs(speed) < 0.02) break
     const change = clamp(gap / speed, used - 0.56, 0.56 - used)
     body.turn(thigh, rotation, change * weight)
-    body.turn(thigh + 1, rotation, -change * weight * 0.81)
+    if (receiving) {
+      // The hip can open sideways. The knee only folds around its
+      // own hinge, even when contact lies outside the straight arc.
+      const knee = body.q[thigh + 1]
+      const axisShare = tmp.set(0, 0, 1).applyQuaternion(body.rot(thigh)).dot(rotation)
+      const sign = knee.w < 0 ? -1 : 1
+      const half = clamp(Math.atan2(sign * knee.z, sign * knee.w) - .405 * change * weight * axisShare, -1.215, 0)
+      knee.set(0, 0, Math.sin(half), Math.cos(half))
+      body.touch(thigh + 1)
+    } else body.turn(thigh + 1, rotation, -change * weight * .81)
     used += Math.abs(change)
     if (weight < 0.95 || Math.abs(change) < 0.002) break
   }
@@ -258,10 +330,29 @@ export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, b
 /** On a cross-body trap the trailing arm can sweep through the falling
  * ball. Open the shoulder just enough to keep the sleeve clear. Rotate
  * the entire chain so the elbow bend and palm shape stay intact. */
-export function clearSleeve(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number) {
+export function clearSleeve(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number, onThigh = false) {
   const upper = arm[j] + 1
-  if (body.pos(upper + 1).distanceToSquared(ball) > .49 ** 2) return
+  if (body.pos(upper + 1).distanceToSquared(ball) > .55 ** 2) return
   let budget = .32 * weight
+  if (onThigh) {
+    // Keep a little daylight between the hand and the ball as the
+    // opposite leg swings through. Folded fingers stay inside this
+    // short capsule running from the wrist to the middle fingertip.
+    const hand = upper + 2, wrist = body.pos(hand)
+    tmp.copy(body.palm[j]).applyQuaternion(body.rot(hand))
+    const span = clamp(near.subVectors(ball, wrist).dot(tmp), 0, .16 * body.scale)
+    hit.copy(wrist).addScaledVector(tmp, span)
+    const depth = R + .073 * body.scale - normal.subVectors(hit, ball).length()
+    if (depth > 0) {
+      rotation.subVectors(hit, body.pos(upper)).cross(normal.normalize())
+      const rate = rotation.length()
+      if (rate > .025) {
+        const turn = Math.min(budget, depth * weight / rate)
+        body.turn(upper, rotation.normalize(), turn)
+        budget -= turn
+      }
+    }
+  }
   for (let i = 0; i < 3 && budget > .001; i++) {
     const gap = probe(body, surface.sleeve[j], ball)
     if (gap >= -.0005) break

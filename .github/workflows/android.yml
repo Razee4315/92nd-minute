@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: Universal APK, mixed match study, or short match study
+        description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick]
+        options: [universal, simulation, quick, field, motion]
         default: universal
       checks:
         description: Also run the complete gameplay regression suite
@@ -205,6 +205,70 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: match-study-${{ matrix.shape }}
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 5
+
+  # The standard test suite checks the model and physics. These jobs
+  # exercise the actual game, DOM, renderer and skinned contact surfaces.
+  browser:
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'field' || inputs.package == 'motion')
+    name: Chrome / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.package == 'field' && '["menu league", "mobile", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "receiver", "venue", "live"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+    env:
+      SUITE: ${{ matrix.suite }}
+      REVIEW_DIR: evidence
+      MOTION_DIR: evidence/motion
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Run game tests
+        run: |
+          mkdir -p evidence .capture
+          case "$SUITE" in
+            contacts)
+              FROM_PLAY=tools/fixtures/receiving CASE_PHOTOS=1 CELL=280 node tools/browser-tests.mjs contacts
+              node tools/pose-lab.mjs tools/fixtures/receiving --compare evidence/contacts.json --summary
+              node tools/check-receptions.mjs evidence/contacts.json
+              ;;
+            movement)
+              node tools/browser-tests.mjs movement
+              ;;
+            scrimmage)
+              SEEDS=100,2.832091651203093,94,101,102,93,92,103,5.705337699112199 HZ=60 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              ;;
+            crowded)
+              SEEDS=104,105,106,107,108,109 HZ=60 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              ;;
+            refresh)
+              SEEDS=101,110,111,112,113,114 HZ=30 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              ;;
+            venue)
+              VIEWS=stand,far,away,gate,overview,play,corner,goal,turf,end,boards,store,shopNight node tools/browser-tests.mjs venue
+              ;;
+            live)
+              MINUTES=2 TIER=0 node tools/browser-tests.mjs live
+              ;;
+            *)
+              node tools/browser-tests.mjs $SUITE
+              ;;
+          esac
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: chrome-${{ matrix.suite }}
           path: evidence/
           if-no-files-found: ignore
           retention-days: 5

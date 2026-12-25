@@ -5,6 +5,9 @@
 // Needs the dev server (MATCH_URL). MOTION=<file> looks at another motion.bin, VIEWS=side keeps to one view.
 // GROUND and WEATHER play it elsewhere (city, skardu; sunny, rain, snow).
 // AT=-8,0,5,8 picks the frames, counted from the contact. CELL=450 makes every picture larger.
+// PROBE=1 also writes the animated skin distances, joints and rotations at 60 Hz.
+// VIEWS=none skips stills. Use this for quick repeats when checking the numeric trace.
+// CLEAN=1 leaves the measurements out of the photographs for the interactive viewer.
 // A gap below zero means the ball is inside a leg, a boot, a glove or the head.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
@@ -16,7 +19,7 @@ mkdirSync(folder, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
   const page = await browser.newPage({ viewport: { width: 640, height: 640 } })
-  page.setDefaultTimeout(60000)
+  page.setDefaultTimeout(120000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   if (process.env.MOTION) {
@@ -67,13 +70,14 @@ try {
   })
   await page.evaluate(() => { window.requestAnimationFrame = () => 0 })
   await page.waitForTimeout(250)
-  const all = ['run', 'sprintturn', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'volley', 'firsttime', 'tackle', 'slide', 'block', 'intercept', 'header', 'headerrun', 'headerlow', 'headerduel',
-    'receive', 'thigh', 'chest', 'throwin', 'dive', 'divelow', 'divehigh', 'catch', 'punt', 'throw', 'handsidle', 'handsrun', 'handshold']
+  const all = ['idle', 'walk', 'run', 'sprintturn', 'brake', 'shield', 'jockey', 'fall', 'rise', 'pass', 'through', 'cross', 'shot', 'finesse', 'driven', 'chip', 'volley', 'firsttime', 'tackle', 'slide', 'block', 'intercept', 'header', 'headerrun', 'headerlow', 'headerduel',
+    'receive', 'thigh', 'chest', 'throwin', 'dive', 'divelow', 'divehigh', 'catch', 'punt', 'throw', 'roll', 'handsidle', 'handsrun', 'handshold']
   for (const name of only ? only.split(',') : all) {
-    const out = await page.evaluate(async ([name, count, views, wish, cell]) => {
+    const out = await page.evaluate(async ([name, count, views, wish, cell, probe, clean]) => {
       const find = (file) => import(performance.getEntriesByType('resource').map((r) => r.name).find((n) => n.includes(`/src/${file}.ts`)))
       const [view, { renderer, camera, scene }, { neutral }, { byNumber }, { football }] = await Promise.all(['matchView', 'stage', 'match', 'arena', 'equipment'].map(find))
       const m = window.getFixture(), d = m.dir(0), G = d > 0 ? 105 : 0, h = 1 / 60
+      const {castFoul} = await find('foulScene')
       const p0 = m.players[0].pos.clone()
       const V = p0.constructor
       const fresh = new m.constructor(4, 1, '4-3-3', false, false, 1)
@@ -152,6 +156,9 @@ try {
         if (i === 26 && m.charge >= 0) m.release(style)
       }]
       const save = (z, y) => [() => {
+        // Keep following the save after the ball runs behind. A bare
+        // simulation would teleport the keeper to his restart position.
+        m.scenes = true
         const q = m.players[11]
         q.stun = 0
         q.pos.set(G - d * 1.2, 0, 0)
@@ -163,8 +170,45 @@ try {
         m.shotOrigin.copy(m.ball.p)
         return q
       }, () => ({}), 'ball']
+      const fall = (mark) => [() => {
+        const q = own(9, 60, 0, d * 4)
+        m.scenes = true
+        m.players[17].pos.set(60 - d * 1.4, 0, .66)
+        return q
+      }, (i) => i < 12 ? {x:d*.65} : {}, mark, (i) => {
+        if (i === 12) {
+          const q = m.players[9]
+          q.fall = 0.001
+          m.incident = castFoul({ players:m.players, referee:m.referee, offender:17, victim:q.i,
+            card:null, seed:13.27, late:.25, margin:1 })
+          m.restart = 'Free kick'
+          m.owner = -1
+          m.ball.v.set(6,0,-3)
+        }
+      }]
       const acts = {
+        idle: [() => own(9, 60, 0), () => ({}), 48],
+        walk: [() => own(9, 60, 0, d * 1.3), () => ({ x: d * 0.35 }), 48],
+        brake: [() => own(9, 60, 0, d * 6), i => i < 25 ? ({ x:d, sprint:true }) : ({}), 35],
+        shield: [() => {
+          const q = own(9, 60, 0)
+          m.players[14].pos.set(60 - d * 0.73, 0, 0.34)
+          return q
+        }, i => ({ x:d*0.2, shield:i>=20 && i<47 }), 36],
+        jockey: [() => {
+          own(20, 60, 0)
+          const q = m.players[6]
+          m.control = q.i
+          q.pos.set(60 - d * 3, 0, 0)
+          q.face.set(d,0,0)
+          return q
+        }, i => ({ z:i<32?0.7:-0.7, press:true }), 35, () => { m.control=6 }],
+        fall: fall(38),
+        rise: fall(178),
         run: [() => own(9, 60, 0, d * 5, 0), () => ({ x: d }), 40],
+        carry: [() => own(9, 38, 0), () => ({ x:d }), 116],
+        fullpace: [() => own(9, 38, 0), () => ({ x:d, sprint:true }), 116],
+        curve: [() => own(9, 38, 0), i => ({ x: d*Math.cos(i*.017), z: Math.sin(i*.017),sprint:true }), 116],
         sprintturn: [() => own(9, 60, 0, d * 7, 0), (i) => (i < 24 ? { x: d, sprint: true } : { z: 1, sprint: true }), 36],
         pass: [() => { const q = own(9, 60, 0, d * 3, 0); m.players[8].pos.set(60 + d * 14, 0, 2); return q }, () => ({ x: d }), 'kick', (i) => i === 10 && m.press('pass', { ...neutral, x: d })],
         through: [() => { const q = own(9, 60, 0, d * 6, 0); m.players[8].pos.set(60 + d * 14, 0, 6); return q }, () => ({ x: d, sprint: true }), 'kick', (i) => i === 10 && m.press('through', { ...neutral, x: d })],
@@ -172,6 +216,7 @@ try {
         shot: kick('normal'),
         finesse: kick('finesse'),
         driven: kick('driven'),
+        chip: kick('chip'),
         volley: [() => { const q = drop(9, G - d * 12, 0, 12, 0.8, 1); m.firstTouch = null; return q }, () => ({}), 'kick', (i) => { if (i === 20) m.press('shot', { ...neutral, x: d }); if (i === 40 && m.charge >= 0) m.release() }],
         firsttime: [() => { const q = m.players[9]; q.pos.set(G - d * 14, 0, 0); q.stun = 0; loose([G - d * 13, 0.11, -13], [0, 0, 13], 9); q.face.set(d * 0.7, 0, -0.7).normalize(); return q }, () => ({}), 'kick', (i) => { if (i === 14) m.press('shot', { ...neutral, x: d }); if (i === 30 && m.charge >= 0) m.release() }],
         block: [() => { own(9, G - d * 20, 0); const q = m.players[14]; q.pos.set(G - d * 16.2, 0, 0.3); q.stun = 0; q.face.set(-d, 0, 0); return q }, () => ({}), 'blocked', (i) => { m.players[14].vel.set(0, 0, 0); if (i === 6) m.press('shot', { ...neutral, x: d }); if (i === 22 && m.charge >= 0) { m.aim = 0; m.release() } }],
@@ -192,6 +237,7 @@ try {
         catch: save(0.3, 1.3),
         punt: [hold, () => ({}), 'kick', (i) => i === 20 && m.press('lob', { ...neutral, x: d })],
         throw: [hold, () => ({}), 'distribute', (i) => i === 20 && m.press('pass', { ...neutral, x: d })],
+        roll: [hold, () => ({}), 'distribute', (i) => i === 20 && m.press('through', { ...neutral, x: d })],
         handsidle: [() => own(9, 60, 0), () => ({}), 60],
         handsrun: [() => own(9, 60, 0, d * 5, 0), () => ({ x: d }), 40],
         handshold: [hold, () => ({}), 40],
@@ -239,6 +285,8 @@ try {
       }
       let q = setup()
       q = m.players[q.i]
+      const skin = probe && (await import('/tools/surface-probe.mjs')).surfaceProbe(byNumber.get(q.number), q.number, scene)
+      const trace = []
       const names = ['Thigh', 'Calf', 'Foot', 'Toe0']
       const at = (group, bone) => {
         const b = group.getObjectByName(bone) ?? group.getObjectByName('_' + bone)
@@ -275,17 +323,16 @@ try {
         const u = o.material?.uniforms
         if ((u && (u.uStrokeBoost || u.uTrail || u.uHead)) || (o.renderOrder >= 2 && o.material?.transparent && o.material?.depthWrite === false && !o.material?.map)) o.visible = false
       })
-      // First a dry run to learn when the contact is, then the same again with pictures.
-      const angles = { side: [0.15, 2.9], front: [2.9, -0.7], back: [-2.8, 0.6] }
-      const start = JSON.stringify(null)
-      void start
+      // Hold on to the approach until the exact instant of contact is known.
+      // Look over the ball from farther back. At the nearer position
+      // its bottom edge leaves the picture just as a shot is struck.
+      const angles = { side: [0.15, 2.9], front: [3.45, -0.82], back: [-2.8, 0.6] }
       const frames = []
-      const pictures = []
       let contact = typeof mark === 'number' ? mark : -1
       let missed = false
       const total = 220
       const wanted = typeof mark === 'number'
-        ? Array.from({ length: count }, (_, i) => mark - 14 + i * 4)
+        ? (wish ? wish.map(i => mark + i) : Array.from({ length: count }, (_, i) => mark - 14 + i * 4))
         : null
       const recent = []
       const shoot = () => {
@@ -293,8 +340,8 @@ try {
         for (const v of views) {
           const [along, across] = angles[v]
           const fx = q.face.x, fz = q.face.z
-          const high = ['header', 'headerrun', 'headerduel', 'throwin', 'chest', 'divehigh'].includes(name)
-          camera.fov = high ? 44 : 36
+          const high = ['header', 'headerrun', 'headerduel', 'throwin', 'throw', 'chest', 'divehigh'].includes(name)
+          camera.fov = high ? 50 : name === 'slide' || name === 'roll' ? 45 : 41
           camera.near = 0.05
           if (name.startsWith('hands')) {
             // Seventy centimetres from the middle of the hand, a little above it.
@@ -308,8 +355,10 @@ try {
             // A keeper in full flight is nowhere near his own feet, and longer than he is tall.
             const at2 = name.startsWith('dive') ? at(byNumber.get(q.number).group, 'Spine2') : q.pos
             const far = name.startsWith('dive') ? 1.25 : 1
+            const low = name === 'slide' || name === 'divelow' || name === 'roll'
+            const aim = low ? 0.47 : 0.2
             camera.position.set(at2.x + (fx * along - fz * across) * far, high ? 1.6 : 0.95, at2.z + (fz * along + fx * across) * far)
-            camera.lookAt(at2.x + fx * 0.2, high ? 1.38 : 0.86, at2.z + fz * 0.2)
+            camera.lookAt(at2.x + fx * aim, high ? 1.19 : low ? 0.85 : v === 'front' ? 0.89 : 0.94, at2.z + fz * aim)
           }
           camera.updateProjectionMatrix()
           hide()
@@ -331,8 +380,18 @@ try {
         camera.lookAt(q.pos.x, 0.9, q.pos.z)
         camera.updateMatrixWorld()
         view.drawMatch(m, view.capture(m), 'Broadcast', neutral, false)
-        // From the broadcast camera the ball is drawn a little large. Here it has its true size.
-        const large = football.scale.y
+        // The broadcast camera inflates all axes together. The instant
+        // of a strike compresses one while preserving volume. Recover
+        // zoom from the determinant so the contact sheet keeps the dent.
+        const scale = football.scale
+        const large = Math.cbrt(scale.x * scale.y * scale.z)
+        const compression = Math.max(0, 1 - scale.x / large)
+        if (skin) trace.push({ ...skin(q.holding ? football.position : m.ball.p, q.face, q.pos, m.ball.v, compression), visual:football.position.toArray(), scale:large, compression,
+          phase:m.phase, holding:q.holding, mood:q.mood, dive:q.dive, height:q.height, touched:m.lastTouch, slide:q.slide, claim:q.claim, fall:q.fall,
+          cycle:q.cycle, touchAt:m.touchAt,touchFoot:m.touchFoot, touchEnd:m.touchAt+m.touchTime, faceShield:q.shield, jockey:q.jockey,
+          recovery:q.recovery, tilt:q.bank, action:m.pending?.action, handover:m.contactTime, gameTime:m.time,
+          time:clock(), ball:m.ball.p.toArray(), vel:m.ball.v.toArray(), speed:q.vel.length(),
+          style:q.kickStyle, foot:q.kickFoot, plan:q.strikePlan, owner:m.owner })
         if (large > 1.005 && !q.holding && mark !== 'throw') football.scale.multiplyScalar(1 / large)
         if (!q.holding && !(clock() < 0 && mark === 'throw')) football.position.copy(m.ball.p)
         const f = measure()
@@ -345,7 +404,7 @@ try {
           else if (mark === 'tackle' || mark === 'slide') hit = i > 2 && m.time - m.impactAt < h / 2
           else if (mark === 'blocked') hit = i > 8 && (m.lastTouch === q.i || m.owner === q.i)
           else if (mark === 'trap') hit = m.owner === q.i && owner !== q.i
-          else if (mark === 'ball') hit = (m.owner === q.i && owner !== q.i) || (i > 10 && before.distanceTo(m.ball.v) > 3)
+          else if (mark === 'ball') hit = (m.owner === q.i && owner !== q.i) || (i > 10 && m.lastTouch === q.i && before.distanceTo(m.ball.v) > 3)
           else if (typeof mark === 'string') hit = c >= 0 && c < 0.2 && i > 12
           if (hit) contact = i
         }
@@ -353,7 +412,7 @@ try {
         // Every third step is kept, so that the lead-up is there once the contact is known.
         const keep = wanted ? wanted.includes(i) : contact < 0 ? true : i === contact || (wish ? wish.includes(i - contact) : (i - contact) % 5 === 0)
         if (keep) recent.push([i, shoot()])
-        if (contact < 0 && recent.length > 22) recent.shift()
+        if (contact < 0 && recent.length > (wish ? Math.max(22, 1-Math.min(...wish)) : 22)) recent.shift()
         if (contact >= 0 && !wanted && i > contact + (wish ? Math.max(...wish) : 5 * Math.ceil(count / 2))) break
         if (wanted && i > wanted.at(-1)) break
       }
@@ -374,13 +433,18 @@ try {
       const g = sheet.getContext('2d')
       chosen.forEach(([i, shots], c) => shots.forEach((s, r) => {
         g.drawImage(s, c * cell, r * cell)
-        if (r) return
+        if (r || clean) return
         const f = frames[i]
         g.fillStyle = '#000b'
-        g.fillRect(c * cell, 0, 176, 20)
+        g.fillRect(c * cell, 0, cell, 20)
+        if (i === contact && typeof mark !== 'number') {
+          g.fillStyle = '#009675'
+          g.fillRect(c * cell, 0, cell, 20)
+        }
         g.fillStyle = '#fff'
         g.font = '13px sans-serif'
-        g.fillText(`${i - contact >= 0 ? '+' : ''}${i - contact}  ${f.gap[0]} ${(f.gap[1] * 100).toFixed(0)} cm`, c * cell + 5, 14)
+        const gap = trace[i] && typeof mark !== 'number' ? `${trace[i].nearest} ${Math.round(trace[i].gap * 1000)} mm` : name
+        g.fillText(`${i - contact >= 0 ? '+' : ''}${i - contact}  ${gap}`, c * cell + 5, 14)
       }))
       // Numbers: where ball and body are at the contact, the deepest overlap, and boots that slide while down.
       const lines = []
@@ -411,14 +475,19 @@ try {
         if (f) lines.push(`${String(o).padStart(3)}: ${part(f, 'L boot')} ${part(f, 'R boot')} ${part(f, 'forehead')} | ${f.head.y.toFixed(2)} ${f.hips.toFixed(2)} | lowest boot ${say(Math.min(...f.feet.map((x) => Math.min(x[2].y - 0.015, x[1].y - 0.085))))}`)
       }
       lines.push(`fastest planted boot ${slip.toFixed(1)} m/s (${slipAt})`)
-      return { image: sheet.toDataURL('image/jpeg', 0.88), text: (missed ? 'FAILED: it never happened. ' : '') + lines.join('\n   '), missed }
-    }, [name, Number(count), (process.env.VIEWS ?? 'side,front,back').split(','), process.env.AT?.split(',').map(Number) ?? null, Number(process.env.CELL ?? 300)])
+      const sheetFrames = chosen.map(([i]) => i)
+      return { trace:probe?{name,contact,trace,sheetFrames,views,cell,h}:null, image: views.length ? sheet.toDataURL('image/jpeg', 0.93) : null, text: (missed ? 'FAILED: it never happened. ' : '') + lines.join('\n   '), missed }
+    }, [name, Number(count), process.env.VIEWS==='none'?[]:(process.env.VIEWS ?? 'side,front,back').split(','), process.env.AT?.split(',').map(Number) ?? null, Number(process.env.CELL ?? 300), process.env.PROBE === '1', process.env.CLEAN === '1'])
+    if (out.trace) writeFileSync(`${folder}/${name}.json`, JSON.stringify(out.trace))
     if (out.image) writeFileSync(`${folder}/${name}.jpg`, Buffer.from(out.image.split(',')[1], 'base64'))
     console.log(`${name.padEnd(10)} ${out.text}`)
     // A strip of something that did not happen looks fine from afar, so it says so.
     if (out.missed) process.exitCode = 1
   }
-  if (errors.length) console.log('Page errors:', errors.slice(0, 5))
+  if (errors.length) {
+    console.log('Page errors:', errors.slice(0, 5))
+    process.exitCode = 1
+  }
 } finally {
   await browser.close()
 }

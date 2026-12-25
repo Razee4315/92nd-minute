@@ -69,8 +69,10 @@ try {
   }
   await page.locator('#start').click()
   console.log('Started match')
-  await page.locator('#skip').waitFor()
-  await page.evaluate(()=>document.querySelector('#skip')?.click())
+  // The entrance can finish between Chromium paints on a busy software
+  // renderer. Only skip an intro that is still running.
+  await page.locator('#skip:visible, #scorebug:visible').first().waitFor()
+  if (await page.locator('#skip').isVisible()) await page.evaluate(()=>document.querySelector('#skip')?.click())
   await page.locator('#scorebug').waitFor()
   console.log('Entered live play')
   await page.evaluate(async ()=>{
