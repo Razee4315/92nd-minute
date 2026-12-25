@@ -28,7 +28,34 @@ try {
   await p.addInitScript(()=>{
     localStorage.setItem('92.sound','off')
     localStorage.setItem('92.quality','1')
+    localStorage.setItem('92.camera','Wide')
   })
+  const readStars=async(phase,after)=>{
+    // Sample in the same callback that checks the camera. A later evaluate
+    // could see another frame, with a different set of culled players.
+    const frame=await p.waitForFunction(({phase,after})=>{
+      const {m,pitch,matchKits}=getTeams()
+      if(m.phase!==phase || m.time<=after || (phase==='restart' && m.restart!=='Kick-off'))return false
+      const players=[10,-20].map(id=>m.players.find(p=>p.number===id))
+      // Check the players' positions independently of the actors' visibility flags.
+      const onCamera=players.every(player=>{
+        const {x,y,z}=player.pos.clone().setY(1).project(pitch.camera)
+        return Math.max(Math.abs(x),Math.abs(y),Math.abs(z))<=1
+      })
+      if(!onCamera)return false
+      return players.map((player,k)=>{
+        const id=player.number
+        const a=pitch.byNumber.get(id)
+        const hip=a.pose.bones.find(b=>b.name==='_Pelvis')
+        const head=a.pose.bones.find(b=>b.name==='_Head')
+        const at=b=>b.getWorldPosition(player.pos.clone()).toArray()
+        a.group.updateMatrixWorld(true)
+        return {club:matchKits[k],number:id,name:player.name,team:player.team,pose:a.headId(),
+          bones:a.pose.bones.length,hips:at(hip),head:at(head),show:a.group.visible}
+      })
+    },{phase,after})
+    try {return await frame.jsonValue()} finally {await frame.dispose()}
+  }
   await p.goto(process.env.MATCH_URL??'http://127.0.0.1:4339/',{waitUntil:'domcontentloaded'})
   await el('playMatch').waitFor()
   await p.evaluate(()=>document.fonts.ready)
@@ -73,31 +100,19 @@ try {
     } else await click('kickNow')
     await click('skip')
     await el('scorebug').waitFor()
-    await p.evaluate(async()=>{
-      const files=performance.getEntriesByType('resource').map(r=>r.name)
-      window.actors=await import(files.find(f=>f.includes('/src/arena.ts'))??'/src/arena.ts')
-      await actors.featuredReady()
-      window.readStar=()=>{
-        const {m,matchKits}=getTeams()
-        return [10,-20].map((id,k)=>{
-          const player=m.players.find(p=>p.number===id)
-          const a=actors.byNumber.get(id)
-          const hip=a.pose.bones.find(b=>b.name==='_Pelvis')
-          const head=a.pose.bones.find(b=>b.name==='_Head')
-          const at=b=>b.getWorldPosition(player.pos.clone()).toArray()
-          a.group.updateMatrixWorld(true)
-          return {club:matchKits[k],number:id,name:player.name,team:player.team,pose:a.headId(),
-            bones:a.pose.bones.length,hips:at(hip),head:at(head),show:a.group.visible}
-        })
-      }
+    // Skipping the walkout reveals the scorebug before the first match draw.
+    // Wait for a fresh simulation frame after this fixture's heads are ready.
+    const readyAt=await p.evaluate(async()=>{
+      const {m,pitch}=getTeams()
+      await pitch.featuredReady()
+      return m.time
     })
-    const start=await p.evaluate(()=>readStar())
+    const start=await readStars('restart',readyAt)
     await snap('kickoff-'+home)
     await p.keyboard.press('s')
     await p.waitForFunction(()=>getTeams().m.phase==='play')
     const t=await p.evaluate(()=>getTeams().m.time)
-    await p.waitForFunction(v=>getTeams().m.time>v+.5,t)
-    const moving=await p.evaluate(()=>readStar())
+    const moving=await readStars('play',t+.5)
     for(const [k,club] of [home,away].entries()){
       const x=start[k],y=moving[k]
       assert.equal(x.name,expected[club])
@@ -106,7 +121,7 @@ try {
       assert.equal(x.bones,81)
       assert.equal(x.pose,'v'+club)
       assert.equal(y.pose,x.pose)
-      assert(x.show&&y.show)
+      assert(x.show&&y.show,`${x.name} visibility at kickoff=${x.show}, in play=${y.show}`)
       assert(Math.abs(y.head[1]-y.hips[1])>.38)
       assert(Math.hypot(...x.head.map((n,i)=>y.head[i]-n))>.0001,'Stationary '+x.name)
     }

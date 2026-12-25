@@ -107,7 +107,7 @@ try {
   const state=()=>page.evaluate(()=>liveState())
   await key('s')
   await page.waitForFunction(()=>game().m.stats[0].completed>0)
-  await page.waitForTimeout(440)
+  await page.waitForFunction(()=>game().frames.some(f=>f.cue?.name==='Control'))
   await key('r')
   await el('transport').waitFor()
   const original=await state()
@@ -169,7 +169,7 @@ try {
   await el('reviewRate').click()
   assert.equal(await el('reviewRate').innerText(),'⅛×')
   await el('freeze').click()
-  await page.waitForTimeout(440)
+  await page.waitForFunction(()=>game().review>game().selectedMark.at)
   assert.ok(await page.evaluate(()=>game().review>game().selectedMark.at))
   await el('skip').click()
   await page.waitForFunction(()=>game().review<0 && !game().wiping)
@@ -179,15 +179,22 @@ try {
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Penalty'))
   await el('lift').fill('11')
   await el('pace').fill('110')
-  await page.keyboard.down('ArrowLeft')
-  await page.waitForFunction(()=>game().m.manualAim.z < -.245)
-  await page.keyboard.up('ArrowLeft')
+  // Each tap nudges aim by 0.3 degrees. Send taps in one browser task so a
+  // slow frame between keydown and keyup cannot add a held-key turn.
+  const penalty = await page.evaluate(() => {
+    const m = game().m
+    for (let i = 0; i < 60 && m.manualAim.z > -0.27; i++) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft', key: 'ArrowLeft' }))
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowLeft', key: 'ArrowLeft' }))
+    }
+    return m.manualAim
+  })
+  assert.ok(penalty.z < -0.245, 'penalty aim ' + penalty.z)
   await page.keyboard.down('d')
   await page.waitForFunction(()=>game().m.power>.62)
   await page.keyboard.up('d')
-  await page.waitForFunction(()=>game().m.phase==='goal',null,{timeout:8000})
-  await page.waitForFunction(()=>game().review>=0 && !game().wiping,null,{timeout:13000})
-  await page.waitForTimeout(420)
+  await page.waitForFunction(()=>game().m.phase==='goal')
+  await page.waitForFunction(()=>game().review>=0 && !game().wiping)
   await key('k')
   const strike=await verify('strike')
   assert.ok(strike.marks.includes('Goal'))
@@ -199,8 +206,17 @@ try {
   await page.waitForFunction(()=>game().m.phase==='restart')
   assert.equal(await el('scoreline').innerText(),'1 – 0')
   await page.waitForFunction(()=>game().review<0&&!game().wiping)
-  await reviewChallenges({page,key,shot,wait,el,verify,state,results})
-  await playFinishes({page,key,shot,wait,el,results})
+  // The shared cases specify 3–5 s deadlines, which override the page default.
+  // Give those simulation waits headroom on SwiftShader without changing the cases.
+  const casePage = process.env.CI ? {
+    keyboard: page.keyboard,
+    evaluate: page.evaluate.bind(page),
+    setViewportSize: page.setViewportSize.bind(page),
+    waitForFunction: (fn, arg, options) => page.waitForFunction(fn, arg,
+      options?.timeout ? { ...options, timeout: Math.max(30_000, options.timeout) } : options),
+  } : page
+  await reviewChallenges({page:casePage,key,shot,wait,el,verify,state,results})
+  await playFinishes({page:casePage,key,shot,wait,el,results})
   assert.deepEqual(errors,[])
   console.log('Pass, reception, frame stepping, orbit, six views, eight viewports, slow motion, penalty, goal and restart passed')
 } catch(error) {

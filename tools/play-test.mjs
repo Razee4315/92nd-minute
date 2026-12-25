@@ -11,6 +11,15 @@ try {
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto((process.env.MATCH_URL ?? 'http://localhost:4339/') + '?kick', { waitUntil: 'networkidle' })
   const el = (id) => page.locator('#' + id)
+  // The run-up, flight and celebration advance by a capped step per frame.
+  const resultTimeout = process.env.CI ? 90_000 : 16_000
+  // Keep the original observation window and allow at least two animation frames.
+  const waitForFrames = (minMs) =>
+    page.waitForFunction((ms) => new Promise((resolve) => {
+      const until = performance.now() + ms
+      const check = (now) => now >= until ? resolve(true) : requestAnimationFrame(check)
+      requestAnimationFrame(() => requestAnimationFrame(check))
+    }), minMs, { timeout: 15_000 })
   const snap = async (name) => {
     if (process.env.REVIEW) await page.screenshot({ path: '.capture/' + name + '.png' })
   }
@@ -33,7 +42,8 @@ try {
   for (let i = 0; i < 5; i++) {
     await el('shoot').waitFor()
     if (i === 2) await page.getByRole('button', { name: 'Bend right' }).click()
-    await page.waitForTimeout(200)
+    // The game projects the bonus onto the pitch when it draws the new round.
+    await waitForFrames(200)
     await snap('round' + i)
     const bonus = await el('bonus').boundingBox()
     await page.mouse.click(bonus.x + bonus.width / 2, bonus.y + bonus.height / 2)
@@ -42,15 +52,17 @@ try {
       await el('shoot').hover()
       await page.mouse.down()
     }
+    // Free-kick power is measured with performance.now() at release.
     await page.waitForTimeout(660)
     if (i % 2 === 0) await page.keyboard.up(i === 0 ? 'd' : 'Space')
     else await page.mouse.up()
+    assert.equal(await page.locator('.kick').getAttribute('data-phase'), 'play')
     if (i === 0 && process.env.REVIEW) {
-      await el('skip').waitFor({ timeout: 10000 })
+      await el('skip').waitFor({ timeout: resultTimeout })
       await page.waitForTimeout(570)
       await snap('freeCelebrate')
     }
-    await el('result').waitFor({ timeout: 16000 })
+    await el('result').waitFor({ timeout: resultTimeout })
     await snap('result' + i)
     const score = await el('score').innerText()
     console.log(i, await el('title').innerText(), score, await el('detail').innerText())
@@ -74,13 +86,13 @@ try {
   })
   await el('pause').click()
   await page.waitForFunction(() => document.activeElement?.id === 'resume')
-  await page.waitForTimeout(100)
+  await waitForFrames(100)
   await page.evaluate(() => window.padDown(true))
   await el('menu').waitFor({ state: 'hidden' })
-  await page.waitForTimeout(300)
+  await waitForFrames(300)
   assert.equal(await page.locator('#shoot.charging').count(), 0, 'Resume does not start a kick')
   await page.evaluate(() => window.padDown(false))
-  await page.waitForTimeout(300)
+  await waitForFrames(300)
   assert.equal(await page.locator('.kick').getAttribute('data-phase'), 'aim')
   assert.deepEqual(errors, [])
   console.log('Five shots, aim, curve, pause, replay, audio and restart passed.')

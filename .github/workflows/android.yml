@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, unseen, field, motion, records]
+        options: [universal, simulation, quick, unseen, field, scenes, motion, records]
         default: universal
       checks:
         description: Also run the complete gameplay regression suite
@@ -221,14 +221,14 @@ jobs:
   # The standard test suite checks the model and physics. These jobs
   # exercise the actual game, DOM, renderer and skinned contact surfaces.
   browser:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'field' || inputs.package == 'motion')
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'field' || inputs.package == 'scenes' || inputs.package == 'motion')
     name: Chrome / ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.package == 'field' && '["menu league", "mobile", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "receiver", "venue", "live"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+        suite: ${{ fromJSON(inputs.package == 'field' && '["menu league", "mobile", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
     env:
       SUITE: ${{ matrix.suite }}
       REVIEW_DIR: evidence
@@ -268,6 +268,9 @@ jobs:
               ;;
             live)
               MINUTES=2 TIER=0 node tools/browser-tests.mjs live
+              ;;
+            receiver[0-5])
+              CASES="${SUITE#receiver}" node tools/browser-tests.mjs receiver
               ;;
             *)
               node tools/browser-tests.mjs $SUITE

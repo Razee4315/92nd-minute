@@ -11,10 +11,15 @@ if (folder) mkdirSync(folder,{recursive:true})
 const ground = process.env.MATCH_GROUND ?? 'skardu'
 const weather = process.env.MATCH_WEATHER ?? 'sunny'
 const duration = process.env.MINUTES ?? '2'
+const ci = process.env.CI === 'true' || process.env.CI === '1'
+const viewport = ci ? {width:640,height:360} : {width:1366,height:768}
+// Each half needs 30 seconds of live play per match minute. At 2 fps the
+// 15 Hz cap stretches that to 225 seconds. Allow as much again for stops and replays.
+const halfTimeout = Math.max(220_000, Number(duration) * (ci ? 450_000 : 76_000))
 const browser=await chromium.launch({channel:'chrome',args:[...gpu,'--enable-precise-memory-info']})
 const errors = []
 try {
-  const p = await browser.newPage({viewport:{width:1366,height:768}})
+  const p = await browser.newPage({viewport})
   p.setDefaultTimeout(130000)
   p.on('pageerror',e=>{errors.push(e.message); console.error(e.stack?.slice(0,600))})
   p.on('console',m=>{
@@ -96,7 +101,9 @@ try {
           previous.set(r.number,last)
         }
         const dt=s.time-last.t, dist=last.at.distanceTo(r.at)
-        const near=dt>=.006 && dt<=.055 && last.phase===phase && last.frame===data.frames-1
+        // capture uses m.time in seconds. Allow roundoff at stepPicture's 15 Hz
+        // cap, but skip longer frames repaying time held back for a contact.
+        const near=dt>=.006 && dt<=1/15+1e-6 && last.phase===phase && last.frame===data.frames-1
         if(near && phase==='play' && dist>1.25) data.teleports.push({shirt:r.number,at:s.time,state,dist})
         const compare=near && dist<=1.25
         const q=last.quats
@@ -176,7 +183,7 @@ try {
       await p.waitForFunction(()=>fixture().m.half===2 && fixture().m.phase==='play')
       await shot('second-half')
     }
-    await p.waitForFunction(phase=>fixture().summary && fixture().m.phase===phase,half,{timeout:Math.max(220000,Number(duration)*76000)})
+    await p.waitForFunction(phase=>fixture().summary && fixture().m.phase===phase,half,{timeout:halfTimeout})
     await shot(half)
     const r=await check(half)
     assert.equal(r.invalid,0)

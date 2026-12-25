@@ -8,6 +8,8 @@ const browser = await chromium.launch({
 })
 try {
   const p = await browser.newPage({ viewport: { width: 1366, height: 768 }, hasTouch: true })
+  // A 5.2 s goal celebration can take 39 s at 2 fps and 1/15 s per frame.
+  if (process.env.CI) p.setDefaultTimeout(120_000)
   const errors = []
   p.on('pageerror', (e) => {
     errors.push(e.message)
@@ -61,10 +63,11 @@ try {
   assert.equal(await p.evaluate(() => window.getFixture().players.length), 22)
   await snap('kickoff')
   await p.keyboard.press('s')
-  await p.waitForFunction(() => getFixture().stats[0].completed > 0, null, { timeout: 5000 })
+  await p.waitForFunction(() => getFixture().stats[0].completed > 0)
+  const driveStart = await p.evaluate(() => getFixture().time)
   await p.keyboard.down('ArrowRight')
   await p.keyboard.down('w')
-  await p.waitForTimeout(580)
+  await p.waitForFunction(start => getFixture().time >= start + 0.58, driveStart)
   await snap('drive')
   await p.keyboard.up('w')
   await p.keyboard.up('ArrowRight')
@@ -84,20 +87,18 @@ try {
   await p.keyboard.press('Escape')
   await el('resume').waitFor()
   // There is no last play to watch while a dead ball is being set up. Play on for a moment then.
-  for (let i = 0; i < 6 && !(await el('recent').isVisible()); i++) {
+  for (let i = 0; i < 6; i++) {
+    if ((await el('recent').isVisible()) && (await el('recent').isEnabled())) break
     await el('resume').click()
     // A throw-in or free kick of your own waits for you, so take it.
-    for (let k = 0; k < 40; k++) {
-      const { ours, on } = await p.evaluate(() => {
-        const m = getFixture()
-        return { ours: m.phase === 'restart' && m.holder?.team === 0, on: m.phase === 'play' && !m.incident && !m.dead }
-      })
-      if (on) break
-      if (ours) await p.keyboard.press('s', { delay: 160 })
-      await p.waitForTimeout(500)
-    }
+    await p.waitForFunction(() => {
+      const m = getFixture()
+      return m.live && (m.phase === 'play' || (m.phase === 'restart' && m.holder?.team === 0 && !m.pending))
+    })
+    if (await p.evaluate(() => getFixture().phase === 'restart')) await p.keyboard.press('s', { delay: 160 })
     await p.waitForFunction(() => getFixture().phase === 'play' && !getFixture().incident && !getFixture().dead)
-    await p.waitForTimeout(500)
+    const resumed = await p.evaluate(() => getFixture().time)
+    await p.waitForFunction(start => getFixture().time >= start + 0.5, resumed)
     await p.keyboard.press('Escape')
     await el('resume').waitFor()
   }
@@ -144,7 +145,7 @@ try {
   await el('resume').click()
   await p.evaluate(() => getFixture().begin('Throw-in', 0, 72, -34))
   assert.equal(await p.evaluate(() => getFixture().players[5].number), 14)
-  await p.waitForTimeout(240)
+  await p.waitForFunction(() => getFixture().restart === 'Throw-in' && !!getFixture().manualAim)
   await snap('throw')
   await p.keyboard.press('a')
   await p.waitForFunction(() => getFixture().owner === -1)
@@ -153,17 +154,24 @@ try {
   // Pick the far side with the horizontal control. Up now changes height.
   await el('lift').fill('11')
   await el('pace').fill('110')
-  await p.keyboard.down('ArrowLeft')
-  await p.waitForFunction(() => getFixture().manualAim.z < -0.245)
-  await p.keyboard.up('ArrowLeft')
-  const penalty = await p.evaluate(() => getFixture().manualAim)
+  // Each tap nudges aim by 0.3 degrees. Send taps in one browser task so a
+  // slow frame between keydown and keyup cannot add a held-key turn.
+  const penalty = await p.evaluate(() => {
+    const m = getFixture()
+    for (let i = 0; i < 60 && m.manualAim.z > -0.27; i++) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft', key: 'ArrowLeft' }))
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowLeft', key: 'ArrowLeft' }))
+    }
+    return m.manualAim
+  })
+  assert.ok(penalty.z < -0.245, 'penalty aim ' + penalty.z)
   assert.ok(penalty.z > -0.32 && penalty.z < -0.24, 'penalty aim ' + penalty.z)
   assert.equal(penalty.elevation, 11)
   assert.equal(penalty.speed, 110)
   await p.keyboard.down('d')
   await p.waitForFunction(() => getFixture().power > 0.62)
   await p.keyboard.up('d')
-  await p.waitForFunction(() => getFixture().phase === 'goal', null, { timeout: 5000 })
+  await p.waitForFunction(() => getFixture().phase === 'goal')
   await p.waitForTimeout(1140)
   await snap('goal')
   // The card with the scorer never lies on the word, on any screen and with the longest of names.
@@ -198,11 +206,7 @@ try {
   }
   await p.setViewportSize(size)
   console.log('Crowd RMS', volume, 'Goal RMS', await rms())
-  await p.waitForFunction(
-    () => document.querySelector('#highlight small').textContent === 'Instant replay',
-    null,
-    { timeout: 9000 },
-  )
+  await p.waitForFunction(() => document.querySelector('#highlight small').textContent === 'Instant replay')
   await snap('replay')
   await el('skip').click()
   // The painted boards cross on the way out of a replay, and the kick-off is behind them.

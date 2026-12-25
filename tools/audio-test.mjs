@@ -16,6 +16,10 @@ p.on('pageerror',e=>{console.error(e.stack);failures.push(e.message)})
 p.on('response',r=>{if(r.status()>=400) failures.push(r.status()+' '+r.url())})
 const el = id=>p.locator('#'+id)
 const wait = ms=>p.waitForTimeout(ms)
+// Web Audio runs in real time. Ball travel and celebrations advance by at
+// most 1/15 s per rendered frame, so budget their waits separately on CI.
+const gameWait = (predicate, timeout) =>
+  p.waitForFunction(predicate, null, { timeout: process.env.CI ? 90_000 : timeout })
 const key = name=>p.keyboard.press(name)
 const frames = [], report = {}
 let rate
@@ -99,7 +103,7 @@ try {
   await el('next').click()
   await el('start').click()
   await el('skip').waitFor()
-  await p.waitForFunction(()=>phrases.length>0,null,{timeout:10000})
+  await gameWait(()=>phrases.length>0,10000)
   await wait(1320)
   const entry=await monitor('entrance')
   assert(entry.beds.entrance>.1 && entry.musicDuck<.6)
@@ -109,7 +113,7 @@ try {
   await wait(800)
   await monitor('lineup')
   await key('s')
-  await p.waitForFunction(()=>game().m.stats[0].completed>0,null,{timeout:4000})
+  await gameWait(()=>game().m.stats[0].completed>0,4000)
   await wait(1930)
   const play=await monitor('pass')
   assert(play.beds.stands>0)
@@ -135,9 +139,9 @@ try {
     man.pos.set(36.4,0,0)
     m.ball.p.set(39.45,.11,0)
   })
-  await wait(490)
+  await p.waitForFunction(()=>game().m.time-startedCase>=.49)
   await p.evaluate(()=>{const {m}=game();m.kick('pass',m.holder.face,.64,false,9)})
-  await p.waitForFunction(()=>game().m.owner===9,null,{timeout:4000})
+  await gameWait(()=>game().m.owner===9,4000)
   await wait(1990)
   await monitor('short')
   // A normal user penalty and its automatic goal/replay. Confirm levels
@@ -146,17 +150,25 @@ try {
   await p.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Penalty'))
   await el('lift').fill('11')
   await el('pace').fill('110')
-  await p.keyboard.down('ArrowLeft')
-  await p.waitForFunction(()=>game().m.manualAim.z < -.245)
-  await p.keyboard.up('ArrowLeft')
+  // Each tap nudges aim by 0.3 degrees. Send taps in one browser task so a
+  // slow frame between keydown and keyup cannot add a held-key turn.
+  const penalty = await p.evaluate(() => {
+    const m = game().m
+    for (let i = 0; i < 60 && m.manualAim.z > -0.27; i++) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft', key: 'ArrowLeft' }))
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowLeft', key: 'ArrowLeft' }))
+    }
+    return m.manualAim
+  })
+  assert.ok(penalty.z < -0.245, 'penalty aim ' + penalty.z)
   await p.keyboard.down('d')
   await p.waitForFunction(()=>game().m.power>.62)
   await p.keyboard.up('d')
-  await p.waitForFunction(()=>game().m.phase==='goal',null,{timeout:8500})
+  await gameWait(()=>game().m.phase==='goal',8500)
   await wait(750)
   const goal=await monitor('goal')
   assert(goal.duck<.75 && goal.rms>.012)
-  await p.waitForFunction(()=>game().review>=0&&!game().wiping,null,{timeout:13000})
+  await gameWait(()=>game().review>=0&&!game().wiping,13000)
   await wait(1760)
   await monitor('review')
   if(await el('skip').isVisible())await el('skip').click()
@@ -173,13 +185,13 @@ try {
     m.pending.curve=0
     m.pending.knuckle=0
   })
-  await p.waitForFunction(()=>taps.some(t=>t.clip==='end-gasp'),null,{timeout:3500})
+  await gameWait(()=>taps.some(t=>t.clip==='end-gasp'),3500)
   await wait(380)
   await monitor('miss')
   await key('r')
   await el('transport').waitFor()
   await key('k')
-  await p.waitForFunction(()=>phrases.some(v=>v.words.startsWith('Head over the ball')),null,{timeout:8000})
+  await gameWait(()=>phrases.some(v=>v.words.startsWith('Head over the ball')),8000)
   await wait(700)
   const review=await monitor('inspecting')
   assert(review.caption.includes('keep it down'))
@@ -202,7 +214,7 @@ try {
     m.pending.velocity.set(22,1.6,0)
     m.pending.curve=m.pending.knuckle=0
   })
-  await p.waitForFunction(()=>taps.some(t=>t.clip==='palm'&&t.mode==='match'),null,{timeout:4800})
+  await gameWait(()=>taps.some(t=>t.clip==='palm'&&t.mode==='match'),4800)
   await wait(940)
   const save=await monitor('save')
   assert.equal(await p.evaluate(()=>phrases.length),count)
