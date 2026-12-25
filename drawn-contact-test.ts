@@ -276,7 +276,7 @@ for (const who of [6, 9]) for (const away of [2.6, 3.2]) for (const aside of [-0
   // On the way up something of him is always on the turf under his weight, and he comes up over a knee and not out of a squat.
   const size = playerHeight(p.number) / 1.821
   const joints = ['Pelvis', 'L_Calf', 'R_Calf', 'L_Foot', 'R_Foot', 'L_Toe0', 'R_Toe0']
-  let up = 0, last = joints.map((n) => body.at(n).sub(p.pos)), stood = p.pos.clone(), boots = 9, shins = 9, slip = 0, fastest = 0
+  let up = 0, last = joints.map((n) => body.at(n).sub(p.pos)), stood = p.pos.clone(), boots = 9, shins = 9, slip = 0, fastest = 0, which = ''
   for (let k = 0; k < 40 && up < 0.8 * size; k++) {
     m.tick(h, neutral)
     body.step(pose(m, p))
@@ -289,7 +289,10 @@ for (const who of [6, 9]) for (const away of [2.6, 3.2]) for (const aside of [-0
       const moved = p.pos.clone().sub(stood)
       joints.forEach((n, i) => {
         const by = body.at(n).sub(p.pos).sub(last[i])
-        fastest = Math.max(fastest, by.length() / h)
+        if (by.length() / h > fastest) {
+          fastest = by.length() / h
+          which = `${n}, ${k} steps after the ball`
+        }
         // He comes up off both boots, and neither of them slides from under him.
         if (i > 4 && up > 0.52 * size && up < 0.7 * size) slip = Math.max(slip, by.add(moved).setY(0).length() / h)
       })
@@ -309,7 +312,7 @@ for (const who of [6, 9]) for (const away of [2.6, 3.2]) for (const aside of [-0
   assert.ok(boots > 0.09, `Getting up one boot goes through the other: ${cm(boots)} cm apart, ${away} m away and ${aside} aside`)
   assert.ok(shins > 0.12, `Getting up one shin goes through the other: ${cm(shins)} cm apart`)
   assert.ok(slip < 0.3, `A boot he comes up on slides at ${slip.toFixed(1)} m/s`)
-  assert.ok(fastest < 10, `Getting up a leg jumps at ${fastest.toFixed(1)} m/s`)
+  assert.ok(fastest < 10, `Getting up a leg jumps at ${fastest.toFixed(1)} m/s: ${which}, ${away} m away and ${aside} aside`)
   assert.ok(up >= 0.8 * size, `Two thirds of a second after the slide his hips are at ${cm(up)} cm`)
 }
 // --- Thrown out by the goalkeeper: it leaves his hand where the hand is. ---
