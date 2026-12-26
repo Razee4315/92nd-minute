@@ -32,6 +32,7 @@ suites.carry = 'tools/carry-test.mjs'
 suites.receiver = 'tools/receiver-test.mjs'
 suites.clubs = 'tools/clubs-test.mjs'
 suites.movement = 'tools/movement-test.mjs'
+suites.footage = 'tools/action-strips.mjs'
 suites.covers = 'tools/lookbook.mjs'
 suites.contacts = suites.scrimmage = 'tools/lookbook.mjs'
 const server = await createServer({
@@ -45,7 +46,9 @@ try {
   for (const suite of selected) {
     if (!Object.hasOwn(suites, suite)) throw new Error(`Unknown suite ${suite}`)
     console.log('Running', suite)
-    const args = suites[suite] === 'tools/lookbook.mjs' ? [process.env.REVIEW_DIR ?? '.capture/' + suite, suite] : []
+    const dir = process.env.REVIEW_DIR ?? '.capture/' + suite
+    const args = suite === 'footage' ? [dir, process.env.ACTIONS ?? 'pass,shot,chip']
+      : suites[suite] === 'tools/lookbook.mjs' ? [dir, suite] : []
     const child = spawn(process.execPath, [suites[suite], ...args], {
       stdio: 'inherit', env: {...process.env, MATCH_URL: url},
     })
