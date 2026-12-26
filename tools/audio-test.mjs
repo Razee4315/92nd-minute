@@ -49,9 +49,9 @@ function wave() {
 }
 
 try {
-  await p.exposeFunction('takeStereo',(bytes,sampleRate)=>{
+  await p.exposeFunction('takeStereo',(bytes,sampleRate,position)=>{
     rate=sampleRate
-    frames.push(Buffer.from(bytes,'base64'))
+    frames[position]=Buffer.from(bytes,'base64')
   })
   await p.addInitScript(() => {
     localStorage.setItem('92.quality','1')
@@ -59,6 +59,7 @@ try {
     window.taps=[]
     window.levels=[]
     window.phrases=[]
+    window.captureWrites=[]
     // Capture only this game's master signal, in its own render thread.
     // ScriptProcessor used to deliver duplicate blocks when a frame stalled.
     window.tap=(master,music,musicOut,speech)=>{
@@ -76,7 +77,7 @@ try {
           if(next!=null && start!==next)captureErrors.push('Expected sample '+next+', received '+start)
           next=start+pcm.length/2
           levels.push([start/ctx.sampleRate,rms,peak,before,voice,ratio])
-          void takeStereo(btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))),ctx.sampleRate)
+          captureWrites.push(takeStereo(btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))),ctx.sampleRate,levels.length-1))
         }
         master.connect(reader)
         music.connect(reader,0,1)
@@ -242,12 +243,19 @@ try {
     assert(clips.includes(k),'Not heard in live match: '+k)
   assert(clips.some(c=>c.startsWith('call-')))
   assert(phrased(await p.evaluate(()=>phrases),'Saqlain'))
+  await p.evaluate(async()=>{
+    captureNode.port.onmessage=null
+    await Promise.all(captureWrites)
+  })
   const integrity=await p.evaluate(()=>({
     errors:captureErrors,blocks:levels.length,peak:Math.max(...levels.map(v=>v[2])),
+    first:levels[0][0],last:levels.at(-1)[0],
     duplicates:levels.filter((v,i)=>v[2]>.0001 && v[1]===levels[i-2]?.[1] && v[2]===levels[i-2]?.[2]).length,
   }))
   console.log('Stereo capture integrity',JSON.stringify(integrity))
   assert.deepEqual(integrity.errors,[])
+  assert.equal(frames.filter(f=>f?.length===16384).length,integrity.blocks,'incomplete stereo transfer')
+  assert.ok(Math.abs((integrity.last-integrity.first)*rate-(integrity.blocks-1)*4096)<1,'lost samples on audio clock')
   assert.ok(integrity.blocks>60 && integrity.peak>0 && integrity.peak<1)
   assert.equal(integrity.duplicates,0,'repeated stereo buffers')
   assert.deepEqual(failures,[])

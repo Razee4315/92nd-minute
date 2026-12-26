@@ -6,10 +6,19 @@ class StereoReader extends AudioWorkletProcessor {
     this.samples=new Int16Array(8192)
     this.used=this.square=this.peak=0
     this.start=0
+    this.audible=false
     this.before=this.after=this.voice=0
   }
   process(inputs,outputs){
     const [left,right=left]=inputs[0]
+    // The browser can run one disconnected, silent quantum while the
+    // worklet graph is starting. Arm on the first non-silent quantum,
+    // preserving it whole. Subsequent silences (including mute) are part
+    // of the recording and the timeline stays continuous through them.
+    if(!this.audible){
+      if(!left?.some(Boolean) && !right?.some(Boolean))return true
+      this.audible=true
+    }
     for(let i=0;i<outputs[0][0].length;i++){
       if(!this.used)this.start=currentFrame+i
       const l=left?.[i]??0, r=right?.[i]??0
