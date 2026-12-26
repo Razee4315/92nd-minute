@@ -59,25 +59,29 @@ try {
     window.taps=[]
     window.levels=[]
     window.phrases=[]
+    // Capture only this game's master signal, in its own render thread.
+    // ScriptProcessor used to deliver duplicate blocks when a frame stalled.
     window.tap=master=>{
       const ctx=master.context
-      const reader=ctx.createScriptProcessor(4096,2,2)
-      reader.onaudioprocess=event=>{
-        const l=event.inputBuffer.getChannelData(0),r=event.inputBuffer.getChannelData(1)
-        const y=new Int16Array(l.length*2)
-        let square=0,pk=0
-        for(let i=0;i<l.length;i++) {
-          const a=l[i],b=r[i]
-          y[2*i]=Math.round(a*32767)
-          y[2*i+1]=Math.round(b*32767)
-          square+=a*a+b*b
-          pk=Math.max(pk,Math.abs(a),Math.abs(b))
+      window.capture=(async()=>{
+        await ctx.audioWorklet.addModule('/tools/mix-tap.mjs')
+        const reader=new AudioWorkletNode(ctx,'m92-stereo-reader',{
+          numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],
+          channelCount:2,channelCountMode:'explicit'
+        })
+        window.captureErrors=[]
+        reader.onprocessorerror=()=>captureErrors.push('Capture processor failed')
+        let next
+        reader.port.onmessage=({data:{pcm,start,rms,peak}})=>{
+          if(next!=null && start!==next)captureErrors.push('Expected sample '+next+', received '+start)
+          next=start+pcm.length/2
+          levels.push([start/ctx.sampleRate,rms,peak])
+          void takeStereo(btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))),ctx.sampleRate)
         }
-        levels.push([ctx.currentTime,Math.sqrt(square/y.length),pk])
-        void takeStereo(btoa(String.fromCharCode(...new Uint8Array(y.buffer))),ctx.sampleRate)
-      }
-      master.connect(reader)
-      reader.connect(ctx.destination) // reader's output buffer remains silent
+        master.connect(reader)
+        reader.connect(ctx.destination)
+        window.captureNode=reader
+      })()
     }
   })
   await p.route('**/src/gameAudio.ts*',async route=>{
@@ -97,6 +101,8 @@ try {
   await p.goto(process.env.MATCH_URL??'http://127.0.0.1:4339/',{waitUntil:'domcontentloaded'})
   await el('playMatch').click()
   await p.waitForFunction(()=>taps.some(t=>t.clip==='menu'))
+  await p.evaluate(()=>window.capture)
+  await p.waitForFunction(()=>levels.length>=2)
   await wait(1450)
   const menu=await monitor('menu')
   assert(menu.rms>.005)
@@ -224,6 +230,14 @@ try {
     assert(clips.includes(k),'Not heard in live match: '+k)
   assert(clips.some(c=>c.startsWith('call-')))
   assert(phrased(await p.evaluate(()=>phrases),'Saqlain'))
+  const integrity=await p.evaluate(()=>({
+    errors:captureErrors,blocks:levels.length,peak:Math.max(...levels.map(v=>v[2])),
+    duplicates:levels.filter((v,i)=>v[2]>.0001 && v[1]===levels[i-2]?.[1] && v[2]===levels[i-2]?.[2]).length,
+  }))
+  console.log('Stereo capture integrity',JSON.stringify(integrity))
+  assert.deepEqual(integrity.errors,[])
+  assert.ok(integrity.blocks>60 && integrity.peak>0 && integrity.peak<1)
+  assert.equal(integrity.duplicates,0,'repeated stereo buffers')
   assert.deepEqual(failures,[])
   console.log('Music, pitch calls, control, muting, cheers, goal, replay, near miss, analysis and save passed.')
 } catch(error) {
