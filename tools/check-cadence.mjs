@@ -32,14 +32,24 @@ if (files.includes('contacts.json')) {
   }
 } else {
   const reports=files.filter(name=>/^play-.*\.json$/.test(name)).map(read)
-  assert.equal(reports.length,8)
-  assert.equal(new Set(reports.map(r=>r.seed)).size,8)
+  const expected = Number(process.argv[3] ?? 8)
+  assert.ok(Number.isInteger(expected) && expected > 0)
+  assert.equal(reports.length,expected)
+  assert.equal(new Set(reports.map(r=>r.seed)).size,expected)
   for(const report of reports){
     assert.ok(report.frames>1000 && report.touches.length>10)
-    for(const touch of report.touches)
+    assert.ok(Number.isInteger(report.chestRecovery.frames))
+    for(const miss of report.chestRecovery.overlaps)
+      problems.push([report.seed,'after chest reception',miss.n,miss.at,miss.part,miss.mm])
+    for(const touch of report.touches) {
       measure(touch.mm,touch.peak,[report.seed,touch.name,touch.at,touch.n,touch.part].join('/'))
+      if(['Catch','Save','Throw','Keeper claim'].includes(touch.name) &&
+          !touch.gloves?.some(mm=>Number.isFinite(mm) && Math.abs(mm)<=15))
+        problems.push([report.seed,'glove distance',touch.name,touch.at,touch.gloves])
+    }
     for(const jump of report.jumps)problems.push([report.seed,jump.at,jump.joint,jump.peak])
   }
-  console.log(reports.length,'matches',reports.reduce((s,r)=>s+r.touches.length,0),'contacts checked')
+  console.log(reports.length,'matches',reports.reduce((s,r)=>s+r.touches.length,0),'contacts checked',
+    reports.reduce((s,r)=>s+r.chestRecovery.frames,0),'chest recovery frames')
 }
 assert.deepEqual(problems,[])

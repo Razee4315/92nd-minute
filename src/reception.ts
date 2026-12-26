@@ -23,6 +23,8 @@ export function anticipate(ball: V, at: V, previous: V, from: V, dt: number, est
     const inside = part === 'thigh' && c <= 0 && t < .24 && ball.y >= .55 && ball.y < 1.2
     if (inside || Math.abs(lead - t) < 0.12 || (lead < .09 && t < .35 && part === 'foot' && ball.y < .56)) t = lead
   }
+  // A high pass already inside reach can be moving sideways past this hip.
+  if (part === 'thigh' && t < .15 && ball.y > 1 && ball.y < 1.2 && x*x + z*z < (.42 * scale) ** 2) t = 0
   const vy = ball.y > R + 0.005 ? (ball.y - previous.y) / dt - 4.905 * dt : 0
   // Let a low outside touch finish on the thigh before folding the
   // knee for a hypothetical foot trap below the interception height.
@@ -93,7 +95,7 @@ const velocity = new V(), rotation = new V()
 const supporting = new V(), pole = new V()
 const orientation = new Quaternion(), inverse = new Quaternion()
 let closestFace = 0
-function probe(body: Body, patch: Patch, ball: V) {
+function probe(body: Body, patch: Patch, ball: V, signed = false) {
   const { vertices, triangles, world } = patch
   for (let i = 0; i < vertices.length; i++) {
     const p = world[i].setScalar(0)
@@ -114,6 +116,15 @@ function probe(body: Body, patch: Patch, ball: V) {
     }
   }
   normal.subVectors(ball, hit).normalize()
+  // For an embedded ball, the nearest point points inward. Use the outside
+  // of the triangle to guide the receiving knee back out of the sphere.
+  if (signed && best < R * R) {
+    tri.set(world[triangles[closestFace]], world[triangles[closestFace + 1]], world[triangles[closestFace + 2]])
+    if (tri.getNormal(tmp).dot(normal) < -.5) {
+      normal.negate()
+      return -Math.sqrt(best) - (R + .001)
+    }
+  }
   return Math.sqrt(best) - (R + 0.001)
 }
 
@@ -361,6 +372,18 @@ export function cushionChest(body: Body, surface: ReceivingSurface, ball: V, for
     body.moved()
     if (weight < 0.98) break
   }
+  // A high pass over a shoulder may still be out to one side.
+  // Lean into the last few centimetres along the kit normal.
+  if (weight > .6 && ball.y - body.at.y > 1.32) {
+    const gap = probe(body, surface.chest, ball)
+    if (gap > .003 && Number.isFinite(gap)) {
+      rotation.copy(normal).applyQuaternion(inverse.copy(body.turnQ).conjugate())
+      const nearSleeve = Math.min(probe(body, surface.sleeve[0], ball), probe(body, surface.sleeve[1], ball))
+      if (nearSleeve <= .001) return
+      body.hips.addScaledVector(rotation, Math.min(.055, gap, nearSleeve) * weight / body.scale)
+      body.moved()
+    }
+  }
 }
 
 /** Lift the knee about the hip until the top of the thigh reaches the
@@ -370,7 +393,7 @@ export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, b
   rotation.copy(axis).normalize()
   let used = 0
   for (let i = 0; i < 4; i++) {
-    const gap = probe(body, surface.thigh[j], ball) - clearance
+    const gap = probe(body, surface.thigh[j], ball, receiving) - clearance
     if (Math.abs(gap) < 0.0005 || !Number.isFinite(gap)) break
     // Prefer sagittal flexion. Near the outside of a knee the normal
     // can be perpendicular to that arc. Open the hip a little there.
@@ -398,11 +421,11 @@ export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, b
 /** On a cross-body trap the trailing arm can sweep through the falling
  * ball. Open the shoulder just enough to keep the sleeve clear. Rotate
  * the entire chain so the elbow bend and palm shape stay intact. */
-export function clearSleeve(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number, onThigh = false) {
+export function clearSleeve(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number, onThigh = false, departing = false) {
   const upper = arm[j] + 1
   if (body.pos(upper + 1).distanceToSquared(ball) > .55 ** 2) return
-  let budget = .32 * weight
-  if (onThigh) {
+  let budget = (departing ? .46 : .32) * weight
+  if (onThigh || departing) {
     // Keep a little daylight between the hand and the ball as the
     // opposite leg swings through. Folded fingers stay inside this
     // short capsule running from the wrist to the middle fingertip.

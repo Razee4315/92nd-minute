@@ -310,6 +310,7 @@ jobs:
               ;;
             scrimmage)
               SEEDS=100,2.832091651203093,94,101,102,93,92,103,5.705337699112199 HZ=60 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence 9
               ;;
             slow|cinema|variable)
               case "$SUITE" in
@@ -322,9 +323,11 @@ jobs:
               ;;
             crowded)
               SEEDS=104,105,106,107,108,109 HZ=60 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence 6
               ;;
             refresh)
               SEEDS=101,110,111,112,113,114 HZ=30 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence 6
               ;;
             venue)
               VIEWS=stand,far,away,gate,overview,play,corner,goal,turf,end,boards,store,shopNight node tools/browser-tests.mjs venue

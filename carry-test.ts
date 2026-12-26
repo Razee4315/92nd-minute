@@ -46,6 +46,54 @@ console.log(runs, 'controlled carries,', matched,'of',touches,'settled touches o
 assert.ok(matched > .94*touches)
 assert.ok(worst < .94, 'A push from beyond a running step')
 
+{
+  // The runner may be braking hard enough for the next footfall to
+  // lie behind the chest. Match the height and pace of a head-on trap,
+  // then check the actual trajectory as he brakes, turns or accelerates.
+  let traps = 0, closest = Infinity, farthest = 0
+  for (const hz of [15, 24, 30, 60, 90]) for (const sign of [-1, 1])
+    for (const pace of [2.3, 5.32, 7.8]) for (const turn of [-1, 0, 1]) {
+      const m = new Match()
+      m.time = 2
+      m.phase = 'play'
+      m.owner = m.control = m.lastTouch = 9
+      const p = m.players[9]
+      for (const q of m.players) {
+        q.pos.set(q.team ? 100 : 4, 0, 31)
+        if (q.team) q.stun = 20
+      }
+      p.pos.set(44, 0, 0)
+      p.vel.set(sign * pace, 0, 0)
+      p.face.set(sign, 0, 0)
+      p.claim = 'chest'
+      p.claimAt = m.time
+      p.trapHeight = 1.42
+      p.trap = 1
+      m.ball.p.set(p.pos.x + sign * .258, p.trapHeight, 0)
+      m.ball.v.set(-sign * .7, .8, .2)
+      for (let i = 0; i < .25 * hz; i++) {
+        const old = m.ball.p.clone()
+        const vy = m.ball.v.y
+        m.tick(1/hz, { ...neutral, x: sign * turn, z: turn ? 0 : 1, sprint: true })
+        const r = Math.hypot(m.ball.p.x - p.pos.x, m.ball.p.z - p.pos.z)
+        closest = Math.min(closest, r)
+        farthest = Math.max(farthest, r)
+        assert.equal(m.owner, p.i)
+        assert.ok(Number.isFinite(r) && r >= .256, 'The falling ball went through the shirt')
+        assert.ok(Math.abs(m.ball.v.y - (vy - 9.81/hz)) < .00001, 'Restitution changed gravity')
+        assert.ok(old.distanceTo(m.ball.p) < 11/hz, 'Unphysical step after a high control')
+      }
+      if (turn === 1) {
+        for (let i = 0; i < 2 * hz; i++) {
+          m.tick(1/hz, { ...neutral, x: sign, sprint: true })
+          assert.equal(m.owner, p.i, 'Lost a high pass while sprinting into space')
+        }
+      }
+      traps++
+    }
+  console.log(traps, 'chest rebounds, horizontal distances', closest.toFixed(3), 'to', farthest.toFixed(3), 'm')
+}
+
 // Vary height, heading and frame rate. Each curve ends on the release
 // point and still has pace at release, ready for the physical flight.
 let deliveries = 0
