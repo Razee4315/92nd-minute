@@ -56,7 +56,8 @@ try {
     const {surfaceProbe}=await import('/tools/surface-probe.mjs')
     const {m}=fixture()
     m.auto=true
-    const data=window.results={version:1,variation:m.variation,events:[],players:{},steps:[],leaders:{},frames:0,screen:0,out:0,
+    const data=window.results={version:2,variation:m.variation,events:[],players:{},steps:[],leaders:{},frames:0,screen:0,out:0,
+      roster:{},missing:0,hiddenInView:0,inView:0,duplicateOrMissingShirts:0,
       visible:0,pairs:0,invalid:0,skeletons:0,skirts:0,over60:0,over90:0,teleports:[],phaseCounts:{},memory:[],bones:0}
     const probes=new Map(), previous=new Map()
     const place=camera.position.clone()
@@ -86,12 +87,29 @@ try {
         if(Math.max(Math.abs(pt.x),Math.abs(pt.y))>1 || Math.abs(pt.z)>1)data.out++
       }
       if(!Number.isFinite(s.time+s.ball.x+s.ball.y+s.ball.z+s.velocity.length()+s.spin.length())) data.invalid++
+      // A keeper can spend an entire half outside the camera frustum.
+      // Check every shirt and skeleton whether drawn or not. A player in
+      // view must also be visible, independently of ball position.
+      if(s.runners.length!==22 || new Set(s.runners.map(r=>r.number)).size!==22)data.duplicateOrMissingShirts++
       for(const r of s.runners) {
         const a=byNumber.get(r.number)
-        if(!a?.group.visible)continue
+        if(!a){data.missing++;continue}
         const {bones}=a.pose
-        data.visible++
         if(bones.length!==81)data.skeletons++
+        if(!Number.isFinite(r.at.x+r.at.y+r.at.z+r.heading))data.invalid++
+        const track=data.roster[r.number]??={frames:0,inView:0,drawn:0}
+        track.frames++
+        if(!r.sentOff){
+          const pt=place.set(r.at.x,1,r.at.z).project(camera)
+          if(Math.max(Math.abs(pt.x),Math.abs(pt.y),Math.abs(pt.z))<=1){
+            track.inView++
+            data.inView++
+            if(!a.group.visible)data.hiddenInView++
+          }
+        }
+        if(!a.group.visible)continue
+        data.visible++
+        track.drawn++
         const state=pose(r,s)
         const player=data.players[r.number]??={frames:0,here:{},head:a.headId(),worst:0}
         player.frames++;player.here[state]=(player.here[state]??0)+1
@@ -210,7 +228,12 @@ try {
     assert.equal(r.invalid,0)
     assert.equal(r.skeletons,0)
     assert.equal(r.contextLost,false)
-    assert.ok(r.pairs>2000 && Object.keys(r.players).length>=22)
+    console.log('Squad loaded, drawn, in frame, hidden in frame',Object.keys(r.roster).length,Object.keys(r.players).length,r.inView,r.hiddenInView)
+    assert.equal(r.missing,0)
+    assert.equal(r.duplicateOrMissingShirts,0)
+    assert.equal(r.hiddenInView,0)
+    assert.ok(r.pairs>2000 && r.inView>2000 && Object.keys(r.roster).length>=22)
+    assert.equal(Object.values(r.roster).reduce((n,t)=>n+t.frames,0),22*r.frames)
     assert.ok(r.events.length>2)
     assert.equal(r.teleports.length,0)
   }
