@@ -741,7 +741,12 @@ export function animateLive(
       Math.abs(headerTime) > .5 && live.watch && live.watch.y >= .55 && live.watch.y < 1.2 &&
       s.seenAge < .1 && s.seenVel.y < 0) {
     const x = live.watch.x - live.at.x, z = live.watch.z - live.at.z
-    if (x*x + z*z < (.44 * scale) ** 2 && x * Math.sin(rawHeading) + z * Math.cos(rawHeading) > -.1) {
+    // Start the brace beside a hip while the ball is still dropping.
+    // A fast new pass across the body needs a fresh choice of leg.
+    const side = x * Math.cos(rawHeading) - z * Math.sin(rawHeading)
+    const arriving = Math.abs(side) > .115 * scale && live.watch.y - s.seen.y < -.4 * dt
+    if ((arriving || s.claim === 'thigh') && x*x + z*z < (.44 * scale) ** 2 &&
+        x * Math.sin(rawHeading) + z * Math.cos(rawHeading) > -.1) {
       droppingNear = true
       // Do not pin the knee to an opponent's ball. Close the last
       // few centimetres only when it comes underneath the player.
@@ -3147,6 +3152,10 @@ export function animateLive(
     const outside = smooth((Math.abs(s.saveAt.dot(left)) - .75) / .1)
     const behind = Math.min(0, s.saveAt.dot(dir)) * outside * s.saveNear
     const forwardReach = cap(.14 * scale + 2.12 * behind, -.43 * scale, .14 * scale)
+    // Keep the arm pointing into the dive as a shot passes the shoulder.
+    // Crossing that line must not make the keeper reverse in midair.
+    const insideDive = s.saveNear * (1 - outside) * smooth((.2 - s.saveAt.dot(dir)) / .2) * smooth((atBall.y / scale - .45) / .2)
+    reaching2.addScaledVector(left, diveSign * Math.max(0, .18 * scale - diveSign * reaching2.dot(left)) * insideDive)
     reaching2.addScaledVector(dir, forwardReach - reaching2.dot(dir)).normalize().lerp(aux, 0.1).normalize()
     aux.copy(atBall).addScaledVector(reaching2, -(mix(0.95, 0.985, smooth((atBall.y / scale - 0.4) / 0.3)) * (body.upper + body.fore) + 0.06) * scale).sub(shoulder).multiplyScalar(stretching)
     const sideways = cap(aux.dot(left), -0.45, 0.45), high = Math.max(cap(aux.y, -0.35, 0.25), Math.min(0, 0.4 * scale - body.pos(Pelvis).y)), along2 = cap(aux.dot(dir), -0.15, 0.32)
@@ -3844,7 +3853,8 @@ export function animateLive(
       }
     }
     if (dived > 0.001) {
-      const w = stretching
+      // A wide cross can reach the hands as the body starts to land.
+      const w = Math.max(stretching, toGloves * s.saveNear * smooth((Math.abs(s.saveAt.dot(left)) - .75) / .1))
       if (w > 0.002) {
         // The gloves lie side by side behind the ball: the lower arm below it, the upper one on top.
         across2.crossVectors(dir, reaching2).multiplyScalar(diveSign).normalize()
@@ -4056,7 +4066,10 @@ export function animateLive(
   // Wrists stay inside what a wrist can do, except for a palm that lies on the grass.
   for (let j = 0; j < 2; j++) if (flat[j] < 0.2) body.wrist(j)
   const pinned = touchingTurf(fall, slideTime)
-  inertia.apply(body, 6, 14, dt, throwWeight > 0.6 || filming > 0.5 ? 60 : pinned ? 36 : dived > 0.5 ? 30 : 17, pinned ? 0.02 : 0.07)
+  // On slide entry the arms still carry the last stride. Let the supporting
+  // elbow open progressively as the palm reaches the grass.
+  const braceRate = sliding ? mix(24, 36, smooth(slideAge / .15)) : 36
+  inertia.apply(body, 6, 14, dt, throwWeight > 0.6 || filming > 0.5 ? 60 : pinned ? braceRate : dived > 0.5 ? 30 : 17, pinned ? 0.02 : 0.07)
   // Whatever was asked of them, hands meet the turf and stop there.
   if (!pinned || act.body > 0.001 || (slideTime > 0 && act.has('tackle_slide'))) for (let j = 0; j < 2; j++) {
     const upper = arm[j] + 1

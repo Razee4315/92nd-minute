@@ -79,7 +79,7 @@ try {
       const t=history.at(-1)?.clock
       if(t!=null && (a.clock<t || a.clock-t>.25))history.length=0
       if(t===a.clock)history.pop()
-      history.push({...a,at:a.at.clone(),watch:a.watch.clone(),rival:a.rival?.clone(),
+      history.push({...a,at:a.at.clone(),vel:a.vel?.clone(),watch:a.watch.clone(),rival:a.rival?.clone(),
         ballTarget:a.ballTarget?.clone(),velocity:s.velocity.clone(),carried:!a.velocity,
         face:a.at.clone().set(Math.sin(a.heading),0,Math.cos(a.heading)),
         goalkeeping:a.goalkeeping&&{...a.goalkeeping},strikePlan:a.strikePlan&&{...a.strikePlan}})

@@ -57,7 +57,7 @@ export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
       const track=prev??{at:v(),values:bones.map(b=>b.quaternion.clone()),row:[],tape:[]}
       if(capture){
         if(!nearby)track.tape.length=0
-        const frame={...pose,at:pose.at.clone(),watch:s.ball.clone(),velocity:s.velocity.clone(),carried:s.owner>=0,
+        const frame={...pose,at:pose.at.clone(),vel:pose.vel.clone(),watch:s.ball.clone(),velocity:s.velocity.clone(),carried:s.owner>=0,
           face:p.face.clone(),rival:pose.rival?.clone(),ballTarget:pose.ballTarget?.clone()}
         track.tape.push(frame)
         if(track.tape.length>Math.ceil(hz*1.2))track.tape.shift()

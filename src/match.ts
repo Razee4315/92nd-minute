@@ -4933,7 +4933,25 @@ export class Match {
     const spread = gap(b.p, p.pos)
 
     if (b.p.y > 0.5) {
-      // Off his chest or his thigh, still dropping. Nothing touches it before the boot does.
+      // The intended first touch aims for the next footfall. If the
+      // receiver was sprinting and is now braking, that point can be
+      // behind his moving chest. Resolve the closing normal speed at
+      // the shirt, leaving the sideways component and gravity alone.
+      // Use the start of the tick for both centres. The runner has
+      // already advanced and could overtake a slow ball in one step.
+      if (p.claim === 'chest' && p.trapHeight > 1 && this.time - p.claimAt < .48 && h > 0) {
+        const x = b.p.x - p.pos.x + p.vel.x * h, z = b.p.z - p.pos.z + p.vel.z * h
+        const r = Math.hypot(x, z)
+        const radius = .46 * sizeOf(p)
+        const nx = r > .01 ? x / r : p.face.x, nz = r > .01 ? z / r : p.face.z
+        const separating = (b.v.x - p.vel.x) * nx + (b.v.z - p.vel.z) * nz
+        const yieldSpeed = Math.min(1.55, (radius - r) / h)
+        if (separating < yieldSpeed) {
+          const impulse = yieldSpeed - separating
+          b.v.x += impulse * nx
+          b.v.z += impulse * nz
+        }
+      }
     } else if (speed < 0.7 && want < 0.6) {
       // Standing on it: the sole draws the ball in beside the boot and it stops there.
       const pull = 1 - Math.exp(-h * 9)
