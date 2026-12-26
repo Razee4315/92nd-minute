@@ -10,7 +10,8 @@ export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
   const {smooth}=await load('play')
   const rates=cadence??[hz]
   if(!rates.length||rates.some(r=>!Number.isFinite(r)||r<15||r>144))throw Error('Invalid frame rate')
-  const stats={seed,hz,cadence,spacing,frames:0,samples:0,touches:[],jumps:[],peaks:{}}
+  const stats={seed,hz,cadence,spacing,frames:0,samples:0,touches:[],jumps:[],peaks:{},
+    chestRecovery:{frames:0,overlaps:[]}}
   const m=new Match(2,1,'4-3-3',true,false,seed)
   m.scenes=true
   m.surface=seed%2===0?'soil':'grass'
@@ -88,17 +89,28 @@ export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
       track.row.push([...motion,r.claim,s.owner===i,joint,...(arms?[r.saveContact,r.recovery,r.diveDue,r.diveFull,...arms]:[])])
       if(track.row.length>7)track.row.shift()
       history.set(n,track)
+      // A good first frame can still lead to a face clipping the ball
+      // as the player accelerates. Keep these frames out of touch counts.
+      if(capture && !hit && i===s.owner && r.claim==='chest' && r.claiming>.001 && r.claiming<.26 && r.kicking>.25){
+        if(!probes.has(n))probes.set(n,surfaceProbe(actor,n,scene))
+        const skin=probes.get(n)(s.ball,p.face,r.at)
+        const check=stats.chestRecovery
+        check.frames++
+        if(skin.gap<-.015)check.overlaps.push({at:round(s.time),i,n,age:round(r.claiming),
+          mm:round(1000*skin.gap),part:skin.nearest,tape:[...track.tape]})
+      }
       if(!hit && peak<44)continue
       const entry={at:round(s.time),i,n,aside:round(aside),rival:rivals[i],joint,peak:round(peak),
         k:round(r.kicking),claim:round(r.claiming),type:r.claim,owner:s.owner,held:m.held,
         offset:[ahead,side,s.ball.y].map(round),speed:round(s.velocity.length()),row:[...track.row]}
       if(peak>=44)stats.jumps.push(entry)
       if(!hit)continue
-      if(!probes.has(n))probes.set(n,surfaceProbe(actor,n,scene))
+      if(!probes.has(n))probes.set(n,surfaceProbe(actor,n,scene,{gloves:!p.role}))
       const power=Math.max(.18,Math.min(1,s.velocity.length()/24))
       const skin=probes.get(n)(s.ball,p.face,r.at,s.velocity,crush(Math.abs(r.kicking))*power)
       const strike=r.strikePlan
       stats.touches.push({...entry,name:cue.name,mm:round(skin.gap*1000),part:skin.nearest,plan:strike,
+        gloves:skin.gloves?.map(d=>round(1000*d)),
         tape:capture&&(peak>=40||Math.abs(skin.gap)>.006||['Thigh','Chest','Slide','Block'].includes(cue.name))?[...track.tape]:undefined,
         place:r.at.toArray().map(round),direction:r.heading,boot:r.kickFoot,style:r.kickStyle,
         legs:[skin.L,skin.R].map(k=>[...k.ankle,...k.toe].map(round))})

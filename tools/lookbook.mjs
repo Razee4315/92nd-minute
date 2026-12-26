@@ -255,6 +255,9 @@ try {
           delete t.tape
         }
         if(cases.length)writeFileSync(join(folder,'cases-'+seed+'.json'),JSON.stringify(cases))
+        const rebounds=stats.chestRecovery.overlaps.map(({at,i,n,mm,tape})=>({seed,at,i,n,mm,tape,name:'Recovery'}))
+        for(const frame of stats.chestRecovery.overlaps)delete frame.tape
+        if(rebounds.length)writeFileSync(join(folder,'recovery-'+seed+'.json'),JSON.stringify(rebounds))
         writeFileSync(join(folder,'play-'+seed+'.json'),JSON.stringify(stats,null,2))
         console.log('Match',seed,stats.frames,stats.samples,stats.touches.length,stats.jumps.length)
         if(logs.length)throw Error(logs.slice(0,3).join('\n'))

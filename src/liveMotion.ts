@@ -3851,8 +3851,15 @@ export function animateLive(
         // or the two arms would make a ring round it. Down by the grass there is no room for that.
         shoulder.copy(body.pos(upper))
         aux2.subVectors(goal, shoulder)
-        const near2 = aux2.length(), more = cap(0.976 * (body.upper + body.fore) * scale - near2, 0, 0.13 * scale)
-        if (more > 0) goal.addScaledVector(aux2, (more / near2) * smooth((atBall.y / scale - 0.3) / 0.2))
+        // A dipping shot can reach the sternum before the keeper extends.
+        // Fold each elbow to leave the palms in front of the shirt.
+        const fold = s.saveNear * smooth((.48 - atBall.distanceTo(body.pos(Spine2)) / scale) / .24)
+        if (fold > .001) {
+          goal.lerp(aux2.subVectors(shoulder, atBall).setLength(.19 * scale).add(atBall), fold)
+          aux2.subVectors(goal, shoulder)
+        }
+        const near2 = aux2.length(), more = cap(0.976 * (body.upper + body.fore) * scale - near2, 0, 0.13 * scale) * (1 - fold)
+        if (more > 0 && near2 > .0001) goal.addScaledVector(aux2, (more / near2) * smooth((atBall.y / scale - 0.3) / 0.2))
           .addScaledVector(across2, (side === diveSign ? -0.25 : 0.25) * more)
         // Elbows bend back and out, never in front of his face. In a flat dive the upper one goes behind his head.
         pole.copy(across2).multiplyScalar(side === diveSign ? -0.8 : mix(0.3, 0.8, smooth((s.diveHeight - 0.9) / 0.6))).addScaledVector(dir, -0.8)
