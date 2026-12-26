@@ -33,6 +33,15 @@ try {
     assert.ok(code.includes('window.inspectSquad'))
     await route.fulfill({response,body:code+'\nwindow.fixture=()=>({m,review,summary,pitch,wiping,wipeTimer});\n'})
   })
+  // Inspect the actual input after positioning and visibility decisions.
+  // Calling keepApart twice would change the next frame of the game.
+  await p.route('**/src/matchView.ts*',async route=>{
+    const response=await route.fetch()
+    const code=(await response.text()).replace(/actor\(-1\.3,\s*livePose,\s*replay\)/,
+      'if (!replay) window.recordLiveInput?.(r.number, livePose, s); $&')
+    assert.ok(code.includes('window.recordLiveInput'))
+    await route.fulfill({response,body:code})
+  })
   await p.addInitScript(tier=>{
     localStorage.setItem('92.quality',tier)
     localStorage.setItem('92.sound','on')
@@ -56,10 +65,27 @@ try {
     const {surfaceProbe}=await import('/tools/surface-probe.mjs')
     const {m}=fixture()
     m.auto=true
-    const data=window.results={version:2,variation:m.variation,events:[],players:{},steps:[],leaders:{},frames:0,screen:0,out:0,
+    const data=window.results={version:3,variation:m.variation,events:[],players:{},steps:[],leaders:{},frames:0,screen:0,out:0,
+      lineup:m.players.map(p=>({number:p.number,skill:p.skill})),
       roster:{},missing:0,hiddenInView:0,inView:0,duplicateOrMissingShirts:0,
       visible:0,pairs:0,invalid:0,skeletons:0,skirts:0,over60:0,over90:0,teleports:[],phaseCounts:{},memory:[],bones:0}
-    const probes=new Map(), previous=new Map()
+    const probes=new Map(), previous=new Map(), inputs=new Map()
+    window.liveCases=[]
+    window.recordLiveInput=(number,a,s)=>{
+      if(a.watch!==s.ball || a.at.distanceToSquared(s.ball)>(a.goalkeeping?625:400))return
+      // The renderer reuses one pose, vectors and goalkeeper object across
+      // the squad. Keep copies for the last 1.5 s, outside the app bundle.
+      const history=inputs.get(number)??[]
+      const t=history.at(-1)?.clock
+      if(t!=null && (a.clock<t || a.clock-t>.25))history.length=0
+      if(t===a.clock)history.pop()
+      history.push({...a,at:a.at.clone(),watch:a.watch.clone(),rival:a.rival?.clone(),
+        ballTarget:a.ballTarget?.clone(),velocity:s.velocity.clone(),carried:!a.velocity,
+        face:a.at.clone().set(Math.sin(a.heading),0,Math.cos(a.heading)),
+        goalkeeping:a.goalkeeping&&{...a.goalkeeping},strikePlan:a.strikePlan&&{...a.strikePlan}})
+      while(history.length>1 && a.clock-history[0].clock>1.5)history.shift()
+      inputs.set(number,history)
+    }
     const place=camera.position.clone()
     const pose=(r,f)=>r.fall>0?'down':r.slide>0?'slide':r.holding?'hold':r.recovery>=0?'recover'
       :Math.abs(r.dive)>.04?'dive':r.header>0?'head':Math.abs(r.kicking)<.35?'kick':Math.abs(r.throwing)<.68?'throw'
@@ -173,6 +199,12 @@ try {
           event.hold=r.holding
           event.mode=pose(r,s)
           event.xy=[r.at.x,r.at.z].map(round)
+          const tape=inputs.get(r.number)
+          if(tape?.at(-1)?.clock===s.time){
+            event.poseCount=tape.length
+            if(Math.abs(event.gapMM)>=6 || ['Chest','Thigh','Slide','Block'].includes(c.name))
+              liveCases.push({seed:m.variation,at:event.at,name:c.name,mm:event.gapMM,i:c.by,n:r.number,tape:[...tape]})
+          }
         }
       }
       data.events.push(event)
@@ -188,6 +220,11 @@ try {
   const check=async label=>{
     const data=await p.evaluate(()=>auditSnapshot())
     if(folder)writeFileSync(folder+'/'+label+'.json',JSON.stringify({ground,weather,duration,...data},null,2))
+    if(folder)writeFileSync(folder+'/cases-live.json',await p.evaluate(()=>JSON.stringify(liveCases)))
+    const contacts=data.events.filter(e=>e.gapMM!=null)
+    console.log('Probed, captured, beyond 15 mm',contacts.length,contacts.filter(e=>e.poseCount).length,
+      contacts.filter(e=>Math.abs(e.gapMM)>15).length)
+    assert.ok(contacts.length>0 && contacts.every(e=>e.poseCount>0),'missing contact input')
     console.log(label,data.phase,data.frames,data.pairs,data.bones,data.invalid,data.teleports.length,data.events.length,JSON.stringify(data.stats))
     console.log('Largest',JSON.stringify(data.steps.slice(0,3)))
     return data
