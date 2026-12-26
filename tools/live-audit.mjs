@@ -188,8 +188,25 @@ try {
       return f.summary && f.m.phase===phase && !f.wiping && !f.wipeTimer
     },half,{timeout:halfTimeout})
     await el('summary').waitFor({state:'visible'})
+    // The result sheet fades in independently of the replay wipe. The
+    // summary is visible to the DOM even while its CSS opacity is zero.
+    await p.waitForFunction(()=>{
+      const sheet=document.getElementById('summary')
+      const style=getComputedStyle(sheet)
+      return +style.opacity===1 && style.transform==='none'
+        && !document.getElementById('resultPhoto')?.getAnimations().some(a=>a.playState==='running')
+    })
     await shot(half)
     const r=await check(half)
+    const finalStats=await el('report').textContent()
+    assert.ok(finalStats.includes('Possession') && finalStats.includes('Pass accuracy'), 'incomplete match summary')
+    assert.equal(r.stats[0].goals+r.stats[1].goals,r.score.length)
+    const first=await p.evaluate(()=>Number(fixture().m.away))
+    for(const i of [0,1]){
+      assert.equal(r.stats[i].goals,r.score.filter(g=>g.team===i).length, 'credited goals')
+    }
+    assert.equal(await el('finalScore').textContent(),r.stats[first].goals+' – '+r.stats[1-first].goals,'displayed score')
+    await el(half==='full'?'exit':'continue').waitFor({state:'visible'})
     assert.equal(r.invalid,0)
     assert.equal(r.skeletons,0)
     assert.equal(r.contextLost,false)

@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, unseen, field, scenes, motion, records, paired, handset, touch]
+        options: [universal, simulation, quick, unseen, field, live, scenes, motion, records, paired, handset, touch]
         default: universal
       upgrade:
         description: Test an in-place upgrade from the first signed APK while its artifact is available
@@ -227,14 +227,14 @@ jobs:
   # The standard test suite checks the model and physics. These jobs
   # exercise the actual game, DOM, renderer and skinned contact surfaces.
   browser:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
     name: Chrome / ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+        suite: ${{ fromJSON(inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
     env:
       SUITE: ${{ matrix.suite }}
       REVIEW_DIR: evidence
@@ -273,6 +273,9 @@ jobs:
               VIEWS=stand,far,away,gate,overview,play,corner,goal,turf,end,boards,store,shopNight node tools/browser-tests.mjs venue
               ;;
             live)
+              if [ "${{ inputs.package }}" = "live" ]; then
+                export MATCH_GROUND=night MATCH_WEATHER=rain
+              fi
               MINUTES=2 TIER=0 node tools/browser-tests.mjs live
               ;;
             receiver[0-5])
