@@ -347,6 +347,18 @@ export function clearShirt(body: Body, surface: ReceivingSurface, ball: V, forwa
   body.moved()
 }
 
+/** A player turning after a blind deflection may bring a shoulder
+ * back into the path. Clear only the measured overlap, translating
+ * across the pitch before the ankles are planted. */
+export function clearTurningShirt(body: Body, surface: ReceivingSurface, ball: V, forward: V) {
+  const gap = probe(body, surface.chest, ball, true)
+  if (gap >= 0) return
+  const distance = Math.max(-.07, (gap - .003) / Math.max(.45, 1 - normal.y * normal.y)) / body.scale
+  body.hips.x += distance * (normal.x * forward.z - normal.z * forward.x)
+  body.hips.z += distance * normal.dot(forward)
+  body.moved()
+}
+
 /** Solve the final centimetres along the chest normal before planting
  * the legs. Keep his feet where the stride placed them. */
 export function cushionChest(body: Body, surface: ReceivingSurface, ball: V, forward: V, weight: number) {

@@ -5,7 +5,7 @@ import { clamp, R, smooth, velocity, slideDuration, throwCenter, throwLoad, type
 import { contact as bootContact, finishCrush, type finishPose } from './finish'
 import type { StrikePlan } from './strikePlan'
 import { bootSeparation } from './dribble'
-import { anticipate, clearReceivingLeg, clearShirt, clearSleeve, cushionChest, cushionThigh, makeRoomToScoop, riseToBall, seatBoot, type ReceivingSurface } from './reception'
+import { anticipate, clearReceivingLeg, clearShirt, clearTurningShirt, clearSleeve, cushionChest, cushionThigh, makeRoomToScoop, riseToBall, seatBoot, type ReceivingSurface } from './reception'
 import {
   applyDribbleTouch, createHeaderKinematics, createKickKinematics, defaultStrideRate, dominantFoot,
   evaluateHeader, evaluateKick, evaluateStandingTackle, loop01, wrapAngle,
@@ -666,6 +666,14 @@ export function animateLive(
   const headerTime = live.header ?? -9
   const afterNod = headerTime >= 0 && headerTime < .5
   let droppingNear = false, chestNear = false
+  // A brief lower forecast on landing should not pull him away from a
+  // ball he is already taking with his chest.
+  if (afterNod && s.claim === 'chest' && live.claim === 'foot' && !star && !gk && live.velocity && live.watch &&
+      live.watch.y > 1.18 && live.watch.y < 1.6 && s.seenVel.y < -.8 &&
+      aux.subVectors(live.watch, live.at).setY(0).lengthSq() < (.34 * scale) ** 2) {
+    chestNear = true
+    taking = 0
+  }
   if (!gk && !wall && !star && !jumped && !down && !drive && (live.load ?? 0) < .2 &&
       live.watch && s.seenAge < .1 && s.seenVel.y < -.8 && live.watch.y > 1.1 && live.watch.y < 1.9) {
     const high = live.watch.y >= 1.18
@@ -677,7 +685,13 @@ export function animateLive(
       // A cross can slide past the forehead and keep falling over the
       // shoulder. Let the header finish first, then open the chest.
       const x = live.watch.x - live.at.x, z = live.watch.z - live.at.z
-      if (x*x + z*z < (.51 * scale) ** 2 && x * Math.sin(rawHeading) + z * Math.cos(rawHeading) > .08) {
+      // As he sprints under a falling cross it can traverse his full
+      // head width in one frame. Use the closing speed to start the
+      // change of posture before the ball reaches the forehead.
+      const closing = live.velocity ? -aux.subVectors(live.velocity, s.smoothVel).setY(0)
+        .dot(aux2.set(x, 0, z).normalize()) : 0
+      const reach = .51 * scale + cap(closing * .016, 0, .17)
+      if (x*x + z*z < reach * reach && x * Math.sin(rawHeading) + z * Math.cos(rawHeading) > .08) {
         chestNear = true
         taking = cap((live.watch.y - 1.4) / s.seenVel.y, -.06, 0)
       }
@@ -756,6 +770,16 @@ export function animateLive(
       taking = 0
     }
   }
+  // A rising ball can reach the knee even while the estimated receiving
+  // height is still based on the next ankle touch.
+  if (!gk && !star && !jumped && !engaged && !down && !drive && live.rival && live.watch && live.velocity &&
+      live.claim === 'thigh' && taking < 0 && taking > -.1 &&
+      live.watch.y > .53 && live.watch.y < .85 && live.velocity.y > 1.2 &&
+      aux.subVectors(live.watch, live.at).setY(0).lengthSq() < (.45 * scale) ** 2) {
+    risingNear = true
+    markerGap = .02
+    taking = 0
+  }
   // A blocked ball can return to the thigh before the previous control has faded.
   if (!star && !gk && !engaged && !down && !jumped && live.claim === 'thigh' && taking > .14 &&
       live.watch && live.watch.y >= .55 && live.watch.y <= 1.15 && live.velocity && live.velocity.y > 3 &&
@@ -791,7 +815,8 @@ export function animateLive(
   }
   // A fast dropping pass may alternate across the chest/thigh
   // threshold. Prefer the shirt when the next intercept is high.
-  if (chestNear || (near3 === 'chest' && s.claim === 'thigh' && taking > -.15 &&
+  if (risingNear && markerGap) s.claim = 'thigh'
+  else if (chestNear || (near3 === 'chest' && s.claim === 'thigh' && taking > -.15 &&
       live.watch && live.watch.y < 1.45 && s.claimAt.y > 1.17 && s.seenVel.y < -6)) s.claim = 'chest'
   else if (lower) s.claim = 'thigh'
   else if (!near3 || taking < -0.24 || (star && taking === 0) || !s.claim || jumped || dropping) s.claim = near3
@@ -3014,6 +3039,33 @@ export function animateLive(
       for (const o of steps) o.ankle.addScaledVector(headShift, aloft)
     }
   }
+  // Regain an upright chest under a ball nodded down into his own path.
+  if (!gk && !live.headLost && headerTime > .001 && headerTime < .32 && live.watch && live.velocity && (live.approach || live.claim) &&
+      !star && live.watch.y > 1.15 && live.watch.y < 1.9) {
+    aux.set(0, .15, .02).multiplyScalar(scale).applyQuaternion(stage.headFrame(a.headRestInv)).add(body.pos(Head)).sub(live.watch)
+    const side = aux.dot(left), ahead = -aux.dot(dir)
+    const room = (R + .152 * scale) ** 2 - side * side - aux.y * aux.y
+    if (room > 0 && ahead > -R) {
+      const give = cap((Math.sqrt(room) - ahead) * 2.2, 0, Math.min(.61, 6 * headerTime))
+      body.turn(Spine, left, -.55 * give)
+      body.turn(Spine1, left, -.45 * give)
+    }
+  }
+  // Tip away from a dropping ball on the trailing shoulder as he turns.
+  if (claimed === 'chest' && live.claim === 'chest' && !star && !gk && !tackling && !sliding &&
+      !jumped && !down && !drive && headed < .01 && live.watch && live.velocity &&
+      live.velocity.y < -.2 && taking > -.24 && taking < 0) {
+    const offset = aux2.subVectors(live.watch, live.at)
+    const front = offset.dot(dir) / scale, side = offset.dot(left) / scale
+    if (front < 0 && offset.y > 1.1 * scale) {
+      const lean = Math.sign(side) * smooth((.65 - Math.hypot(side, front)) / .19) *
+        smooth(-front / .3) * smooth(Math.abs(side) / .14) * smooth((offset.y / scale - 1.1) / .16) *
+        smooth((taking + .24) / .08) * smooth((-.2 - live.velocity.y) / .6)
+      hips.x -= .07 * lean
+      body.moved()
+      body.turn(Spine, dir, .44 * lean)
+    }
+  }
   if (aerialMeet && claimed === 'chest' && rig.receiving) {
     cushionChest(body, rig.receiving, aux.copy(live.at).add(s.claimAt), dir, aerialMeet)
     // A trailing boot sometimes stays anchored behind a full sprint stride.
@@ -3028,6 +3080,45 @@ export function animateLive(
         o.ankle.addScaledVector(aux, Math.min(.12 * scale, far - span) / far * smooth((o.down - .3) / .5) * aerialMeet)
     }
   }
+  // Leave space beside the hip for a bouncing ball near the top
+  // of its arc, before the controller changes from boot to thigh.
+  if (!star && !gk && !sliding && !tackling && live.rival && live.claim === 'foot' && taking < 0 &&
+      live.velocity && live.velocity.y >= 0 && live.watch && live.watch.y > .48 && ballAway < .4) {
+    const side = aux.subVectors(live.watch, live.at).dot(left) / scale
+    const shift = cap(.27 - Math.abs(side), 0, .07) * smooth(Math.abs(side) / .07) *
+      smooth((live.watch.y - .48) / .1) * smooth((.4 - ballAway) / .14)
+    hips.x -= Math.sign(side) * shift
+    body.moved()
+  }
+  // When pressing a dropping ball, the other player can release it at
+  // point-blank range. Open his chest for a high delivery. Keep the feet in their stride until he controls it.
+  if (!star && !gk && !jumped && !drive && !tackling && !sliding && !down && live.rival && live.watch &&
+      live.watch.y > .64 && live.watch.y < 1.48 && ballAway < 1.15 && (!live.velocity || (stopping <= 0 && stopping > -.1))) {
+    const at = aux.subVectors(live.watch, live.at)
+    const front = at.dot(dir) / scale, side = at.dot(left) / scale
+    const show = smooth((.35 - Math.abs(side)) / .19) * smooth((1.15 - ballAway) / .58) * smooth((at.y - .64) / .18)
+    if (show > 0) {
+      const high = show * smooth((at.y - 1) / .18) * block
+      if (high > 0) {
+        hips.y += .14 * high
+        body.moved()
+        body.turn(Spine, left, -.5 * high)
+        body.turn(Spine1, left, -.4 * high)
+      }
+      const retreat = stopping > -.3 ? 1 : smooth((front + .15) / .24)
+      const reached = aux2.subVectors(body.pos(Spine2), live.at).dot(dir) / scale
+      const waist = aux2.subVectors(body.pos(Pelvis), live.at).dot(dir) / scale
+      const center = mix(waist, reached, smooth((at.y - .78) / .37))
+      const shift = mix(cap(front - center + .265, 0, .15), cap(front - center - .295, -.3, 0), retreat)
+      hips.z += shift * show
+      body.moved()
+    }
+  }
+  if (!star && !gk && !jumped && !drive && !down && !tackling && !sliding && stopping > .04 && stopping < .36 &&
+      !live.claim && live.velocity && live.velocity.y < 0 && live.watch && live.watch.y > .85 && ballAway < .48 && rig.receiving)
+    clearTurningShirt(body, rig.receiving, live.watch, dir)
+  if (afterNod && live.velocity && live.watch && claimed === 'chest' && !jumped && dt > 0 && dt < .016)
+    hold(body, Neck, qAux.fromArray(a.last, 3 + 4 * Neck).normalize(), 34 * dt)
   // --- The gloves go to the ball itself, and the body goes where both arms can be long ---
   let stretching = 0
   let meeting = 0
@@ -4203,14 +4294,19 @@ export function animateLive(
   // original point on the chest, preserving the bend at the elbow.
   const afterChest = claimed === 'chest' && star && !down && !tackling && !gk && taking > 0 && taking < .36 && live.watch &&
     live.watch.y > .7 && live.watch.distanceToSquared(live.at) < 3.6 ? 1 - smooth((taking - .29) / .07) : 0
-  if ((aerialMeet || afterChest) && rig.receiving && live.watch && !throwWeight) {
+  // A marker can be alongside the carrier until the instant the pass
+  // leaves. Keep his trailing sleeve out of the way on the turn.
+  const passingArm = !star && !gk && !jumped && !drive && !tackling && !sliding && !down &&
+    live.watch && live.watch.y > .64 && live.watch.y < 1.4 && ballAway < .65 &&
+    ((live.rival && stopping < -.4 && !live.claim) || (claimed === 'chest' && taking < 0))
+  if ((aerialMeet || afterChest || passingArm) && rig.receiving && live.watch && !throwWeight) {
     // The arms have to clear the arriving ball, even when the knee
     // is aiming at a point well below its current flight.
     const onThigh = claimed === 'thigh'
-    if (onThigh || afterChest) aux2.copy(live.watch)
+    if (onThigh || afterChest || passingArm) aux2.copy(live.watch)
     else aux2.copy(live.at).add(s.claimAt)
     for (let j = 0; j < 2; j++) {
-      clearSleeve(body, rig.receiving, j, aux2, Math.max(aerialMeet, afterChest), onThigh, afterChest > 0)
+      clearSleeve(body, rig.receiving, j, aux2, passingArm ? 1 : Math.max(aerialMeet, afterChest), onThigh, afterChest > 0 || !!passingArm)
       if (afterNod && claimed === 'chest' && !jumped && dt > 0 && dt < .06) {
         // Carry the elbow pull of the header through the first beat of
         // the chest control instead of switching poses in one frame.
@@ -4223,7 +4319,7 @@ export function animateLive(
       }
       // The closest point on the sleeve can swap sides during a turn.
       // Blend that change over the next frames instead of snapping.
-      if (afterChest && !jumped && dt > 0 && dt < .06) {
+      if ((afterChest || passingArm) && !jumped && dt > 0 && dt < .06) {
         const joint = arm[j] + 1
         hold(body, joint, qAux.fromArray(a.last, 3 + 4 * joint).normalize(), 35 * dt)
       }
