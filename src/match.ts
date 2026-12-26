@@ -2803,10 +2803,11 @@ export class Match {
       u = c <= 0 || len < 1e-7 ? 0 : cap((-b - Math.sqrt(Math.max(0, b * b - len * c))) / len, 0, 1)
       // Behind him he cannot play it. It goes on until it is beside him, or it is against his legs.
       if (facing(u) < (part === 'foot' ? -0.1 : 0.3)) {
-        if (part !== 'foot' && near < .215 && facing(u) < 0 && b < 0) {
+        const backRadius = .255 * size
+        if (part !== 'foot' && near < backRadius && facing(u) < 0 && b < 0) {
           // A falling ball can clip the back of a player running
           // underneath it. He cannot cushion it on the far thigh.
-          const back = x0 * x0 + z0 * z0 - (.255 * size) ** 2
+          const back = x0 * x0 + z0 * z0 - backRadius * backRadius
           u = back <= 0 || len < 1e-7 ? 0 : cap((-b - Math.sqrt(Math.max(0, b*b - len*back))) / len, 0, 1)
           this.blindSide = true
         } else u = near < .2 && part === 'foot' ? least : -1
@@ -2833,6 +2834,10 @@ export class Match {
     }
     if (u < 0) return false
     to.lerpVectors(from, to, u)
+    // The sweep used the moving player's position at the impact time.
+    // Carry that point through the remainder of his step. Otherwise a
+    // runner can cross the ball before we even compute the bounce normal.
+    if (this.blindSide) to.addScaledVector(p.vel, h * (1 - u))
     return true
   }
   private stretched = false
@@ -5916,8 +5921,13 @@ export class Match {
           if (away.lengthSq() < 1e-4) away.set(-vel.x, 0, -vel.z)
           away.normalize()
           if (this.blindSide) {
-            const into = Math.min(0, vel.dot(away) - actor.vel.dot(away))
+            // Damping the rebound in world coordinates can make the
+            // runner overtake his own deflection. Keep the outward
+            // component in his frame while the tangential speed falls.
+            const runner = actor.vel.dot(away)
+            const into = Math.min(0, vel.dot(away) - runner)
             vel.addScaledVector(away, -1.33 * into).multiplyScalar(.58)
+            if (runner > 0) vel.addScaledVector(away, .42 * runner)
             actor.claim = ''
           } else vel.multiplyScalar(.32).addScaledVector(away, 3.4).setY(1.25)
           this.played(actor, false)

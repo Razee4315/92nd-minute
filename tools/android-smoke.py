@@ -157,8 +157,25 @@ def tap(label):
     shell("input", "tap", *find(label))
 
 
+def music_slider(root):
+    # Chrome previously exposed just "Music volume". With aria-valuetext
+    # Android also prepends the current percentage to the slider label.
+    for node in root.iter("node"):
+        if node.get("class") == "android.widget.SeekBar":
+            for attr in ("text", "content-desc"):
+                if re.fullmatch(r"(?:\d{1,3}%\s*,?\s*)?Music volume(?:\s+\d{1,3}%?)?", node.get(attr, "").strip(), re.I):
+                    return node
+    raise RuntimeError("No Music volume slider")
+
+
 def music_level():
     root = ET.fromstring((out / "last-screen.xml").read_bytes())
+    bar = music_slider(root)
+    for attr in ("text", "content-desc"):
+        result = re.search(r"(\d{1,3})%", bar.get(attr, ""))
+        if result:
+            return int(result.group(1))
+    # The previous APK only put the number on the parent settings group.
     for node in root.iter("node"):
         for attr in ("text", "content-desc"):
             result = re.search(r"Music volume\s+(\d{1,3})", node.get(attr, ""), re.I)
@@ -169,29 +186,25 @@ def music_level():
 
 def set_music_level(fraction):
     root = ET.fromstring((out / "last-screen.xml").read_bytes())
-    for node in root.iter("node"):
-        if node.get("class") != "android.widget.SeekBar" or not node.get("text", "").lower().startswith("music volume"):
-            continue
-        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
-        # The thumb stays inside the track. At the test AVD's 240 dpi
-        # its midpoint stops 12 pixels short of either end.
-        x = round(x1 + 12 + fraction * (x2 - x1 - 24))
-        shell("input", "tap", str(x), str((y1 + y2) // 2))
-        time.sleep(1)
-        # The old WebView caches the combined accessibility description
-        # while the thumb moves. Read the actual persisted value on a
-        # fresh launch, also testing that it survives a process restart.
-        shell("input", "keyevent", "BACK")
-        find("play match")
-        shell("input", "keyevent", "HOME")
-        time.sleep(2)
-        shell("am", "force-stop", package)
-        launch()
-        find("play match")
-        tap("settings")
-        find("music volume")
-        return
-    raise RuntimeError("No Music volume slider")
+    node = music_slider(root)
+    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
+    # The thumb stays inside the track. At the test AVD's 240 dpi
+    # its midpoint stops 12 pixels short of either end.
+    x = round(x1 + 12 + fraction * (x2 - x1 - 24))
+    shell("input", "tap", str(x), str((y1 + y2) // 2))
+    time.sleep(1)
+    # The old WebView caches the combined accessibility description
+    # while the thumb moves. Read the actual persisted value on a
+    # fresh launch, also testing that it survives a process restart.
+    shell("input", "keyevent", "BACK")
+    find("play match")
+    shell("input", "keyevent", "HOME")
+    time.sleep(2)
+    shell("am", "force-stop", package)
+    launch()
+    find("play match")
+    tap("settings")
+    find("music volume")
 
 
 def check_actions(name):
