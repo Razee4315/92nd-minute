@@ -5,7 +5,7 @@ import { strict as assert } from 'node:assert'
 import { packageId, firstTouch } from './android-id.mjs'
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run the test Android workflow on GitHub')
-assert.equal(process.env.GITHUB_REF, 'refs/heads/android/first-touch')
+assert.ok(['refs/heads/android/first-touch', 'refs/heads/main'].includes(process.env.GITHUB_REF))
 assert.equal(process.env.GITHUB_REPOSITORY, 'Razee4315/92nd-minute')
 assert.ok(firstTouch, 'Expected the test build flag')
 const base = 'app.minute92.game'
@@ -19,7 +19,9 @@ const android = 'src-tauri/tauri.android.conf.json'
 const override = JSON.parse(readFileSync(android, 'utf8'))
 const build = Number(process.env.GITHUB_RUN_NUMBER)
 assert.ok(Number.isSafeInteger(build) && build > 0)
-override.bundle.android.versionCode = 1006000 + build
+// Use a monotonic, workflow-scoped build number. Never share versions
+// between app IDs. The public app uses Tauri's normal version code.
+override.bundle.android.versionCode = 1007000 + build
 writeFileSync(android, JSON.stringify(override, null, 2)+'\n')
 for (const file of ['src-tauri/android/MainActivity.kt','.cargo/config.toml']) {
   const text = readFileSync(file, 'utf8')

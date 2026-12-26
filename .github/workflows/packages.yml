@@ -1,0 +1,192 @@
+name: Android and Windows release packages
+
+# Called by android.yml on the existing signing branch.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Build regular Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      APK: universal
+      GRADLE_OPTS: -Dorg.gradle.daemon=false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Use the runner's Android SDK and NDK
+        run: |
+          ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -f "$ndk/source.properties"
+          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          cat "$ndk/source.properties"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: minute92-gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock', 'tools/android.mjs') }}
+          restore-keys: minute92-gradle-${{ runner.os }}-
+      - run: npm ci
+      - run: npm test
+      - run: npm run android:check
+      - name: Restore the existing development signing identity for in-place updates
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: minute92-android-debug-keystore
+          fail-on-cache-miss: true
+      - name: Build and verify the universal APK
+        run: |
+          test -s "$HOME/.android/debug.keystore"
+          npm run android:universal
+          test -z "$(find dist -path '*/looks/hd/*' -print -quit)"
+      - name: Check the signing certificate against the published Android 1.6.0 package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v1.6.0 --repo "$GITHUB_REPOSITORY" --pattern '92nd-Minute-1.6.0-android.apk' --output "$RUNNER_TEMP/previous.apk"
+          echo "79d6a23ae459ed9bc2649de74769e65c6ea5fb4d725f7e2cd72907306ecaab79  $RUNNER_TEMP/previous.apk" | sha256sum -c -
+          verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          cert() {
+            "$verifier" verify --print-certs "$1" | sed -nE 's/^.*Signer[^:]*:?.*certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' | sort -u
+          }
+          old=$(cert "$RUNNER_TEMP/previous.apk")
+          new=$(cert artifacts/92nd-Minute-universal-test.apk)
+          [[ "$old" =~ ^[0-9a-fA-F]{64}$ && "$old" == "$new" ]]
+          echo "Certificate matches the published 1.6.0 APK."
+      - name: Verify the renderer recovery hook reached Wry
+        run: grep -rq --include=RustWebViewClient.kt "override fun onRenderProcessGone" src-tauri/gen/android
+      - name: Confirm minimum SDK from the compiled manifest
+        run: |
+          min_sdk=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest min-sdk artifacts/*.apk)
+          echo "Minimum Android API $min_sdk"
+          test "$min_sdk" = 26
+      - name: Record the package checksum
+        working-directory: artifacts
+        run: |
+          sha256sum *.apk | tee SHA256SUMS
+          echo "### 92nd Minute · $APK · regular Android app" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download the artifact below and extract the APK. This build uses a test signing key." >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 92nd-Minute-Android-${{ env.APK }}
+          path: artifacts/
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    name: Build and launch the Windows game
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - run: npm run windows
+      - name: Start the packaged game once
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem src-tauri/target/release -Filter *.exe | Select-Object -First 1
+          $game = Start-Process -FilePath $exe.FullName -WindowStyle Hidden -PassThru
+          Start-Sleep 12
+          if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
+          Stop-Process -Id $game.Id
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 92nd-Minute-Windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          compression-level: 0
+          if-no-files-found: error
+
+  emulator:
+    name: Upgrade Android 1.6.0 and play on Android 15
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/.avd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: 92nd-Minute-Android-universal
+          path: artifacts
+      - name: Verify delivered bytes
+        working-directory: artifacts
+        run: sha256sum -c SHA256SUMS
+      - name: Get the previous public APK and verify the published digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p preview
+          gh release download v1.6.0 --repo "$GITHUB_REPOSITORY" --pattern '92nd-Minute-1.6.0-android.apk' --output preview/regular.apk
+          echo '79d6a23ae459ed9bc2649de74769e65c6ea5fb4d725f7e2cd72907306ecaab79  preview/regular.apk' | sha256sum -c -
+      - name: Prepare a disposable emulator
+        run: |
+          sudo chown "$USER" /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-35;default;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "$image"
+          "$ANDROID_HOME/platform-tools/adb" version
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n match -k "$image" --device pixel_4
+          if [ ! -s "$ANDROID_AVD_HOME/match.ini" ]; then
+            ini=$(find "$HOME" -type f -name match.ini -print -quit)
+            test -n "$ini"
+            export ANDROID_AVD_HOME="$(dirname "$ini")"
+            echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x match
+      - name: Check installed app, controls, Back and backgrounding
+        run: |
+          mkdir -p evidence
+          "$ANDROID_HOME/emulator/emulator" -avd match -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader -feature -Vulkan -memory 3072 -cores 2 > evidence/emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          M92_PUBLIC_UPGRADE=1 python3 tools/android-smoke.py
+      - name: Save Android screens and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Android-emulator-evidence
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 7

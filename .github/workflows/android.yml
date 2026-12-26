@@ -1,13 +1,13 @@
-name: Android test APK
+name: 92nd Minute builds and match tests
 
-# Installed as .github/workflows/android.yml on android/first-touch. Manual runs only.
+# Manual builds only. The regular app and First Touch have separate upgrade paths.
 on:
   workflow_dispatch:
     inputs:
       package:
-        description: Android APK, match simulations, short matches, gameplay, or contact review
+        description: Choose universal for First Touch or release for the regular Android and Windows packages
         type: choice
-        options: [universal, simulation, quick, unseen, field, live, scenes, stands, footage, aerial, high, cushion, cadence, mix, motion, records, paired, handset, touch]
+        options: [universal, release, simulation, quick, unseen, field, live, scenes, stands, footage, aerial, high, cushion, cadence, mix, motion, records, paired, handset, touch]
         default: universal
       upgrade:
         description: Test in-place upgrades from the two signed phone builds while their artifacts are available
@@ -22,12 +22,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: first-touch-${{ inputs.package }}
+  group: minute92-${{ github.ref_name }}-${{ inputs.package }}
   cancel-in-progress: false
 
 jobs:
+  distribution:
+    # The published Android game's existing key is scoped to this branch.
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/check/1.5.0' && github.actor == github.repository_owner && inputs.package == 'release'
+    uses: ./.github/workflows/packages.yml
+
+  validate:
+    name: Validate the selected package and branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the upgrade path
+        env:
+          CHOICE: ${{ inputs.package }}
+        run: |
+          if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+            echo 'Use the repository owner account to run this workflow.' >&2
+            exit 1
+          fi
+          if [ "$CHOICE" = release ]; then
+            test "$GITHUB_REF" = 'refs/heads/check/1.5.0' || { echo 'Select check/1.5.0 for the regular Android signing key.' >&2; exit 1; }
+          elif [ "$GITHUB_REF" != 'refs/heads/android/first-touch' ] && [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo 'Select main or android/first-touch for First Touch and match checks.' >&2
+            exit 1
+          fi
+
   build:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'universal'
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'universal'
     name: Build and verify signed test APK
     runs-on: ubuntu-latest
     timeout-minutes: 85
@@ -132,7 +156,7 @@ jobs:
           retention-days: 30
 
   test:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.checks
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/check/1.5.0') && github.actor == github.repository_owner && inputs.checks
     name: Gameplay and bundled browser checks
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -162,7 +186,7 @@ jobs:
 
   simulation:
     name: Full match and quick-match regression tests (${{ matrix.shape }})
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'simulation' || inputs.package == 'quick' || inputs.package == 'unseen')
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && (inputs.package == 'simulation' || inputs.package == 'quick' || inputs.package == 'unseen')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -227,7 +251,7 @@ jobs:
   # The standard test suite checks the model and physics. These jobs
   # exercise the actual game, DOM, renderer and skinned contact surfaces.
   browser:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'cushion' || inputs.package == 'cadence' || inputs.package == 'aerial' || inputs.package == 'high' || inputs.package == 'mix' || inputs.package == 'footage' || inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && (inputs.package == 'cushion' || inputs.package == 'cadence' || inputs.package == 'aerial' || inputs.package == 'high' || inputs.package == 'mix' || inputs.package == 'footage' || inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
     name: Chrome / ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -380,7 +404,7 @@ jobs:
   # Time comes from the match, independent of software rasterizer speed.
   # Both sets of frames use the same club, venue, lighting and camera.
   terraces:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'stands'
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'stands'
     runs-on: ubuntu-latest
     name: Compare supporter motion / ${{ matrix.ground }}
     timeout-minutes: 24
@@ -435,7 +459,7 @@ jobs:
 
   paired:
     name: Matched two-minute games / ${{ matrix.shape }} at ${{ matrix.hz }} Hz
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'paired'
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'paired'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -496,7 +520,7 @@ jobs:
 
   records:
     name: Replay the original nine matches with the revised player rig
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'records'
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'records'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -535,7 +559,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -570,12 +594,12 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: 51866766147
+          run-id: 51877068449
           name: 92nd-Minute-FirstTouch-Android
           path: intermediate
       - name: Check the intermediate build
         if: inputs.upgrade
-        run: echo 'e007ba61915a69fb37b9be4222b69a50a36205b512c045a34ffb82c52cfb5794  intermediate/92nd-Minute-universal-test.apk' | sha256sum -c -
+        run: echo '035e766d952ace3b7e54cbdd471d9e6710ec27f000a3d4e7925f020bd5ec6f9c  intermediate/92nd-Minute-universal-test.apk' | sha256sum -c -
       - name: Prepare a disposable emulator
         run: |
           sudo chown "$USER" /dev/kvm

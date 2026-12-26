@@ -1,6 +1,6 @@
 [package]
 name = "minute92"
-version = "1.6.0"
+version = "1.7.0"
 description = "92nd Minute offline football"
 edition = "2021"
 publish = false

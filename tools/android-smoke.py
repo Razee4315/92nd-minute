@@ -51,7 +51,16 @@ def install_game():
             print(message, flush=True)
             print(message, file=log, flush=True)
 
-        record(("Upgrade" if upgrade else "Clean install") + " of " + package)
+        regular_update = os.environ.get("M92_PUBLIC_UPGRADE") == "1"
+        record(("Upgrade" if upgrade or regular_update else "Clean install") + " of " + package)
+        if regular_update:
+            if upgrade or package != "app.minute92.game":
+                raise RuntimeError("Unexpected upgrade path")
+            record(adb("install", "preview/regular.apk", timeout=120).decode().strip())
+            previous = installed_version()
+            if previous != 1006000:
+                raise RuntimeError(f"Expected 1.6.0, found {previous}")
+            record(f"Installed public versionCode={previous}")
         if upgrade:
             record(adb("install", "preview/" + apk, timeout=120).decode().strip())
             previous = installed_version()
@@ -60,8 +69,8 @@ def install_game():
                 raise RuntimeError("The installed preview must be version 1006031")
             record(adb("install", "-r", "intermediate/" + apk, timeout=120).decode().strip())
             intermediate = installed_version()
-            if intermediate != 1006084:
-                raise RuntimeError("The intervening build must be version 1006084")
+            if intermediate != 1006150:
+                raise RuntimeError("The intervening build must be version 1006150")
             record(f"Android accepted an in-place update from {previous} to {intermediate}.")
             # Use a non-default value on a disposable AVD. This verifies
             # the saved preference survives replacing the WebView assets.
@@ -84,6 +93,10 @@ def install_game():
         record(adb("install", "-r", "artifacts/" + apk, timeout=120).decode().strip())
         current = installed_version()
         record(f"Installed candidate versionCode={current}")
+        if regular_update:
+            if current <= previous:
+                raise RuntimeError("The Android upgrade did not advance the version")
+            record(f"Android accepted an in-place update from {previous} to {current}.")
         if upgrade:
             if current <= intermediate:
                 raise RuntimeError("The replacement APK did not increase versionCode")

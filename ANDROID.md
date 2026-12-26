@@ -1,39 +1,29 @@
-# 92nd Minute · First Touch
+# Install 92nd Minute on Android
 
-This is the **android/first-touch** test branch. First Touch runs offline and installs as `app.minute92.firsttouch`. The regular game and First Touch keep separate saves. Use Android 8.0 or newer with an up-to-date Android System WebView and hardware WebGL 2 support.
+Open the [latest release](https://github.com/Razee4315/92nd-minute/releases/latest) and choose the right APK for your phone.
 
-## Install the test build
+| Current installation | File to download | App ID |
+| --- | --- | --- |
+| New player or regular game | `92nd-Minute-1.7.0-android.apk` | `app.minute92.game` |
+| 92nd Minute First Touch, including the Second Touch preview | `92nd-Minute-1.7.0-first-touch.apk` | `app.minute92.firsttouch` |
 
-1. Sign in to GitHub and open [Android test APK runs for this branch](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml?query=branch%3Aandroid%2Ffirst-touch). Choose a run for the commit you want. Check **Build and verify signed test APK** and the separate **Play the signed APK on Android 15** result. Simulation-only runs produce no APK.
-2. Under **Artifacts**, download **92nd-Minute-FirstTouch-Android** and extract the ZIP. The artifact expires after 30 days. The ordinary Releases page carries a different build.
-3. Open `92nd-Minute-universal-test.apk` on the phone. If prompted, allow installation from the file manager you used, then turn that permission off again. The APK covers ARM64, ARMv7 and x86-64.
+Open the APK on the phone. When updating, keep the installed game and choose **Update**. The apps have separate saves. If Android offers a fresh installation when you expect an update, check which app is already installed. Uninstalling erases that app’s local leagues and settings. Both builds support ARM64, ARMv7 and x86-64 on Android 8 or newer with WebGL 2 and an up-to-date Android System WebView.
 
-To check the download in PowerShell, run `Get-FileHash .\92nd-Minute-universal-test.apk -Algorithm SHA256` in the extracted folder. Compare the hash with the run summary or the included `SHA256SUMS`. If an update fails, check that the run is newer and on this branch. Uninstalling First Touch erases its saves and settings.
+To check a file on Windows, run `Get-FileHash .\92nd-Minute-1.7.0-android.apk -Algorithm SHA256` with your chosen filename. Compare the result with the release’s `SHA256SUMS`.
 
-## First match
+## Start playing
 
-- Tap **Play match**, pick two clubs, then **Kick off**. Choose **Formation** first if you want to change the lineup.
-- Tap **Pass** to start play. Drag the stick gently to walk and push to the gold rim to sprint. Hold a direction through a short pass and watch the highlighted receiver meet the ball. Release and steer again to take over.
-- Hold **Shoot** and release in the green. Use **Pause → Replay last play → Inspect** to check the contact. Change the angle or step through the frames.
-- Try switching apps mid-match and returning. The game should wait for **Resume**. Check audio and touch response on the phone. For slow play, try **Pause → Settings → Picture → Graphics → Fast**.
+Tap **Play match**, choose two clubs and tap **Kick off**. Press **Pass** to start. Use the [match and sound guide](FIRST-TOUCH.md#first-match). For slower phones, try **Settings → Picture → Graphics → Fast**. Gameplay, audio, replays and local league saves work offline.
 
-## Request a fresh build
+## GitHub builds
 
-The repository owner can start the [GitHub Actions workflow](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml) manually. Choose **Run workflow**, select **android/first-touch** and choose **universal**. If the form omits the gameplay checks option, use GitHub CLI to request those checks explicitly.
+The repository owner can start the [build workflow](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml) manually. A local Android SDK, NDK and keystore are unnecessary.
 
-```sh
-gh workflow run android.yml --repo Razee4315/92nd-minute --ref android/first-touch -f package=universal -f checks=true
-```
+- With **universal** on `main` or `android/first-touch`, the runner signs the First Touch app with its dedicated identity and checks its certificate. The optional upgrade test installs two pinned previous phone builds while their GitHub artifacts are available.
+- With **release** on `check/1.5.0`, the [packaging jobs](.github/workflows/packages.yml) produce the regular APK, Windows setup program and MSI. This is the historical branch that retains the regular Android development signing identity. Fast-forward it to the reviewed revision before packaging. A missing identity stops the build. The certificate must match the verified 1.6.0 download. The emulator installs 1.6.0 and upgrades it in place.
+- [The verifier](tools/verify-android.mjs) checks the compiled manifest, allowed permissions, libraries, package identity, minimum Android version, alignment and signatures. The Android 15 emulator runs the uploaded bytes through match setup, kickoff, controls, pause and background recovery. The Windows runner launches the game after packaging.
+- Installer artifacts stay in the workflow until the maintainer publishes the checked files as a GitHub release. These jobs do not publish to Google Play.
 
-GitHub handles Android compilation, signing and verification. The emulator job uses the uploaded APK. Its **FirstTouch-Android-evidence** artifact contains screenshots and logs when available and expires after seven days. Check installation, frame pacing and sound on real hardware too.
+## On a real phone
 
-## Play in a desktop browser
-
-Start from the [First Touch source](https://github.com/Razee4315/92nd-minute/tree/android/first-touch) using **Code → Download ZIP** or an existing branch checkout. With Node.js 24 installed, run these commands in the folder containing `package.json`. No Android SDK is needed.
-
-```sh
-npm ci
-npm run dev
-```
-
-Open [the local game](http://localhost:4339/) in Chrome or Edge. Use the arrow keys to move, **S** to pass, **Shift** to sprint, **D** to charge and release a shot, **P** to pause and **R** for replay. Stop the server with **Ctrl+C**.
+Check a match in airplane mode. Turn the phone between landscape orientations to check cutouts. Switch apps with the movement stick held, return and confirm the game is paused with no input stuck. Try the graphics settings and verify crowd, music and commentary volume after a restart. A physical phone is necessary to evaluate sustained frame rate, battery use, gesture latency and speaker balance.
