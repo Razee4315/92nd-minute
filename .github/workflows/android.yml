@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, unseen, field, live, scenes, stands, footage, aerial, high, cadence, mix, motion, records, paired, handset, touch]
+        options: [universal, simulation, quick, unseen, field, live, scenes, stands, footage, aerial, high, cushion, cadence, mix, motion, records, paired, handset, touch]
         default: universal
       upgrade:
         description: Test in-place upgrades from the two signed phone builds while their artifacts are available
@@ -227,14 +227,14 @@ jobs:
   # The standard test suite checks the model and physics. These jobs
   # exercise the actual game, DOM, renderer and skinned contact surfaces.
   browser:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'cadence' || inputs.package == 'aerial' || inputs.package == 'high' || inputs.package == 'mix' || inputs.package == 'footage' || inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'cushion' || inputs.package == 'cadence' || inputs.package == 'aerial' || inputs.package == 'high' || inputs.package == 'mix' || inputs.package == 'footage' || inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
     name: Chrome / ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.package == 'cadence' && '["slow","cinema","variable","difficult"]' || inputs.package == 'high' && '["high"]' || inputs.package == 'aerial' && '["volley","header"]' || inputs.package == 'mix' && '["audio"]' || inputs.package == 'footage' && '["build-up","shooting","first-time","air","header"]' || inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+        suite: ${{ fromJSON(inputs.package == 'cadence' && '["slow","cinema","variable","difficult"]' || inputs.package == 'cushion' && '["cushion"]' || inputs.package == 'high' && '["high"]' || inputs.package == 'aerial' && '["volley","header"]' || inputs.package == 'mix' && '["audio"]' || inputs.package == 'footage' && '["build-up","shooting","first-time","air","header"]' || inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
     env:
       SUITE: ${{ matrix.suite }}
       REVIEW_DIR: evidence
@@ -255,6 +255,13 @@ jobs:
           persist-credentials: false
           path: .capture/previous
           sparse-checkout: src
+      - uses: actions/checkout@v7
+        if: matrix.suite == 'cushion'
+        with:
+          ref: b7dfaaf246020a14c907d4e9fc2e8bf2795cb4de
+          path: .capture/previous
+          sparse-checkout: src
+          persist-credentials: false
       - name: Run game tests
         run: |
           mkdir -p evidence .capture
@@ -287,6 +294,22 @@ jobs:
               HIGH_PASS_DIR=evidence/current node --import tsx tools/high-pass.mjs --strict
               REVIEW_DIR=evidence/current FROM_PLAY=evidence/original CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
               node tools/pose-lab.mjs evidence/original/cases-high.json --compare evidence/current/contacts.json --summary
+              ;;
+            cushion)
+              # Same throw-in. Record the ball and the receiver from the
+              # instant he traps the ball through the next five frames.
+              cp src/{match,liveMotion,reception}.ts .capture/
+              for side in original current; do
+                if [ "$side" = original ]; then
+                  cp .capture/previous/src/{match,liveMotion,reception}.ts src/
+                else
+                  cp .capture/{match,liveMotion,reception}.ts src/
+                fi
+                export REVIEW_DIR="evidence/$side"
+                SEEDS=114 HZ=30 CAPTURE_TOUCH=1 FOLLOW_AT=12.700 node tools/browser-tests.mjs scrimmage
+                FROM_PLAY="$REVIEW_DIR/follow" CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
+              done
+              node tools/check-cushion.mjs
               ;;
             difficult)
               # Render identical inputs, including on the original rig.

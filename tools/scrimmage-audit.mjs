@@ -1,7 +1,7 @@
 // Test the same collisions repeatedly with the other 21 players present.
 // Poses are computed for the people near the ball, without rasterising
 // thousands of identical distant shirts. live-audit checks the rendered game.
-export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
+export async function auditScrimmage({seed,hz,spacing,cadence,capture=false,followAt}) {
   const paths=performance.getEntriesByType('resource').map(x=>x.name)
   const load=name=>import(paths.find(path=>path.includes('/src/'+name+'.ts'))??'/src/'+name+'.ts')
   const [{byNumber},{scene},{Match,neutral},view,{stepPicture},{reviewCue},{crush},{surfaceProbe}]=await Promise.all([
@@ -96,6 +96,9 @@ export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
         const skin=probes.get(n)(s.ball,p.face,r.at)
         const check=stats.chestRecovery
         check.frames++
+        if (followAt !== undefined && Math.abs(followAt-s.time) < .0005) {
+          stats.follow={seed,at:round(s.time),i,n,name:'Recovery',mm:round(1000*skin.gap),tape:[...track.tape]}
+        }
         if(skin.gap<-.015)check.overlaps.push({at:round(s.time),i,n,age:round(r.claiming),
           mm:round(1000*skin.gap),part:skin.nearest,tape:[...track.tape]})
       }

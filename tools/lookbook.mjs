@@ -248,7 +248,14 @@ try {
     if(kind==='scrimmage') {
       for(const seed of (process.env.SEEDS??'92,93,94').split(',').map(Number)) {
         const cadence=process.env.FRAME_RATES?.split(',').map(Number)
-        const stats=await page.evaluate(auditScrimmage,{seed,hz:Number(process.env.HZ??60),cadence,spacing:process.env.SPACING!=='0',capture:process.env.CAPTURE_TOUCH==='1'})
+        const followAt=process.env.FOLLOW_AT === undefined ? undefined : Number(process.env.FOLLOW_AT)
+        const stats=await page.evaluate(auditScrimmage,{seed,hz:Number(process.env.HZ??60),cadence,spacing:process.env.SPACING!=='0',capture:process.env.CAPTURE_TOUCH==='1',followAt})
+        if(followAt !== undefined){
+          if(!stats.follow)throw Error('No chest recovery at '+followAt)
+          mkdirSync(join(folder,'follow'),{recursive:true})
+          writeFileSync(join(folder,'follow','cases-release.json'),JSON.stringify([stats.follow]))
+          delete stats.follow
+        }
         const cases=[]
         for(const t of stats.touches)if(t.tape){
           cases.push({seed,at:t.at,name:t.name,mm:t.mm,i:t.i,n:t.n,tape:t.tape})
