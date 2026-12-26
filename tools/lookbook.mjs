@@ -256,6 +256,9 @@ try {
         }
         if(cases.length)writeFileSync(join(folder,'cases-'+seed+'.json'),JSON.stringify(cases))
         const rebounds=stats.chestRecovery.overlaps.map(({at,i,n,mm,tape})=>({seed,at,i,n,mm,tape,name:'Recovery'}))
+        const jumps=stats.jumps.filter(j=>j.tape).map(({at,i,n,tape})=>({seed,at,i,n,mm:0,tape,name:'Transition'}))
+        if(jumps.length)writeFileSync(join(folder,'jump-'+seed+'.json'),JSON.stringify(jumps))
+        for(const jump of stats.jumps)delete jump.tape
         for(const frame of stats.chestRecovery.overlaps)delete frame.tape
         if(rebounds.length)writeFileSync(join(folder,'recovery-'+seed+'.json'),JSON.stringify(rebounds))
         writeFileSync(join(folder,'play-'+seed+'.json'),JSON.stringify(stats,null,2))

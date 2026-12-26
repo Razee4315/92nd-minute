@@ -103,7 +103,7 @@ export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
       const entry={at:round(s.time),i,n,aside:round(aside),rival:rivals[i],joint,peak:round(peak),
         k:round(r.kicking),claim:round(r.claiming),type:r.claim,owner:s.owner,held:m.held,
         offset:[ahead,side,s.ball.y].map(round),speed:round(s.velocity.length()),row:[...track.row]}
-      if(peak>=44)stats.jumps.push(entry)
+      if(peak>=44)stats.jumps.push({...entry,tape:capture?[...track.tape]:undefined})
       if(!hit)continue
       if(!probes.has(n))probes.set(n,surfaceProbe(actor,n,scene,{gloves:!p.role}))
       const power=Math.max(.18,Math.min(1,s.velocity.length()/24))
