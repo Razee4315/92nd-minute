@@ -1121,7 +1121,7 @@ body:has(.match) canvas {
 }
 #options > section > .volumeControl {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 2.9em minmax(82px, 40%);
+  grid-template-columns: minmax(0, 1fr) 2.58em minmax(86px, 39%);
   column-gap: 7px;
   line-height: 1.14;
 }

@@ -10,7 +10,7 @@ on:
         options: [universal, simulation, quick, unseen, field, live, scenes, stands, footage, aerial, high, cadence, mix, motion, records, paired, handset, touch]
         default: universal
       upgrade:
-        description: Test an in-place upgrade from the first signed APK while its artifact is available
+        description: Test in-place upgrades from the two signed phone builds while their artifacts are available
         type: boolean
         default: false
       checks:
@@ -234,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.package == 'cadence' && '["slow","cinema","variable"]' || inputs.package == 'high' && '["high"]' || inputs.package == 'aerial' && '["volley","header"]' || inputs.package == 'mix' && '["audio"]' || inputs.package == 'footage' && '["build-up","shooting","first-time","air","header"]' || inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+        suite: ${{ fromJSON(inputs.package == 'cadence' && '["slow","cinema","variable","difficult"]' || inputs.package == 'high' && '["high"]' || inputs.package == 'aerial' && '["volley","header"]' || inputs.package == 'mix' && '["audio"]' || inputs.package == 'footage' && '["build-up","shooting","first-time","air","header"]' || inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
     env:
       SUITE: ${{ matrix.suite }}
       REVIEW_DIR: evidence
@@ -249,7 +249,7 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: actions/checkout@v7
-        if: matrix.suite == 'high'
+        if: matrix.suite == 'high' || matrix.suite == 'difficult'
         with:
           ref: c0226c3b40280fb35364f0fa87f206ec2b569c6d
           persist-credentials: false
@@ -288,6 +288,18 @@ jobs:
               REVIEW_DIR=evidence/current FROM_PLAY=evidence/original CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
               node tools/pose-lab.mjs evidence/original/cases-high.json --compare evidence/current/contacts.json --summary
               ;;
+            difficult)
+              # Render identical inputs, including on the original rig.
+              # The two early strike releases need their last short frame.
+              export FROM_PLAY=tools/fixtures/cadence CASE_PHOTOS=1 CELL=310
+              cp src/{liveMotion,reception}.ts .capture/
+              cp .capture/previous/src/{liveMotion,reception}.ts src/
+              REVIEW_DIR=evidence/original node tools/browser-tests.mjs contacts
+              cp .capture/{liveMotion,reception}.ts src/
+              REVIEW_DIR=evidence/current node tools/browser-tests.mjs contacts
+              node tools/pose-lab.mjs tools/fixtures/cadence --compare evidence/current/contacts.json
+              node tools/check-cadence.mjs evidence/current
+              ;;
             contacts)
               FROM_PLAY=tools/fixtures/receiving CASE_PHOTOS=1 CELL=280 node tools/browser-tests.mjs contacts
               node tools/pose-lab.mjs tools/fixtures/receiving --compare evidence/contacts.json --summary
@@ -306,6 +318,7 @@ jobs:
                 variable) export HZ=60 FRAME_RATES=60,60,60,30,24,60,30,20,60,60,30,15,15,60,60 ;;
               esac
               SEEDS=4.19515326366049,115,116,117,118,119,120,121 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence
               ;;
             crowded)
               SEEDS=104,105,106,107,108,109 HZ=60 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
@@ -526,6 +539,17 @@ jobs:
       - name: Confirm the exact previous build before installation
         if: inputs.upgrade
         run: echo 'b82120d006b5c7737f7497da6f7ed2a943bdfa80745dc877d97082f535eaf626  preview/92nd-Minute-universal-test.apk' | sha256sum -c -
+      - name: Get the signed Second Touch build with music controls
+        if: inputs.upgrade
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51866766147
+          name: 92nd-Minute-FirstTouch-Android
+          path: intermediate
+      - name: Check the intermediate build
+        if: inputs.upgrade
+        run: echo 'e007ba61915a69fb37b9be4222b69a50a36205b512c045a34ffb82c52cfb5794  intermediate/92nd-Minute-universal-test.apk' | sha256sum -c -
       - name: Prepare a disposable emulator
         run: |
           sudo chown "$USER" /dev/kvm

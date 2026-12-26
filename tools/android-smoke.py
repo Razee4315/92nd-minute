@@ -58,14 +58,50 @@ def install_game():
             record(f"Installed preview versionCode={previous}")
             if previous != 1006031:
                 raise RuntimeError("The installed preview must be version 1006031")
+            record(adb("install", "-r", "intermediate/" + apk, timeout=120).decode().strip())
+            intermediate = installed_version()
+            if intermediate != 1006084:
+                raise RuntimeError("The intervening build must be version 1006084")
+            record(f"Android accepted an in-place update from {previous} to {intermediate}.")
+            # Use a non-default value on a disposable AVD. This verifies
+            # the saved preference survives replacing the WebView assets.
+            launch()
+            find("play match")
+            tap("settings")
+            find("music volume")
+            old_volume = music_level()
+            set_music_level(.25)
+            volume = music_level()
+            if volume == old_volume or not 15 <= volume <= 35:
+                raise RuntimeError("Music volume did not change")
+            screenshot("00-saved")
+            record(f"Saved music volume changed from {old_volume}% to {volume}%.")
+            shell("input", "keyevent", "BACK")
+            find("play match")
+            shell("input", "keyevent", "HOME")
+            time.sleep(3)
         # Keep app data and let Android verify signing compatibility.
         record(adb("install", "-r", "artifacts/" + apk, timeout=120).decode().strip())
         current = installed_version()
         record(f"Installed candidate versionCode={current}")
         if upgrade:
-            if current <= previous:
+            if current <= intermediate:
                 raise RuntimeError("The replacement APK did not increase versionCode")
-            record(f"Android accepted an in-place update from {previous} to {current}.")
+            record(f"Android accepted an in-place update from {intermediate} to {current}.")
+            launch()
+            find("play match")
+            tap("settings")
+            find("music volume")
+            screenshot("00-restored")
+            restored = music_level()
+            if restored != volume:
+                raise RuntimeError(f"Music level changed across upgrade, expected {volume}%, got {restored}%")
+            record(f"Restored the saved music volume of {volume}% across the update.")
+            set_music_level(.55)
+            if music_level() != old_volume:
+                raise RuntimeError("Could not restore default music volume on the emulator")
+            shell("input", "keyevent", "BACK")
+            find("play match")
 
 
 def find(label, seconds=90):
@@ -119,6 +155,29 @@ def launch():
 
 def tap(label):
     shell("input", "tap", *find(label))
+
+
+def music_level():
+    root = ET.fromstring((out / "last-screen.xml").read_bytes())
+    for node in root.iter("node"):
+        for attr in ("text", "content-desc"):
+            result = re.search(r"Music volume\s+(\d{1,3})", node.get(attr, ""), re.I)
+            if result:
+                return int(result.group(1))
+    raise RuntimeError("No value in the WebView accessibility tree for Music volume")
+
+
+def set_music_level(fraction):
+    root = ET.fromstring((out / "last-screen.xml").read_bytes())
+    for node in root.iter("node"):
+        if node.get("class") != "android.widget.SeekBar" or not node.get("text", "").lower().startswith("music volume"):
+            continue
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        shell("input", "tap", str(round(x1 + fraction * (x2 - x1))), str((y1 + y2) // 2))
+        time.sleep(.75)
+        find("music volume")
+        return
+    raise RuntimeError("No Music volume slider")
 
 
 def check_actions(name):

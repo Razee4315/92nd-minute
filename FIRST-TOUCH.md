@@ -30,9 +30,11 @@ The repository owner can start the [GitHub Actions workflow](https://github.com/
 gh workflow run android.yml --repo Razee4315/92nd-minute --ref android/first-touch -f package=universal -f checks=true
 ```
 
-GitHub handles Android compilation, signing and verification. The emulator job uses the uploaded APK. Its **FirstTouch-Android-evidence** artifact contains screenshots and logs when available and expires after seven days. Check installation, frame pacing and sound on real hardware too. To test an upgrade on the emulator, include `-f upgrade=true` while the original build 1006031 is still available as an artifact. Otherwise, the emulator does a clean install.
+GitHub handles Android compilation, signing and verification. The emulator job uses the uploaded APK. Its **FirstTouch-Android-evidence** artifact contains screenshots and logs when available and expires after seven days. Check installation, frame pacing and sound on real hardware too. To test both upgrades on the emulator, include `-f upgrade=true` while builds 1006031 and 1006084 are available as artifacts. This option checks that a custom music level survives the update. Without it, the emulator does a clean install.
 
 Other workflow choices run tests without building an APK. **field** exercises the browser game, including 72 receiver routes, touch controls, the stadium, sound and replay. **motion** measures contacts on the moving models. **records** uses the first version's match engine to reproduce the same nine games with the updated animations. **quick**, **unseen** and **simulation** run match simulations with different durations. **touch** focuses on the recent phone issues.
+
+For closer inspection, **cadence** checks play at 15 Hz, 24 Hz and varying frame times. **high** repeats a falling cross at different stride phases and angles. **footage** saves 48 frames per strike from three angles, including a volley and a header. **mix** captures the audio graph and **stands** renders the crowd at both grounds. **live** plays a rainy match in Chrome. Its saved contact inputs work with `node tools/pose-lab.mjs path/to/cases-live.json`.
 
 ## Play in a desktop browser
 

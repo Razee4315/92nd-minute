@@ -365,12 +365,12 @@ export function cushionChest(body: Body, surface: ReceivingSurface, ball: V, for
 
 /** Lift the knee about the hip until the top of the thigh reaches the
  * dropping ball. The ankle gives with it. No bone length changes. */
-export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, ball: V, axis: V, weight: number, receiving = false) {
+export function cushionThigh(body: Body, surface: ReceivingSurface, j: number, ball: V, axis: V, weight: number, receiving = false, clearance = 0) {
   const thigh = leg[j]
   rotation.copy(axis).normalize()
   let used = 0
   for (let i = 0; i < 4; i++) {
-    const gap = probe(body, surface.thigh[j], ball)
+    const gap = probe(body, surface.thigh[j], ball) - clearance
     if (Math.abs(gap) < 0.0005 || !Number.isFinite(gap)) break
     // Prefer sagittal flexion. Near the outside of a knee the normal
     // can be perpendicular to that arc. Open the hip a little there.
@@ -435,9 +435,9 @@ export function clearSleeve(body: Body, surface: ReceivingSurface, j: number, ba
 
 /** Beyond the top of the knee, a few more degrees of flexion won't
  * close the gap. Rise on the supporting leg instead. */
-export function riseToBall(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number) {
+export function riseToBall(body: Body, surface: ReceivingSurface, j: number, ball: V, weight: number, onStuds = false, clearance = 0) {
   const patch = surface.thigh[j]
-  const gap = probe(body, patch, ball)
+  const gap = probe(body, patch, ball) - clearance
   if (Math.abs(gap) >= .002 && Math.abs(gap) < .245) {
     const planted = leg[1 - j], foot = planted + 2
     supporting.copy(body.pos(foot))
@@ -450,14 +450,18 @@ export function riseToBall(body: Body, surface: ReceivingSurface, j: number, bal
     // A high trap can finish on the toes. A low ricochet needs room
     // sideways to let the ball clear the knee while the studs stay put.
     const height = ball.y - body.at.y
-    const reach = height > 1.04 && normal.y > .15 ? .115 : .064
+    const reach = height >= 1 && normal.y > .15 ? .115 : .064
     const give = height < .75 && ankle.y < .27 * body.scale ? .115 : .07
     let room = (gap < 0 ? give : reach) * weight
     let distance = gap
     for (let pass = 0; pass < 3; pass++) {
       tmp.copy(normal)
-      if (distance * normal.y < 0) tmp.y *= clamp((ankle.y / body.scale - .145) / .095, .08, 1)
+      if (distance * normal.y < 0) tmp.y *= onStuds ? 0 : clamp((ankle.y / body.scale - .145) / .095, .08, 1)
       tmp.multiplyScalar(distance * weight / Math.max(.18, normal.dot(tmp))).clampLength(0, room)
+      // On a grounded trap a downward correction is immediately
+      // undone by the sole constraint. Move across instead and
+      // recheck the curved surface before using the full allowance.
+      if (onStuds && distance < 0 && normal.y > 0 && pass === 0) tmp.multiplyScalar(.65)
       room -= tmp.length()
       tmp.applyQuaternion(inverse.copy(body.turnQ).conjugate())
       body.hips.addScaledVector(tmp, 1 / body.scale)
@@ -465,7 +469,7 @@ export function riseToBall(body: Body, surface: ReceivingSurface, j: number, bal
       // On a bent knee the nearest triangle can change as the hips
       // move. Clear any remaining overlap within the same travel budget.
       if (gap >= 0 || weight < .95 || room < .001 || pass === 2) break
-      distance = probe(body, patch, ball)
+      distance = probe(body, patch, ball) - clearance
       if (distance >= -.001) break
     }
     body.reach(planted, supporting, pole)

@@ -173,6 +173,7 @@ export type LiveState = {
   keeperHeight: number
   exertion: number
   slideCooldown: number
+  slideSide: number
   jockey: number
   shield: number
   shieldSide: number
@@ -291,7 +292,7 @@ export function createLiveState(): LiveState {
     initialized: false, clock: 0, pos: new V(), vel: new V(), smoothVel: new V(), accel: new V(),
     visualHeading: 0, yawRate: 0, cycle: 0, speed: 0, kickFrom: 0, kickOn: false, plant: new V(), plantFrom: new V(), plantAt: 0, plantSet: false,
     shotLoad: 0, approach: 0, headYaw: 0, headPitch: 0, headRoll: 0, grip: 0, keeperHeight: 1, exertion: 0,
-    slideCooldown: 0, jockey: 0, shield: 0, shieldSide: 1, trap: 0, trapSide: 0, frustrated: 0, relief: 0,
+    slideCooldown: 0, slideSide: 0, jockey: 0, shield: 0, shieldSide: 1, trap: 0, trapSide: 0, frustrated: 0, relief: 0,
     alert: 0, drop: 0, lean: new V(), tired: 0, odd: false,
     highAt: -9, highReach: 0,
     diveSide: 1, diveSize: 0, diveHeight: 1, fell: 0, due: 9, dove: 0, rising: false, take: false, diveClock: 0, diveTop: 1, hangAt: 1, hangBy: 0, saveAt: new V(), saveNear: 0, set: 9, caught: -1, catchHeight: 1, expect: 0, punt: false,
@@ -543,7 +544,14 @@ export function animateLive(
     s.fallSide = Math.abs(hit) > 0.15 ? -Math.sign(hit) : seed === undefined || luck < 0.7 ? (id % 2 ? -1 : 1) : id % 2 ? 1 : -1
     s.fallRoll = seed === undefined ? 0 : loop01(luck * 7.3)
   }
-  const fallSide = fall > 0 && !slideTime ? s.fallSide : id % 2 ? -1 : 1
+  // Pick the leading leg at take-off and keep it through the recovery.
+  // Mirroring midway through a slide would exchange the supporting knee and boot.
+  const preferredSide = id % 2 ? -1 : 1
+  if (slideTime > 0 && (jumped || !s.slideCooldown)) {
+    const across = live.watch ? (live.watch.x - live.at.x) * Math.cos(rawHeading) - (live.watch.z - live.at.z) * Math.sin(rawHeading) : 0
+    s.slideSide = Math.abs(across) > .35 ? Math.sign(across) : preferredSide
+  } else if (jumped || !s.slideCooldown) s.slideSide = 0
+  const fallSide = fall > 0 && !slideTime ? s.fallSide : s.slideSide || preferredSide
   const slideAge = slideDuration - slideTime
   let slide = smooth(slideTime / 0.24) * smooth(slideAge / 0.165)
   const strike = smooth(slideAge / 0.2) * smooth(slideTime / 0.31)
@@ -722,6 +730,23 @@ export function animateLive(
         .addScaledVector(s.smoothVel, -.5 * dt).lengthSq() < .62 ** 2) {
       bracePass = true
       taking = -Math.min(.02, dt)
+    }
+  }
+  let markerGap = 0
+  // A carried ball can drop beside a marker's hip before the carrier
+  // releases it. Make space as it enters the thigh's reach, even when
+  // there is no free-ball forecast for the defender yet.
+  if (!star && !gk && !engaged && !down && !wall && !filming && !drive && !jumped &&
+      live.rival && !live.claim && !slideTime && !s.kickOn && (live.load ?? 0) < .01 && stopping < -.4 &&
+      Math.abs(headerTime) > .5 && live.watch && live.watch.y >= .55 && live.watch.y < 1.2 &&
+      s.seenAge < .1 && s.seenVel.y < 0) {
+    const x = live.watch.x - live.at.x, z = live.watch.z - live.at.z
+    if (x*x + z*z < (.44 * scale) ** 2 && x * Math.sin(rawHeading) + z * Math.cos(rawHeading) > -.1) {
+      droppingNear = true
+      // Do not pin the knee to an opponent's ball. Close the last
+      // few centimetres only when it comes underneath the player.
+      markerGap = .04 * smooth((Math.hypot(x, z) / scale - .10) / .24)
+      taking = 0
     }
   }
   const near3 = bracePass ? 'foot' : chestNear ? 'chest' : droppingNear || risingNear ? 'thigh'
@@ -1094,9 +1119,10 @@ export function animateLive(
       // A ball he may still win keeps the boot out for it, one that runs away from him does not.
       const ahead = live.watch && live.watch.y < 0.6 ? aux.subVectors(live.watch, live.at).dot(stretchDir.set(Math.sin(rawHeading), 0, Math.cos(rawHeading))) : 9
       const goes = ahead < 9 ? s.seenVel.dot(stretchDir) - s.smoothVel.dot(stretchDir) : 0
-      const wide = ahead < 9 ? Math.abs(aux.x * stretchDir.z - aux.z * stretchDir.x) : 9
+      // The sweep runs around the steered boot, up to .30 m either side of it.
+      const wide = ahead < 9 ? Math.abs(aux.x * stretchDir.z - aux.z * stretchDir.x - (live.slideAside ?? 0)) : 9
       upReach = slideTime > 0 ? smooth((1.42 - ahead) / 0.2) * smooth((ahead - 0.3) / 0.2) * (1 - smooth(goes / 2.5)) *
-        (1 - smooth((slideAge - 0.46) / 0.065)) * (1 - smooth((wide - .38) / .19)) : 0
+        (1 - smooth((slideAge - 0.46) / 0.065)) * (1 - smooth((wide - .30) / .19)) : 0
       if (!jumped) upReach = s.reached + cap(upReach - s.reached, -dt / 0.09, dt / 0.06)
       act.meet *= 1 - upW
     }
@@ -1282,6 +1308,12 @@ export function animateLive(
   /** Between knee and hip the thigh comes up into it, and only higher up does he turn away from it. */
   const thighed = (1 - legged) * (1 - smooth((s.blockAt.y - 1) / 0.2))
   const turnedAway = 1 - legged - thighed
+  // At very close range, brace behind the dropping ball instead of lifting
+  // a knee through it while its owner is still winding up.
+  const closeBlock = block > .001 && live.rival
+    ? block * thighed * smooth((1.5 - live.at.distanceToSquared(live.rival)) / .5) *
+      smooth((.23 - s.blockAt.dot(dir)) / .18) * (1 - smooth((Math.abs(s.blockAt.dot(left)) - .27) / .13))
+    : 0
   /** The ball knocks that leg back. */
   const knocked = smooth(stopping / 0.04) * (1 - smooth((stopping - 0.06) / 0.2))
   const trap = s.trap * busy * (1 - block)
@@ -1494,7 +1526,15 @@ export function animateLive(
   let kickPitch = 0
   let travels = 0
   if (drive > 0.001) {
-    if (!gk) evaluateKick(Math.max(k, -0.14), false, scale, kickSign, kickOut, live.kickStyle, live.strikeHeight, plan?.finish)
+    if (!gk) {
+      // With several physics ticks per picture a strike can fall on the
+      // first tick of the next picture. The knee must already be opening.
+      // Lead the swing by up to half a tick, easing back to the measured
+      // release with no change to the wind-up, impact or follow-through.
+      const advance = k < 0 && plan && !jumped
+        ? cap(dt - 1 / 30, 0, 1 / 120) * smooth((k + .068) / .044) * smooth(-k / .024) : 0
+      evaluateKick(Math.max(k + advance, -0.14), false, scale, kickSign, kickOut, live.kickStyle, live.strikeHeight, plan?.finish)
+    }
     // Step the hips over beside the ball so the kicking leg has room to swing.
     hips.x -= kickSign * 0.11 * drive
     // The weight comes over the standing leg and goes on through the ball.
@@ -1633,6 +1673,8 @@ export function animateLive(
     const out = blockLeg ? -1 : 1
     // Down and across into the line of it. Higher up he turns his hip and shoulder to it and looks away.
     hips.y -= (0.07 * legged + 0.04) * block
+    hips.z -= .19 * closeBlock
+    hips.y += .10 * closeBlock
     hips.x += cap(0.55 * s.blockAt.dot(left), -0.24, 0.24) * block
     hips.z += cap(s.blockAt.dot(dir) - 0.3, 0, 0.12) * turnedAway * block
     body.moved()
@@ -1991,7 +2033,7 @@ export function animateLive(
     }
     headShift.copy(left).multiplyScalar(aux.dot(left) * (knee ? .45 - .85 * trailing : .8))
       .addScaledVector(dir, want * (1 - trailing))
-      .clampLength(0, (knee ? .285 + .105 * behind : .15) * scale).multiplyScalar(w)
+      .clampLength(0, (knee ? .285 + .105 * behind + (markerGap ? .018 : 0) : .15) * scale).multiplyScalar(w)
     hips.x += headShift.dot(left) / scale
     hips.z += headShift.dot(dir) / scale
     if (knee) {
@@ -2719,6 +2761,10 @@ export function animateLive(
     const give = body.pos(Head).y - live.at.y - s.claimAt.y + .045 * scale
     need = mix(need, cap(give, 0, need), aerialMeet)
   }
+  // A late block can become a high thigh control. The supporting
+  // knee must extend as the player rises to meet it.
+  if (aerialMeet && claimed === 'thigh' && stopping > -.16 && stopping < .06)
+    need *= 1 - smooth((s.claimAt.y - .92) / .1) * aerialMeet
   s.drop = jumped ? need : damp(s.drop, need, need > s.drop ? 0.03 : 0.09)
   hips.y -= s.drop / scale
   // A jump leaves the ground at up to 3.5 metres a second. Anything else about his height is slower.
@@ -3033,6 +3079,18 @@ export function animateLive(
         }
       }
     }
+    // A fast shot can pass the usual glove plane a frame before the
+    // save. Fold the arms to meet it beside the face while still airborne.
+    if (dived > .5 && recovery < 0 && !live.holding && !live.saveContact && live.velocity &&
+        untilLow > 0 && untilLow < .09 && closing > 9) {
+      aux.subVectors(live.watch, live.at).addScaledVector(s.seenVel, untilLow).addScaledVector(s.smoothVel, -untilLow)
+      aux.y = Math.max(R, aux.y - 4.905 * untilLow * untilLow)
+      if (aux.dot(dir) < .1 && aux.dot(dir) > -.5 && Math.abs(aux.dot(left)) < .9) {
+        const weight = smooth((.09 - untilLow) / .08)
+        s.saveAt.lerp(aux, weight)
+        s.saveNear = toGloves = Math.max(toGloves, weight)
+      }
+    }
     if (recovery >= 0 || drive > 0.01 || tossing > 0.01) meeting = 0
     if (live.holding && s.caught >= 0 && s.caught < .58 && s.catchHeight < .41 &&
         s.diveSize <= .14 && dived < .08 && drive <= .01 && tossing <= .01) {
@@ -3153,6 +3211,21 @@ export function animateLive(
       }
     }
   } else s.hangAt = s.diveTop = body.pos(Pelvis).y
+  // Tuck the head clear of a close parry. Rotating just the head keeps
+  // the shoulders and the approaching gloves on their interception path.
+  if (gk && dived > .4 && stretching > .1 && toGloves > .1 && s.saveAt.dot(dir) < .08) {
+    aux2.set(0, .1, .035).multiplyScalar(scale).applyQuaternion(stage.headFrame(a.headRestInv)).add(body.pos(Head))
+    const short = R + .121 * scale - aux3.subVectors(aux2, atBall).length()
+    if (short > 0) {
+      aux2.sub(body.pos(Head))
+      aux.crossVectors(aux2, aux3.normalize())
+      const turn = Math.min(.4, 24 * dt, short / Math.max(.04, aux.length())) * toGloves * stretching
+      if (aux.lengthSq() > 1e-8) {
+        body.turn(Head, aux.normalize(), turn)
+        a.head.copy(body.q[Head])
+      }
+    }
+  }
   if (finish && filming > 0) {
     body.turn(Head, up, filming * (-finish.chest + 0.27 * (1 - finish.release)))
     body.turn(Head, left, filming * (0.24 + 0.21 * finish.spread - 0.52 * finish.release))
@@ -3310,11 +3383,15 @@ export function animateLive(
       hold(body, thigh + 2, limb.foot, (transition ? 26 : 38) * dt)
     }
     if (aerialMeet && claimed === 'thigh' && rig.receiving && (j ? -1 : 1) === receiveSide) {
-      cushionThigh(body, rig.receiving, j, aux.copy(live.at).add(s.claimAt), left, aerialMeet, true)
+      cushionThigh(body, rig.receiving, j, aux.copy(live.at).add(s.claimAt), left, aerialMeet, true, markerGap)
     }
     const shieldBall = block * smooth((stopping + .085) / .08) * (1 - smooth(stopping / .052))
     if (j === blockLeg && rig.receiving && shieldBall > .01 && s.blockAt.y > .305 && s.blockAt.y < 1.02) {
-      cushionThigh(body, rig.receiving, j, aux.copy(live.at).add(s.blockAt), left, shieldBall)
+      if (closeBlock > 0 && live.watch && stopping <= 0) {
+        const contact = aux.copy(live.at).add(s.blockAt).lerp(live.watch, closeBlock)
+        cushionThigh(body, rig.receiving, j, contact, left, Math.max(closeBlock, shieldBall))
+        riseToBall(body, rig.receiving, j, contact, closeBlock)
+      } else cushionThigh(body, rig.receiving, j, aux.copy(live.at).add(s.blockAt), left, shieldBall)
     }
     // Whatever was asked of the leg, the boot ends on the turf and not in it.
     if (body.pos(thigh + 2).y < 0.3 * scale) clear(body, j, feet[j], scale, left, steps[j].curl, diveMag > 0.05)
@@ -3499,7 +3576,10 @@ export function animateLive(
     const takingLeg = receiveSide > 0 ? 0 : 1
     const contact = aux.copy(live.at).add(s.claimAt)
     if (star || contact.y - live.at.y < 1.12) {
-      riseToBall(body, rig.receiving, takingLeg, contact, aerialMeet)
+      const receivingBoot = leg[takingLeg] + 2
+      const onStuds = contact.y - live.at.y < .85 &&
+        body.pos(receivingBoot).y < sole(body.rot(receivingBoot), feet[takingLeg].support, scale) + .01
+      riseToBall(body, rig.receiving, takingLeg, contact, aerialMeet, onStuds, markerGap)
       if (star && taking >= 0 && taking < .06) {
         makeRoomToScoop(body, rig.receiving, 1 - takingLeg, contact, aerialMeet)
       }
@@ -4094,6 +4174,14 @@ export function animateLive(
           }
         }
       }
+      // A release can divide the last throw frame. If the wrist limiter
+      // left the palm short, finish the throw from the shoulder.
+      if (gk && throwingOut && live.kickStyle === 2 && send === 0 && body.pos(arm[j] + 3).distanceToSquared(aux2) > .23 ** 2) {
+        for (let k = 0; k < 2; k++) {
+          aux.copy(dir).negate()
+          seatHand(rig.palms, a.fingers, body, j, aux2, aux, a.glove[j], dt, 1, true, true)
+        }
+      }
       a.upperArm[j].copy(body.q[arm[j] + 1])
       a.wrist[j].copy(body.q[arm[j] + 3])
       a.forearm[j].copy(body.q[arm[j] + 2])
@@ -4224,7 +4312,12 @@ function keep(
     s.diveHeight = height
   } else if (recovery < 0 && s.due < 9) {
     // The ball is there or gone by. He went for it, so he comes down; a dive he never began is called off.
-    if (s.due < 0.09 && size > 0.4 * s.diveSize) s.fell += falls
+    // A long frame can take a committed dive past its arrival window.
+    // Keep the full extension on an actual save through that frame.
+    if (live.saveContact && s.due >= .09 && s.due < .09 + dt && size > .4 * s.diveSize) {
+      s.due = 0
+      s.fell = 0
+    } else if (s.due < 0.09 && size > 0.4 * s.diveSize) s.fell += falls
     else {
       s.dove *= Math.exp(-dt / 0.07)
       if (s.dove < 0.01) {
@@ -4315,7 +4408,7 @@ function keep(
   const held = s.caught >= 0 && s.diveSize < 0.3 ? 1 - smooth((s.caught - 1.05) / 0.35) : 0
   // Let the scoop follow through while he brakes. Fading it out and
   // straight back in as his speed falls pulls his elbows off the ball.
-  const stayLow = live.holding && s.diveSize <= .14 ? 1 - smooth((s.caught - .37) / .16) : 0
+  const stayLow = live.holding && s.diveSize <= .24 ? 1 - smooth((s.caught - .37) / .16) : 0
   const lowGather = (1 - smooth((s.catchHeight - .35) / .31)) * Math.max(stayLow, smooth((s.expect - .25) / .4))
   const w = Math.max(held, s.caught < 0 ? s.expect : 0) * Math.max(calm, lowGather) * share * (1 - full)
   if (w > 0.002) {
