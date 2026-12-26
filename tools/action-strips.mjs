@@ -81,6 +81,10 @@ try {
       const { probeDraw } = numeric && probe && !views.length ? await import('/tools/probe-render.mjs') : {}
       const drawFrame = probeDraw ? () => probeDraw(renderer, draw) : draw
       const {castFoul} = await find('foulScene')
+      // Complete all imports before resetting the fixture. A pending
+      // browser frame during an import can advance a dropping cross
+      // four ticks, changing a queued volley into a header.
+      const probeTools = probe && await import('/tools/surface-probe.mjs')
       const p0 = m.players[0].pos.clone()
       const V = p0.constructor
       const fresh = new m.constructor(4, 1, '4-3-3', false, false, 1)
@@ -220,7 +224,7 @@ try {
         finesse: kick('finesse'),
         driven: kick('driven'),
         chip: kick('chip'),
-        volley: [() => { const q = drop(9, G - d * 12, 0, 12, 0.8, 1); m.firstTouch = null; return q }, () => ({}), 'kick', (i) => { if (i === 20) m.press('shot', { ...neutral, x: d }); if (i === 40 && m.charge >= 0) m.release() }],
+        volley: [() => drop(9, G - d * 12, 0, 12, .65, .86), () => ({}), 'kick', (i) => { if (i === 20) m.press('shot', { ...neutral, x: d }); if (i === 40 && m.charge >= 0) m.release() }],
         firsttime: [() => { const q = m.players[9]; q.pos.set(G - d * 14, 0, 0); q.stun = 0; loose([G - d * 13, 0.11, -13], [0, 0, 13], 9); q.face.set(d * 0.7, 0, -0.7).normalize(); return q }, () => ({}), 'kick', (i) => { if (i === 14) m.press('shot', { ...neutral, x: d }); if (i === 30 && m.charge >= 0) m.release() }],
         block: [() => { own(9, G - d * 20, 0); const q = m.players[14]; q.pos.set(G - d * 16.2, 0, 0.3); q.stun = 0; q.face.set(-d, 0, 0); return q }, () => ({}), 'blocked', (i) => { m.players[14].vel.set(0, 0, 0); if (i === 6) m.press('shot', { ...neutral, x: d }); if (i === 22 && m.charge >= 0) { m.aim = 0; m.release() } }],
         intercept: [() => { own(9, 60, 0); m.players[8].pos.set(60 + d * 16, 0, 0); m.players[8].stun = 0; const q = m.players[14]; q.pos.set(60 + d * 8, 0, 0.25); q.stun = 0; q.face.set(-d, 0, 0); return q }, () => ({}), 'blocked', (i) => { if (i < 80 && m.lastTouch !== 14 && Math.hypot(m.ball.p.x - 60 - d * 8, m.ball.p.z) > 2.4) { m.players[14].pos.set(60 + d * 8, 0, 0.25); m.players[14].vel.set(0, 0, 0); m.players[14].face.set(-d, 0, 0) } if (i === 10) m.press('pass', { ...neutral, x: d }) }],
@@ -288,7 +292,7 @@ try {
       }
       let q = setup()
       q = m.players[q.i]
-      const skin = probe && (await import('/tools/surface-probe.mjs')).surfaceProbe(byNumber.get(q.number), q.number, scene)
+      const skin = probe && probeTools.surfaceProbe(byNumber.get(q.number), q.number, scene)
       const trace = []
       const names = ['Thigh', 'Calf', 'Foot', 'Toe0']
       const at = (group, bone) => {

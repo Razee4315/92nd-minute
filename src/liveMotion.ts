@@ -759,6 +759,16 @@ export function animateLive(
       live.watch && live.watch.y < 1.45 && s.claimAt.y > 1.17 && s.seenVel.y < -6)) s.claim = 'chest'
   else if (lower) s.claim = 'thigh'
   else if (!near3 || taking < -0.24 || (star && taking === 0) || !s.claim || jumped || dropping) s.claim = near3
+  // A fast pass can fall from the shirt to the thigh in one forecast
+  // sample. Check the earlier crossing at the chest radius before he
+  // plants on a bent knee. The actual control still decides at impact.
+  if (!star && !jumped && near3 === 'thigh' && s.claim === 'thigh' && live.watch &&
+      taking > -.2 && taking < 0 && dt > .001 && s.seenAge < .1 && s.seenVel.y < -4) {
+    const impact = anticipate(live.watch, live.at, s.seen, s.pos, dt, -taking, scale, 'chest', aux)
+    const front = aux.x * Math.sin(rawHeading) + aux.z * Math.cos(rawHeading)
+    if (impact < .18 && aux.y >= 1.25 && aux.y <= 1.5 && front > .09 * scale &&
+        aux.x * aux.x + aux.z * aux.z <= (.3 * scale) ** 2) s.claim = 'chest'
+  }
   const claimed = s.claim
   if (claimed) {
     if (live.watch) {
