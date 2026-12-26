@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, unseen, field, live, scenes, stands, footage, motion, records, paired, handset, touch]
+        options: [universal, simulation, quick, unseen, field, live, scenes, stands, footage, mix, motion, records, paired, handset, touch]
         default: universal
       upgrade:
         description: Test an in-place upgrade from the first signed APK while its artifact is available
@@ -227,14 +227,14 @@ jobs:
   # The standard test suite checks the model and physics. These jobs
   # exercise the actual game, DOM, renderer and skinned contact surfaces.
   browser:
-    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'footage' || inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && (inputs.package == 'mix' || inputs.package == 'footage' || inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
     name: Chrome / ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.package == 'footage' && '["build-up","shooting","first-time","air"]' || inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+        suite: ${{ fromJSON(inputs.package == 'mix' && '["audio"]' || inputs.package == 'footage' && '["build-up","shooting","first-time","air"]' || inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
     env:
       SUITE: ${{ matrix.suite }}
       REVIEW_DIR: evidence
@@ -263,20 +263,7 @@ jobs:
               # then 31 recovery frames, at the actual 60 Hz physics times.
               export AT="$(seq -s , -- -16 31)"
               PROBE=1 CLEAN=1 CELL=256 VIEWS=side,front,back node tools/browser-tests.mjs footage
-              node --input-type=module <<'JS'
-              import assert from 'node:assert/strict'
-              import {readFileSync} from 'node:fs'
-              for (const name of process.env.ACTIONS.split(',')) {
-                const d=JSON.parse(readFileSync('evidence/'+name+'.json','utf8'))
-                assert.deepEqual(d.sheetFrames,Array.from({length:48},(_,i)=>d.contact-16+i))
-                assert.equal(d.views.length,3)
-                const hit=d.trace[d.contact]
-                assert.match(hit.nearest,/Foot|Toe/)
-                assert.ok(Math.abs(hit.gap)<.003)
-                assert.ok(readFileSync('evidence/'+name+'.jpg').length>50000)
-                console.log(name,d.views.length,d.sheetFrames.length,hit.nearest,hit.gap*1000)
-              }
-              JS
+              node tools/check-kick-frames.mjs
               ;;
             contacts)
               FROM_PLAY=tools/fixtures/receiving CASE_PHOTOS=1 CELL=280 node tools/browser-tests.mjs contacts

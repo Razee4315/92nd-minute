@@ -61,24 +61,27 @@ try {
     window.phrases=[]
     // Capture only this game's master signal, in its own render thread.
     // ScriptProcessor used to deliver duplicate blocks when a frame stalled.
-    window.tap=master=>{
+    window.tap=(master,music,musicOut,speech)=>{
       const ctx=master.context
       window.capture=(async()=>{
         await ctx.audioWorklet.addModule('/tools/mix-tap.mjs')
         const reader=new AudioWorkletNode(ctx,'m92-stereo-reader',{
-          numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],
+          numberOfInputs:4,numberOfOutputs:1,outputChannelCount:[2],
           channelCount:2,channelCountMode:'explicit'
         })
         window.captureErrors=[]
         reader.onprocessorerror=()=>captureErrors.push('Capture processor failed')
         let next
-        reader.port.onmessage=({data:{pcm,start,rms,peak}})=>{
+        reader.port.onmessage=({data:{pcm,start,rms,peak,music:before,speech:voice,ratio}})=>{
           if(next!=null && start!==next)captureErrors.push('Expected sample '+next+', received '+start)
           next=start+pcm.length/2
-          levels.push([start/ctx.sampleRate,rms,peak])
+          levels.push([start/ctx.sampleRate,rms,peak,before,voice,ratio])
           void takeStereo(btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))),ctx.sampleRate)
         }
         master.connect(reader)
+        music.connect(reader,0,1)
+        musicOut.connect(reader,0,2)
+        speech.connect(reader,0,3)
         reader.connect(ctx.destination)
         window.captureNode=reader
       })()
@@ -88,10 +91,10 @@ try {
     const response=await route.fetch()
     let code=await response.text()
     code=code.replace('output.connect(master).connect(context.destination)',
-      'output.connect(master).connect(context.destination);window.tap(master)')
+      'output.connect(master).connect(context.destination);window.tap(master,musicBus,musicDuck,speechBus)')
       .replace('source.onended = () => cleanupVoice(v)',
       'window.taps.push({time:started,clip:[...samples].find(x=>x[1]===buffer)?.[0]??busKind,level,side,mode,rate,priority});source.onended = () => cleanupVoice(v)')
-    assert(code.includes('window.tap(master)') && code.includes('window.taps.push'))
+    assert(code.includes('window.tap(master,musicBus,musicDuck,speechBus)') && code.includes('window.taps.push'))
     await route.fulfill({response,body:code+"\nwindow.monitor=()=>({\n  mode,time:ac?.currentTime,context:ac?.state,loaded:samples.size,\n  master:master.gain.value,duck:crowdDuck.gain.value,musicDuck:musicDuck.gain.value,\n  beds:Object.fromEntries([...beds].map(([n,v])=>[n,v.gain.gain.value])),\n  rms:levels.at(-1)?.[1],caption:document.querySelector('#caption')?.textContent??''\n})"})
   })
   await p.route('**/src/matchGame.ts*',async route=>{
@@ -112,7 +115,16 @@ try {
   await gameWait(()=>phrases.length>0,10000)
   await wait(1320)
   const entry=await monitor('entrance')
-  assert(entry.beds.entrance>.1 && entry.musicDuck<.6)
+  assert(entry.beds.entrance>.1)
+  // Read the overlapping music and speech blocks from this walkout.
+  // The next rendered frame may be after the opening line has finished.
+  const talk=await p.evaluate(()=>{
+    const first=phrases[0]
+    const audible=levels.filter(([t,,,music,speech,ratio])=>t>first.time+.12 && t<first.time+first.d && music>.0001 && speech>.001 && ratio!=null)
+    return {blocks:audible.length,ducked:audible.filter(b=>b[5]<.6).length,min:Math.min(...audible.map(b=>b[5]))}
+  })
+  console.log('Walkout under speech',JSON.stringify(talk))
+  assert(talk.blocks>1 && talk.ducked>=talk.blocks*.8 && talk.min>.35 && talk.min<.6)
   await el('skip').click()
   await el('scorebug').waitFor()
   await p.waitForFunction(()=>monitor().loaded>46)
