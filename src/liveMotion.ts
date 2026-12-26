@@ -3085,8 +3085,11 @@ export function animateLive(
         untilLow > 0 && untilLow < .09 && closing > 9) {
       aux.subVectors(live.watch, live.at).addScaledVector(s.seenVel, untilLow).addScaledVector(s.smoothVel, -untilLow)
       aux.y = Math.max(R, aux.y - 4.905 * untilLow * untilLow)
-      if (aux.dot(dir) < .1 && aux.dot(dir) > -.5 && Math.abs(aux.dot(left)) < .9) {
-        const weight = smooth((.09 - untilLow) / .08)
+      // Match the shoulder-width transition in the dive solve below.
+      // Wide shots need the full reach even if the ball is already level.
+      const inside = smooth((.85 - Math.abs(aux.dot(left))) / .1)
+      if (inside > 0 && aux.dot(dir) < .1 && aux.dot(dir) > -.5) {
+        const weight = smooth((.09 - untilLow) / .08) * inside
         s.saveAt.lerp(aux, weight)
         s.saveNear = toGloves = Math.max(toGloves, weight)
       }
