@@ -1,14 +1,16 @@
 // Test the same collisions repeatedly with the other 21 players present.
 // Poses are computed for the people near the ball, without rasterising
 // thousands of identical distant shirts. live-audit checks the rendered game.
-export async function auditScrimmage({seed,hz,spacing,capture=false}) {
+export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
   const paths=performance.getEntriesByType('resource').map(x=>x.name)
   const load=name=>import(paths.find(path=>path.includes('/src/'+name+'.ts'))??'/src/'+name+'.ts')
   const [{byNumber},{scene},{Match,neutral},view,{stepPicture},{reviewCue},{crush},{surfaceProbe}]=await Promise.all([
     ...['arena','stage','match','matchView','matchStep','review','strike'].map(load),import('/tools/surface-probe.mjs')])
   const probes=new Map(),history=new Map()
   const {smooth}=await load('play')
-  const stats={seed,hz,spacing,frames:0,samples:0,touches:[],jumps:[],peaks:{}}
+  const rates=cadence??[hz]
+  if(!rates.length||rates.some(r=>!Number.isFinite(r)||r<15||r>144))throw Error('Invalid frame rate')
+  const stats={seed,hz,cadence,spacing,frames:0,samples:0,touches:[],jumps:[],peaks:{}}
   const m=new Match(2,1,'4-3-3',true,false,seed)
   m.scenes=true
   m.surface=seed%2===0?'soil':'grass'
@@ -20,7 +22,7 @@ export async function auditScrimmage({seed,hz,spacing,capture=false}) {
     if(m.phase==='interval')m.secondHalf()
     if(m.phase==='goal' && m.timer>3.12)m.resumeGoal()
     m.tickSounds.length=0
-    owed=stepPicture(m,owed,1/hz,neutral,()=>{})
+    owed=stepPicture(m,owed,1/rates[stats.frames%rates.length],neutral,()=>{})
     const cue=reviewCue(m,s)
     s=view.capture(m,s)
     const {drawAt,rivals}=packPlay(s,spacing && !m.incident && s.goal<0?1:0)
@@ -39,7 +41,9 @@ export async function auditScrimmage({seed,hz,spacing,capture=false}) {
       actor.group.visible=true
       const prev=history.get(n)
       const dt=s.time-(prev?.time??-1)
-      const nearby=prev?.step===stats.frames-1 && dt>0.001 && dt<0.06 && prev.at.distanceTo(r.at)<.8
+      // One picture on a slow phone may span four physics ticks, plus
+      // time carried over from preserving the exact previous impact.
+      const nearby=prev?.step===stats.frames-1 && dt>0.001 && dt<=1.22/15+1e-6 && prev.at.distanceTo(r.at)<.8
       const pose={...r,at:drawAt[i],clock:s.time,watch:s.ball,idle:1-smooth(r.pace/2.9),
         velocity:s.owner<0?s.velocity:undefined,
         lead:m.owner===i,seed:s.seed,load:r.tackle,approach:s.owner<0&&(m.target===i||i===m.control&&m.receiving)?1:0,
