@@ -2057,7 +2057,12 @@ export function animateLive(
         smooth((s.seenVel.y + .1) / .85)
     }
     const front = aux.dot(dir)
-    const overtaking = knee ? passingThrough *
+    // A ball dropping behind the heel can lose its horizontal speed
+    // before a thigh forecast becomes a lower touch. Keep the knee
+    // out of its path while it drops to boot height.
+    const fallingBehind = knee && !star && taking === 0 && live.watch
+      ? .6 * smooth((.74 - aux.y) / .14) * smooth((-s.seenVel.y - 1.65) / .7) * smooth(-front / .14) : 0
+    const overtaking = knee ? Math.max(passingThrough, fallingBehind) *
       smooth(-front / .09) * (1 - smooth((Math.abs(aux.dot(left)) - .2) / .1)) * (1 - smooth((aux.y - .7) / .2)) : 0
     const highSide = knee ? smooth((aux.y - .9) / .17) * smooth((Math.abs(aux.dot(left)) - .16) / .15) *
         smooth((.12 - front) / .12) : 0
@@ -3366,8 +3371,14 @@ export function animateLive(
   // A rebound can still be at knee height when he controls it with a
   // raised boot. Give the ball room under his shirt before fitting the leg.
   if (claimed === 'foot' && star && taking === 0 && live.watch && live.watch.y > .48 &&
-      s.claimAt.dot(dir) > 0 && rig.receiving && !gk && !tackling && !sliding)
-    clearShirt(body, rig.receiving, live.watch, dir, 1)
+      rig.receiving && !gk && !tackling && !sliding) {
+    if (s.claimAt.dot(dir) > 0) clearShirt(body, rig.receiving, live.watch, dir, 1)
+    else if (Math.abs(s.claimAt.dot(left)) < .25 * scale && body.pos(Pelvis).distanceToSquared(live.watch) < (.27 * scale) ** 2) {
+      // A falling ball caught behind the knee needs room below the shorts.
+      hips.y += cap((live.watch.y + .235 * scale - body.pos(Pelvis).y) / scale, 0, .085)
+      body.moved()
+    }
+  }
 
   // The ball is solid. A boot or shin that would pass through it goes round it instead.
   // The strike itself is measured to the boot already.
@@ -3590,13 +3601,20 @@ export function animateLive(
         // In a crowd the spacing offset can disappear as the ball changes
         // feet. Start from the moving boot before its toe crosses the centre
         // of the ball, where the nearest surface can point the wrong way.
-        if (control && live.rival && (j ? -1 : 1) === receiveSide && live.watch.y < .3 &&
-            moved > (pace * dt + .18) ** 2 && body.pos(thigh + 2).distanceToSquared(live.watch) < .34 ** 2) {
-          body.q[thigh].slerp(limb.thigh, .5)
-          body.q[thigh + 1].slerp(limb.calf, .5)
-          body.q[thigh + 2].slerp(limb.foot, .5)
-          body.touch(thigh)
-          clear(body, j, feet[j], scale, left, steps[j].curl)
+        if (control && (j ? -1 : 1) === receiveSide && live.watch.y < .3) {
+          const crowded = live.rival && moved > (pace * dt + .18) ** 2 &&
+            body.pos(thigh + 2).distanceToSquared(live.watch) < .34 ** 2
+          // A late change of foot can leave the toe joint inside the
+          // sphere even in open space. Approach again from the last pose.
+          const buried = limited && body.pos(thigh + 3).distanceToSquared(live.watch) < R * R
+          if (crowded || buried) {
+            const rewind = crowded ? .5 : .7
+            body.q[thigh].slerp(limb.thigh, rewind)
+            body.q[thigh + 1].slerp(limb.calf, rewind)
+            body.q[thigh + 2].slerp(limb.foot, rewind)
+            body.touch(thigh)
+            clear(body, j, feet[j], scale, left, steps[j].curl)
+          }
         }
         if (control || brushing) seatBoot(body, rig.receiving, j, live.watch, control && (j ? -1 : 1) === receiveSide, limb, maxTurn, feet[j].support)
         // At the beginning of a bend the next impulse may fall early,
@@ -3635,8 +3653,21 @@ export function animateLive(
   if (aerialMeet && claimed === 'thigh' && rig.receiving) {
     const takingLeg = receiveSide > 0 ? 0 : 1
     const contact = aux.copy(live.at).add(s.claimAt)
-    if (!star && live.watch && live.watch.y > 1 && contact.y - live.at.y > 1 && taking > -.025)
+    if (!star && live.watch && live.watch.y > 1 && contact.y - live.at.y > 1 && taking > -.025) {
       clearShirt(body, rig.receiving, live.watch, dir, aerialMeet)
+      // Clear a high rebound under the ribs without moving the planted legs or turning the shoulders.
+      if (markerGap && stopping > .15) {
+        const upper = body.pos(Spine2)
+        const away = aux3.subVectors(upper, live.watch)
+        const lift = aux2.subVectors(upper, body.pos(Spine1))
+        const give = cap((.27 * scale - away.length()) / Math.max(.1, lift.length()), 0, .3) * aerialMeet
+        if (give > 0 && lift.cross(away).lengthSq() > 1e-8) {
+          lift.normalize()
+          body.turn(Spine1, lift, give)
+          body.turn(Spine2, lift, -give)
+        }
+      }
+    }
     if (star || contact.y - live.at.y < 1.12) {
       const receivingBoot = leg[takingLeg] + 2
       const onStuds = contact.y - live.at.y < .85 &&
@@ -4189,6 +4220,12 @@ export function animateLive(
       if (rig.palms && aerialMeet > .5) {
         aux.subVectors(body.pos(arm[j] + 3), aux2)
         seatHand(rig.palms, a.fingers, body, j, aux2, aux, a.glove[j], dt, aerialMeet, true, true, true)
+      }
+      // The closest point on the sleeve can swap sides during a turn.
+      // Blend that change over the next frames instead of snapping.
+      if (afterChest && !jumped && dt > 0 && dt < .06) {
+        const joint = arm[j] + 1
+        hold(body, joint, qAux.fromArray(a.last, 3 + 4 * joint).normalize(), 35 * dt)
       }
     }
   }

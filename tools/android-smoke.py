@@ -73,7 +73,7 @@ def install_game():
             set_music_level(.25)
             volume = music_level()
             if volume == old_volume or not 15 <= volume <= 35:
-                raise RuntimeError("Music volume did not change")
+                raise RuntimeError(f"Music volume was {old_volume}%, read {volume}% on relaunch")
             screenshot("00-saved")
             record(f"Saved music volume changed from {old_volume}% to {volume}%.")
             shell("input", "keyevent", "BACK")
@@ -173,8 +173,22 @@ def set_music_level(fraction):
         if node.get("class") != "android.widget.SeekBar" or not node.get("text", "").lower().startswith("music volume"):
             continue
         x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
-        shell("input", "tap", str(round(x1 + fraction * (x2 - x1))), str((y1 + y2) // 2))
-        time.sleep(.75)
+        # The thumb stays inside the track. At the test AVD's 240 dpi
+        # its midpoint stops 12 pixels short of either end.
+        x = round(x1 + 12 + fraction * (x2 - x1 - 24))
+        shell("input", "tap", str(x), str((y1 + y2) // 2))
+        time.sleep(1)
+        # The old WebView caches the combined accessibility description
+        # while the thumb moves. Read the actual persisted value on a
+        # fresh launch, also testing that it survives a process restart.
+        shell("input", "keyevent", "BACK")
+        find("play match")
+        shell("input", "keyevent", "HOME")
+        time.sleep(2)
+        shell("am", "force-stop", package)
+        launch()
+        find("play match")
+        tap("settings")
         find("music volume")
         return
     raise RuntimeError("No Music volume slider")

@@ -34,7 +34,7 @@ GitHub handles Android compilation, signing and verification. The emulator job u
 
 Other workflow choices run tests without building an APK. **field** exercises the browser game, including 72 receiver routes, touch controls, the stadium, sound and replay. **motion** measures contacts on the moving models. **records** uses the first version's match engine to reproduce the same nine games with the updated animations. **quick**, **unseen** and **simulation** run match simulations with different durations. **touch** focuses on the recent phone issues.
 
-For closer inspection, **cadence** checks play at 15 Hz, 24 Hz and varying frame times. **high** repeats a falling cross at different stride phases and angles. **footage** saves 48 frames per strike from three angles, including a volley and a header. **mix** captures the audio graph and **stands** renders the crowd at both grounds. **live** plays a rainy match in Chrome. Its saved contact inputs work with `node tools/pose-lab.mjs path/to/cases-live.json`.
+For closer inspection, **cadence** checks play at 15 Hz, 24 Hz and varying frame times. **high** repeats a falling cross at different stride phases and angles. **cushion** shows the same throw-in on the earlier and current physics engines with five frames after chest contact. **footage** saves 48 frames per strike from three angles, including a volley and a header. **mix** captures the audio graph and **stands** renders the crowd at both grounds. **live** plays a rainy match in Chrome. Its saved contact inputs work with `node tools/pose-lab.mjs path/to/cases-live.json`.
 
 ## Play in a desktop browser
 
