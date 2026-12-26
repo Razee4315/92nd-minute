@@ -7,7 +7,7 @@ on:
       package:
         description: Android APK, match simulations, short matches, gameplay, or contact review
         type: choice
-        options: [universal, simulation, quick, unseen, field, live, scenes, motion, records, paired, handset, touch]
+        options: [universal, simulation, quick, unseen, field, live, scenes, stands, motion, records, paired, handset, touch]
         default: universal
       upgrade:
         description: Test an in-place upgrade from the first signed APK while its artifact is available
@@ -292,6 +292,62 @@ jobs:
           name: chrome-${{ matrix.suite }}
           path: evidence/
           if-no-files-found: ignore
+          retention-days: 5
+
+  # Time comes from the match, independent of software rasterizer speed.
+  # Both sets of frames use the same club, venue, lighting and camera.
+  terraces:
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/android/first-touch' && github.actor == github.repository_owner && inputs.package == 'stands'
+    runs-on: ubuntu-latest
+    name: Compare supporter motion / ${{ matrix.ground }}
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        ground: [skardu, night]
+    env:
+      VENUES: ${{ matrix.ground }}:sunny
+      STAND_CLIP: 'yes'
+      REVIEW_DIR: .capture/after
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 40a92f96f9a5c2c593bdbf0fd1f4f0be4a8a2755
+          path: .capture/first
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          npm ci
+      - name: Render the revised and original stands at 24 fps
+        run: |
+          node tools/browser-tests.mjs venue
+          cp .capture/first/src/{livingCrowd,skarduCrowd,nightStadium}.ts src/
+          REVIEW_DIR=.capture/before node tools/browser-tests.mjs venue
+      - name: Encode a synchronized visual comparison
+        run: |
+          mkdir -p evidence
+          ffmpeg -hide_banner -loglevel error -framerate 24 -i .capture/before/%03d.jpg -framerate 24 -i .capture/after/%03d.jpg \
+            -filter_complex '[0:v][1:v]vstack=inputs=2' -an -c:v libx264 -preset fast -crf 17 -pix_fmt yuv420p -movflags +faststart evidence/stands.mp4
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 evidence/stands.mp4)" = "144"
+          for v in before after; do
+            cp .capture/"$v"/venue.json "evidence/$v.json"
+            cp .capture/"$v"/029.jpg "evidence/$v.jpg"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: supporters-${{ matrix.ground }}
+          path: evidence/
           retention-days: 5
 
   paired:

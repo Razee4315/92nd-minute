@@ -9,10 +9,11 @@ import assert from 'node:assert/strict'
 const folder=process.env.REVIEW_DIR
 if (folder) mkdirSync(folder,{recursive:true})
 const tier=Number(process.env.TIER??2)
+const film=process.env.STAND_CLIP==='yes'
 const browser=await chromium.launch({channel:'chrome',args:gpu})
 const problems=[]
 try {
-  const p=await browser.newPage({viewport:{width:1360,height:765}})
+  const p=await browser.newPage({viewport:film?{width:960,height:540}:{width:1360,height:765}})
   p.setDefaultTimeout(120000)
   p.on('pageerror',e=>{console.error(e.stack);problems.push(e.message)})
   p.on('console',m=>{if (m.type()==='error'||m.text().includes('Art not used')) {
@@ -143,6 +144,27 @@ try {
     assert(info.crowds.some(([name,n])=>name==='Supporter flags'&&n>20))
     console.log('Ground',JSON.stringify(info))
     assert(info.cost.draws<=20&&info.cost.triangles<=60000,'Scenery over budget')
+    if(film) {
+      // Visiting Shigar fans in Skardu, home end under the floodlights.
+      // Render the live shader at fixed times so the playback speed remains
+      // the same on a GPU or on a software-only Actions runner.
+      assert(folder && cases.split(',').length===1)
+      const [view,club]=ground==='skardu'?['away',1]:['end',0]
+      let moving=0,peak=0
+      for(let f=0;f<144;f++){
+        const key=String(f).padStart(3,'0')
+        const {image,...s}=await p.evaluate(a=>testView(...a),[views[view],'goal',f/24,club])
+        writeFileSync(folder+'/'+key+'.jpg',Buffer.from(image.split(',')[1],'base64'))
+        metrics[key]={...s,time:f/24,club,ground,view}
+        if(f>0 && s.delta>.001)moving++
+        peak=Math.max(s.roar,peak)
+        if(f%24===0)console.log('Supporters',ground,key,s.width,s.height,s.roar,s.delta)
+      }
+      console.log('Reaction',ground,view,club,moving,peak,metrics['143'].roar)
+      assert(moving>72 && peak>.9 && metrics['143'].roar<.1)
+      assert.equal(metrics['029'].side,club===1?-1:1)
+      continue
+    }
     const save=async(view,action='quiet',time=1.15,team=0)=>{
       const {image,...s}=await p.evaluate(args=>testView(...args),[views[view],action,time,team])
       const key=[ground,weather,view,action,team,Math.round(time*100)].join('-')
