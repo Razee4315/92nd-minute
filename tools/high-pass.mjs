@@ -123,3 +123,7 @@ for(const forecast of [0,.315]){
     'by region',Object.fromEntries([...new Set(cases.map(v=>v.part))].map(name=>[name,cases.filter(v=>v.part===name).length])),
     'largest',cases.sort((a,b)=>Math.abs(b.mm)-Math.abs(a.mm)).slice(0,2))
 }
+if(process.argv.includes('--strict')){
+  assert.ok(results.every(r=>Math.abs(r.mm)<=15 && /Spine|Clavicle/.test(r.part)),'missed the shirt on a high pass')
+  assert.ok(results.every(r=>r.step<44 && r.turf>=-2),'check ankle, sole and joint limits')
+}

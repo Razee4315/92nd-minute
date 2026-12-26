@@ -1119,6 +1119,25 @@ body:has(.match) canvas {
   max-width: 48%;
   min-width: 0;
 }
+#options > section > .volumeControl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.9em minmax(82px, 40%);
+  column-gap: 7px;
+  line-height: 1.14;
+}
+#options .volumeControl span {
+  font-size: .87em;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ink-soft);
+}
+#options .volumeControl input[type='range'] {
+  margin: 0;
+  height: 40px;
+  max-width: 100%;
+  accent-color: var(--green);
+}
 #options img {
   margin-left: auto;
   width: auto;

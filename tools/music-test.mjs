@@ -41,12 +41,20 @@ try {
   })
   const el = id => p.locator('#'+id)
   const tap = id => el(id).tap()
+  const checkReadout=async(id,value)=>{
+    const expected=value+'%'
+    assert.equal(await el(id).getAttribute('aria-valuetext'),expected)
+    assert.equal(await el(id).evaluate(s=>s.previousElementSibling.textContent),expected)
+  }
   const read = async key => { report[key]=await p.evaluate(()=>readMusic()); return report[key] }
   const snap = async name => { if(dir) await p.screenshot({path:join(dir,name+'.jpg'),quality:94}) }
   await p.goto(process.env.MATCH_URL ?? 'http://127.0.0.1:4339/')
   await el('boot').waitFor({state:'detached'})
   await tap('settings')
   assert.equal(await el('musicMix').inputValue(), '55')
+  await checkReadout('mix',80)
+  await checkReadout('musicMix',55)
+  await checkReadout('commentaryMix',85)
   assert.equal(await el('musicInPlay').isChecked(), true)
   await snap('sound-settings')
   await tap('close')
@@ -56,6 +64,7 @@ try {
   assert.ok(Math.abs(menu.pad-.25)<1e-6 && Math.abs(menu.endPad-.25)<1e-6)
   await tap('settings')
   await el('musicMix').press('Home')
+  await checkReadout('musicMix',0)
   await tap('close')
   await p.waitForFunction(()=>!readMusic().bed && readMusic().gain<.001 && readMusic().rms<.0001)
   const silent=await read('musicMuted')
@@ -66,6 +75,7 @@ try {
   await tap('settings')
   assert.equal(await el('musicMix').inputValue(),'0')
   await el('musicMix').press('End')
+  await checkReadout('musicMix',100)
   for (let i=0;i<8;i++) await el('musicMix').press('ArrowLeft')
   await tap('close')
   await p.waitForFunction(()=>window.readMusic?.()?.rms>.003 && Math.abs(readMusic().gain-.6)<.005)
@@ -92,6 +102,22 @@ try {
   await tap('settings')
   assert.equal(await el('musicInPlay').isChecked(),false)
   assert.equal(await el('musicMix').inputValue(),'60')
+  await checkReadout('musicMix',60)
+  await el('commentaryMix').press('ArrowLeft')
+  await checkReadout('commentaryMix',80)
+  await el('mix').press('ArrowRight')
+  await checkReadout('mix',81)
+  for (const [width,height] of [[320,568],[390,844],[568,320],[667,375],[740,360],[844,390],[980,430]]) {
+    await p.setViewportSize({width,height})
+    const issues=await p.locator('.volumeControl').evaluateAll(labels=>labels.filter(label=>{
+      const slider=label.querySelector('input'),readout=label.querySelector('span')
+      const {left,right,height}=slider.getBoundingClientRect()
+      return label.scrollWidth>label.clientWidth+1 || readout.getBoundingClientRect().right>left ||
+        right>label.getBoundingClientRect().right+1 || height<38
+    }).map(r=>r.textContent))
+    assert.deepEqual(issues,[],'slider layout '+width)
+    if([320,568,667].includes(width))await snap('volume-'+width)
+  }
   assert.deepEqual(errors,[])
   console.log('Menu loop, independent music mute and volume, in-play background, crowd and saved settings passed.')
 } finally {

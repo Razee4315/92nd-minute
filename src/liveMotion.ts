@@ -2711,6 +2711,14 @@ export function animateLive(
   }
   // He does not sink to a ball he heads standing: the back heel comes up instead.
   need = Math.min(need, 0.2 - 0.18 * stood2 * browed)
+  const aerialMeet = claimed && claimed !== 'foot' && rig.receiving && !gk && !tackling &&
+    down < 0.01 && drive < 0.01 && headed < 0.01 ? smooth((taking + 0.14) / 0.135) * (1 - smooth(taking / 0.165)) : 0
+  if (aerialMeet && claimed === 'chest' && s.claimAt.y >= 1.15 && need > 0) {
+    // Do not sink under a high pass just to keep the trailing foot down.
+    // Leave room for the neck to clear it as he rises onto his toes.
+    const give = body.pos(Head).y - live.at.y - s.claimAt.y + .045 * scale
+    need = mix(need, cap(give, 0, need), aerialMeet)
+  }
   s.drop = jumped ? need : damp(s.drop, need, need > s.drop ? 0.03 : 0.09)
   hips.y -= s.drop / scale
   // A jump leaves the ground at up to 3.5 metres a second. Anything else about his height is slower.
@@ -2925,10 +2933,19 @@ export function animateLive(
       for (const o of steps) o.ankle.addScaledVector(headShift, aloft)
     }
   }
-  const aerialMeet = claimed && claimed !== 'foot' && rig.receiving && !gk && !tackling &&
-    down < 0.01 && drive < 0.01 && headed < 0.01 ? smooth((taking + 0.14) / 0.135) * (1 - smooth(taking / 0.165)) : 0
   if (aerialMeet && claimed === 'chest' && rig.receiving) {
     cushionChest(body, rig.receiving, aux.copy(live.at).add(s.claimAt), dir, aerialMeet)
+    // A trailing boot sometimes stays anchored behind a full sprint stride.
+    // As his heel lifts, recover the unreachable part of the step toward the hip.
+    for (let j = 0; j < 2; j++) {
+      const o = steps[j]
+      if (o.down <= .3 || s.claimAt.y < 1.15 || pace < 2.5) continue
+      aux.subVectors(body.pos(leg[j]), o.ankle)
+      const span = Math.sqrt(Math.max(0, ((body.thigh + body.calf) * scale) ** 2 - aux.y * aux.y))
+      const far = aux.setY(0).length()
+      if (far > span && aux.dot(dir) > 0)
+        o.ankle.addScaledVector(aux, Math.min(.12 * scale, far - span) / far * smooth((o.down - .3) / .5) * aerialMeet)
+    }
   }
   // --- The gloves go to the ball itself, and the body goes where both arms can be long ---
   let stretching = 0

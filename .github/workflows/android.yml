@@ -284,7 +284,7 @@ jobs:
               HIGH_PASS_DIR=evidence/original node --import tsx tools/high-pass.mjs
               REVIEW_DIR=evidence/original FROM_PLAY=evidence/original CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
               cp .capture/{liveMotion,reception}.ts src/
-              HIGH_PASS_DIR=evidence/current node --import tsx tools/high-pass.mjs
+              HIGH_PASS_DIR=evidence/current node --import tsx tools/high-pass.mjs --strict
               REVIEW_DIR=evidence/current FROM_PLAY=evidence/original CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
               node tools/pose-lab.mjs evidence/original/cases-high.json --compare evidence/current/contacts.json --summary
               ;;

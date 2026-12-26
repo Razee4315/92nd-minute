@@ -148,11 +148,11 @@ ${lobby}
 ${guideHtml}
 <div id="options" hidden>
 <section><h3>Sound</h3>
-<label>Master volume<input id="mix" type="range" min="0" max="100" value="80"></label>
-<label>Music volume<input id="musicMix" type="range" min="0" max="100" step="5"></label>
+<label class="volumeControl">Master volume<span aria-hidden="true"></span><input id="mix" type="range" min="0" max="100" value="80"></label>
+<label class="volumeControl">Music volume<span aria-hidden="true"></span><input id="musicMix" type="range" min="0" max="100" step="5"></label>
 <label>Music during play<input id="musicInPlay" type="checkbox"></label>
 <label>Commentary<input id="commentary" type="checkbox"></label>
-<label>Commentary volume<input id="commentaryMix" type="range" min="0" max="100" step="5"></label>
+<label class="volumeControl">Commentary volume<span aria-hidden="true"></span><input id="commentaryMix" type="range" min="0" max="100" step="5"></label>
 <label>Commentary in words<input id="captions" type="checkbox"></label></section>
 <section><h3>Controls</h3>
 <div class="row" id="stickRow">Movement stick<select id="stickSide"><option value="left">Left thumb</option><option value="right">Right thumb</option></select></div>
@@ -550,6 +550,18 @@ musicMix.oninput = () => audio.setMusicVolume(musicMix.valueAsNumber / 100)
 musicInPlay.checked = audio.musicInPlay
 musicInPlay.onchange = () => audio.setMusicInPlay(musicInPlay.checked)
 commentary.bindControls(main)
+// Labels stay stable for screen readers. The readouts show the saved
+// values immediately, including when commentary is temporarily off.
+for (const input of main.querySelectorAll<HTMLInputElement>('.volumeControl input')) {
+  const readout = input.previousElementSibling!
+  const indicate = () => {
+    const percent = input.value + '%'
+    readout.textContent = percent
+    input.setAttribute('aria-valuetext', percent)
+  }
+  input.addEventListener('input', indicate)
+  indicate()
+}
 const captionEl = $('caption')
 const captionsOn = $('captions') as HTMLInputElement
 let captionTimer = 0

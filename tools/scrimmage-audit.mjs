@@ -99,7 +99,7 @@ export async function auditScrimmage({seed,hz,spacing,cadence,capture=false}) {
       const skin=probes.get(n)(s.ball,p.face,r.at,s.velocity,crush(Math.abs(r.kicking))*power)
       const strike=r.strikePlan
       stats.touches.push({...entry,name:cue.name,mm:round(skin.gap*1000),part:skin.nearest,plan:strike,
-        tape:capture&&(Math.abs(skin.gap)>.006||['Thigh','Chest','Slide','Block'].includes(cue.name))?[...track.tape]:undefined,
+        tape:capture&&(peak>=40||Math.abs(skin.gap)>.006||['Thigh','Chest','Slide','Block'].includes(cue.name))?[...track.tape]:undefined,
         place:r.at.toArray().map(round),direction:r.heading,boot:r.kickFoot,style:r.kickStyle,
         legs:[skin.L,skin.R].map(k=>[...k.ankle,...k.toe].map(round))})
     }
