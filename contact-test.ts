@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
-import { Vector3 as V } from 'three'
+import { Bone, BufferGeometry, Float32BufferAttribute, Object3D, Skeleton, Vector3 as V } from 'three'
 import { Match, neutral } from './src/match'
+import { ShotSurface } from './src/shotSurface'
+import { R } from './src/play'
 
 // Where the ball is on the body when it is played. A header is met with the forehead: the ball is in front of
 // him, he is already facing it, and it has not gone past him yet.
@@ -526,3 +528,40 @@ for (const down of [false, true]) {
   assert.ok(far <= headers * 0.05, `${far} of ${headers} headers without touching the ball`)
 }
 console.log('Headers are met with the forehead')
+
+// A triangle with a moving rig. Exercise both sides of its face,
+// a grazing edge and vertex, a miss, and a stale frame after a cut.
+{
+  const root = new Object3D(), joint = new Bone()
+  root.add(joint)
+  root.updateMatrixWorld(true)
+  const rig = new Skeleton([joint])
+  const patch = new BufferGeometry()
+  patch.setAttribute('position', new Float32BufferAttribute([0,0,-1, 0,0,1, 0,1,0], 3))
+  patch.setAttribute('skinIndex', new Float32BufferAttribute(new Float32Array(12), 4))
+  patch.setAttribute('skinWeight', new Float32BufferAttribute([1,0,0,0, 1,0,0,0, 1,0,0,0], 4))
+  patch.setIndex([0,1,2])
+  const test = new ShotSurface(root, rig, patch, () => patch)
+  const at = new V()
+  const radius = R + .001
+  for (const sign of [1,-1]) for (const y of [.25, -.08, 1.07]) {
+    test.track(1, at)
+    const from = new V(sign, y, 0), to = new V(-sign, y, 0)
+    const edge = Math.max(0, -y, y - 1)
+    const expected = (1 - Math.sqrt(radius ** 2 - edge ** 2)) / 2
+    const u = test.sweep(from, to, at, 1+h, h)!
+    assert.ok(Math.abs(u - expected) < .0001, 'Shot tunneled through a face, edge or corner')
+    assert.ok(test.normal.x * sign > .5, 'Wrong side of the struck surface')
+  }
+  assert.equal(test.sweep(new V(1,1.12,0), new V(-1,1.12,0), at, 1+h, h), -1)
+  const a = new V(1,.4,0), b = new V(-1,.4,0), end = new V(.08,0,0)
+  const u = test.sweep(a, b, end, 1+h, h)!
+  assert.ok(Math.abs(u - (1-radius)/2.08) < .0001)
+  test.stop(1+h)
+  assert.ok(Math.abs(test.atImpact(1+h)!.x - u*.08) < .0001)
+  assert.equal(test.atImpact(1+2*h), undefined)
+  assert.equal(test.sweep(a,b,end,2,h), undefined)
+  test.invalidate()
+  assert.equal(test.sweep(a,b,end,1+h,h), undefined)
+  console.log('Swept shot contacts passed')
+}

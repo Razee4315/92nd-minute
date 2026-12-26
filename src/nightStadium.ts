@@ -1,11 +1,15 @@
 import * as T from 'three'
 import { wordmark } from './brand'
+import { paintStore, storeName } from './storeBoards'
+import { teams } from './clubs'
+import { crest } from './crests'
 import { backdrop } from './karakoram'
-import { livingGlsl, livingUniforms, peopleAcross, peopleRows, personCard } from './livingCrowd'
-import { flat, has, picture, slot } from './looks'
+import { livingGlsl, livingUniforms, Neighbours, peopleAcross, peopleRows, personCard } from './livingCrowd'
+import { counted, flat, has, picture, slot } from './looks'
 import { facades, Kit, Layer, air, airGlsl, lateTexture, makeRandom, mixHex, outlineGlsl, shadeHex, softCutout, still, worldFile } from './skarduKit'
-import { canvas, mobileGpu, scene, softEdges } from './stage'
+import { canvas, mobileGpu, modestGpu, scene, softEdges } from './stage'
 import { stadiumUniforms } from './stadiumAtmosphere'
+import { buildSupporters } from './supporters'
 
 // The night stadium: four single-tier stands with steel roofs, corner pylons
 // and open sky. Solid parts share one mesh, each stand's crowd is one
@@ -87,7 +91,7 @@ function crowdMaterial() {
       ...livingUniforms,
       softEdges,
       roar: u.roar, surge: u.surge, tension: u.tension, motion: u.motion, goalWave: u.goalWave,
-      celebrationEnd: u.celebrationEnd, scoringClubSide: u.scoringClubSide,
+      celebrationEnd: u.celebrationEnd,
       homePrimary: u.homePrimary, homeSecondary: u.homeSecondary, awayPrimary: u.awayPrimary, awaySecondary: u.awaySecondary,
       people: fansPage(),
       rows: fanRows,
@@ -95,7 +99,7 @@ function crowdMaterial() {
     vertexShader: `
       attribute vec4 spot;   // position, size
       attribute vec4 fan;    // atlas cell, club colour, phase, light
-      uniform float time, roar, surge, tension, motion, goalWave, celebrationEnd, scoringClubSide, rows;
+      uniform float time, roar, surge, tension, motion, goalWave, celebrationEnd, rows;
       varying float vSeated;
       uniform vec3 homePrimary, homeSecondary, awayPrimary, awaySecondary, sun, sky;
       varying vec2 vUv; varying vec3 vClub; varying vec3 vLight; varying float vAway, vRise;
@@ -103,29 +107,29 @@ function crowdMaterial() {
       void main() {
         float phase = fan.z * .0246;
         float nerve = fract(phase * 7.31 + spot.x * .173 + spot.z * .31);
-        bool guest = fan.y > 1.5 && fan.y < 2.5;
-        // The roar starts behind the goal and only the scorers' people jump.
-        float end = celebrationEnd > 0. ? 105. : 0.;
-        float reached = clamp(goalWave * 1.2 - abs(spot.x - end) * .035 + 1., 0., 1.);
-        float mine = (scoringClubSide > 0.) == guest ? .12 : 1.;
-        float wild = max(roar * reached * mine, surge * .6 + tension * .12);
-        float up = step(nerve * .92 + .06, wild);
-        up = max(up, step(.993, fract(phase * 3.7 + floor(time * .16 + phase) * .381)));
+        bool guest = fan.y == 2. || fan.y == 4.;
+        bool staff = fan.y == 3.;
+        vec4 reaction = staff ? vec4(0.) : react(spot.xz, guest, phase, nerve);
+        float up = reaction.x;
         vec2 corner = position.xy;
 #ifdef POSED
-        bool staff = fan.y > 2.5;
-        if (staff) up = 0.;
-        float row = doing(staff ? 4. : 0., up, phase, nerve, roar * reached * mine, surge);
-        // This page has no picture of people who only stand, so they cheer.
-        if (row > 1.5 && row < 2.5) row = 1.;
+        // In the club atlas row two duplicates row one. The seated row,
+        // leaning forward, reads better when a chance does not go in.
+        float row = doing(staff ? 4. : 0., up, phase, nerve, reaction.y, surge);
+        if (!staff && (reaction.z > .12 || (row > 1.5 && reaction.y < .2))) row = 0.;
+        if (row == 2.) row = 1.;
         float cut = 0., tall = tallOf(row) * spot.w;
+        float rise = riseSize(up, 0., row, reaction.z, phase);
+        if (row < .5) rise += .088 * up * (1. - reaction.z);
 #else
+        up = step(.5, up);
+        float rise = 1.;
         // The half-length portraits start at the lap.
         float cut = 1. - step(5.5, fan.x);
         float tall = mix(mix(1.36, .98, cut), 2.2, up) * spot.w;
 #endif
-        float beat = time * (5.2 + nerve * 1.8) + phase * 6.28318;
-        float lift = motion * up * abs(sin(beat)) * (.1 + .24 * roar) + cut * (1. - up) * .34;
+        float beat = time * (3.65 + nerve * 1.2) + phase * 6.28318;
+        float lift = motion * up * reaction.w + cut * (1. - up) * .34;
         vec2 toEye = cameraPosition.xz - spot.xz;
         toEye /= max(length(toEye), .001);
         vec3 right = vec3(toEye.y, 0., -toEye.x);
@@ -133,7 +137,7 @@ function crowdMaterial() {
         vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
         vec3 lean = normalize(mix(vec3(0., 1., 0.), camUp, .42));
         float clear = step(3.4, length(cameraPosition - spot.xyz - vec3(0., 1., 0.)));
-        vec3 p = spot.xyz + (right * (corner.x + sway) * tall * .5 + lean * corner.y * tall + vec3(0., lift, 0.)) * clear;
+        vec3 p = spot.xyz + (right * (corner.x + sway) * tall * .5 + lean * corner.y * tall * rise + vec3(0., lift, 0.)) * clear;
         float side = nerve > .5 ? -1. : 1.;
 #ifdef POSED
         if (staff) side = 1.;
@@ -183,6 +187,7 @@ function crowdMaterial() {
 
 function fillStand(s: Stand, parent: T.Object3D, seed: number, extra?: typeof touchline) {
   const random = makeRandom(seed)
+  const neighbours = new Neighbours(16)
   const spot: number[] = [], fan: number[] = []
   const place = new T.Matrix4().makeRotationY(s.turn).setPosition(s.x, 0, s.z)
   const p = new T.Vector3()
@@ -198,15 +203,17 @@ function fillStand(s: Stand, parent: T.Object3D, seed: number, extra?: typeof to
       p.set(x, y, z + 0.1 * random()).applyMatrix4(place)
       bounds.expandByPoint(p)
       spot.push(p.x, p.y, p.z, 0.95 + random() * 0.12)
-      const guest = s.fans === 'away' ? Math.abs(x) < 24 : false
+      const guest = s.fans === 'away' || (s.fans === 'mixed' && p.x < 21.5)
       const loyal = random() < (s.fans === 'home' ? 0.86 : guest ? 0.92 : 0.56)
       const grey = random() < (loyal ? 0.74 : 0.42)
       let cell = grey ? Math.floor(random() * 6) : 6 + Math.floor(random() ** 1.6 * 9.99)
+      if (posed) cell = neighbours.pick(cell)
       // Most club coats go to the new faces, so nobody sits next to their double.
       if (manyFans && grey) { const r = (p.x * 7.13 + p.z * 3.77 + row * 0.61) % 1; const pick = Math.floor(Math.abs(r) * 22); cell = pick < 6 ? pick : 10 + pick }
       // Under the roof it gets dimmer row by row.
       const light = (1 - 0.42 * (row / s.rows) ** 1.4) * (0.82 + 0.18 * random())
-      fan.push(cell, loyal ? (guest ? 2 : 1) : 0, Math.floor(random() * 256), light * 255)
+      // Keep the visiting section even for someone in a plain coat.
+      fan.push(cell, loyal ? (guest ? 2 : 1) : guest ? 4 : 0, Math.floor(random() * 256), light * 255)
     }
   }
   if (extra) for (const [sx, sz, who, tall] of extra) {
@@ -353,13 +360,83 @@ function buildDugout(kit: Kit, x: number, hex: number) {
   })
 }
 
+// The five reserves per team share a single draw. Each row is rendered
+// directly from their rig and club strip by tools/player-stills.mjs.
+function fillDugouts(parent: T.Object3D) {
+  const u = stadiumUniforms
+  const g = personCard()
+  const seats = []
+  for (let side = 0; side < 2; side++) {
+    const order = side ? [4, 1, 3, 2, 0] : [1, 3, 0, 4, 2]
+    for (let n = 0; n < 5; n++)
+      seats.push((side ? 64 : 41) + (n - 2) * .9, order[n], side, .43 + n * 2.37 + side * 5.4)
+  }
+  g.setAttribute('seat', new T.InstancedBufferAttribute(new Float32Array(seats), 4))
+  g.instanceCount = seats.length / 4
+  const people = lateTexture('./world/touchline.webp', [0, 0, 0, 0])
+  const material = new T.ShaderMaterial({
+    ...softCutout(),
+    uniforms: { ...air, people, clubs: u.clubs, available: u.available, softEdges, motion: u.motion,
+      scorer: u.scoringClubSide, response: u.ledGoal },
+    vertexShader: `
+      attribute vec4 seat;
+      uniform vec2 clubs, available;
+      uniform float time, motion, scorer, response;
+      varying vec2 vUv;
+      varying float vAway, light;
+      void main(){
+        float mask = mix(available.x, available.y, seat.z);
+        if (mod(floor(mask / exp2(seat.y)), 2.) < .5) {
+          gl_Position = vec4(2., 2., 2., 1.);
+          return;
+        }
+        float club = mix(clubs.x, clubs.y, seat.z);
+        float clap = scorer * (1. - 2. * seat.z) > 0. ? step(.18 + .64 * fract(seat.w), response) : 0.;
+        vec2 t = position.xy;
+        float sway = sin(2.86 * time + seat.w) * motion;
+        float lean = sin(time + seat.w * 2.) * .031;
+        vec3 p = vec3(seat.x + t.x * 1.086, t.y * 1.76 - .055, -39.18);
+        p.z += (1. - smoothstep(0., .4, t.y)) * .185 + t.y * lean * motion;
+        p.y += (.011 + .022 * clap) * sway * smoothstep(.38, 1., t.y);
+        vUv = vec2((seat.y + 6. * clap + .5 + t.x * .98) / 12., (club + .99 - t.y * .98) / 6.);
+        light = (.28 + .28 * smoothstep(.12, .72, t.y)) * (1. + .055 * sin(seat.w));
+        vec4 v = viewMatrix * vec4(p, 1.);
+        vAway = length(v.xyz);
+        gl_Position = projectionMatrix * v;
+      }`,
+    fragmentShader: `
+      uniform sampler2D people;
+      varying vec2 vUv;
+      varying float vAway, light;
+      ${airGlsl}
+      ${outlineGlsl}
+      void main(){
+        vec4 c = texture2D(people, vUv);
+        float a = outline(c.a);
+        gl_FragColor = vec4(throughAir(c.rgb * light, vAway), a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  })
+  const bench = new T.Mesh(g, material)
+  bench.name = 'Substitutes'
+  bench.frustumCulled = false
+  bench.matrixAutoUpdate = false
+  parent.add(bench)
+}
+
 // --------------------------------------------------------- boards and glow
 
 const boardLong = 16
 
-/** Top band: the wordmark and the painted-terrace triangles. Bottom band: GOAL. */
+/** One strip per design, chosen by the existing stadium uniforms. Resolve
+ * the vector art once, well before any change of score or fixture. */
 function boardArt() {
-  const { ctx: c, tex } = canvas(mobileGpu ? 1024 : 2048, mobileGpu ? 128 : 256)
+  const width = mobileGpu || modestGpu ? 1024 : 2048
+  const { ctx: c, tex } = canvas(width, 9 * width / 16)
+  tex.name = 'Night boards'
+  tex.userData.advertiser = storeName
+  tex.flipY = false
   const k = c.canvas.width / 2048
   const palette = ['#56c2e0', '#f2b82e', '#e23b2e', '#3e9c5c', '#7a4fa3', '#3f86c4']
   const triangles = (x: number, y: number, n: number, size: number) => {
@@ -373,7 +450,7 @@ function boardArt() {
       c.fill()
     }
   }
-  const draw = (mark?: HTMLImageElement) => {
+  const draw = (mark?: HTMLImageElement, badges: HTMLImageElement[] = []) => {
     c.setTransform(k, 0, 0, k, 0, 0)
     c.fillStyle = '#0f1b17'
     c.fillRect(0, 0, 2048, 256)
@@ -400,17 +477,71 @@ function boardArt() {
       c.lineTo(498 + i * 512, 256)
       c.fill()
     }
+    const ridge = [0, 23, 51, 44, 69, 60, 105, 72, 82, 56, 41, 63, 34, 30, 19, 11, 0]
+    teams.forEach(({ name, tagline, primary, secondary, ink }, i) => {
+      const y = 256 + i * 128
+      c.save()
+      c.translate(0, y)
+      c.fillStyle = '#0c1c20'
+      c.fillRect(0, 0, 2048, 128)
+      // Dark ridge behind the supporters' name. The alternating chevrons
+      // echo the painted end of Shaheen Ground.
+      for (let j = 0; j < 3; j++) {
+        c.globalAlpha = .16
+        c.fillStyle = ink === primary ? secondary : primary
+        c.beginPath()
+        ridge.forEach((v, r) => c.lineTo(1024 + j * 336 + r * 22, 128 - v))
+        c.fill()
+        c.globalAlpha = 1
+      }
+      c.fillStyle = primary
+      c.beginPath()
+      c.moveTo(0, 0)
+      c.lineTo(900, 0)
+      c.lineTo(977, 64)
+      c.lineTo(900, 128)
+      c.lineTo(0, 128)
+      c.fill()
+      for (const x of [915, 971]) {
+        c.fillStyle = x === 915 ? secondary : primary
+        c.beginPath()
+        for (const [dx, dy] of [[0, 0], [36, 0], [113, 64], [36, 128], [0, 128], [77, 64]])
+          c.lineTo(x + dx, dy)
+        c.fill()
+      }
+      c.textAlign = 'center'
+      c.fillStyle = ink
+      c.font = "900 97px Archivo, 'Segoe UI', sans-serif"
+      c.fillText(name.toUpperCase(), 517, 100, 663)
+      c.fillStyle = '#fbf7e8'
+      c.font = "800 77px Archivo, 'Segoe UI', sans-serif"
+      c.fillText(tagline.toUpperCase(), 1564, 92, 849)
+      if (badges[i]) c.drawImage(badges[i], 42, 9, 100, 110)
+      c.restore()
+    })
+    c.save()
+    c.translate(0, 1024)
+    paintStore(c)
+    c.restore()
     tex.needsUpdate = true
   }
   draw()
   tex.wrapS = T.RepeatWrapping
   tex.anisotropy = 4
-  const mark = new Image()
-  mark.onload = () => draw(mark)
-  mark.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(
-    wordmark.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="128" preserveAspectRatio="xMinYMid meet" ').replace('<path d=', '<path fill="#f4efe4" d='),
-  )
-  document.fonts?.load('800 62px Archivo').then(() => draw(mark.complete && mark.naturalWidth ? mark : undefined))
+  const vector = async (svg: string) => {
+    const img = new Image()
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+    await img.decode()
+    return img
+  }
+  void counted(async () => {
+    const [mark, badges] = await Promise.all([
+      vector(wordmark.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="128" preserveAspectRatio="xMinYMid meet" ').replace('<path d=', '<path fill="#f4efe4" d=')),
+      Promise.all(teams.map((_, i) => vector(crest(i).replace('<svg ', '<svg width="200" height="220" ')))),
+      document.fonts?.load('800 62px Archivo'),
+    ])
+    draw(mark, badges)
+  }).catch(() => draw())
   return tex
 }
 
@@ -420,9 +551,11 @@ function buildBoards(parent: T.Object3D) {
   const board = (x0: number, z0: number, x1: number, z1: number) => {
     const i = pos.length / 3, long = Math.hypot(x1 - x0, z1 - z0)
     pos.push(x0, 0.03, z0, x1, 0.03, z1, x1, 0.98, z1, x0, 0.98, z0)
-    uv.push(run, 0, run + long / boardLong, 0, run + long / boardLong, 1, run, 1)
+    // Complete signs between the corners and either side of the tunnel.
+    const panels = Math.max(1, Math.round(long / boardLong))
+    uv.push(run, 0, run + panels, 0, run + panels, 1, run, 1)
     index.push(i, i + 1, i + 2, i, i + 2, i + 3)
-    run += long / boardLong
+    run += panels
   }
   // Left to right as seen from the pitch, with a gap for the players.
   board(-6.5, -40.7, 49.4, -40.7)
@@ -437,7 +570,7 @@ function buildBoards(parent: T.Object3D) {
   const u = stadiumUniforms
   still(new T.Mesh(g, new T.ShaderMaterial({
     side: T.DoubleSide,
-    uniforms: { ...air, art: { value: boardArt() }, ledScroll: u.ledScroll, ledGoal: u.ledGoal, scoringPrimary: u.scoringPrimary, scoringSecondary: u.scoringSecondary },
+    uniforms: { ...air, art: { value: boardArt() }, ledScroll: u.ledScroll, ledGoal: u.ledGoal, clubs: u.clubs, scoringPrimary: u.scoringPrimary, scoringSecondary: u.scoringSecondary },
     vertexShader: `
       varying vec2 vUv; varying float vAway;
       void main() {
@@ -448,16 +581,32 @@ function buildBoards(parent: T.Object3D) {
       }`,
     fragmentShader: `
       uniform sampler2D art; uniform float ledScroll, ledGoal;
+      uniform vec2 clubs;
       uniform vec3 scoringPrimary, scoringSecondary;
       varying vec2 vUv; varying float vAway;
       ${airGlsl}
       void main() {
-        float goal = step(.35, ledGoal);
-        vec2 q = vec2(vUv.x + ledScroll * .5, mix(.504, .004, goal) + vUv.y * .492);
-        vec3 c = texture2D(art, q).rgb;
+        // Across the entire bank a soft sweep moves between the club
+        // names. The high-contrast goal band takes priority for either side.
+        float turn = mod(ledScroll * 2., 4.);
+        float panel = floor(turn);
+        float from = panel < .5 ? 8. : panel < 1.5 ? 2. + clubs.x : panel < 2.5 ? 0. : 2. + clubs.y;
+        float to = panel < .5 ? 2. + clubs.x : panel < 1.5 ? 0. : panel < 2.5 ? 2. + clubs.y : 8.;
+        float wipe = smoothstep(.86, .96, fract(turn) - .04 * fract(vUv.x));
+        float row = .968 - .936 * vUv.y;
+        float scroll = vUv.x + ledScroll * .5;
+        vec3 c = texture2D(art, vec2(from > 7.5 ? vUv.x : scroll, (row + from) / 9.)).rgb;
+        if (wipe > .0) c = mix(c, texture2D(art, vec2(to > 7.5 ? vUv.x : scroll, (row + to) / 9.)).rgb, wipe);
         // The goal band is a mask: background, triangles and letters.
-        vec3 party = mix(scoringPrimary * .85, mix(scoringSecondary, vec3(1., .98, .92), smoothstep(.4, .9, c.g)), smoothstep(.05, .2, c.g));
-        c = mix(c * .92, party, goal);
+        if (ledGoal > .05) {
+          float mask = texture2D(art, vec2(scroll, (row + 1.) / 9.)).g;
+          vec3 party = mix(scoringPrimary * .42, mix(scoringSecondary, vec3(1., .98, .92), smoothstep(.4, .9, mask)), smoothstep(.05, .2, mask));
+          c = mix(c, party, smoothstep(.05, .61, ledGoal));
+        }
+        // The pixels only resolve on a close sideline camera.
+        vec2 led = vUv * vec2(608., 36.);
+        float coverage = 1. - smoothstep(.26, .56, max(fwidth(led.x), fwidth(led.y)));
+        c *= .93 + coverage * (.07 - .22 * smoothstep(.31, .49, length(fract(led) - .5)));
         // A thin pale cap finishes the board.
         c = mix(c, vec3(.55), step(.955, vUv.y));
         gl_FragColor = vec4(gl_FrontFacing ? throughAir(c, vAway) : vec3(.012), 1.);
@@ -518,9 +667,11 @@ export function buildNightStadium(parent: T.Object3D) {
     // The people who work beside the pitch share the draw of the main stand.
     fillStand(s, parent, 4100 + i * 77, i === 0 && posed ? touchline : undefined)
   })
+  buildSupporters(parent, false)
   for (const x of [-21, 126]) for (const z of [-54, 54]) buildPylon(kit, x, z)
   buildDugout(kit, 41, 0x2f8a63)
   buildDugout(kit, 64, 0x8b918d)
+  fillDugouts(parent)
   for (const { x, y, z } of screens) {
     const turn = Math.atan2(52.5 - x, -z), [w, h] = screenSize
     kit.local(x, y, z, turn, () => {

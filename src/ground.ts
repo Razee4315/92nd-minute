@@ -7,7 +7,10 @@ import { clubPeople } from './nightStadium'
 import { Crowd, localPeople } from './skarduCrowd'
 import { buildDust } from './skarduDust'
 import { air, bakeLight, dropLight, Kit, lightFiles, sunDirection, type Place } from './skarduKit'
-import { buildStand } from './skarduStand'
+import { buildStand, skarduScreen, stand } from './skarduStand'
+import { addStoreBoards } from './storeBoards'
+import { buildScreens } from './stadiumDetails'
+import { buildSupporters } from './supporters'
 import { openNight, raiseRange } from './stadium'
 import { Cutouts, dressTrees } from './skarduTrees'
 import { brewStorm, rememberLight } from './lightning'
@@ -115,6 +118,7 @@ const overcast: Record<'rain' | 'snow', Partial<Venue>> = {
 
 pitchArt.on = has('pitch/grass.webp', 'pitch/earth.webp', 'pitch/drygrass.webp', 'pitch/worn.webp', 'pitch/weather.webp', 'pitch/snow.webp', 'pitch/snow-trodden.webp')
 pitchArt.relief = has('pitch/grass-detail.webp', 'pitch/earth-detail.webp')
+pitchArt.weathered = has('pitch/traffic.webp', 'pitch/sward.webp')
 const reflects = !mobileGpu && has('env/sunny.webp', 'sky/sky.json')
 type Around = Weather | 'night'
 /** How strongly each sky shows on boots, ball and posts, and what is left for the plain sky light. */
@@ -189,7 +193,8 @@ function dressArt(place: Place, kind: Weather) {
   const wanted = new Set([
     'detail/fabric.webp', 'detail/skin.webp', 'world/fans-more.webp', 'world/surfaces4.webp',
     place === 'skardu' ? 'world/people-local.webp' : 'world/people-club.webp', 'pitch/earth.webp', 'pitch/drygrass.webp', 'pitch/worn.webp',
-    'pitch/weather.webp', 'pitch/snow.webp', 'pitch/snow-trodden.webp', ...lightFiles(place), ...(sky ? skyFiles(sky) : []),
+    'pitch/weather.webp', 'pitch/sward.webp', 'pitch/traffic.webp',
+    'pitch/snow.webp', 'pitch/snow-trodden.webp', ...lightFiles(place), ...(sky ? skyFiles(sky) : []),
   ])
   if (place !== 'skardu') wanted.add('pitch/grass.webp')
   if (pitchArt.relief) wanted.add(place === 'skardu' ? 'pitch/earth-detail.webp' : 'pitch/grass-detail.webp')
@@ -204,10 +209,15 @@ function dressArt(place: Place, kind: Weather) {
     u.fallMap.value = standIn.fall
     u.powderArt.value = u.troddenArt.value = standIn.powder
     u.relief.value = standIn.level
+    u.sward.value = u.traffic.value = standIn.grey
     const mine = ++pitchTurn
     const put = (slot: keyof typeof u, file: string, colour: boolean, repeat = true) =>
       picture(file, colour, repeat).then((art) => { if (art && mine === pitchTurn) u[slot].value = art.texture })
     if (place !== 'skardu') void put('turfArt', 'pitch/grass.webp', false)
+    if (pitchArt.weathered) {
+      void put('traffic', 'pitch/traffic.webp', false, false)
+      if (kind !== 'snow' && !mobileGpu) void put('sward', 'pitch/sward.webp', false)
+    }
     if (place !== 'skardu' || kind !== 'sunny') void put('fallMap', 'pitch/weather.webp', false, false).then(() => {
       const art = u.fallMap.value
       if (kind === 'rain' && art !== standIn.fall && art?.image instanceof ImageBitmap) readPuddles(art.image)
@@ -255,6 +265,8 @@ function buildSkardu() {
   // Two crowds, so the one behind the camera is skipped as a whole.
   const far = new Crowd(92), near = new Crowd(1987)
   const { horse } = buildStand(kit, far)
+  buildScreens(group, skarduScreen)
+  addStoreBoards(group, stand.wall)
   // Photographers behind the goals, stewards along the wall, ball boys and girls between them.
   for (const [x, z, who, tall] of touchline) far.staff(x, z, who, tall)
   bystanders.list = touchline.map(([x, z, , tall]) => [x, z, tall] as const)
@@ -265,6 +277,7 @@ function buildSkardu() {
   fence.build(endFence, 'End fence')
   far.build(group, 'Main stand crowd')
   near.build(group, 'Ground crowd')
+  buildSupporters(group, true)
   buildDust(group)
   kit.build(group, 'skardu ground', 'skardu')
   cuts.build(group, 'skardu trees')

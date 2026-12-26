@@ -1,5 +1,7 @@
 import { MathUtils, Quaternion, Vector3 as V } from 'three'
-import { advance, clamp, R } from './play'
+import { clamp, R } from './play'
+import { flightLaunch } from './flight'
+import { clearSpin, dragFlightTime, resolveWoodworkCollision, stepBallPhysics, type SpinState } from './matchPhysics'
 
 export type Setup = {
   distance: number
@@ -9,6 +11,7 @@ export type Setup = {
   bonus: number
   high: number
   keeper: number
+  keeperX?: number
 }
 export const stages: Setup[] = [
   { distance: 19, offset: 0, wall: 2.25, count: 3, bonus: -2.96, high: 1.89, keeper: -0.27 },
@@ -27,6 +30,7 @@ export type Outcome =
   | 'Off the post'
   | 'Crossbar'
   | 'Too high'
+  | 'Short'
   | 'Wide'
 export const origin = (s: Setup) => new V(105 - s.distance, R, s.offset)
 export function wall(s: Setup) {
@@ -47,26 +51,25 @@ const dt = 1 / 240
 const spinAxis = new V(0, 1, 0)
 export function launch(s: Setup, a: Aim, power: number) {
   const start = origin(s)
-  const speed = (16 + power * 15) * (s.count ? 1 : s.distance / Math.hypot(s.distance, a.z - s.offset))
-  const lateral = -a.curl * 12 * (speed / 27) ** 2
-  // The no-bounce drag solution has x = log(1+kvt)/k. Compensate for
-  // flight time and spin at the sweet spot. Low power dips, overhits rise.
-  const time = Math.expm1(0.013 * s.distance) / (0.013 * speed)
+  const range = Math.hypot(s.distance, a.z - s.offset)
+  const speed = Math.min(35, (16 + power * 15) * (s.count ? range / s.distance : 1))
+  const lateral = -a.curl * Math.min(12.4, 12 * (speed / 27) ** 2)
+  const top = 0.8 + 1.5 * clamp(power)
+  const time = dragFlightTime(range, speed)
   const height = a.y + Math.min(0, power - 0.61) * 3.8 + Math.max(0, power - 0.82) * 6.8
-  const fall = time * time * (0.5 - (0.013 * s.distance) / 6)
-  const v = new V(
-    speed,
-    ((height - R + 9.81 * fall) * speed) / s.distance,
-    ((a.z - start.z - lateral * fall) * speed) / s.distance,
-  )
+  const v = new V(s.distance, 0, a.z - start.z).normalize().multiplyScalar(speed)
+  v.y = (height - R) / time + Math.min(10.5, time * (4.9 + top * 0.5))
+  v.z -= lateral * Math.min(1, time * 0.5)
+  const way = flightLaunch(v, s.distance, height - R, a.z - start.z, speed, lateral, top, 13)
+  const spin: SpinState = { side: lateral, top, rate: 1, roll: 3 * top, way }
   const q = new Quaternion().setFromAxisAngle(spinAxis, 0.65)
-  return { p: start, v, q, lateral }
+  return { p: start, v, q, lateral, spin }
 }
 export function trace(s: Setup, a: Aim, power: number) {
   const state = launch(s, a, power),
     points = [state.p.clone()]
   for (let i = 0; i < 600 && state.p.x < 105; i++) {
-    advance(state, dt, 0.18, false, state.lateral)
+    stepBallPhysics(state, state.spin, dt)
     if (i % 7 === 6) points.push(state.p.clone())
   }
   points.push(state.p)
@@ -74,8 +77,12 @@ export function trace(s: Setup, a: Aim, power: number) {
 }
 export function simulate(s: Setup, a: Aim, power: number, opponents?: V[], rotation?: Quaternion) {
   const state = launch(s, a, power)
-  const { p, q, v, lateral } = state
+  const { p, q, v, spin } = state
   if (rotation) q.copy(rotation)
+  // An advancing keeper meets a shot in front of his current stance. If
+  // the attacker has already rounded him there is no second save on the line.
+  const plane = s.keeperX === undefined ? 104.3 : s.keeperX - 0.26
+  const inFront = p.x <= plane
   const speed = v.length() * 3.6,
     defenders = opponents ?? wall(s)
   const frames: { p: V; q: Quaternion; v: V }[] = []
@@ -90,13 +97,13 @@ export function simulate(s: Setup, a: Aim, power: number, opponents?: V[], rotat
   const deflect = (why: Outcome, t: number, side: number) => {
     event = t
     result = why
+    clearSpin(spin)
     v.set(-v.x * 0.28, Math.max(1.8, Math.abs(v.y) * 0.6), side * 4)
   }
   for (let i = 0; i < 1160; i++) {
     frames.push({ p: p.clone(), q: q.clone(), v: v.clone() })
     const t = (i + 1) * dt
-    advance(state, dt, 0.175, scored, result ? 0 : lateral)
-    q.premultiply(new Quaternion().setFromAxisAngle(spinAxis, a.curl * dt * 23))
+    stepBallPhysics(state, spin, dt, scored)
     if (scored) {
       if (!netTime && p.x >= 106.65) netTime = t
       if (p.y > 2.36) {
@@ -120,7 +127,7 @@ export function simulate(s: Setup, a: Aim, power: number, opponents?: V[], rotat
         break
       }
     }
-    if (!meet && p.x >= 104.3) {
+    if (!result && !meet && inFront && p.x >= plane) {
       meet = t
       height = p.y
       const gap = p.z - s.keeper
@@ -131,12 +138,17 @@ export function simulate(s: Setup, a: Aim, power: number, opponents?: V[], rotat
         deflect('Saved', t, Math.sign(gap))
       }
     }
-    if (!result && p.x >= 104.87) {
-      if (Math.abs(Math.abs(p.z) - 3.66) < 0.17 && p.y <= 2.56)
-        deflect('Off the post', t, Math.sign(p.z))
-      else if (Math.abs(p.y - 2.5) < 0.17 && Math.abs(p.z) < 3.74)
-        deflect('Crossbar', t, Math.sign(p.z))
-      else if (p.x >= 105 + R) {
+    if (!result && p.x >= 104.8) {
+      if (resolveWoodworkCollision(state, frames[i].p)) {
+        clearSpin(spin)
+        // A glance off the inside can still go in. Only settle the outcome
+        // at impact when the rebound actually heads away from the goal.
+        if (v.x <= 0) {
+          result = Math.abs(p.y - 2.5) < Math.abs(Math.abs(p.z) - 3.66) ? 'Crossbar' : 'Off the post'
+          event = t
+        }
+      }
+      if (!result && p.x >= 105 + R) {
         event = t
         if (Math.abs(p.z) > 3.55) result = 'Wide'
         else if (p.y > 2.33) result = 'Too high'
@@ -150,7 +162,12 @@ export function simulate(s: Setup, a: Aim, power: number, opponents?: V[], rotat
       }
     }
   }
-  if (!result) throw Error('Ball did not reach the goal')
+  if (!result) {
+    // Very weak or severely bent efforts from the halfway end of a break
+    // can run out of pace. Return a playable miss instead of crashing.
+    result = Math.abs(p.z) > 3.66 ? 'Wide' : 'Short'
+    event = (frames.length - 1) * dt
+  }
   return { frames, result, scored, event, netTime, points, speed, reach, height, meet, power }
 }
 export type Shot = ReturnType<typeof simulate>

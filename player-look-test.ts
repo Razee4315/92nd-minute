@@ -16,6 +16,7 @@ import {
   clubReserves,
   clubRosters,
   clubStarterNames,
+  featuredPlayers,
   headToneHex,
   identityForRosterSlot,
   kitNameForRosterSlot,
@@ -37,7 +38,7 @@ for (const club of teams) {
   assert.ok(club.kitName.trim().length >= 5)
 }
 
-// 2. 96 unique fictional club players + 1 unique match official (zero duplicate names)
+// 2. 96 unique club players + 1 unique match official (zero duplicate names)
 assert.equal(clubRosters.length, teams.length)
 const allNames = new Set<string>()
 const allFullNames = new Set<string>()
@@ -66,6 +67,17 @@ assert.ok(!allFullNames.has(officialIdentity.fullName))
 assert.equal(allNames.size, 96)
 assert.equal(officialIdentity.look.wristTape, 0)
 assert.equal(officialIdentity.look.captain, false)
+assert.equal(new Set(featuredPlayers.map(f=>f.mesh)).size, teams.length)
+for (const [club, star] of featuredPlayers.entries()) {
+  assert.equal(clubRosters[club].starters.filter(p=>p.featured).length,1)
+  for (const num of [HOME_NUMBERS[9], AWAY_NUMBERS[9]]) {
+    const ident = identityForRosterSlot(club,num)
+    assert.equal(ident.featured,star)
+    assert.equal(ident.fullName,star.name)
+    assert.equal(ident.position,'CF')
+    assert.ok(fs.existsSync('public/players/'+star.mesh+'_head.webp'))
+  }
+}
 
 // 3. Consistency with match.ts and league-test.mjs expectations
 assert.deepEqual(clubStarterNames(0), names[0])
@@ -149,7 +161,7 @@ function loadHeadGeo(head: string) {
   return g
 }
 
-for (const head of ALL_HEADS) {
+for (const head of [...ALL_HEADS,...featuredPlayers.map(f=>f.mesh)]) {
   const geo = sculpt(loadHeadGeo(head), upperLipIndex)
   const [open, smile, brow, blink] = geo.morphAttributes.position as T.BufferAttribute[]
   const pos = geo.getAttribute('position')

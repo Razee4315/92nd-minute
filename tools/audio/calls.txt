@@ -1,9 +1,10 @@
-Eight short calls from the pitch, for the same session as the Balti commentary.
+Reference for recording local alternatives to the current pitch calls.
+The shipped English calls use Sound. See tools/audio/valley.py.
 
 Say each one as you would on the pitch, outdoors, a step back from the phone, three times over.
 Any words you would really use are right. The English here is only the meaning.
 Dry, 0.3 to 0.7 seconds each, mono. Cut the best one, level it like the other effects and save it as
-public/audio/<name>.mp3, then add the name to `recorded` in src/gameAudio.ts.
+public/audio/<name>.mp3. Update the calls list in src/gameAudio.ts for any new files.
 
 call-ball-1    Pass to me! (quick)
 call-ball-2    Here, here! (longer, arm up)
@@ -13,3 +14,7 @@ call-keeper    Mine! (the goalkeeper, loud)
 call-away      Clear it!
 call-grunt     The sound you make going up for a header
 call-breath    A hard breath out in a tackle
+call-feet      To feet
+call-back      Behind
+call-mine      Mine
+call-push      Push up

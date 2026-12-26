@@ -85,7 +85,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  width: min(48vw, 560px);
+  width: min(54vw, 730px);
+  min-width: min(44vw, 470px);
   padding: 4px;
   border-radius: var(--radius);
   background: var(--plate);
@@ -107,8 +108,18 @@
   padding: 0 10px;
 }
 #transport #reviewRate {
-  width: 54px;
+  width: 57px;
   font-variant-numeric: tabular-nums;
+}
+#transport #reviewMoment {
+  width: auto;
+  min-width: 44px;
+  padding: 0 10px;
+  gap: 6px;
+  color: var(--saffron);
+}
+#stepBack svg, #stepNext svg {
+  width: 18px;
 }
 .scrubWrap {
   position: relative;
@@ -127,6 +138,12 @@
   accent-color: var(--turquoise);
   touch-action: none;
 }
+#replayMarks {
+  position: absolute;
+  inset: 0 8px;
+  z-index: 2;
+  pointer-events: none;
+}
 .scrubMark {
   position: absolute;
   top: 6px;
@@ -141,6 +158,18 @@
 }
 .scrubMark.goal {
   background: var(--limewash);
+}
+.scrubMark.call, .scrubMark.post {
+  background: var(--bad);
+}
+.scrubMark.touch, .scrubMark.play {
+  top: 11px;
+  bottom: 11px;
+  width: 3px;
+  background: var(--turquoise-lit);
+}
+.scrubMark.save {
+  background: var(--good);
 }
 #replayBug {
   position: fixed;
@@ -165,6 +194,47 @@
   background: var(--plate);
   font-style: normal;
   font-variant-numeric: tabular-nums;
+}
+#replayTime {
+  padding: 0 9px;
+  color: var(--turquoise-lit);
+  background: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+#replayDetail {
+  position: fixed;
+  top: calc(var(--under-bar) + 36px);
+  left: var(--edge);
+  display: grid;
+  gap: 2px;
+  padding: 9px 13px;
+  border-radius: var(--radius);
+  color: var(--limewash);
+  background: var(--plate);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  pointer-events: none;
+  max-width: calc(100vw - 2 * var(--edge));
+}
+#reviewPlay {
+  color: var(--saffron);
+  font-size: 17px;
+  font-weight: 750;
+}
+#reviewHint {
+  color: #dbddd4;
+  font-size: 13px;
+}
+body:has(.match[data-moment="replay"]) canvas { cursor: grab }
+body:has(.match[data-moment="replay"]) canvas:active { cursor: grabbing }
+@media (max-width: 1060px) {
+  #transport #reviewMoment { padding: 0 }
+  #reviewMoment span { display: none }
+}
+@media (min-width: 681px) and (max-width: 890px) {
+  #highlight:has(#transport:not([hidden])) { gap: 6px }
+  #transport { min-width: 400px }
+  #highlight:has(#transport:not([hidden])) .hlCard { padding: 8px 12px 8px 19px }
 }
 /* Four painted boards cross the picture between live play and a replay. */
 #replayWipe {
@@ -520,6 +590,7 @@
   #hlMeta {
     font-size: 12px;
   }
+  #highlight:has(#transport:not([hidden])) .hlClub,
   #highlight:has(#transport:not([hidden])) #hlMeta {
     display: none;
   }
@@ -559,6 +630,37 @@
     font-size: 13px;
     line-height: 26px;
   }
+  #replayDetail {
+    top: calc(var(--under-bar) + 31px);
+    padding: 6px 9px;
+    font-size: 12px;
+    max-width: 44vw;
+  }
+  #reviewPlay { font-size: 14px }
+  #reviewHint { display: none }
+  #transport { gap: 1px }
+  #transport #reviewRate { width: 48px }
+  #transport button, #transport #reviewMoment { min-width: 40px; width: 40px }
+  #highlight:has(#transport:not([hidden])) .hlCard { flex-basis: 22%; flex-grow: 0 }
+}
+@media (max-width: 640px) and (max-height: 540px) {
+  #highlight:has(#transport:not([hidden])) .hlCard { display: none }
+}
+@media (max-width: 460px) {
+  #transport { gap: 1px }
+  #transport button, #transport #reviewMoment { min-width: 37px; width: 37px }
+  #transport #reviewAngle, #transport #reviewRate {
+    min-width: 45px;
+    width: auto;
+    font-size: 13px;
+    padding: 0 4px;
+  }
+  #transport .scrubWrap { min-width: 33px }
+}
+@media (max-width: 435px) and (max-height: 540px) {
+  #highlight:has(#transport:not([hidden])) { flex-wrap: wrap; justify-content: flex-end }
+  #transport { order: 1; flex-basis: 100% }
+  #replayDetail { max-width: 72vw }
 }
 @media (max-aspect-ratio: 1/1) {
   /* Half the wall, so the blocks keep their shape on a narrow screen. */

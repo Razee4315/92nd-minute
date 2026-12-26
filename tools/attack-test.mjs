@@ -19,6 +19,21 @@ try {
     }
   })
   const el = (name) => page.locator('#' + name)
+  // Attack runs at most three 1/60 s steps per frame. At 2 fps even a
+  // four-second shot and celebration can take 40 seconds on SwiftShader.
+  const resultTimeout = process.env.CI ? 90_000 : 30_000
+  const inputTimeout = process.env.CI ? 30_000 : 6000
+  // Keep the original observation window and allow at least two animation frames.
+  const waitForFrames = (minMs) =>
+    page.waitForFunction((ms) => new Promise((resolve) => {
+      const until = performance.now() + ms
+      const check = (now) => now >= until ? resolve(true) : requestAnimationFrame(check)
+      requestAnimationFrame(() => requestAnimationFrame(check))
+    }), minMs, { timeout: 15_000 })
+  const waitForPass = () =>
+    page.waitForFunction(() => document.getElementById('number').textContent !== '10', null, {
+      timeout: inputTimeout,
+    })
   const shot = async (name) => {
     if (process.env.REVIEW) await page.screenshot({ path: '.capture/' + name + '.png' })
   }
@@ -40,12 +55,12 @@ try {
   await page.keyboard.up('ArrowLeft')
   await page.waitForFunction(() => parseFloat(document.getElementById('power').style.width) >= 65)
   await page.keyboard.up('d')
-  await el('call').waitFor({ timeout: 6000 })
+  await el('call').waitFor({ timeout: inputTimeout })
   await shot('strike')
-  await el('call').waitFor({ state: 'hidden' })
+  await el('call').waitFor({ state: 'hidden', timeout: resultTimeout })
   await page.waitForTimeout(670)
   await shot('cheer')
-  await el('result').waitFor()
+  await el('result').waitFor({ timeout: resultTimeout })
   console.log(await el('title').innerText(), await el('detail').innerText())
   const scored = () => page.locator('#attempts .goal').count()
   assert.equal(await scored(), 1)
@@ -57,17 +72,15 @@ try {
   assert.equal(await scored(), 1)
   await el('next').click()
   await page.keyboard.press('a')
-  await page.waitForFunction(() => document.getElementById('number').textContent !== '10', null, {
-    timeout: 6000,
-  })
+  await waitForPass()
   await page.keyboard.down('w')
   await page.keyboard.down('ArrowUp')
-  await page.waitForTimeout(530)
+  await waitForFrames(530)
   await shot('dribble')
   await page.keyboard.up('ArrowUp')
   await page.keyboard.up('w')
   await page.keyboard.press('s')
-  await page.waitForTimeout(950)
+  await waitForFrames(950)
   await el('pause').click()
   await el('restart').click()
   // Keys in his hands: their names stand on the screen and the thumb buttons do not, on a touch screen as well.
@@ -82,7 +95,7 @@ try {
   // The start card leaves the goal and the men in view, and what is on it can be read.
   for (const [width, height] of [[320, 568], [390, 844], [568, 320], [844, 390]]) {
     await page.setViewportSize({ width, height })
-    await page.waitForTimeout(250)
+    await waitForFrames(250)
     const problems = await page.evaluate(() => {
       const box = (s) => document.querySelector(s).getBoundingClientRect()
       const card = box('#intro')
@@ -97,11 +110,9 @@ try {
     assert.deepEqual(problems, [], 'the start card at ' + width + ' by ' + height)
   }
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.waitForTimeout(250)
+  await waitForFrames(250)
   await el('pass').tap()
-  await page.waitForFunction(() => document.getElementById('number').textContent !== '10', null, {
-    timeout: 6000,
-  })
+  await waitForPass()
   await el('spin').tap()
   await page.waitForFunction(() => document.getElementById('spin').dataset.curl === '-1')
   const thumb = await page.context().newCDPSession(page)
@@ -111,8 +122,12 @@ try {
   })
   await el('force').waitFor()
   await thumb.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  await el('result').waitFor({ timeout: 12000 })
+  await el('call').waitFor({ timeout: inputTimeout })
+  await el('result').waitFor({ timeout: resultTimeout })
+  // The result card ignores touches for its first 350 ms.
+  await waitForFrames(350)
   await el('next').click()
+  await el('result').waitFor({ state: 'hidden', timeout: inputTimeout })
   // Exercise the standard Gamepad API with a synthetic left stick and shoulder button.
   await page.evaluate(() => {
     const pad = {
@@ -131,25 +146,25 @@ try {
   await page.evaluate(() => {
     navigator.getGamepads()[0].buttons[0].pressed = true
   })
-  await el('force').waitFor({ timeout: 3200 })
+  await el('force').waitFor({ timeout: inputTimeout })
   await page.evaluate(() => {
     navigator.getGamepads()[0].buttons[0].pressed = false
   })
-  await el('call').waitFor({ timeout: 4000 })
+  await el('call').waitFor({ timeout: inputTimeout })
+  await el('result').waitFor({ timeout: resultTimeout })
   // The press that says Resume is not a shot.
-  await el('result').waitFor({ timeout: 12000 })
   await page.evaluate(() => { for (const b of navigator.getGamepads()[0].buttons) b.pressed = false })
-  await page.waitForTimeout(100)
+  await waitForFrames(100)
   await el('next').click()
   await page.evaluate(() => window.minuteBack())
   if (!(await el('menu').isVisible())) await el('pause').click()
   await page.waitForFunction(() => document.activeElement?.id === 'resume')
   await page.evaluate(() => { navigator.getGamepads()[0].buttons[0].pressed = true })
   await el('menu').waitFor({ state: 'hidden' })
-  await page.waitForTimeout(300)
+  await waitForFrames(300)
   assert.equal(await el('force').isVisible(), false, 'Resume does not start a shot')
   await page.evaluate(() => { navigator.getGamepads()[0].buttons[0].pressed = false })
-  await page.waitForTimeout(300)
+  await waitForFrames(300)
   assert.equal(await el('call').isVisible(), false, 'letting go of Resume does not shoot')
   assert.deepEqual(errors, [])
   console.log('Attack controls, replay, passing, restart and portrait buttons passed.')

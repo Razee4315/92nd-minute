@@ -4,6 +4,7 @@ import { powderLight, showPowder } from './powder'
 import { air } from './skarduKit'
 import { camera, detail, mobileGpu, renderer, scene, weather } from './stage'
 import { stadiumMood, stadiumUniforms } from './stadiumAtmosphere'
+import type { LiveFoot } from './liveMotion'
 import type { Weather } from './weather'
 
 // Falling rain or snow, and the prints players leave behind them. Everything
@@ -303,7 +304,10 @@ let printed: { mesh: T.Mesh; g: T.InstancedBufferGeometry } | undefined
 let next = 0
 let filled = 0
 let lastTread = -1
-const strides = new Int32Array(32).fill(-1)
+const compact = { value: new T.Color() }
+const lifted = new Uint8Array(64)
+const lastBoot = new Float32Array(64).fill(-10)
+const lastSeen = new Float32Array(32).fill(-10)
 /** Where each player's slide last left a mark. */
 const smears = new Float32Array(64)
 const smearStep = 0.42
@@ -317,14 +321,14 @@ function buildPrints() {
   const mesh = new T.Mesh(g, new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    // Snow pressed flat darkens whatever light is on it, by day or under lamps.
+    // Pressed soil, flattened grass and snow darken the existing light.
     blending: T.CustomBlending,
     blendSrc: T.ZeroFactor,
     blendDst: T.SrcColorFactor,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-    uniforms: { newest, lasts },
+    uniforms: { newest, lasts, compact },
     vertexShader: `
       attribute vec4 spot; // x, z, heading, when. A slide adds ten to its heading, the ball twenty.
       uniform float newest, lasts;
@@ -335,19 +339,38 @@ function buildPrints() {
         // In a replay nobody has trodden yet where they are about to run.
         vDeep = age < 0. ? 0. : (1. - smoothstep(lasts * .6, lasts, age)) * (rolled ? .42 : slid ? .85 : 1.);
         float a = rolled ? spot.z - 20. : slid ? spot.z - 10. : spot.z;
-        vec2 size = rolled ? vec2(.055, .26) : slid ? vec2(.26, .42) : vec2(.075, .17);
+        vec2 size = rolled ? vec2(.055, .26) : slid ? vec2(.26, .42) : vec2(.072, .162);
         vec2 q = position.xz * size;
         vUv = position.xz;
         vSlid = float(slid);
-        vec3 p = vec3(spot.x + q.x * cos(a) + q.y * sin(a), .006, spot.y - q.x * sin(a) + q.y * cos(a));
+        vec3 p = vec3(spot.x + q.x * cos(a) + q.y * sin(a), .002, spot.y - q.x * sin(a) + q.y * cos(a));
+        vDeep *= 1. - smoothstep(23., 55., length(cameraPosition - p));
         gl_Position = vDeep < .01 ? vec4(0., 0., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.);
       }`,
     fragmentShader: `
       varying vec2 vUv; varying float vDeep; flat varying float vSlid;
+      uniform vec3 compact;
+      float ellipse(vec2 at, vec2 size) {
+        vec2 q = (vec2(abs(vUv.x), vUv.y) - at) / size;
+        return 1. - smoothstep(.44, 1., dot(q,q));
+      }
       void main() {
-        // The marks of a slide run into each other as one even track.
-        float d = vDeep * (vSlid > .5 ? smoothstep(1., .5, abs(vUv.x)) * (1. - abs(vUv.y)) : smoothstep(1., .45, dot(vUv, vUv)));
-        gl_FragColor = vec4(mix(vec3(1.), vec3(.5, .56, .64), d), 1.);
+        float d;
+        if (vSlid > .5) {
+          // Overlapping patches make one continuous track.
+          d = (1. - smoothstep(.54, 1., abs(vUv.x))) * (1. - abs(vUv.y));
+        } else {
+          float heel = ellipse(vec2(0.,-.54),vec2(.67,.41));
+          float pad = ellipse(vec2(0.,.28),vec2(.85,.69));
+          float studs = ellipse(vec2(.41,-.64),vec2(.23,.11))
+                      + ellipse(vec2(.43,-.4),vec2(.23,.11))
+                      + ellipse(vec2(.55,.1),vec2(.23,.10))
+                      + ellipse(vec2(.56,.39),vec2(.23,.10))
+                      + ellipse(vec2(.39,.67),vec2(.23,.10));
+          float near = 1. - smoothstep(.09,.46,fwidth(vUv.y));
+          d = mix(.71, .44, near) * max(pad,heel) + .56 * near * studs;
+        }
+        gl_FragColor = vec4(mix(vec3(1.), compact, min(1., d * vDeep)), 1.);
       }`,
   }))
   mesh.name = 'Footprints'
@@ -373,34 +396,46 @@ function press(x: number, z: number, heading: number, time: number) {
   spots.needsUpdate = true
   next++
   filled = Math.max(filled, next)
-  lasts.value = room / 72
+  lasts.value = Math.min(room / 72, weather.value === 'snow' ? 56 : 24)
 }
 
-/** One player for one frame of live play. Boots mark the snow each time a stride lands. */
-export function tread(i: number, at: T.Vector3, heading: number, cycle: number, speed: number, sliding: boolean, time: number) {
-  if (weather.value !== 'snow') return
-  if (time < lastTread - 0.05) strides.fill(-1)
+/** Read the two final boot solves. No marks in mid-air, on a camera cut
+ * into an already grounded pose or when viewing a recorded frame. */
+export function tread(i: number, at: T.Vector3, heading: number, feet: LiveFoot[], speed: number, sliding: boolean, time: number) {
+  if (weather.value !== 'snow' && detail.value < 1) return
+  if (time < lastTread - .05) clearPrints()
   lastTread = time
+  const fresh = time - lastSeen[i] > .24
+  lastSeen[i] = time
   if (sliding) {
+    lifted[i * 2] = lifted[i * 2 + 1] = 0
     if (Math.hypot(at.x - smears[i * 2], at.z - smears[i * 2 + 1]) < smearStep) return
     smears[i * 2] = at.x
     smears[i * 2 + 1] = at.z
     press(at.x + Math.sin(heading) * 0.3, at.z + Math.cos(heading) * 0.3, heading + 10, time)
     return
   }
-  const stride = Math.floor(cycle * 2)
-  if (stride === strides[i]) return
-  const first = strides[i] < 0
-  strides[i] = stride
-  if (first || speed < 0.4) return
-  const side = stride & 1 ? 0.11 : -0.11
-  press(at.x + Math.cos(heading) * side, at.z - Math.sin(heading) * side, heading, time)
+  for (let j = 0; j < 2; j++) {
+    const k = i * 2 + j, foot = feet[j], contact = foot.print
+    if (!contact) continue
+    if (fresh) lifted[k] = 0
+    if (contact.clearance > .036) lifted[k] = 1
+    if (!lifted[k] || contact.clearance > .004) continue
+    lifted[k] = 0
+    if (time - lastBoot[k] < .17 || speed < .22) continue
+    const { x, z } = foot.occlusion.position
+    press(x, z, contact.heading, time)
+    lastBoot[k] = time
+  }
 }
 
 export function clearPrints() {
   next = filled = 0
   lastTread = -1
-  strides.fill(-1)
+  lastSeen.fill(-10)
+  lifted.fill(0)
+  lastBoot.fill(-10)
+  smears.fill(-100)
   if (printed) printed.g.instanceCount = 0
 }
 
@@ -471,10 +506,13 @@ const baseTint = new T.Color()
 /** Called by setGround once the light of the venue is in place. */
 export function dressWeather(kind: Weather, night: boolean) {
   if (kind !== 'sunny') falling[kind] ??= build(kind)
-  if (kind === 'snow') printed ??= buildPrints()
+  printed ??= buildPrints()
+  if (kind === 'snow') compact.value.setRGB(.46, .53, .61)
+  else if (kind === 'rain') compact.value.setRGB(.64,.66,.69)
+  else if (night) compact.value.setRGB(.96,.81,.85)
+  else compact.value.setRGB(.75,.71,.665)
   if (falling.rain) falling.rain.mesh.visible = kind === 'rain'
   if (falling.snow) falling.snow.mesh.visible = kind === 'snow'
-  if (printed) printed.mesh.visible = kind === 'snow'
   showPowder(kind !== 'sunny')
   coneNight = night && kind !== 'sunny'
   if (coneNight) cones ??= buildCones()
@@ -506,10 +544,15 @@ let lastDraw = 0
 /** Every frame, just before the scene is drawn. `moment` is set for a replay or a cutscene. */
 export function stepWeather(moment = false) {
   const kind = weather.value
+  const t = stadiumUniforms.time.value
+  if (printed) {
+    printed.g.instanceCount = filled
+    newest.value = t
+    printed.mesh.visible = filled > 0 && (kind === 'snow' || (detail.value > 0 && camera.position.y < 14))
+  }
   if (kind === 'sunny') return
   const fall = falling[kind]
   if (!fall) return
-  const t = stadiumUniforms.time.value
   camera.getWorldDirection(forward)
   for (let i = 0; i < 3; i++) u.eyeBox.value[i].copy(camera.position).addScaledVector(forward, reach[i])
   // About one pixel, and a little more on a dense phone screen.
@@ -535,8 +578,4 @@ export function stepWeather(moment = false) {
   const depth = -ballSpot.z
   ballSpot.applyMatrix4(camera.projectionMatrix)
   u.ballAt.value.set(ballSpot.x, ballSpot.y, depth)
-  if (printed && kind === 'snow') {
-    printed.g.instanceCount = filled
-    newest.value = t
-  }
 }

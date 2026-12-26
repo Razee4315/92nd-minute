@@ -142,13 +142,42 @@ body:has(.match) canvas {
 #marker.hot svg {
   fill: var(--good);
 }
+#marker.checking:not(.hot) svg {
+  fill: #83e9ff;
+  filter: drop-shadow(0 1px 2px #071b23aa);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #marker.checking svg {
+    animation: receiveStar 210ms ease-out;
+    transform-origin: 50% 100%;
+  }
+}
+@keyframes receiveStar {
+  0% { transform: translateY(-4px) scale(1.24); }
+  100% { transform: none; }
+}
 #bull svg {
   width: 38px;
   height: 38px;
   color: var(--saffron);
-  stroke-width: 2.4;
+  stroke-width: 1.7;
+  display: block;
+  filter: drop-shadow(0 1px 2px #06131fc9);
   transform: scale(var(--open, 1));
 }
+#bull::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: 5px;
+  height: 5px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #172d3ba6;
+}
+#bull.high svg { color: #ff8669; }
+#bull.precise svg { color: var(--good); }
 #carrierName {
   margin-top: -6px;
   padding: 3px 7px 4px;
@@ -1090,6 +1119,25 @@ body:has(.match) canvas {
   max-width: 48%;
   min-width: 0;
 }
+#options > section > .volumeControl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.58em minmax(86px, 39%);
+  column-gap: 7px;
+  line-height: 1.14;
+}
+#options .volumeControl span {
+  font-size: .87em;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ink-soft);
+}
+#options .volumeControl input[type='range'] {
+  margin: 0;
+  height: 40px;
+  max-width: 100%;
+  accent-color: var(--green);
+}
 #options img {
   margin-left: auto;
   width: auto;
@@ -1421,9 +1469,18 @@ body:has(.match) canvas {
   #notice.keeper {
     max-width: 75vw;
   }
-  #strength {
-    bottom: max(30%, 200px);
-    width: 65vw;
+  .match:not(.setPiece) #strength {
+    top: calc(var(--bar-top) + 50px);
+    left: auto;
+    right: var(--edge);
+    bottom: auto;
+    transform: none;
+    width: min(300px, 100vw - 2 * var(--edge) - 112px);
+  }
+  #strength small {
+    font-size: clamp(12px, 3.5vw, 16px);
+    margin-bottom: 5px;
+    padding-inline: 8px;
   }
 }
 /* Drawn small, but as easy to hit as any other button. */

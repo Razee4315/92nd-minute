@@ -6,9 +6,12 @@ import { once } from 'node:events'
 
 const suites = {
   menu: 'tools/menu-test.mjs',
+  mobile: 'tools/mobile-test.mjs',
   ground: 'tools/ground-test.mjs',
   league: 'tools/league-test.mjs',
   match: 'tools/match-test.mjs',
+  review: 'tools/review-test.mjs',
+  audio: 'tools/audio-test.mjs',
   broadcast: 'tools/broadcast-test.mjs',
   pose: 'tools/pose-test.mjs',
   attack: 'tools/attack-test.mjs',
@@ -16,6 +19,22 @@ const suites = {
 }
 const selected = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(suites)
 suites.frames = 'tools/frame-test.mjs'
+suites.startup = 'tools/startup-test.mjs'
+suites.live = 'tools/live-audit.mjs'
+suites.venue = 'tools/venue-test.mjs'
+suites.crowd = 'tools/crowd-test.mjs'
+suites.music = 'tools/music-test.mjs'
+suites.keeper = 'tools/keeper-touch-test.mjs'
+suites.claim = 'tools/claim-test.mjs'
+suites.gathers = 'tools/gather-test.mjs'
+suites.counter = 'tools/counter-touch-test.mjs'
+suites.carry = 'tools/carry-test.mjs'
+suites.receiver = 'tools/receiver-test.mjs'
+suites.clubs = 'tools/clubs-test.mjs'
+suites.movement = 'tools/movement-test.mjs'
+suites.footage = 'tools/action-strips.mjs'
+suites.covers = 'tools/lookbook.mjs'
+suites.contacts = suites.scrimmage = 'tools/lookbook.mjs'
 const server = await createServer({
   server: { host: '127.0.0.1', port: 4372, strictPort: false, hmr: false, watch: null },
   logLevel: 'error',
@@ -27,7 +46,10 @@ try {
   for (const suite of selected) {
     if (!Object.hasOwn(suites, suite)) throw new Error(`Unknown suite ${suite}`)
     console.log('Running', suite)
-    const child = spawn(process.execPath, [suites[suite]], {
+    const dir = process.env.REVIEW_DIR ?? '.capture/' + suite
+    const args = suite === 'footage' ? [dir, process.env.ACTIONS ?? 'pass,shot,chip']
+      : suites[suite] === 'tools/lookbook.mjs' ? [dir, suite] : []
+    const child = spawn(process.execPath, [suites[suite], ...args], {
       stdio: 'inherit', env: {...process.env, MATCH_URL: url},
     })
     const [status] = await once(child, 'exit')

@@ -22,22 +22,24 @@ const effects = [
   'turf1',
   'turf2',
   'turf3',
+  'instep', 'sidefoot', 'laces', 'palm', 'trap', 'stud',
+  'end-roar', 'end-gasp', 'end-clap', 'end-sigh', 'end-lift',
 ] as const
 // Only fetched when the ground is dirt.
 const soilEffects = ['dirtslide', 'dirtbounce', 'soil1', 'soil2', 'soil3'] as const
-// What players call to each other. Our own people have still to record them: tools/audio/calls.txt has
-// the list. A name goes in `recorded` once its file is in public/audio, and until then it stays quiet.
+// Short calls on the pitch, separate from broadcast commentary.
 const calls = {
-  ball: ['call-ball-1', 'call-ball-2'],
-  behind: ['call-behind'],
+  ball: ['call-ball-1', 'call-ball-2', 'call-feet'],
+  behind: ['call-behind', 'call-back'],
   time: ['call-time'],
-  keeper: ['call-keeper'],
+  keeper: ['call-keeper', 'call-mine'],
   away: ['call-away'],
+  push: ['call-push'],
   effort: ['call-grunt', 'call-breath'],
 } as const
 export type Call = keyof typeof calls
 type CallClip = (typeof calls)[Call][number]
-const recorded: readonly CallClip[] = []
+const recorded = Object.values(calls).flat()
 const cues = ['sting', 'victory', 'defeat', 'trophy'] as const
 export type Cue = (typeof cues)[number]
 type SynthEffect = 'net' | 'crunch1' | 'crunch2' | 'crunch3' | 'thunderNear' | 'thunderFar'
@@ -59,7 +61,7 @@ type Voice = {
 const MAX_HITS = 20
 const RETRY_COOLDOWN_MS = 2500
 // Our own loops carry this much of their other end on each side, so the loop
-// points sit clear of the silence an MP3 encoder adds. See tools/audio/score.py.
+// points sit clear of the silence an MP3 encoder adds. See tools/audio/valley.py.
 const LOOP_PAD = 0.25
 // Skardu has its own crowd: open air, whistles and claps, with drums on the terrace.
 let place: Ground = 'night'
@@ -100,6 +102,9 @@ const parsedVolume =
 
 export let sound = readStorage('92.sound') !== 'off'
 export let volume = Number.isFinite(parsedVolume) ? clamp(parsedVolume) : 0.8
+const savedMusic = readStorage('92.musicVolume')
+export let musicVolume = savedMusic?.trim() && Number.isFinite(+savedMusic) ? clamp(+savedMusic) : .55
+export let musicInPlay = readStorage('92.musicInPlay') !== 'off'
 
 const storedSpeech = Number(readStorage('92.commentaryVolume') ?? NaN)
 export let commentary = readStorage('92.commentary') !== 'off'
@@ -501,6 +506,7 @@ function buildGraph(context: AudioContext) {
   master.gain.value = 0
   mixBus = context.createGain()
   musicBus = context.createGain()
+  musicBus.gain.value = musicVolume
   bedBus = context.createGain()
   reactionBus = context.createGain()
   fieldBus = context.createGain()
@@ -771,6 +777,7 @@ function findOnset(buffer: AudioBuffer): number {
 
 function load(name: Clip) {
   if (name === 'net' || name === 'rain') return
+  if (!musicVolume && musicFiles.has(name)) return
   if (!ac || ac.state === 'closed' || samples.has(name) || loading.has(name)) return
   const failed = failedAt.get(name)
   if (failed !== undefined && nowMs() - failed < RETRY_COOLDOWN_MS) return
@@ -796,10 +803,10 @@ function load(name: Clip) {
     })
     // Missing or interrupted clips are isolated and retried after cooldown on later gestures.
     .catch(() => {
-      if (ac === context) failedAt.set(name, nowMs())
+      if (ac === context && fileOf(name) === file) failedAt.set(name, nowMs())
     })
     .finally(() => {
-      if (ac === context) loading.delete(name)
+      if (ac === context && fileOf(name) === file) loading.delete(name)
     })
 }
 
@@ -954,6 +961,13 @@ function duckBeds(target: number, hold: number, release: number) {
 }
 
 function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefined {
+  if (!musicVolume && musicFiles.has(name)) return undefined
+  // Keep a single source running through stoppages. The music can recede
+  // without starting from bar one after every replay or decision.
+  if (name === 'menu' && musicInPlay) {
+    if (sceneMode === 'match') return .27 - .14 * energy
+    if (sceneMode === 'goal' || sceneMode === 'foul' || sceneMode === 'replay') return .045
+  }
   if (name === 'rain') {
     if (!raining || sceneMode === 'menu' || sceneMode === 'summary') return undefined
     // It drums on the stadium roofs and falls softer on open ground.
@@ -965,14 +979,14 @@ function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefin
   }
   if (name === 'pressure' && place === 'skardu') {
     // The drummers rest in midfield, join in as the attack builds and let go after a goal.
-    if (sceneMode === 'goal') return homeGoal ? 0.62 : 0.08
-    if (sceneMode === 'match') return clamp((energy - 0.2) / 0.6) * 0.4 + lateDrama * 0.12
+    if (sceneMode === 'goal') return homeGoal ? 0.46 : 0.06
+    if (sceneMode === 'match') return clamp((energy - 0.14) / 0.6) * 0.43 + lateDrama * 0.12
     if (sceneMode === 'replay') return 0.12
     return sceneMode === 'foul' ? 0 : undefined
   }
   switch (sceneMode) {
     case 'menu':
-      if (name === 'menu') return 0.62
+      if (name === 'menu') return 0.56
       if (name === 'stands') return samples.has('menu') ? undefined : 0.16
       return undefined
     case 'summary':
@@ -980,12 +994,12 @@ function bedLevel(sceneMode: Scene, name: Bed, energy: number): number | undefin
       if (name === 'stands') return 0.13
       return undefined
     case 'walkout':
-      if (name === 'entrance') return 0.8
+      if (name === 'entrance') return 0.55
       if (name === 'stands') return 0.24
       if (name === 'pressure') return 0.18
       return undefined
     case 'lineup':
-      if (name === 'entrance') return 0.8
+      if (name === 'entrance') return 0.52
       if (name === 'stands') return 0.24
       return undefined
     case 'match':
@@ -1368,6 +1382,7 @@ export function prepareMatch(ceremony: boolean) {
   if (ceremony) wantCeremony = true
   if (!sound || volume <= 0.001 || !ac || ac.state === 'closed') return
   if (ceremony) load('entrance')
+  if (musicInPlay) load('menu')
   load('stands')
   load('whistle')
   load('pressure')
@@ -1476,27 +1491,33 @@ export function step(speed: number, side = pan, who: 0 | 1 = 0) {
   const name = ((soil ? 'soil' : 'turf') + (stepTurn + 1)) as Effect
   const effort = clamp((speed - 2) / 7)
   play(name, level * ((soil ? 0.1 : 0.08) + effort * 0.13), variedRate(name, 0.94 + effort * 0.12, 0.1), clampPan(side), 0, undefined, 'turf', 0, true)
+  if (effort > .55 && !who && stepTurn !== 1)
+    play('stud', .13 * effort, variedRate('stud',soil ? 1.03 : .84,.16), side, .005, undefined, 'turf', 0)
 }
 
 /** Is there a voice for this? Nobody needs to look for a reason to shout otherwise. */
 export const canCall = recorded.length > 0
 const calledAt = new Map<Call, number>()
-const callGap: Record<Call, number> = { ball: 4, behind: 5, time: 6, keeper: 6, away: 3, effort: 0.8 }
+let nextShout = 0
+const callGap: Record<Call, number> = { ball: 9, behind: 9, time: 14, keeper: 6, away: 6, effort: 1.3, push: 18 }
 /** A player calls out, `far` metres from where the camera is looking. */
 export function call(kind: Call, side = pan, far = 0) {
   if (!canCall || !ac || ac.state !== 'running' || mode !== 'match') return
   const now = ac.currentTime
-  if (now - (calledAt.get(kind) ?? -Infinity) < callGap[kind]) return
+  if (now < nextShout || now - (calledAt.get(kind) ?? -Infinity) < callGap[kind]) return
   const clips = calls[kind].filter((name) => samples.has(name))
   if (!clips.length) return
   calledAt.set(kind, now)
+  nextShout = now + (kind === 'effort' ? .63 : 1.45)
   const name = clips[Math.floor(Math.random() * clips.length)]
-  play(name, 0.5 / (1 + far / 18), variedRate(name, 1, 0.05), clampPan(side), 0, undefined, 'field', 1, true)
+  const level = (kind === 'effort' ? .19 : kind === 'keeper' ? .44 : .36) * (talking ? .6 : 1)
+  play(name, level / (1 + far / 28), variedRate(name, 1, 0.11), clampPan(side), 0, undefined, 'field', 1, true)
 }
 
 /** Clapping that sits on top of the murmur, for a save, a clean tackle or a player leaving the pitch. */
 export function applause(level = 0.5, delay = 0) {
-  play('applause', clamp(level) * 0.55, variedRate('applause', 1, 0.06), 0, delay, undefined, 'reaction', 1)
+  const which = samples.has('end-clap') && Math.random() < .5 ? 'end-clap' : 'applause'
+  play(which, clamp(level) * 0.58, variedRate(which, 1, 0.08), -pan*.39, delay, undefined, 'reaction', 1, false, 'applause')
 }
 
 function stopCue(seconds: number) {
@@ -1520,14 +1541,14 @@ export function prepareCues(title = false) {
 /** A short piece of music over the scene. If it is still loading it plays as soon as it arrives. */
 export function cue(name: Cue, delay = 0) {
   stopCue(0.3)
-  if (!ac || !shouldRun()) return
+  if (!ac || !shouldRun() || !musicVolume) return
   const buffer = samples.get(name)
   if (!buffer) {
     wantCue = name
     load(name)
     return
   }
-  cueVoice = play(name, name === 'sting' ? 0.5 : 0.78, 1, 0, delay, undefined, 'music', 5, true)
+  cueVoice = play(name, name === 'sting' ? 0.4 : 0.6, 1, 0, delay, undefined, 'music', 5, true)
   if (!cueVoice || name === 'sting') return
   // The quiet loop waits its turn, then slips in under the last chord.
   const length = delay + buffer.duration - 1.2
@@ -1611,6 +1632,27 @@ export function onScene(listen: (next: Scene) => void) {
   sceneListeners.add(listen)
 }
 
+export function setMusicVolume(value: number) {
+  if (!Number.isFinite(value)) return
+  const wasOff = !musicVolume
+  musicVolume = clamp(value)
+  writeStorage('92.musicVolume', String(musicVolume))
+  if (!ac) return
+  // The commentary side-chain has its own gain. Its release must never
+  // restore music that the listener turned down.
+  fade(musicBus.gain, musicVolume, .045)
+  if (!musicVolume) stopCue(.1)
+  if (wasOff && musicVolume) ensureSceneAssets()
+  if (wasOff || !musicVolume) mix()
+}
+
+export function setMusicInPlay(on: boolean) {
+  musicInPlay = on
+  writeStorage('92.musicInPlay', on ? 'on' : 'off')
+  if (on && sound && ac && mode !== 'summary') load('menu')
+  mix()
+}
+
 export function setVolume(value: number) {
   const wasAudible = shouldRun()
   volume = clamp(value)
@@ -1644,6 +1686,11 @@ export function scene(next: Scene) {
       reaction = undefined
       reactionKind = undefined
       reactionAt = -Infinity
+      secondary = undefined
+      riseArmed = true
+      riseAt = -Infinity
+      nextShout = 0
+      calledAt.clear()
       lastPlay.clear()
     }
     lastGoal = -Infinity
@@ -1683,11 +1730,11 @@ export function intensity(amount: number, x = 0, drama = 0) {
     (nextDrama !== lateDrama && (nextDrama === 0 || nextDrama === 1))
   if (changed) pressure = next
   // The crowd draws breath once as an attack reaches the box, then has to settle before it can again.
-  if (next < 0.3) riseArmed = true
-  else if (mode === 'match' && next > 0.58 && riseArmed && ac && ac.currentTime - riseAt > 11) {
+  if (next < 0.29) riseArmed = true
+  else if (mode === 'match' && next > 0.53 && riseArmed && ac && ac.currentTime - riseAt > 8) {
     riseArmed = false
     riseAt = ac.currentTime
-    cheer('surge', 0.3 + nextDrama * 0.15)
+    cheer('surge', 0.32 + nextDrama * 0.17)
   }
   if (dramaChanged) lateDrama = nextDrama
   if (mode !== 'match' && mode !== 'replay') return
@@ -1798,6 +1845,7 @@ function play(
 }
 
 let reaction: Voice | undefined
+let secondary: Voice | undefined
 let reactionKind: 'goal' | 'groan' | 'surge' | undefined
 let reactionAt = -Infinity
 let lastGoal = -Infinity
@@ -1813,8 +1861,22 @@ function cheer(name: 'goal' | 'groan' | 'surge', level: number, delay = 0) {
   }
   const wait = Math.max(0, delay)
   const priority = name === 'goal' ? 4 : name === 'groan' ? 3 : 2
-  const v = play(name, level, variedRate(name, 1, 0.06), 0, wait, undefined, 'reaction', priority, true)
+  // A defending end responds before the far side joins in. Keep any new
+  // outcome in charge of both layers, including a shot in off the woodwork.
+  if (name === 'surge' && reaction && now - reactionAt < .65) return
+  const end = pan < 0 ? -.55 : .55
+  const v = play(name, level * (name === 'goal' ? .84 : .94), variedRate(name, 1, 0.06), end*.22, wait, undefined, 'reaction', priority, true)
   if (!v) return
+  if (secondary && hits.has(secondary)) stop(secondary, .16)
+  secondary = undefined
+  if (name === 'goal') {
+    secondary = play('end-roar', .64 + lateDrama * .16, variedRate('end-roar', 1, .06), -end, wait+.105, undefined, 'reaction', 4, true)
+    // A few rows of applause last beyond the initial crest.
+    play('end-lift', .3, variedRate('end-lift', .98, .07), end, wait+.98, undefined, 'reaction', 2, true)
+  } else if (name === 'groan' || level > .48) {
+    const layer = name === 'groan' ? 'end-sigh' : 'end-lift'
+    secondary = play(layer, level*.65, variedRate(layer, 1, .08), -end, wait+.096, undefined, 'reaction', 2, true)
+  }
   if (name === 'goal') lastGoal = now
   if (reaction && hits.has(reaction)) {
     stop(reaction, name === 'goal' && reactionKind === 'groan' ? 0.12 : 0.52)
@@ -1842,7 +1904,7 @@ function erupt() {
   cancelPostGroan()
   if (!ac || ac.currentTime - lastGoal < 1.5) return
   cheer('groan', 0.62)
-  play('goal', 0.2, variedRate('goal', 1.05, 0.05), 0.45, 0.25, undefined, 'reaction', 3, true)
+  play('end-roar', 0.37, variedRate('end-roar', 1.05, 0.05), 0.58, 0.19, undefined, 'reaction', 3, true)
   lastGoal = ac.currentTime
 }
 
@@ -1876,12 +1938,14 @@ export function countDown() {
   play('touch', 0.16, variedRate('touch', 1.5, 0.03), 0, 0, undefined, 'ui', 2, true)
 }
 
-export function kick(speed = 27, side = pan) {
+export function kick(speed = 27, side = pan, style = 'normal') {
   const power = clamp((speed - 8) / 26)
   const p = clampPan(side)
   const rate = variedRate('kick', 1.07 - power * 0.13, 0.09)
-  const played = play('kick', 0.56 + power * 0.32, rate, p, 0, undefined, 'field', 3)
+  const played = play('kick', 0.44 + power * 0.26, rate, p, 0, undefined, 'field', 3)
   if (!played) return
+  const hit = style === 'chip' ? 'sidefoot' : style === 'driven' || style === 'volley' ? 'laces' : 'instep'
+  play(hit, .25 + power*.32, variedRate(hit, style === 'chip' ? 1.19 : 1.03, .095), p, .002, undefined, 'field', 3, true)
   if (power > 0.58) {
     // Low-end pitch-mic thump underneath cleanly struck power shots.
     play(
@@ -1896,7 +1960,7 @@ export function kick(speed = 27, side = pan) {
       true,
     )
     // A hard strike adds the leather slap that a pass never has.
-    play('volley', 0.2 + (power - 0.58) * 1.05, variedRate('volley', 1.04, 0.06), p, 0, undefined, 'field', 3, true)
+    play('volley', 0.12 + (power - 0.58) * .67, variedRate('volley', 1.04, 0.06), p, 0, undefined, 'field', 3, true)
   }
   if (mode === 'match') boostMomentum(0.08 + power * 0.16, 0.92)
 }
@@ -1905,8 +1969,9 @@ export function pass(speed = 16, side = pan) {
   const effort = clamp((speed - 4) / 20)
   const p = clampPan(side)
   const rate = variedRate('pass', 1.06 - effort * 0.13, 0.09)
-  const played = play('pass', 0.34 + effort * 0.38, rate, p, 0, undefined, 'field', 2)
+  const played = play('pass', 0.29 + effort * 0.3, rate, p, 0, undefined, 'field', 2)
   if (!played) return
+  play('sidefoot', .16 + effort*.24, variedRate('sidefoot', 1.08 - effort*.12, .14), p, .002, undefined, 'field', 2, true)
   if (ac && mode === 'match') {
     const now = ac.currentTime
     passChain = now - lastPassAt < 1.65 ? Math.min(5, passChain + 1) : 1
@@ -1994,6 +2059,8 @@ export function nearMiss(closeness = 0.7, side = pan, home = true) {
   )
   if (v) {
     if (reaction && hits.has(reaction)) stop(reaction, 0.42)
+    if (secondary && hits.has(secondary)) stop(secondary, .18)
+    secondary = play('end-gasp', .34 + c * .28, variedRate('end-gasp', 1.01, .09), -p*.72, .052, undefined, 'reaction', 3, true)
     reaction = v
     reactionKind = 'groan'
     reactionAt = now
@@ -2013,12 +2080,13 @@ export function nearMiss(closeness = 0.7, side = pan, home = true) {
   if (mode === 'match') boostMomentum(0.12 + c * 0.1, 0.88)
 }
 
-export function touch(side = pan) {
+export function touch(side = pan, control = false) {
   strideSide = -strideSide
   const crowdQuiet = mode === 'goal' ? 0.72 : 1
   const level = (strideSide > 0 ? 0.29 : 0.24) * crowdQuiet
   const p = clampPan(side + strideSide * 0.035)
   play('touch', level, variedRate('touch', strideSide > 0 ? 1.02 : 0.96, 0.12), p, 0, undefined, 'turf', 1)
+  if (control) play('trap', .25, variedRate('trap', .95,.13), p, .002, undefined, 'field', 2)
 }
 
 export function slide(side = pan) {
@@ -2051,9 +2119,14 @@ export function impact(side = pan) {
   if (mode !== 'foul' && mode !== 'replay') cheer('surge', 0.31)
 }
 
+export function glove(big: boolean, side: number) {
+  play('palm', big ? .56 : .33, variedRate('palm', big ? 1.06 : .94,.086), clampPan(side), 0, undefined, 'field', 3)
+}
+
 /** `home`: the home keeper made it. Left out, the crowd simply rises for a save. */
 export function save(big = false, side = pan, home?: boolean) {
   const p = clampPan(side)
+  glove(big, p)
   if (big) {
     play('impact', 0.88, variedRate('impact', 1.22, 0.06), p, 0, undefined, 'field', 3, false, 'save')
     play('touch', 0.28, variedRate('touch', 1.38, 0.07), p, 0.004, undefined, 'turf', 2, true)
@@ -2091,7 +2164,7 @@ export function post(side = pan, scored = false, home = true) {
     true,
   )
   duckBeds(0.76, 1.15, 0.9)
-  if (!scored) {
+  if (!scored && mode !== 'replay') {
     if (mode === 'match') boostMomentum(0.22, 0.92)
     const ctx = ac
     // Hold woodwork groan for 200ms so in-off-the-post goals cancel it cleanly before eruption.

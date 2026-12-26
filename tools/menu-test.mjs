@@ -10,14 +10,16 @@ async function keysAndSheets() {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto(process.env.MATCH_URL ?? 'http://127.0.0.1:4339/')
+  // Allow the first request to compile the development modules on a
+  // cold machine. Menu interaction still uses the ordinary timeout.
+  await page.goto(process.env.MATCH_URL ?? 'http://127.0.0.1:4339/', {timeout:120000})
   await page.locator('#boot').waitFor({ state: 'detached' })
   const at = () => page.evaluate(() => document.activeElement?.id)
   const key = (name) => page.keyboard.press(name)
   const value = (id) => page.locator('#' + id).inputValue()
   const sheet = page.locator('dialog.choice')
   // Somebody new is told where the buttons are, and starts on the gentle side.
-  assert.equal(await page.locator('#help').innerText(), 'New here? See the buttons')
+  assert.equal(await page.locator('#help').innerText(), 'How to play')
   assert.equal(await value('difficulty'), '0')
   await key('ArrowDown')
   assert.equal(await at(), 'playMatch')
@@ -79,7 +81,7 @@ async function keysAndSheets() {
   await key('Escape')
   await page.locator('#playMatch').waitFor()
   assert.ok(await page.evaluate(() =>
-    document.querySelector('#playMatch svg').getBoundingClientRect().right <= document.querySelector('#playMatch').getBoundingClientRect().right - 8))
+    document.querySelector('#playMatch > svg').getBoundingClientRect().right <= document.querySelector('#playMatch').getBoundingClientRect().right - 8))
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.click('#playMatch')
   await key('Enter')
@@ -128,7 +130,7 @@ try {
   const cdp = await page.context().newCDPSession(page)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto(process.env.MATCH_URL ?? 'http://127.0.0.1:4339/')
+  await page.goto(process.env.MATCH_URL ?? 'http://127.0.0.1:4339/', {timeout:120000})
   await page.locator('#settings').waitFor()
   await page.evaluate(() => document.fonts.ready)
   for (const trigger of ['#settings', '#pause']) {

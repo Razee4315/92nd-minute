@@ -7,7 +7,7 @@ export type Lesson = (typeof lessons)[number]
 // A name in square brackets is drawn as that button. See hints.ts.
 const words: Record<Device, Record<Lesson, string>> = {
   touch: {
-    move: 'Push the stick to run. Push it further to sprint.',
+    move: 'Move with the stick. Push to the rim to sprint.',
     pass: 'Tap [pass] Pass to find a teammate. Hold it to pass further.',
     shoot: 'Shoot! Hold [shoot] and let go in the green.',
     tackle: 'Hold [tackle] Tackle to chase the ball. Tap it when you are close.',

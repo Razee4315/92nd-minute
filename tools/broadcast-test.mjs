@@ -2,6 +2,7 @@ import { chromium } from 'playwright-core'
 import { gpu } from './chrome.mjs'
 import { choose } from './choose.mjs'
 import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
 
 const browser = await chromium.launch({ channel: 'chrome', args: gpu })
 try {
@@ -10,6 +11,9 @@ try {
     isMobile: true,
     hasTouch: true,
   })
+  // At 2 fps with at most 1/15 s of simulation per frame, the keeper's
+  // eight-second distribution alone takes a minute on SwiftShader.
+  if (process.env.CI) page.setDefaultTimeout(120_000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (msg) => {
@@ -17,6 +21,11 @@ try {
   })
   const el = (id) => page.locator('#' + id)
   const snap = async (name) => {
+    if (process.env.REVIEW_DIR) {
+      const dir = process.env.REVIEW_DIR + '/broadcast'
+      mkdirSync(dir,{recursive:true})
+      await page.screenshot({path:dir + '/' + name + '.jpg',quality:94})
+    }
     if (process.env.REVIEW) await page.screenshot({ path: '.capture/' + name + '.png' })
   }
   // Fixtures are injected in the test browser only.
@@ -34,7 +43,8 @@ try {
       response,
       body:
         (await response.text()) +
-        '\nwindow.fixture=()=>m; window.seekIntro=t=>{intro=t}; window.reviewing=()=>review>=0;',
+        '\nwindow.fixture=()=>m; window.seekIntro=t=>{intro=t}; window.introTime=()=>intro;' +
+        '\nwindow.reviewing=()=>review>=0; window.inWipe=()=>wiping;',
     })
   })
   await page.goto(process.env.MATCH_URL ?? 'http://localhost:4339/')
@@ -84,8 +94,8 @@ try {
     await el('next').tap()
     await page.locator('[data-shape="3-5-2"]').tap()
     await page.waitForTimeout(400)
-    await checkVisible(['start', 'back', 'resetXI'])
     await snap('shape-' + width)
+    await checkVisible(['start', 'back', 'resetXI'])
     await el('back').tap()
     await el('back').tap()
   }
@@ -107,10 +117,10 @@ try {
   await snap('entry-phone')
   assert.equal(await page.evaluate(() => fixture().dir(0)), 1)
   await page.evaluate(() => seekIntro(4))
-  await page.waitForTimeout(380)
+  await page.waitForFunction(() => introTime() > 4)
   await snap('tunnel')
   await page.evaluate(() => seekIntro(9))
-  await page.waitForTimeout(380)
+  await page.waitForFunction(() => introTime() > 9)
   await snap('anthem')
   await page.evaluate(() => seekIntro(13.1))
   await el('formationBoard').waitFor()
@@ -118,9 +128,16 @@ try {
   await snap('lineup')
   assert.equal(await el('formationBoard').locator('span').count(), 11)
   await el('skip').tap()
+  await el('scorebug').waitFor()
+  await page.waitForFunction(() => {
+    const m = fixture()
+    return m.phase === 'restart' && m.restart === 'Kick-off' && m.holder?.team === 0
+  })
+  await el('pass').tap()
   await page.waitForFunction(() => fixture().phase === 'play')
   assert.equal(await el('scorebug').locator('span').first().textContent(), 'KPL')
-  await checkVisible(['pass', 'shoot', 'dash', 'lob', 'stick', 'pause'])
+  assert.equal(await el('dash').count(), 0)
+  await checkVisible(['pass', 'shoot', 'lob', 'stick', 'pause'])
   await el('pause').tap()
   await el('quit').tap()
   await el('leave').waitFor()
@@ -134,11 +151,13 @@ try {
   await page.locator('[data-shape="4-3-3"]').tap()
   await el('start').tap()
   await el('skip').tap()
-  await checkVisible(['pass', 'shoot', 'dash', 'lob', 'through', 'stick', 'pause'])
+  await el('scorebug').waitFor()
+  await el('through').waitFor()
+  await checkVisible(['pass', 'shoot', 'lob', 'through', 'stick', 'pause'])
   await el('pass').tap()
   await page.waitForFunction(() => fixture().stats[0].completed === 1)
   await page.setViewportSize({ width: 844, height: 390 })
-  await checkVisible(['pass', 'shoot', 'dash', 'lob', 'through', 'stick', 'pause'])
+  await checkVisible(['pass', 'shoot', 'lob', 'through', 'stick', 'pause'])
   await snap('landscape')
   await page.evaluate(() => {
     const m = fixture()
@@ -235,14 +254,16 @@ try {
       m.ball.v.set(right ? 24 : -24, 0, 0.4)
     })
     await page.waitForFunction(() => fixture().dead?.cause === 'near')
-    await page.waitForFunction(() => reviewing() || fixture().phase === 'restart')
-    // The boards take a moment to cross before the clip is up.
-    await page.waitForTimeout(400)
+    // The restart is set before the boards cross and the replay opens.
+    await page.waitForFunction(() => !inWipe() && (reviewing() || fixture().phase === 'restart'))
     if (!(await page.evaluate(() => reviewing()))) continue
     shown++
     assert.equal(await el('highlight').locator('small').textContent(), 'So close')
+    assert.equal(await el('reviewRate').textContent(), 'Auto')
+    assert.match(await el('replayCamTag').textContent(), /[0-9]×/)
+    assert.equal(await page.locator('.hlClub').isVisible(), false)
     await snap('so-close')
-    await page.waitForFunction(() => !reviewing())
+    await page.waitForFunction(() => !reviewing() && !inWipe())
     assert.equal(await page.evaluate(() => fixture().restart), 'Goal kick')
   }
   assert.equal(shown, 1)

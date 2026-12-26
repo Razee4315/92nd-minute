@@ -4,19 +4,29 @@
 
 A local Three.js football game with 11v11 exhibitions, a five-match Valley league, three-on-two attacks and three free-kick modes. The game varies faces, hair and kit details across the squad and keeps each player's look consistent through replays.
 
-**Android** · Download the APK from the [latest release](https://github.com/Razee4315/92nd-minute/releases/latest) or read [how the Tauri build works](ANDROID.md). The runner handles the Android SDK, signing and verification.
+**Second Touch · 1.7.0** brings six local forwards to different teams and updates the movement, shooting, keeper, crowd and match audio. Push the stick to its gold rim to sprint. Tap **Keeper** to rush or hold it for a longer run. See the [first match guide](FIRST-TOUCH.md#first-match).
 
-**Windows** · Download the installer from the [latest release](https://github.com/Razee4315/92nd-minute/releases/latest). To build it yourself, run `npm run windows` on Windows with Rust and the Visual Studio C++ build tools. The installers land in `src-tauri/target/release/bundle`. They are not code-signed, so SmartScreen may ask before the first run.
+**Android** · [Get the latest APK](https://github.com/Razee4315/92nd-minute/releases/latest). For a new install or the regular game, choose the file ending in `-android.apk`. If you play **92nd Minute First Touch**, choose `-first-touch.apk` to keep your existing saves. [Installation and compatibility](ANDROID.md)
+
+**Windows** · [Download the setup program or MSI](https://github.com/Razee4315/92nd-minute/releases/latest). The installers are unsigned, so Windows may ask for confirmation. To build them on Windows with Rust and the Visual Studio C++ build tools, run `npm ci` and `npm run windows`. Files go to `src-tauri/target/release/bundle`.
 
 ## Run
 
-For the web game, use Node 24 and npm. Run `npm ci` once and `npm run dev` to serve it at [localhost:4339](http://localhost:4339).
+On Windows, after `npm ci` and `npm run build`, double-click [Play in browser.cmd](Play%20in%20browser.cmd) for a local preview. Keep the window open during play. Press Ctrl+C to stop the server.
+
+For the web game, use Node 24 and npm. Run `npm ci` once on a fresh checkout and `npm run dev` to serve it at [localhost:4339](http://localhost:4339). Press Ctrl+C to stop. All runtime assets are local. Playing requires WebGL 2. No Colab session, API key, Python or GPU training is needed to play.
 
 | Command | What it checks |
 | --- | --- |
 | `npm test` | Physics, weather, tactics, player motion, camera tracking, replay interpolation, league results, challenges and graphics pacing |
 | `npm run build` | Type checking and production bundling |
-| `npm run test:browser` | League, match, ceremony, skinned poses and challenges in installed Chrome. The command starts and closes its own Vite fixture. |
+| `npm run test:browser` | Menus, touch, league, match, cameras, commentary, replays, ceremony, skinned poses and challenges in installed Chrome. The command starts and closes its own Vite fixture. |
+| `npm run test:browser -- mobile` | Six club home screens, stick speed, two-finger controls, hand preference, free kicks and Counterattack in touch emulation. |
+| `npm run test:production` | Kick-off in `dist` and an offline run with the packaged app’s URL and content policy. Run `npm run build` first. |
+| `npm run test:rig` | Posed skin against the physical ball, neck seams, joint continuity, movement, strikes, controls, restarts, saves, blocks and dribbling. Set `MOTION_STILLS=1` for the action sheets. |
+| `npm run test:passes` | Passes in both directions, changing receiver speeds, held input, through balls, lobs and pressure. |
+| `npm run test:field` | Chrome team selection, receiving by keyboard, venue and crowd reaction tests. |
+| `npm run test:live` | Real-time Chrome match with rendering and both halves. |
 | `npm run test:browser -- frames` | Optional Chrome frame timing at each detail level. Set `GRAPHICS_TIERS=-1` to exercise Auto, `MATCH_GROUND=skardu` to measure the soil venue and `MATCH_WEATHER=rain` or `snow` to measure the weather. |
 | `npm run test:endurance -- --minutes=90 --seed=94` | AI against AI through both halves without clock jumps. Add `--realtime` to include real timer jitter and pauses for restarts. |
 
@@ -44,7 +54,7 @@ Passes and the restart guide allow for the weather, so a pass still reaches its 
 
 The Skardu scenery is original 3D geometry inspired by [this photograph of the Skardu sports ground](https://www.geo.tv/latest/314540-skardu-becomes-worlds-highest-baseball-field). The game bundles no photos of the venue.
 
-Each of the six clubs has 11 starters and five substitutes. The players are invented, with names common around Skardu. Pause, open **Team** and select an outfield player to see their full name and remaining stamina. The surname on their shirt matches the lineup and the in-game marker.
+Each club has 11 starters and five substitutes. The new centre-forwards are Saqlain (Skardu), Saqib (Shigar), Khurram (Khaplu), Anas (Hunza), Sami (Olding) and Ali (Sundus). Their club draw is fixed across matches and replays. Other squad members are fictional. Pause, open **Team** and select an outfield player to see their full name and remaining stamina.
 
 The first match explains itself: a line at the top says what to do next and disappears once you have done it. The cross beside it turns that off, and **Settings → Tips while playing** brings it back. **How to play**, on the home screen and in the pause menu, shows every button for touch, keyboard or controller.
 
@@ -80,7 +90,7 @@ Watch the kicker. He usually lines up across from his target and runs towards it
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |
 | Move and aim | Arrow keys | Left stick or D-pad |
-| Sprint | W or left Shift | Right trigger |
+| Sprint | W or either Shift | Right trigger |
 | Pass or switch defender | S | Left face button |
 | Lob or slide | A | Top face button |
 | Through ball, or bring the keeper out | E | Right face button |
@@ -89,24 +99,26 @@ Watch the kicker. He usually lines up across from his target and runs towards it
 | Finesse, driven or chip shot | Hold Q, C or Z while shooting | LB for finesse, RB for driven |
 | Camera | V | Camera button on screen |
 | Pause and settings | P or Escape | Start |
-| Replay the last goal | R | Last goal on the results screen |
+| Replay the last play | R | Last goal on the results screen |
 | Skip highlight | Enter or Space | Bottom face button |
 
 Hold shoot, aim with up or down and release in the green zone for a glowing Star Strike. On a touchscreen, drag off **Shoot** to place the ball in the goal. The crosshair opens when a rushed or off-balance shot is likely to miss. You can start charging as a pass comes in, or queue a first-time pass or shot in the last second before receiving it. The ball can hit the frame, be blocked or saved, and rebound into play. Scores trigger a run and a skippable alternate-angle replay. Corner decisions replay the build-up before returning to the corner flag. The results screen includes possession, shots, passes, saves, corners, fouls, cards and offsides.
 
-Release Sprint before cutting inside for a tighter touch. The receiver goes to meet a pass on their own. Move the stick in a new direction and they are yours at once; the direction you were holding when you passed is ignored until you change it. Point into space just as the ball arrives to carry it straight into your run. Sprinting never costs you the ball unless an opponent is close enough to win it. From the wing, lob into the box and queue a shot as the ball approaches your striker to go for a header. When a high ball comes to you the buttons change to **Header**, **Head pass** and **Clear**. Left alone, your player goes up by himself when a rival is beside him and only a head can reach the ball.
+Ease off the sprint before cutting inside for a tighter touch. The receiver goes to meet an ordinary pass. The direction used to aim the pass is ignored until you change it. Steer in a new direction to take over. Point into space just as the ball arrives to carry it straight into your run. From the wing, lob into the box and queue a shot as the ball approaches your striker to go for a header. When a high ball comes to you the buttons change to **Header**, **Head pass** and **Clear**. Left alone, your player goes up by himself when a rival is beside him and only a head can reach the ball.
 
 **Pause** lists everything in one place: Team, Replay last play, How to play, Settings and **Leave**, which asks before it ends the game. Every screen inside it has **Back**, and Escape or the Android Back button does the same.
 
 Open **Team** from pause, or **Manage team** at half-time, to switch formation or replace up to five outfield players. Select a player on the pitch diagram, choose a substitute and press **Replace**. The bars show stamina. Changes queued during play take effect at the next stoppage and can be cancelled before then. At a restart or half-time, a substitution is immediate. Replays keep the lineup from the original goal.
 
-Pause during play and select **Replay last play** to inspect a move. Freeze the replay, drag the timeline or change the speed. Skipping returns to pause. The **Movement stick** option swaps the stick and action buttons for right-thumb movement. Auto graphics lowers detail after sustained slow frames. Pick a fixed level to keep the same detail throughout.
+Press **R** in a match or choose **Replay last play** in Pause. Use **K** to inspect a key event and **[** or **]** to select the previous or next one. **Comma** and **period** step through the recorded frames. **V** changes camera. Drag or use Shift with the arrow keys to orbit, and scroll, pinch or press **−** or **=** to zoom. Look for **Offside check** on the frame the pass left the boot. The line belongs to that frame, even if the whistle comes later. Review is for inspection and leaves the referee's decision in place.
 
-On touchscreens, drag the left stick and use the buttons on the right. They switch to defensive actions when the opponent has possession. Use **Throw** for a short throw-in or **Long** to reach a more distant teammate. At a corner, hold **Cross** or tap **Pass** for the player coming short. Choose **Settings → Graphics → Fast** on the home screen or in the pause menu. The game mixes [recorded stadium sound and effects](public/audio/CREDITS.txt) with local audio cues. The [music](public/music/CREDITS.txt) was composed for the game. Open Settings to turn the commentary off, change its volume or show it as captions.
+Freeze the replay, drag the timeline or change the speed. The **Movement stick** option swaps the stick and action buttons for right-thumb movement. Auto graphics lowers detail after sustained slow frames. Pick a fixed level to keep the same detail throughout.
+
+On touchscreens, start dragging low on the stick side of the screen. A slight movement walks, a larger one runs, and pushing to the rim sprints. Look for the gold ring and ease back to slow down. You can steer and hold a pass with different thumbs. **Settings → Controls** lets you switch the stick side and adjust button size and transparency with a preview. The four action buttons switch to defensive actions when the opponent has possession. Use **Throw** for a short throw-in or **Long** to reach a more distant teammate. At a corner, hold **Cross** or tap **Pass** for the player coming short. Choose **Settings → Graphics → Fast** on the home screen or in the pause menu. The game mixes [recorded stadium sound and effects](public/audio/CREDITS.txt) with local audio cues. The [soundtrack](public/music/CREDITS.txt) uses CC0 instrumentals by HoliznaCC0. Skardu supporters play an original Balti-inspired dhol. In **Settings → Sound**, change **Music volume** or turn off **Music during play**. Open Settings to turn the commentary off, change its volume or show it as captions.
 
 Keep your body between a defender and the ball to shield it. Hold **Tackle** to run to the ball carrier and stay goal-side of them, and tap it to make the challenge. A tap from a few strides away runs in and tackles on arrival. On Easy and Normal, containing long enough also pokes an open ball away for you, passes aimed near a teammate bend to them, and loose passes are easier to read. Hard gives no help. A standing tackle needs a clear reach. A slide sweeps the extended boot through the ball and nearby players and bends slightly towards the ball. From behind it is nearly always a foul. A well-timed tackle can knock the ball loose. Late slides can cause a fall, a direct free kick or a penalty. Direction, speed and contact order affect discipline. A second yellow or a straight red removes the player for the rest of the match. During free kicks and penalties, hold Shoot, aim, then release.
 
-Keepers track the angle and gather or parry shots automatically. You choose their dive when you face a penalty. Once your keeper has the ball in their hands you take over: walk around the area while your team moves upfield, then **S** throws, **E** rolls it out, **A** kicks and **D** kicks long. Aim with the stick or arrows. Let it go within eight seconds, or the other side gets a corner. On Easy the keeper clears it for you. When the other side has the ball, hold **E** or **Keeper** to bring them off the line. A deliberate back-pass gives you control at the keeper's feet. The match uses simplified officiating and allows a draw after two halves. A side reduced to fewer than seven players forfeits. Physics steps are at most 1/90 second. The pitch is 105 by 68 metres. The Broadcast camera shows about 42 metres of its length on a wide screen, Close about 30 and Wide about 50. The visual ball grows by up to 70% in wide shots for legibility, with the physical radius unchanged.
+Keepers track the angle and gather or parry shots automatically. You choose their dive when you face a penalty. Once your keeper has the ball in their hands you take over: walk around the area while your team moves upfield, then **S** throws, **E** rolls it out, **A** kicks and **D** kicks long. Aim with the stick or arrows. Let it go within eight seconds, or the other side gets a corner. On Easy the keeper clears it for you. When the other side has the ball, tap **E** or **Keeper** for a brief rush or hold it to extend the run. The keeper can take the ball from an approaching dribbler before a shot. A deliberate back-pass gives you control at the keeper's feet. The match uses simplified officiating and allows a draw after two halves. A side reduced to fewer than seven players forfeits. Physics steps are at most 1/90 second. The pitch is 105 by 68 metres. The Broadcast camera shows about 42 metres of its length on a wide screen, Close about 30 and Wide about 50. The visual ball grows by up to 70% in wide shots for legibility, with the physical radius unchanged.
 
 ## Challenges
 
@@ -117,7 +129,7 @@ Look for the optional bonus each attempt. Scoring while meeting it earns 75 extr
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |
 | Move or aim | Arrows | Left stick or D-pad |
-| Sprint | W or left Shift | Right trigger |
+| Sprint | W or either Shift | Right trigger |
 | Pass or lob | S or A | Left or top face button |
 | Charge and release a shot | D or Space | Bottom face button |
 | Bend left or right | Z or C | Shoulder buttons |
@@ -125,15 +137,15 @@ Look for the optional bonus each attempt. Scoring while meeting it earns 75 extr
 | Continue | Enter or Space | Bottom face button |
 | Pause and settings | P or Escape | Start |
 
-Hold shoot and steer the crosshair. Release when the white needle enters the green band for a star strike. Try aiming inside the far post. Touchscreens have a movement pad and action buttons. Replays keep up to five seconds of the actual attack in memory, then play it from the side at 0.55×. They never add another goal.
+Hold shoot and steer the crosshair. Release when the white needle enters the green band for a star strike. Try aiming inside the far post. Use the same stick to sprint in Counterattack. The **Bend** button selects the shot curve. Replays keep up to five seconds of the actual attack in memory, then play it from the side at 0.55×. They never add another goal.
 
-[Free kicks](http://localhost:4339/?kick) starts with five set pieces. Drag to aim or use the arrows. The arrow shows the launch direction, and the dots show the predicted flight at ideal power. The star is worth 150 extra points. Open **Change game** at bottom left, or in the pause menu, to choose **Sudden death** or **Duel**. In a duel, alternate kicks on the same device. Both players get the same five positions. Free-kick replays run at 0.4×.
+[Free kicks](http://localhost:4339/?kick) starts with five set pieces. Drag to aim or use the arrows. The arrow shows the launch direction, and the dots show the predicted flight at ideal power. The star is worth 150 extra points. Open **Change game** in the pause menu to choose **Sudden death** or **Duel**. In a duel, alternate kicks on the same device. Both players get the same five positions. Free-kick replays run at 0.4×.
 
 The challenges use a 240 Hz shot simulation with drag, curve, rebounds and a deforming net. Passes follow an assisted path and goalkeeper saves use a timed reach envelope. The visual ball is enlarged by up to 23% at long camera distances for readability. The collision radius stays fixed. Graphics start on Auto. Pause to change this or see the controls. Sound, quality and free-kick personal bests are local to the browser.
 
 ## Deployment
 
-Push to `main` to run the tests and publish the production build to GitHub Pages. The workflow uses Node 24 and serves only the contents of `dist/`. Run `npm run build -- --base=./` for an equivalent local build.
+A push to `main` runs the tests and publishes the production assets to GitHub Pages. The workflow uses Node 24 and serves `dist/`. Run `npm run build -- --base=./` for an equivalent local build. See the [mobile and desktop build notes](ANDROID.md) for packaged builds.
 
 ## Attribution
 

@@ -220,20 +220,29 @@ assert.ok(wall.some((p) => p.pos.y > 0.18))
 advance(direct, 0.65)
 assert.ok(wall.every((p) => !p.wall && p.pos.y === 0))
 
-const block = new Match()
-block.phase = 'play'
-block.time = 1
-block.holder.pos.set(91, 0, 0)
-block.ball.p.set(91.5, R, 0)
-block.players[17].pos.set(91.91, 0, 0.12)
-block.players[17].stun = 0.12
-block.press('shot')
-block.charge = 0.35
-block.release()
-advance(block, 0.18)
-assert.equal(block.lastTouch, 17)
-assert.equal(block.owner, -1)
-assert.ok(block.ball.v.x < 0)
+// Exercise both an immediate shot and a shot across the body. Make the
+// facing direction explicit so these do not depend on the kickoff routine.
+for (const forward of [true, false]) {
+  const block = new Match()
+  block.phase = 'play'
+  block.time = 1
+  block.holder.pos.set(91, 0, 0)
+  block.holder.face.set(forward ? 1 : -1, 0, 0)
+  block.ball.p.set(91.5, R, 0)
+  block.players[17].pos.set(91.91, 0, 0.12)
+  block.players[17].stun = 0.12
+  block.press('shot')
+  block.charge = 0.35
+  block.release()
+  advance(block, 0.18)
+  if (!forward) {
+    assert.equal(block.owner, 9, 'turn around before striking')
+    advance(block, .15)
+  }
+  assert.equal(block.lastTouch, 17)
+  assert.equal(block.owner, -1)
+  assert.ok(block.ball.v.x < 0)
+}
 
 // Kick-off after the usual striker is sent off must pass to another teammate, never self-pass.
 const tenMan = new Match()
@@ -246,6 +255,22 @@ tenMan.press('pass')
 assert.notEqual(tenMan.target, tenMan.owner)
 advance(tenMan, 0.25)
 assert.ok(tenMan.ball.v.length() > 1)
+for (const team of [0, 1]) for (const half of [1, 2]) for (const missing of [[9], [6], [9,6]]) {
+  const m = new Match()
+  m.half = half
+  for (const role of missing) m.players[11 * team + role].sentOff = true
+  m.resetKick(team)
+  const mate = m.kickoffTarget(m.holder)
+  const aim = m.players[mate].pos.clone().sub(m.ball.p).setY(0)
+  assert.ok(mate !== m.owner && !m.players[mate].sentOff && aim.length() < 7)
+  assert.ok(m.holder.face.dot(aim.normalize()) > .999)
+  if (team === 0) {
+    m.press('pass')
+    assert.equal(m.target, mate)
+    advance(m, .6)
+    assert.equal(m.owner, mate)
+  }
+}
 
 // Substituting the current throw-in taker immediately realigns the stationary ball to the sub's height.
 const throwSub = new Match()

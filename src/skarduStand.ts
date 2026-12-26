@@ -25,6 +25,8 @@ export const plateau = top + 1.55
 // Middle of the I love SKARDU letters.
 const signX = 59.6
 const bandZ = back - 1.3
+// Face of the freestanding board. Kept just clear of the baked brown backing.
+export const skarduScreen = { x: 88.5, y: plateau + 3.4, z: bandZ - 1.48, w: 6.6, h: 2.4 }
 // Players come out of a gateway cut through the wall on the halfway line.
 const gate = { x: 52.5, half: 2.15, top: 2.95, front: -37.75, back: -41.6 }
 

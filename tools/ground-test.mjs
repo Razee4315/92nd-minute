@@ -72,16 +72,29 @@ try {
   await page.evaluate(() => fixture().begin('Corner', 0, 104.8, 33.7))
   await page.locator('#flightControls').waitFor()
   const aim = () => page.evaluate(() => ({ ...fixture().manualAim }))
+  // A tap nudges immediately. Held steering and the HUD update on game frames.
+  const waitForMatchTime = async (seconds) => {
+    const now = await page.evaluate(() => fixture().time)
+    await page.waitForFunction((until) => fixture().time >= until, now + seconds, {
+      polling: 'raf',
+      timeout: 15_000,
+    })
+  }
   const start = await aim()
   await page.keyboard.press('ArrowRight')
   const nudge = await aim()
   assert.ok(nudge.x > start.x && nudge.x - start.x < 0.08)
   await page.keyboard.down('ArrowLeft')
-  await page.waitForTimeout(280)
+  const heldAt = await page.evaluate(() => fixture().time)
+  await page.waitForFunction(
+    ({ time, x }) => fixture().time > time && fixture().manualAim?.x < x,
+    { time: heldAt, x: start.x },
+    { polling: 'raf', timeout: 15_000 },
+  )
   await page.keyboard.up('ArrowLeft')
   const retained = await aim()
   assert.ok(retained.x < start.x)
-  await page.waitForTimeout(100)
+  await waitForMatchTime(0.1)
   assert.deepEqual(await aim(), retained)
   await page.mouse.move(480, 370)
   await page.mouse.down()
@@ -95,7 +108,7 @@ try {
   await page.locator('#lift').fill('22.5')
   await page.locator('#pace').fill('73')
   await page.keyboard.down('d')
-  await page.waitForTimeout(380)
+  await waitForMatchTime(0.38)
   const set = await aim()
   assert.equal(set.speed, 73)
   assert.equal(set.elevation, 22.5)
@@ -118,7 +131,7 @@ try {
       (k) => document.querySelector('#notice').textContent.includes(k),
       kind,
     )
-    await page.waitForTimeout(310)
+    await waitForMatchTime(0.31)
     await snap(kind.replace(' ', '-') + Math.sign(z))
     await page.keyboard.down('ArrowRight')
     const alignment = await page.evaluate(async () => {
@@ -131,7 +144,7 @@ try {
     const key = kind === 'Corner' || kind === 'Goal kick' ? 'd' : 's'
     await page.keyboard.down(key)
     await page.waitForFunction(() => fixture().manualAim?.speed > 0)
-    await page.waitForTimeout(290)
+    await waitForMatchTime(0.29)
     assert.ok(await page.locator('#strength').isVisible())
     await snap('power-' + kind.replace(' ', '-') + Math.sign(z))
     await page.keyboard.up(key)

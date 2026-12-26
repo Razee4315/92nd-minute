@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { snapShadowTarget } from './cameraRig'
 import { soilHeader, soilUniforms } from './skarduPitch'
-import { drawBlades, drawClouds, pitchArt, pitchLight, pitchRelief, rainPitch, snowNoise, snowPitch } from './weatherPitch'
+import { drawBlades, drawClouds, pitchArt, pitchLight, pitchRelief, rainPitch, snowNoise, snowPitch, surfaceLight } from './weatherPitch'
 import type { Weather } from './weather'
 export const detail = { value: 2 }
 const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent
@@ -241,6 +241,7 @@ const grass = loader.load('./grass.webp')
 grass.wrapS = grass.wrapT = T.RepeatWrapping
 grass.anisotropy = maxAniso
 export const matchNight = { value: false }
+export const skyShift = { value: new T.Vector2(.16, .13) }
 // The pitch fills most of the screen, so it decides how hot a phone gets. A flat, dry
 // surface needs no gloss, and each ground compiles only its own code: leaving the
 // choice to the shader made every pixel pay for all three.
@@ -251,6 +252,7 @@ turf.onBeforeCompile = (shader) => {
   if (turf.defines!.SOIL) Object.assign(shader.uniforms, soilUniforms())
   if (turf.defines!.RAIN) Object.assign(shader.uniforms, pitchLight)
   if (turf.defines!.ART) Object.assign(shader.uniforms, pitchArt.uniforms)
+  if (turf.defines!.WEATHERED) shader.uniforms.skyShift = skyShift
   if (turf.defines!.SNOW) {
     drawClouds()
     drawBlades(grass)
@@ -259,6 +261,7 @@ turf.onBeforeCompile = (shader) => {
   shader.fragmentShader =
     'uniform sampler2D grass;\n' +
     (turf.defines!.ART ? 'uniform sampler2D turfArt, fallMap, powderArt, troddenArt, relief;\n' : '') +
+    (turf.defines!.WEATHERED ? 'uniform sampler2D traffic, sward; uniform vec2 skyShift;\n' : '') +
     (turf.defines!.SOIL ? soilHeader : '') +
     (turf.defines!.RAIN ? 'uniform vec3 mirror; uniform float lamps;\n' : '') +
     (turf.defines!.SNOW ? 'uniform sampler2D clouds, blades;\n' : '') +
@@ -328,6 +331,7 @@ turf.onBeforeCompile = (shader) => {
 #endif
 #endif
 #endif
+ ${surfaceLight}
  ${turf.defines!.RAIN ? rainPitch : turf.defines!.SNOW ? snowPitch : ''}`,
     )
   // Dry earth does not shine. The sky mirrored in it washed the tan out to a pale pink, and
@@ -345,7 +349,16 @@ turf.onBeforeCompile = (shader) => {
 export function resurface() {
   const ground = soil.value ? { SOIL: 1 } : { ...(daylight.value && { DAYLIGHT: 1 }), ...(matchNight.value && { MATCH_GRASS: 1 }), ...(detail.value > 1.5 && { FINE: 1 }) }
   const art = pitchArt.on && (soil.value || matchNight.value)
-  const next = { ...ground, ...(art && { ART: 1 }), ...(art && pitchArt.relief && detail.value > 1.5 && weather.value !== 'snow' && { RELIEF: 1 }), ...(weather.value === 'rain' && { RAIN: 1 }), ...(weather.value === 'snow' && { SNOW: 1 }) }
+  const weathered = art && pitchArt.weathered
+  const next = {
+    ...ground,
+    ...(art && { ART: 1 }),
+    ...(weathered && { WEATHERED: 1 }),
+    ...(weathered && detail.value > 0 && !mobileGpu && weather.value !== 'snow' && { FIBRES: 1 }),
+    ...(art && pitchArt.relief && detail.value > 1.5 && weather.value !== 'snow' && { RELIEF: 1 }),
+    ...(weather.value === 'rain' && { RAIN: 1 }),
+    ...(weather.value === 'snow' && { SNOW: 1 }),
+  }
   const key = JSON.stringify(next)
   if (key === turf.userData.key) return
   turf.userData.key = key

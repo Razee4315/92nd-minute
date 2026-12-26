@@ -1,5 +1,8 @@
 import * as audio from './gameAudio'
-import * as recorded from './commentaryLines'
+import * as recorded from './boothLines'
+import { Exchanges, goalSubject, replaySubject } from './matchAnalysis'
+import type { Frame } from './replayMotion'
+import type { Mark } from './review'
 import type { Line } from './commentaryLines'
 import type { Match } from './match'
 
@@ -17,7 +20,7 @@ type Rule = {
   rest: number
   odds: number
 }
-type Call = { who: Who; events: string[]; weight: number; until: number; gap: number; odds?: number }
+type Call = { who: Who; events: string[]; weight: number; until: number; gap: number; odds?: number; review?: boolean; exact?: Line }
 
 const rule = (weight: number, fresh: number, rest: number, odds = 1): Rule => ({ weight, fresh, rest, odds })
 export const rules: Record<string, Rule> = {
@@ -123,7 +126,7 @@ const cache = new Map<string, AudioBuffer>()
 const loading = new Map<string, Promise<AudioBuffer | undefined>>()
 const wanted: string[] = []
 let fetching = false
-const cacheSize = 26
+const cacheSize = 32
 
 function fetchLine(path: string): Promise<AudioBuffer | undefined> {
   const ready = cache.get(path)
@@ -175,7 +178,7 @@ function prime() {
 
 // ---- The director
 
-let current: { weight: number; ends: number } | undefined
+let current: { weight: number; ends: number; review?: boolean } | undefined
 let queue: Call[] = []
 /** Chosen, and waiting out its gap. */
 let waiting: Call | undefined
@@ -210,6 +213,10 @@ function after(seconds: number, run: () => void) {
   const due = audio.audioTime() + seconds
   const check = () => {
     timer = 0
+    if (!audio.commentary || audio.commentaryVolume <= .01 || !audio.sound || audio.volume <= .001) {
+      silence()
+      return
+    }
     const left = due - audio.audioTime()
     if (left > 0.02 || !audio.canSpeak()) timer = window.setTimeout(check, Math.max(60, left * 1000))
     else run()
@@ -220,7 +227,7 @@ function advance() {
   while (queue.length) {
     const call = queue.shift()!
     if (audio.audioTime() + call.gap > call.until || (call.odds !== undefined && Math.random() > call.odds)) continue
-    const line = next(call.who, call.events)
+    const line = call.exact ?? next(call.who, call.events)
     if (!line) continue
     warm(call.who, line, true)
     waiting = call
@@ -232,7 +239,7 @@ function air(call: Call, line: Line) {
   waiting = undefined
   const mine = ++turn
   const path = call.who + '/' + line[0]
-  current = { weight: call.weight, ends: audio.audioTime() + line[1] }
+  current = { weight: call.weight, ends: audio.audioTime() + line[1], review: call.review }
   const go = (buffer: AudioBuffer | undefined) => {
     if (mine !== turn) return
     const now = audio.audioTime()
@@ -250,14 +257,14 @@ function air(call: Call, line: Line) {
       advance()
       return
     }
-    current = { weight: call.weight, ends: now + buffer.duration }
+    current = { weight: call.weight, ends: now + buffer.duration, review: call.review }
     if (call.weight >= 60) lastBig = now
     use(call.who, call.events, line)
     spoken.push({ at: now, who: call.who, line: line[2] })
     if (spoken.length > 80) spoken.shift()
     for (const listen of listeners) listen(call.who, line[2], buffer.duration)
     // Choose the next one now, while there is time to fetch it.
-    warm(call.who, next(call.who, call.events))
+    if (!call.exact) warm(call.who, next(call.who, call.events))
   }
   const buffer = cache.get(path)
   if (buffer) go(buffer)
@@ -292,7 +299,7 @@ function say(event: string, reply?: string | string[], replyOdds = 0.4, words?: 
     restUntil.set(event, now + r.rest * 0.4)
     return false
   }
-  const calls: Call[] = [{ who: 'lead', events: [event], weight: r.weight, gap: delay, until: now + r.fresh + delay }]
+  const calls: Call[] = [{ who: 'lead', events: [event], weight: r.weight, gap: delay, until: now + r.fresh + delay, exact: words }]
   if (reply)
     calls.push({
       who: 'co', events: Array.isArray(reply) ? reply : [reply],
@@ -312,7 +319,7 @@ function say(event: string, reply?: string | string[], replyOdds = 0.4, words?: 
       if (!current) advance()
       return true
     }
-  } else if (now - lastEnd < quiet(r.weight)) return false
+  } else if (r.weight < 74 && now - lastEnd < quiet(r.weight)) return false
   restUntil.set(event, now + r.rest)
   if (words) {
     clearQueue()
@@ -322,6 +329,18 @@ function say(event: string, reply?: string | string[], replyOdds = 0.4, words?: 
     queue = calls
     advance()
   }
+  return true
+}
+
+// A live observation is only useful at that instant. Don't queue a belated
+// reaction or cut into a lead call for one.
+function observe(event: string | undefined, rest = 19, gap = .7) {
+  if (!event || !recorded.co[event] || !audio.canSpeak() || current || waiting || queue.length) return false
+  const now = audio.audioTime()
+  if (now - lastEnd < gap || now < (restUntil.get(event) ?? 0) || now < (restUntil.get('observation') ?? 0)) return false
+  restUntil.set(event, now + rest)
+  restUntil.set('observation', now + 5)
+  sequence([line('co', event, 39, 0, undefined, .45)])
   return true
 }
 
@@ -357,6 +376,11 @@ let saidTight = false
 let chatAfter = 8
 let goalAt = -100
 let lastGoalMine = false
+const exchange = new Exchanges()
+let turnover = -10
+let checkedManUp = false
+let lastPost = -10
+let lastObservationCheck = -1
 
 function meet(m: Match) {
   match = m
@@ -376,6 +400,15 @@ function meet(m: Match) {
   goalAt = -100
   chatAfter = 9
   restUntil.clear()
+  turnover = lastPost = -10
+  lastEnd = lastBig = -10
+  lastObservationCheck = -1
+  checkedManUp = false
+  exchange.clear()
+  for (const p of m.players) if (p.role === 9) {
+    warm('lead', names.get(slug(p.name)), true)
+    warm('co', recorded.co['receive.' + slug(p.name)]?.[0], true)
+  }
 }
 
 const outOf = (n: number) => Math.random() < n
@@ -392,6 +425,8 @@ export function follow(m: Match, clubs: readonly [number, number]) {
   const reach = Math.hypot(x, ball.z)
   if (m.pending && m.phase === 'play') {
     const p = m.pending
+    if (p.action === 'shot' && m.holder && audio.commentary)
+      warm('lead', names.get(slug(m.holder.name)), true)
     const far = Math.hypot(p.velocity.x, p.velocity.z)
     delivery = p.throwIn ? '' : p.action === 'lob' && x < 34 && Math.abs(ball.z) > 13 ? 'cross'
       : p.action === 'through' && x < 48 ? 'through' : p.action === 'lob' && far > 13 ? 'long' : 'pass'
@@ -399,6 +434,8 @@ export function follow(m: Match, clubs: readonly [number, number]) {
 
   for (const sound of m.tickSounds) {
     if (sound === 'kick') {
+      flying = ''
+      exchange.clear()
       shotAt = m.time
       shotOpen = true
       const by = m.players[m.lastTouch]
@@ -407,17 +444,20 @@ export function follow(m: Match, clubs: readonly [number, number]) {
       warm('lead', next('lead', [by?.team ? 'goal.rival' : 'goal.home']), true)
       if (m.restart === 'Penalty' && m.timer < 1.5) continue
       if (reach > 9) {
-        if (call && cache.has('lead/' + call[0]) && outOf(0.45)) {
+        if (call && cache.has('lead/' + call[0]) && outOf(by.role === 9 ? .79 : .45)) {
           if (say('name', undefined, 0, call)) namedAt = m.time
         } else say('shot')
       }
     } else if (sound === 'pass') {
+      exchange.kick(m)
       deliveredAt = m.time
       deliveredBy = m.lastTouch
       passes++
-      flying = delivery
-      if (delivery === 'cross') say('cross')
-      else if (delivery === 'through') say('through')
+      flying = m.lastDelivery === 'through' && x < 48 ? 'through'
+        : m.lastDelivery === 'lob' ? delivery === 'cross' ? 'cross' : 'long' : 'pass'
+      if (flying === 'cross') say('cross')
+      else if (flying === 'through') say('through')
+      delivery = ''
       const receiver = m.players[m.target]
       if (receiver && receiver.role > 7) warm('lead', names.get(slug(receiver.name)))
     } else if (sound === 'header') {
@@ -430,6 +470,7 @@ export function follow(m: Match, clubs: readonly [number, number]) {
       }
       shotOpen = false
     } else if (sound === 'post') {
+      lastPost = m.time
       shotOpen = false
       say('post', ['post', 'near'], 0.55)
     } else if (sound === 'nearmiss') {
@@ -499,6 +540,8 @@ function stopped(m: Match, scene: NonNullable<Match['dead']>) {
 /** Nothing that was being built is still going on. */
 function settleDown(m: Match) {
   shotOpen = false
+  exchange.clear()
+  turnover = -10
   delivery = flying = ''
   dangerSince = -1
   calmSince = m.time
@@ -514,17 +557,35 @@ function running(m: Match, x: number, reach: number) {
     dangerSince = -1
     calmSince = m.time
     const winner = m.players[m.lastTouch]
+    const quick = m.time - turnover < 3
+    turnover = m.time
+    exchange.clear()
+    flying = ''
+    if (holder?.holding && !shotOpen && m.time - shotAt > 3) observe('claimed', 36)
     if (winner?.role && winner.team === possession && !shotOpen) {
       if (winner.slide > 0 || (winner.tackle > 0 && m.time - slideAt < 1.1)) {
         if (say('slide', 'slide', 0.55)) audio.applause(0.45, 0.2)
       } else if (winner.tackle > 0) say('tackle')
-      else if (holder) say('win')
+      else if (holder && !(quick && observe('regain', 28))) say('win')
     }
   }
   if (holder && flying && holder.i !== deliveredBy) {
-    if (holder.team === m.players[deliveredBy]?.team && m.time - deliveredAt > 0.5 && flying !== 'pass')
+    const read = exchange.control(m)
+    if (!observe(read, read?.startsWith('receive.') ? 14 : 20, .32) &&
+        holder.team === m.players[deliveredBy]?.team && m.time - deliveredAt > 0.5 && flying !== 'pass')
       say('goodpass', 'goodpass', 0.35)
     flying = ''
+  }
+  if (holder?.role && !m.pending && m.time - lastObservationCheck > .35) {
+    lastObservationCheck = m.time
+    if (!checkedManUp && m.stats[holder.team].reds < m.stats[1-holder.team].reds)
+      checkedManUp = observe('manup', 65, 3.5)
+    if (x > 19 && x < 48 && m.players.some(p => p.team === holder.team && p.passRun > .8 &&
+        !p.sentOff && p.vel.x * m.dir(p.team) > 3.2 && (p.pos.x - m.ball.p.x) * m.dir(p.team) > 1.5))
+      observe('run', 26)
+    if (m.half === 2 && m.clock > 5160 && m.stats[0].goals === m.stats[1].goals) observe('decider', 120, 4)
+    else if (audio.currentGround() === 'skardu' && x < 20 && x > 10 && m.time > 20 && m.held > 1.3)
+      observe('drums', 145, 5)
   }
   // Danger: the ball carried or played into the last third by an outfield player.
   if (holder?.role && x < 33) {
@@ -555,7 +616,7 @@ function chatter(m: Match) {
   if (!audio.canSpeak() || current || waiting || queue.length) return
   const now = audio.audioTime()
   if (now - lastEnd < chatAfter || now - lastBig < 5) return
-  chatAfter = 7 + Math.random() * 9
+  chatAfter = 14 + Math.random() * 14
   const events = ['chat']
   if (m.half === 2 && m.clock > 4800) events.push('late.chat')
   if (audio.currentGround() === 'skardu' && kits.includes(3)) events.push('chat.white')
@@ -593,7 +654,7 @@ function changed(m: Match) {
 
 function scored(m: Match) {
   const row = m.scoreLog.at(-1)!
-  const mine = row.team === 0
+  const mine = row.team === Number(m.away)
   const club = kits[row.team] + 1
   const lead = m.stats[row.team].goals - m.stats[1 - row.team].goals
   const late = m.clock >= 5160 && lead >= 0 && lead <= 1
@@ -612,10 +673,13 @@ function scored(m: Match) {
   const calls = [line('lead', events, 100)]
   const scorer = own ? undefined : names.get(slug(row.name))
   if (scorer && m.time - namedAt > 2.5) calls.push(line('lead', '#' + scorer[0], 98, 0.12))
-  if (lead === 1 && opening !== 'late') calls.push(line('lead', `#clublead-${club}`, 96, 0.3, 0.75))
+  const special = goalSubject(m.scoreLog, m.time - lastPost < .48 && m.lastShot.at <= lastPost)
+  if (special) calls.push(line('co', special, 84, .36))
+  else if (lead === 1 && opening !== 'late') calls.push(line('lead', `#clublead-${club}`, 96, 0.3, 0.75))
   else if (lead !== 0 || !mine) calls.push(line('lead', `#clubgoal-${club}`, 96, 0.3, 0.4))
   const reply = !mine ? 'goal.rival' : late ? 'late' : lead === 0 ? 'level' : 'goal.home'
-  calls.push(line('co', reply === 'late' || reply === 'level' ? [reply, 'goal.home'] : reply, 70, 0.45, 0.85))
+  if (!special && !own)
+    calls.push(line('co', reply === 'late' || reply === 'level' ? [reply, 'goal.home'] : reply, 70, 0.45, 0.48))
   for (const call of calls) call.until += 6
   sequence(calls, 0.12)
 }
@@ -650,19 +714,35 @@ audio.onScene((scene) => {
     prime()
   } else if (scene === 'lineup') {
     if (!current && !waiting && !queue.length) sequence([line('co', 'lineup', 50)], 0.5)
-  } else if (scene === 'match') {
-    // The walkout was skipped: stop the welcome, but let a goal call run on.
-    if (!match) silence(0.2)
-    // Talk about the replay ends with the replay.
-    queue = queue.filter((call) => !call.events.includes('replay'))
-  } else if (scene === 'replay' && match && match.time - goalAt < 6 && outOf(0.75)) {
-    const calls = [line('lead', 'replay', 40, 0.9)]
-    calls.push(line('co', lastGoalMine ? ['replay', 'replay.goal'] : 'replay', 38, 0.5, 0.45))
-    for (const call of calls) call.until += 8
-    if (current || waiting || queue.length) queue.push(...calls)
-    else sequence(calls, 0.7)
+  } else if (scene === 'match' && !match) {
+    // Skipping the walkout cuts the welcome, but a goal call may run on.
+    silence(0.2)
+  }
+  if (scene !== 'replay') {
+    queue = queue.filter(call => !call.review)
+    if (waiting?.review || current?.review) silence(.16)
   }
 })
+
+/** Called once on entry to a replay, after the clip and its markers are known.
+ * Never repeat the line when scrubbing, stepping or cutting to a second angle. */
+export function review(marks: readonly Mark[], clip: readonly Frame[]) {
+  if (!audio.canSpeak() || !match) return
+  const subject = replaySubject(marks,clip)
+  const goal = marks.some(m => m.kind === 'goal') && match.time - goalAt < 6
+  if (!subject && (!goal || !outOf(.56))) return
+  const now = audio.audioTime()
+  if (now < (restUntil.get(subject || 'replay') ?? 0)) return
+  restUntil.set(subject || 'replay', now + (subject ? 18 : 8))
+  const calls = subject ? [line('co', subject, 44, .48)]
+    : [line('lead', 'replay', 40, .72), line('co', lastGoalMine ? ['replay','replay.goal'] : 'replay', 38,.5,.26)]
+  for (const call of calls) {
+    call.review = true
+    warm(call.who, next(call.who, call.events), true)
+  }
+  if (current || waiting || queue.length) queue.push(...calls)
+  else sequence(calls,calls[0].gap)
+}
 
 /** Connect the settings dialog: a checkbox #commentary and a 0 to 100 range #commentaryMix. Either may be absent. */
 export function bindControls(root: ParentNode = document) {

@@ -23,7 +23,8 @@ function run(surface: Surface, launch = 12) {
 }
 
 {
-  // Dry is exactly the ground it always was. The numbers were recorded before there was any weather.
+  // Dry multipliers stay neutral. The bouncing trace includes the new
+  // sub-step turf collision. The three launch/roll references are unchanged.
   assert.equal(surfaceOf(false), 'grass')
   assert.equal(surfaceOf(true), 'soil')
   assert.equal(surfaceOf(false, 'sunny'), 'grass')
@@ -35,18 +36,28 @@ function run(surface: Surface, launch = 12) {
   }
   assert.equal(launchHorizontalSpeed(20, 1.3, true), launchHorizontalSpeed(20, 1.3, true, feel.soil.roll))
   const before = {
-    grass: [53.55853618792396, 0.11, 19.078362050198248, 1.7658092909899314, 0, 1.8179709306607559, 14.04296875, 1.9400000000000013, 18.39350761335928],
-    soil: [52.83258628697313, 0.11, 18.799019308927708, 1.590051455318808, 0, 1.6608500454042456, 14.65234375, 2.0200000000000014, 18.39350761335928],
+    grass: [53.4645803671018, 0.11, 18.891342016634706, 1.7369536393938825, 0, 1.7640180899916973, 14.04296875, 1.9400000000000013, 18.39350761335928],
+    soil: [52.76831292589486, 0.11, 18.060960441092746, 1.3459532199073752, 0, 1.4150551854231688, 14.65234375, 2.0200000000000014, 18.39350761335928],
   }
-  for (const surface of ['grass', 'soil'] as const)
+  for (const surface of ['grass', 'soil'] as const) {
     trace(surface).forEach((x, i) => assert.ok(Math.abs(x - before[surface][i]) < 1e-9, `${surface} is unchanged: ${x}`))
+    for (const hz of [30, 60, 120, 240]) {
+      const [x, y, z] = trace(surface, hz)
+      assert.equal(y, R)
+      const drift = Math.hypot(x - before[surface][0], z - before[surface][2])
+      assert.ok(drift < (hz === 30 ? 0.19 : 0.09), `${surface} at ${hz} Hz, 4 bounces drift ${drift} m`)
+    }
+  }
 }
 
 /** One lofted, bouncing, skidding, curling ball and the pass speeds the match asks for. */
-function trace(surface: Surface) {
+function trace(surface: Surface, hz = 90) {
   const ball = { p: new V(20, 1.4, -3), v: new V(17, 5.5, 4), q: new Quaternion() }
   const spin: SpinState = { side: 6, top: -1.2, rate: 1 }
-  for (let i = 0; i < 420; i++) stepBallPhysics(ball, spin, H, false, surface)
+  let bounces = 0
+  for (let i = 0; i < 420 * hz / 90; i++)
+    if (stepBallPhysics(ball, spin, 1 / hz, false, surface).bounced) bounces++
+  assert.equal(bounces, 4, `same impacts on ${surface} at ${hz} Hz`)
   return [...ball.p.toArray(), ...ball.v.toArray(), groundLaunchSpeed(18, 8, surface),
     groundPassTime(18, 13, surface), launchHorizontalSpeed(20, 1.3, true)]
 }

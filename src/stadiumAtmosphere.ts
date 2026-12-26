@@ -39,6 +39,8 @@ export const stadiumUniforms = {
   goalWave: { value: 0 },
   celebrationEnd: { value: 1 },
   scoringClubSide: { value: 1 },
+  clubs: { value: new T.Vector2(0, 1) },
+  available: { value: new T.Vector2(31, 31) },
   netHitEnd: { value: 1 },
   lateDrama: { value: 0 },
   walkoutFlare: { value: 0 },
@@ -126,6 +128,8 @@ export function setStadiumClubs(ours: number, theirs: number) {
   stadiumMood.homeClub = ours
   stadiumMood.awayClub = theirs
   stadiumMood.clubVersion++
+  stadiumUniforms.clubs.value.set(teams.indexOf(home), teams.indexOf(away))
+  stadiumUniforms.available.value.set(31, 31)
   stadiumUniforms.homePrimary.value.copy(clubLinearColor(home.primary, 0.26))
   stadiumUniforms.homeSecondary.value.copy(clubLinearColor(home.secondary, 0.3))
   stadiumUniforms.awayPrimary.value.copy(clubLinearColor(away.primary, 0.26))

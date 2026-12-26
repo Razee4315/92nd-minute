@@ -535,6 +535,7 @@ export function breakCoachingTip(
   hasFlight: boolean,
 ): string {
   if (!hasFlight) {
+    if (result === 'Saved') return 'Shoot or square the ball before the keeper closes you down'
     if (result === 'Time up') return 'Shoot earlier before the clock expires'
     if (result === 'Intercepted') return 'Lob over the defender or create a cleaner lane'
     return passes === 0 ? 'Pass early or sprint wide past the defender' : 'Create space before holding the ball'

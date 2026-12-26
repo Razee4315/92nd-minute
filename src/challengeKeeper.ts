@@ -16,6 +16,8 @@ export type ChallengeKeeperContext = {
   ball?: V
   spot?: V
   setPiece?: boolean
+  keeperX?: number
+  gatherAge?: number
 }
 
 export type ChallengeKeeperState = {
@@ -78,10 +80,10 @@ function lateralGloveReach(diveMag: number, targetHeight: number, atY: number, s
   return T.MathUtils.lerp(readyArmZ, diveArmZ, reachLead)
 }
 
-function estimateBlockedGap(shot: Shot, base: number) {
+function estimateBlockedGap(shot: Shot, base: number, plane: number) {
   const start = shot.frames[0]
   if (!start || start.v.x <= 2) return 0
-  const flightT = T.MathUtils.clamp((104.3 - start.p.x) / start.v.x, 0.18, 1.1)
+  const flightT = T.MathUtils.clamp((plane - start.p.x) / start.v.x, 0.18, 1.1)
   const predictedZ = T.MathUtils.clamp(start.p.z + start.v.z * flightT, -3.4, 3.4)
   return predictedZ - base
 }
@@ -108,7 +110,7 @@ function planShot(base: number, shot: Shot, scale: number): ShotPlan {
   const gap = meetPos.z - base
   const side = Math.sign(gap) || (base >= 0 ? -1 : 1)
   const saved = shot.result === 'Saved'
-  const wideOrHigh = shot.result === 'Wide' || shot.result === 'Too high'
+  const wideOrHigh = shot.result === 'Wide' || shot.result === 'Too high' || shot.result === 'Short'
 
   const wideMargin = Math.max(0, Math.abs(meetPos.z) - 3.62)
   const highMargin = Math.max(0, shot.height - 2.46)
@@ -243,7 +245,9 @@ export function solveChallengeKeeper(
 
   // Compute open-play / pre-shot base position.
   const threat = setPiece ? 0 : smooth((ballPos.x - 84) / 15)
-  const readyX = X_LINE - 0.34 * threat
+  const advancedX = setPiece ? undefined : context?.keeperX
+  const gather = !shot && !setPiece ? context?.gatherAge ?? -1 : -1
+  const readyX = advancedX ?? X_LINE - 0.34 * threat
   let x = readyX
   let y = 0
   let z = T.MathUtils.clamp(base, -MAX_BODY_Z, MAX_BODY_Z)
@@ -251,6 +255,12 @@ export function solveChallengeKeeper(
   let height = setPiece
     ? 0.95 + 0.045 * Math.sin(liveClock * 1.45)
     : T.MathUtils.lerp(1.03, 0.78, threat) + 0.03 * Math.sin(liveClock * 1.8)
+  if (!shot && advancedX !== undefined) {
+    const distance = Math.hypot(ballPos.x - x, ballPos.z - z)
+    const low = (1 - smooth((distance - 0.65) / 2)) * (1 - smooth((ballPos.y - 0.24) / 0.62))
+    height = T.MathUtils.lerp(height, Math.max(0.16, ballPos.y), low)
+    if (gather >= 0) height = ballPos.y
+  }
   let recovery = -1
   let due = 9
   let full = 0
@@ -260,7 +270,9 @@ export function solveChallengeKeeper(
 
   if (shot) {
     const strikeBall = shot.frames[0]?.p ?? ballPos
-    const startX = setPiece ? X_LINE : X_LINE - 0.34 * smooth((strikeBall.x - 84) / 15)
+    const startX = advancedX ?? (setPiece ? X_LINE : X_LINE - 0.34 * smooth((strikeBall.x - 84) / 15))
+    const contactX = advancedX ?? X_CONTACT
+    const recoveryX = advancedX ?? X_LINE
 
     // Pre-strike run-up anticipation & athletic set-hop right as striker plants.
     const hopStart = setPiece ? -0.25 : -0.145
@@ -282,13 +294,13 @@ export function solveChallengeKeeper(
       analyticalSpeed = 0
     } else if (!shot.meet) {
       // Blocked by wall or defender before reaching the goal plane: read initial line, then abort.
-      const estGap = estimateBlockedGap(shot, base)
+      const estGap = estimateBlockedGap(shot, base, contactX - 0.26)
       const estSide = Math.sign(estGap) || 1
       const readBuild = smooth((t - 0.08) / 0.24)
       const abort = smooth((t - (shot.event + 0.08)) / 0.26)
       const readAmount = readBuild * (1 - abort)
       const stepOffset = T.MathUtils.clamp(estGap * 0.22, -0.45, 0.45) * readAmount
-      x = T.MathUtils.lerp(startX, X_LINE, smooth(t / 0.25))
+      x = T.MathUtils.lerp(startX, recoveryX, smooth(t / 0.25))
       y = 0
       z = T.MathUtils.clamp(base + stepOffset, -MAX_BODY_Z, MAX_BODY_Z)
       dive = estSide * Math.min(0.16, Math.abs(estGap) * 0.08) * readAmount
@@ -317,10 +329,10 @@ export function solveChallengeKeeper(
           MAX_BODY_Z,
         )
 
-        // Attack the contact plane slightly forward so gloves meet x = 104.3 cleanly.
+        // Approach the same interception plane used by the shot solver.
         const planeBlend = smooth(t / Math.max(0.16, meet * 0.75))
         const attackForward = -0.06 * smooth(diveU) * plan.peakDive
-        x = T.MathUtils.lerp(startX, X_CONTACT + attackForward, planeBlend)
+        x = T.MathUtils.lerp(startX, contactX + attackForward, planeBlend)
 
         // Explosive dive ramp after power step; slight pre-load tilt right at push-off.
         const preTilt = plan.wideMiss ? 0 : Math.min(0.12, plan.peakDive * 0.16) * smooth((stepU - 0.55) / 0.45)
@@ -360,7 +372,7 @@ export function solveChallengeKeeper(
 
         // Subtle parry recoil on close/saved shots, settling cleanly back onto the line.
         const recoil = plan.recoilX * Math.sin(Math.PI * clamp(after / 0.24)) * (1 - smooth((after - 0.24) / 0.22))
-        x = T.MathUtils.lerp(X_CONTACT - 0.06 * plan.peakDive, X_LINE, smooth(after / 0.42)) + recoil
+        x = T.MathUtils.lerp(contactX - 0.06 * plan.peakDive, recoveryX, smooth(after / 0.42)) + recoil
 
         // Ballistic touchdown back to turf (y = 0).
         const landDuration = 0.17 + 0.14 * Math.sqrt(Math.max(0, plan.peakLift) / 0.25)
@@ -445,6 +457,8 @@ export function solveChallengeKeeper(
     idle,
     pace: effectivePace,
     watch: ballPos.clone(),
+    holding: gather >= 0,
+    saveContact: gather >= 0 && gather < 0.065,
     defeat,
     goalkeeping: {
       dive: T.MathUtils.clamp(dive, -1, 1),

@@ -296,13 +296,15 @@ for (const cause of ['side', 'line', 'wide', 'near', 'post', 'save', 'offside'] 
 
 // --- Whole matches between computers with everything switched on: they end, and nothing breaks. ---
 const causes = new Set<string>()
-for (const seed of [0.9, 2.2, 4.4]) {
+// Several minutes can go by with only throw-ins and missed shots. Keep
+// the same seeds and check the variety across both common tick rates.
+for (const step of [1 / 30, 1 / 60]) for (const seed of [0.9, 2.2, 4.4]) {
   const m = new Match(2, 1, '4-3-3', true, false, seed)
   m.scenes = true
   let ticks = 0
   while (m.phase !== 'full' && ticks++ < 60 * 900) {
     m.tickSounds.length = 0
-    m.tick(1 / 30, neutral)
+    m.tick(step, neutral)
     if (m.dead) causes.add(m.dead.cause)
     if (m.phase === 'interval') m.secondHalf()
     if (m.phase === 'goal' && m.timer > 3) m.resumeGoal()
@@ -311,7 +313,8 @@ for (const seed of [0.9, 2.2, 4.4]) {
   assert.equal(m.phase, 'full', `Match ${seed} never ended`)
   assert.ok(new V().copy(m.assistants[0].pos).x >= 52.4)
 }
-assert.ok(causes.size > 2, `Only ${[...causes].join()} in three matches`)
+console.log('Dead-ball causes at 30 and 60 Hz', [...causes].join(', '))
+assert.ok(causes.size > 2, `Only ${[...causes].join()} in six matches`)
 // At a throw-in on either side the aim starts on a man who comes to show for it, not on one far away.
 for (const z of [34, -34]) {
   const m = fresh()

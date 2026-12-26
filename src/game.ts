@@ -1,6 +1,8 @@
 import { FramePacer } from './frameBudget'
 import './game.css'
 import './challenge.css'
+import './touchControls.css'
+import { configureTouch, touchOptions } from './touchStick'
 import { wordmark } from './brand'
 import { deviceUsed, onDevice } from './device'
 import type { Device } from './guide'
@@ -99,11 +101,12 @@ ${pauseSheet([
  <div id="formats" data-view="formats" hidden>${modes.map((name, i) => '<button><b>' + name + '</b><span>' + modeNotes[i] + '</span></button>').join('')}</div>
  <div id="recordsPanel" data-view="records" hidden></div>
  <div id="instructions" data-view="instructions" hidden></div>
- <div id="options" data-view="options" hidden>${graphicsRow}</div>`)}`
+ <div id="options" data-view="options" hidden>${graphicsRow}${touchOptions}</div>`)}`
+configureTouch(root)
 
 /** The same three steps in the words for his hands. */
 const steps: Record<Device, [aim: string, shoot: string, bend: string]> = {
-  touch: ['Drag anywhere on the picture. The crosshair shows where the ball goes.', 'Hold the yellow button and let go in the green.', 'The three arrows curl the ball around the wall.'],
+  touch: ['Drag on the pitch to aim. The crosshair shows where the ball goes.', 'Hold Shoot and let go in the green.', 'The three arrows curl the ball around the wall.'],
   keys: ['Drag with the mouse, or use the arrow keys.', 'Hold D or Space and let go in the green.', 'Z and C curl the ball around the wall.'],
   pad: ['Move the left stick. The crosshair shows where the ball goes.', 'Hold A and let go in the green.', 'LB and RB curl the ball around the wall.'],
 }
@@ -511,7 +514,7 @@ function charge(pointer = -1) {
   teach()
   $('aiming').classList.add('is-charging')
   $('shoot').classList.add('charging')
-  setText(shootSpanEl, 'Release to shoot')
+  setText(shootSpanEl, deviceUsed() === 'touch' ? 'Release' : 'Release to shoot')
   wake()
 }
 

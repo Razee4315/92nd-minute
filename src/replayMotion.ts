@@ -3,6 +3,8 @@ import { Vector3 as V } from 'three'
 import { clamp, R, slideDuration, smooth } from './play'
 import type { Performance } from './gestures'
 import { rollWind } from './moments'
+import type { StrikePlan } from './strikePlan'
+import type { Cue } from './review'
 
 export type OfficialFrame = {
   at: V
@@ -40,6 +42,9 @@ export type RunnerFrame = {
   kickStyle: number
   kickFoot?: 0 | 1
   strikeHeight: number
+  strikePlan?: StrikePlan
+  /** Seconds from the nearest controlled tap, negative during approach. */
+  tap?: number
   header: number
   stagger: number
   /** What he is letting everyone know, seconds since it began (below 0: nothing) and how long it lasts. */
@@ -49,6 +54,7 @@ export type RunnerFrame = {
   /** Seconds until the gloves meet the ball, 9 when no dive is planned, and the size it will have. */
   diveDue: number
   diveFull: number
+  saveContact?: boolean
   /** The part of him that takes the ball next and seconds from that touch, below 0 before it, -9 when there is none. */
   claim: '' | 'foot' | 'thigh' | 'chest'
   claiming: number
@@ -65,6 +71,7 @@ export type RunnerFrame = {
 
 export type Frame = {
   time: number
+  cue?: Cue
   goal: number
   scorer: number
   side: number
@@ -176,6 +183,8 @@ function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
   dst.kickStyle = src.kickStyle
   dst.kickFoot = src.kickFoot
   dst.strikeHeight = src.strikeHeight
+  dst.strikePlan = src.strikePlan
+  dst.tap = src.tap
   dst.header = src.header
   dst.stagger = src.stagger
   dst.mood = src.mood
@@ -183,6 +192,7 @@ function copyRunnerFrame(src: RunnerFrame, dst: RunnerFrame) {
   dst.moodFor = src.moodFor
   dst.diveDue = src.diveDue
   dst.diveFull = src.diveFull
+  dst.saveContact = src.saveContact
   dst.claim = src.claim
   dst.claiming = src.claiming
   dst.blocking = src.blocking
@@ -540,6 +550,7 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
   const u = dt > 1e-5 ? clamp((t - a.time) / dt) : 0
 
   dst.time = t
+  dst.cue = u >= 1 ? b.cue : u <= 0 ? a.cue : undefined
 
   const pickB = u >= 0.5
 
@@ -707,6 +718,9 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     const strike = starting || pickB ? q : p
     r.kickFoot = strike.kickFoot
     r.kickStyle = strike.kickStyle
+    r.strikePlan = strike.strikePlan
+    r.tap = p.tap === undefined || q.tap === undefined ? (pickB ? q.tap : p.tap) :
+      Math.abs(p.tap - q.tap) < 0.1 ? T.MathUtils.lerp(p.tap, q.tap, u) : (pickB ? q.tap : p.tap)
     r.strikeHeight = starting ? q.strikeHeight : T.MathUtils.lerp(p.strikeHeight, q.strikeHeight, u)
     r.header = interpActionClock(p.header, q.header, dt, u, -0.45, 0.6)
     // A knock arrives at once. Blended in, slow motion would never see it happen.
@@ -728,6 +742,7 @@ export function interpolateFrame(a: Frame, b: Frame, t: number, out?: Frame): Fr
     r.slideAside = T.MathUtils.lerp(p.slideAside, q.slideAside, u)
     r.windup = pickB ? q.windup : p.windup
     r.diveFull = planned ? T.MathUtils.lerp(p.diveFull, q.diveFull, u) : plan.diveFull
+    r.saveContact = u < 0.001 ? p.saveContact : u > 0.999 && q.saveContact
   }
 
   return dst

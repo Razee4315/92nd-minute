@@ -4,7 +4,7 @@ import { teams, type ClubStyle } from './clubs'
 import { crest, shirtSvg } from './crests'
 import { honoursKey, levels, readHonours } from './league'
 import { formations, numbers, type Match } from './match'
-import { clubReserves, clubStarterNames } from './rosterIdentities'
+import { clubReserves, clubStarterNames, featuredPlayers } from './rosterIdentities'
 
 const clubKey = '92.club'
 
@@ -95,8 +95,16 @@ export function fixture(root: HTMLElement) {
           star.setAttribute('aria-label', label)
         }
       }
-      const badgeHost = box.querySelector('.emblem .crest') ?? box.querySelector('.emblem span')!
+      const badgeHost = box.querySelector('.crestArt') ?? box.querySelector('.emblem .crest') ?? box.querySelector('.emblem span')!
       badgeHost.innerHTML = crest(id)
+      const feature = featuredPlayers[id]
+      const portrait = box.querySelector<HTMLElement>('.headliner')
+      const player = box.querySelector<HTMLElement>('.scorer b')
+      if (portrait && player) {
+        portrait.style.backgroundImage = 'url("./players/' + feature.mesh + '_press.webp")'
+        player.textContent = feature.name
+        box.querySelector('.clubPicker')?.setAttribute('aria-label', team.name + ', centre forward ' + feature.name + '. Change team')
+      }
       box.querySelector('.clubRole')!.textContent = side === i ? 'Your team' : 'Opponent'
       codes[i].textContent = team.code
       codes[i].style.setProperty('--club-primary', team.primary)

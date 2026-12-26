@@ -6,6 +6,7 @@ import { deviceUsed, onDevice } from './device'
 import { moveFocus } from './focus'
 import { leagueMenu, leaguePanel } from './leagueMenu'
 import { formations, numbers, type Shape } from './match'
+import { featuredPlayers } from './rosterIdentities'
 import { chip, lengthSetting, levelSetting, setting, signs } from './setting'
 import { loadingWall, paintTerrace } from './terrace'
 import { weathers, type Weather } from './weather'
@@ -50,8 +51,9 @@ export const lobby = `
   <div id="place" aria-hidden="true"><img alt=""><img alt=""></div>
   <section id="landing" aria-labelledby="matchTitle">
     <h1 id="matchTitle">${wordmarkStack}</h1>
-    <button id="playMatch"><span><b>Play match</b><small id="nextFixture"></small></span>${arrow}</button>
-    <button id="help">${question}<b></b></button>
+    <div id="coverPlayer"><span>10</span><div><b></b><small></small></div></div>
+    <button id="playMatch"><span id="homeBadges" aria-hidden="true"></span><span><b>Play match</b><small id="nextFixture"></small></span>${arrow}</button>
+    <button id="help">${question}<b>How to play</b></button>
     <div id="modes">
       <button id="playLeague"><i></i><b>League</b><small id="leagueTag"></small></button>
       <a id="playKicks" href="?kick"><i></i><b>Free kicks</b><small>Beat the wall</small></a>
@@ -64,7 +66,13 @@ export const lobby = `
       .map(
         (name, i) => `<div class="club">
       <span class="clubRole">${name}</span>
-      <div class="emblem"><button type="button" aria-label="Previous team">${prev}</button><span class="crest"></span><button type="button" aria-label="Next team">${next}</button></div>
+      <div class="emblem"><button type="button" aria-label="Previous team">${prev}</button>
+        <span class="crest">
+          <span class="headliner" aria-hidden="true"></span>
+          <span class="crestArt"></span>
+          <span class="scorer"><i>CF</i><b></b></span>
+        </span>
+        <button type="button" aria-label="Next team">${next}</button></div>
       <button type="button" class="clubPicker" id="club${i}Name" aria-haspopup="dialog"><strong></strong><span class="clubStar" hidden>${star}</span>${down}</button>
       <select hidden id="club${i}">${teams.map((t, j) => `<option value="${j}" ${i === j ? 'selected' : ''}>${t.name}</option>`).join('')}</select>
     </div>`,
@@ -158,7 +166,7 @@ export function lobbyControls(
     const pickClub = () => choose({
       title: i ? 'Who do you play against?' : 'Who do you play for?',
       value: select.value,
-      options: teams.map((t, j) => ({ value: String(j), name: t.name, note: t.tagline, image: crestPicture(j) })),
+      options: teams.map((t, j) => ({ value: String(j), name: t.name, note: featuredPlayers[j].name + ' · CF', image: crestPicture(j) })),
     }, (value) => {
       select.value = value
       select.dispatchEvent(new Event('change', { bubbles: true }))
@@ -200,7 +208,20 @@ export function lobbyControls(
     typeof requestIdleCallback === 'function' ? requestIdleCallback(work, { timeout: 2500 }) : setTimeout(work, 600)
   function showGround() {
     const at = grounds.find((g) => g.id === ground.value)!
-    el('nextFixture').textContent = setup.title + (at.id === 'skardu' ? ' in ' : ' at ') + at.name
+    const [club, rival] = setup.kits
+    if (page === 0) {
+      // Custom properties containing url() resolve against the consuming
+      // stylesheet. In a bundle that is assets/*.css, one directory below
+      // the app. Resolve against the page first, including on subpaths.
+      const hero = new URL('./ui/hero' + (club ? '-' + club : ''), document.baseURI).href
+      root.style.setProperty('--striker', 'url("' + hero + '.webp")')
+      root.style.setProperty('--striker-tall', 'url("' + hero + '-p.webp")')
+      el('homeBadges').innerHTML = crest(club) + crest(rival)
+      el('coverPlayer').querySelector('b')!.textContent = featuredPlayers[club].name
+      el('coverPlayer').querySelector('small')!.textContent = teams[club].name
+    }
+    el('nextFixture').textContent = setup.title
+    el('nextFixture').dataset.where = at.id === 'skardu' ? 'Shaheen Ground' : at.name
     if (league.current) void showPlace(leagueGround(setup.pair[0]), league.weather)
     else if (page > 0) void showPlace(ground.value, weather.value)
   }
@@ -314,17 +335,18 @@ export function lobbyControls(
     pages.forEach((id, j) => (el(id).hidden = j !== page))
     el('back').hidden = page === 0
     if (page === 0 || page === 1) league.leave()
-    if (page === 0) el('help').querySelector('b')!.textContent = stored('club') === null ? 'New here? See the buttons' : 'How to play'
     if (page === 1) setup.sync()
     if (page === 3) league.enter()
     // The pitch loads while he is choosing.
-    if (page) prepare()
+    // Browsing the table and honours doesn't require the pitch or motion bank.
+    if (page === 1 || page === 2) prepare()
     if (page === 2) {
       pick = -1
       update()
     }
     showGround()
-    el('tacticsMatch').textContent = league.next || el('nextFixture').textContent
+    el('tacticsMatch').textContent = league.next || setup.title
+    el('tacticsMatch').dataset.where = league.next ? '' : el('nextFixture').dataset.where
     // The next screen's pictures come while this one is being read.
     if (page === 0) whenIdle(() => fetchPictures([placePicture(ground.value, weather.value)]))
     if (page === 1) whenIdle(() => fetchPictures([

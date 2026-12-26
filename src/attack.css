@@ -240,19 +240,10 @@
 
 /* Touch: the stick and the buttons are those of the match. Here you choose the bend where the
    through ball is there, because every ball in this game goes to a man. */
-.attack #touch #spin {
-  --x: 1.84;
-  --y: 1.33;
-}
 .attack #touch #spin[data-curl='-1'] svg {
   transform: scaleX(-1);
 }
 .attack #touch #spin:is([data-curl='-1'], [data-curl='1']) {
-  color: var(--ink);
-  border-color: var(--ink);
-  background: var(--limewash);
-}
-.attack #touch #dash.active {
   color: var(--ink);
   border-color: var(--ink);
   background: var(--limewash);

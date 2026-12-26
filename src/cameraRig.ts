@@ -5,13 +5,15 @@ import type { Phase } from './match'
 import { goalCut } from './moments'
 import { cardUp, foulCues, foulShot, foulShotKind, foulShotStart, type Card } from './foulScene'
 import type { Frame } from './replayMotion'
+import type { ReviewView } from './review'
 import { penaltyShot } from './penaltyDuel'
 import { deadShot, type DeadBall } from './deadBall'
 
 export type Angle = 'Broadcast' | 'Close' | 'Wide'
-export type ReplayAngle = 'Director' | 'GoalNet' | 'BehindGoal' | 'StrikerLow' | 'TacticalHigh'
+export type ReplayAngle = 'Director' | 'GoalNet' | 'BehindGoal' | 'StrikerLow' | 'TacticalHigh' | 'Contact'
 export const REPLAY_ANGLES: readonly ReplayAngle[] = [
   'Director',
+  'Contact',
   'BehindGoal',
   'GoalNet',
   'StrikerLow',
@@ -40,6 +42,8 @@ export type CameraInput = {
   restart: string
   live: boolean
   control: number
+  /** Teammate showing for a pass, from the preview to the first touch. */
+  receiver?: number
   charge: number
   aim: number
   keeperAI: boolean
@@ -68,6 +72,7 @@ export type CameraInput = {
   replayAngle?: ReplayAngle
   replayScorer?: number
   replayFocusZ?: number
+  review?: ReviewView
   /** Nothing stands behind the near steps, so the gantry may go back further. */
   open?: boolean
   /** A phone: the same picture is a few centimetres high, so come closer. */
@@ -338,6 +343,11 @@ export type CameraRigState = {
   fov: Spring1D
   /** Upright screens swing round behind the shooter, so the goal is ahead rather than off to one side. */
   swing: Spring1D
+  sight: Spring1D
+  sightUntil: number
+  passPan: Spring3D
+  passEye: Spring3D
+  passLens: Spring1D
   // Cutaway / replay springs
   cutEye: Spring3D
   cutFocus: Spring3D
@@ -383,6 +393,11 @@ export function createCameraRig(): CameraRigState {
     focusY: { x: 0.2, v: 0 },
     fov: { x: 37.5, v: 0 },
     swing: { x: 0, v: 0 },
+    sight: { x: 0, v: 0 },
+    passPan: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 },
+    passEye: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 },
+    passLens: { x: 0, v: 0 },
+    sightUntil: -Infinity,
     cutEye: { x: 52.5, y: 18, z: 24, vx: 0, vy: 0, vz: 0 },
     cutFocus: { x: 52.5, y: 0.5, z: 0, vx: 0, vy: 0, vz: 0 },
     cutFov: { x: 34, v: 0 },
@@ -407,6 +422,11 @@ export function resetCameraRig(rig: CameraRigState) {
   rig.lastTime = -Infinity
   rig.restartAt = -Infinity
   rig.releaseAt = -Infinity
+  rig.sightUntil = -Infinity
+  snapSpring1D(rig.sight, 0)
+  snapSpring3D(rig.passPan, 0, 0, 0)
+  snapSpring3D(rig.passEye, 0, 0, 0)
+  snapSpring1D(rig.passLens, 0)
   rig.penaltyUntil = -Infinity
   rig.inputYaw = 0
   rig.foulPhase = -1
@@ -430,6 +450,101 @@ function fitPoint(eye: V, focus: V, aspect: number, x: number, y: number, z: num
   const up = ((y - eye.y) * span - along * dy) / length
   const depth = (along * span + (y - eye.y) * dy) / length
   return T.MathUtils.radToDeg(2 * Math.atan2(Math.max(Math.abs(across) / aspect, Math.abs(up)), depth * 0.78))
+}
+
+/** Fit the carrier and both posts, including diagonal shots where the
+ * distance in X says almost nothing about what the lens actually sees.
+ * Split the two viewing angles, so a nearby subject gets as much space
+ * as a distant one. An already composed shot barely moves. */
+function composeFinish(rig: CameraRigState, aspect: number, d: number, anchor: V, open: boolean) {
+  const { eye, focus, fov } = rig.out
+  const goal = d > 0 ? 105 : 0
+  const need = Math.max(
+    fitPoint(eye, focus, aspect, goal, 0.1, 3.66), fitPoint(eye, focus, aspect, goal, 2.44, 3.66),
+    fitPoint(eye, focus, aspect, goal, 0.1, -3.66), fitPoint(eye, focus, aspect, goal, 2.44, -3.66),
+  )
+  const reach = smooth((need / fov - 0.74) / 0.36)
+  const progress = clamp(rig.sight.x)
+  const w = (progress + progress ** 4 * (1 - progress)) * reach
+  if (w < 0.001) return
+  const a = rig.tmpA, b = rig.tmpB
+  const span = Math.hypot(goal - anchor.x, anchor.z)
+  const pull = smooth((span - 10) / 25) * smooth((need / fov - 1) / 1.3)
+  a.copy(eye)
+  const vertical = smooth((1.05 - aspect) / 0.62)
+  a.x += ((0.5 * (goal + anchor.x) - focus.x) * 0.64 - vertical * d * 15) * pull
+  a.y += pull * (5.5 + vertical * 4)
+  a.z += pull * (6 - 0.48 * anchor.z - vertical * 6)
+  clampGantryInBowl(a, open)
+  eye.lerp(a, w)
+  a.set(goal, 1.26, 0).sub(eye).normalize()
+  b.set(anchor.x, anchor.y + 0.72, anchor.z).sub(eye).normalize()
+  a.add(b).setLength(eye.distanceTo(focus)).add(eye)
+  const fit = Math.max(
+    fitPoint(eye, a, aspect, goal, 0.1, 3.66), fitPoint(eye, a, aspect, goal, 2.44, 3.66),
+    fitPoint(eye, a, aspect, goal, 0.1, -3.66), fitPoint(eye, a, aspect, goal, 2.44, -3.66),
+    fitPoint(eye, a, aspect, anchor.x, anchor.y, anchor.z),
+    fitPoint(eye, a, aspect, anchor.x, anchor.y + 1.9, anchor.z),
+  )
+  focus.lerp(a, w)
+  rig.out.fov = T.MathUtils.lerp(fov, Math.min(83, softMax(fov, fit, 0.8)), w)
+}
+
+// On the near touchline an extra metre can put a player entirely off camera.
+// Aim between the two rays, then fit the ball, both boots and the control
+// star. Smooth the correction in addition to the normal tracking so even a
+// late change of receiver leaves the horizon and ground plane continuous.
+function composePass(rig: CameraRigState, aspect: number, ball: V, to: V | undefined, step: number, snap: boolean, reduced: boolean, open: boolean) {
+  const { eye, focus, fov } = rig.out
+  const pan = rig.passPan, lens = rig.passLens, dolly = rig.passEye
+  const a = rig.tmpA, b = rig.tmpB
+  if (snap) {
+    snapSpring3D(pan, 0, 0, 0)
+    snapSpring3D(dolly, 0, 0, 0)
+    snapSpring1D(lens, 0)
+  }
+  if (!to && lens.x < .001 && Math.abs(pan.x) + Math.abs(pan.y) + Math.abs(pan.z) + Math.abs(dolly.z) + Math.abs(dolly.y) < .001) return
+  let zoom = 0, mix = 0, urgent = 0
+  const ex = eye.x, ey = eye.y, ez = eye.z
+  const portrait = smooth((1 - aspect) / .52)
+  a.setScalar(0)
+  if (to) {
+    const fit = (at: V) => Math.max(
+      fitPoint(eye, at, aspect, ball.x, ball.y, ball.z),
+      fitPoint(eye, at, aspect, to.x, to.y, to.z),
+      fitPoint(eye, at, aspect, to.x, to.y + 2.24, to.z),
+    )
+    const pressure = fit(focus) / fov
+    mix = smooth((pressure - .87) / .58)
+    if (mix > 0) {
+      // Follow a diagonal toward the near stands before widening the
+      // lens. This limits perspective distortion and keeps the carrier in
+      // view even with the narrow horizontal angle on an upright phone.
+      const close = smooth((pressure - 1.14) / 1.85)
+      const length = Math.hypot(to.x - ball.x, to.z - ball.z)
+      urgent = 1 - smooth((length - 15) / 7)
+      const pull = Math.min(1, length / 24) * close
+      eye.x += .28 * (to.x - ball.x) * pull
+      eye.y += (9 + portrait * 5) * pull
+      eye.z += (8 + .52 * Math.max(0, to.z - ball.z)) * pull
+      clampGantryInBowl(eye, open)
+      a.set(to.x, to.y + 1, to.z).sub(eye).normalize()
+      b.copy(ball).sub(eye).normalize()
+      a.add(b).setLength(eye.distanceTo(focus)).add(eye)
+      a.lerp(focus, 1 - mix)
+      zoom = cap(softMax(fov, fit(a), .6) - fov, 0, 84 - fov)
+      a.sub(focus)
+    }
+  }
+  const speed = mix > 0 ? (15 + 7 * urgent + 3.5 * portrait) * (reduced ? .9 : 1) : 9
+  stepSpring3D(dolly, eye.x - ex, eye.y - ey, eye.z - ez, speed, step)
+  eye.set(ex + dolly.x, ey + dolly.y, ez + dolly.z)
+  stepSpring3D(pan, a.x, a.y, a.z, speed, step)
+  stepSpring1D(lens, zoom, zoom > lens.x ? speed : 7.2, step)
+  focus.x += pan.x
+  focus.y += pan.y
+  focus.z += pan.z
+  rig.out.fov += lens.x
 }
 
 /** Sets eye and focus for a restart at this place, and gives the angle of view, or 0 when it has none of its own. */
@@ -848,7 +963,7 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     const replayAngle: ReplayAngle = input.replayAngle ?? 'Director'
     const enteringReplay = rig.priorMode !== 'replay'
     const angleCut = !enteringReplay && rig.priorReplayAngle !== replayAngle
-    const cut = enteringReplay || angleCut || timeReset
+    const cut = enteringReplay || angleCut || timeReset || input.review?.still
     rig.priorReplayAngle = replayAngle
 
     const side = s.side || 1
@@ -886,7 +1001,54 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     let nearPlane = 0.25
     let aperture = 2.35
 
-    if (replayAngle === 'BehindGoal') {
+    if (replayAngle === 'Contact') {
+      // Frame the strike from the boot side. Move the lens and the point of
+      // interest together so a fast pass cannot outrun a lazy pan spring.
+      const view = input.review
+      const actor = s.runners[view?.actor ?? s.owner]
+      const yaw = view?.yaw ?? 0
+      const tilt = view?.height ?? .15
+      const separation = actor ? actor.at.distanceTo(ball) : Infinity
+      const bias = actor ? .52 * (1 - smooth((separation - 1) / 1.95)) : 0
+      targetFocusX = actor ? T.MathUtils.lerp(ball.x, actor.at.x, bias) : ball.x
+      targetFocusZ = actor ? T.MathUtils.lerp(ball.z, actor.at.z, bias) : ball.z
+      const zoom = view?.zoom ?? 1
+      const range = (4.25 + .7 * portrait) * zoom
+      const flat = range * Math.cos(tilt)
+      const y = .76 + Math.max(0, ball.y - .6) * .52
+      targetFocusY = T.MathUtils.lerp(ball.y, Math.max(y, ball.y - .18), smooth((zoom - .36) / .57))
+      // At high zoom stay on the actual point of impact.
+      const tight = 1 - smooth((zoom - .32) / .58)
+      targetFocusX = T.MathUtils.lerp(targetFocusX, ball.x, tight)
+      targetFocusZ = T.MathUtils.lerp(targetFocusZ, ball.z, tight)
+      tmpB.set(targetFocusX + Math.sin(yaw) * flat,
+        Math.max(.46, targetFocusY + range * Math.sin(tilt)), targetFocusZ + Math.cos(yaw) * flat)
+      // Above head height the lens can pass over the touchline boards.
+      if (tmpB.y < 2.1) {
+        const rawX = tmpB.x, rawZ = tmpB.z
+        clampInsideStadiumPerimeter(tmpB)
+        const lost = Math.hypot(tmpB.x - rawX, tmpB.z - rawZ)
+        tmpB.y += Math.min(range, lost) * .85
+      }
+      desiredFov = 35 + portrait * 8
+      eyeBaseOmega = focusBaseOmega = 32
+      fovOmega = 8
+      nearPlane = .08
+      aperture = 1.35
+    } else if (replayAngle === 'TacticalHigh' && input.review?.flag) {
+      // Look down the line as it stood at the pass, with no perspective
+      // skew along the offside line. Keep both coloured lines in frame.
+      const { line, runner, z } = input.review.flag
+      targetFocusX = line
+      targetFocusZ = cap(z, -31, 31)
+      targetFocusY = .55
+      const height = Math.max(13, Math.abs(runner - line) * 3.55 / aspect + 2)
+      tmpB.set(line, height, Math.min(36, targetFocusZ + 12))
+      desiredFov = 40 + portrait * 11
+      eyeBaseOmega = focusBaseOmega = 18
+      fovOmega = 9
+      aperture = .2
+    } else if (replayAngle === 'BehindGoal') {
       // Low dramatic behind-the-net goal camera looking straight through the netting at the strike.
       tmpB.set(
         goalX + side * 3.1,
@@ -1294,6 +1456,22 @@ export function updateCameraRig(rig: CameraRigState, input: CameraInput): Camera
     out.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(rig.fov.x) / 2) * lost))
     out.near = 0.35
     out.aperture = 0.64
+
+    // Ease into the shooting lane and keep it through the plant. A tap
+    // should never start a second camera move on the way to the net.
+    const frameShot = input.live && !inRestart && !dead && goal < 0 && rig.penaltyUntil === -Infinity
+    if (!frameShot || timeReset || enteringLive) {
+      rig.sightUntil = -Infinity
+      snapSpring1D(rig.sight, 0)
+    }
+    if (frameShot && input.charge >= 0) rig.sightUntil = time + 0.32
+    if (frameShot && s.shot && time < rig.sightUntil) rig.sightUntil = time + 0.14
+    const distance = Math.abs((input.attackDir0 > 0 ? 105 : 0) - ball.x)
+    const frameWeight = time < rig.sightUntil ? 1 - smooth((distance - 30) / 10) : 0
+    stepSpring1D(rig.sight, frameWeight, frameWeight > rig.sight.x ? (reduced ? 8 : 11.4) : 5, step)
+    if (rig.sight.x > 0.001) composeFinish(rig, aspect, input.attackDir0, ownerRunner?.at ?? ball, Boolean(input.open))
+    const to = frameShot && !s.shot && input.charge < 0 ? s.runners[input.receiver ?? -1]?.at : undefined
+    composePass(rig, aspect, ball, to, step, snap, reduced, Boolean(input.open))
 
     if (!reduced && !inRestart) {
       // The gantry takes a hard strike, a crunching tackle, the frame and the net. A few pixels, and gone.

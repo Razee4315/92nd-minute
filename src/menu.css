@@ -1,7 +1,8 @@
 /* Home, teams and formation. One picture of our own game, one thing to do on each screen. */
 .match[data-page='landing'] {
-  --photo: linear-gradient(90deg, #0b1512f2 0%, #0b1512c7 34%, #0b151233 66%, #0b15121a), url('/ui/hero.webp');
-  --at: center, 72% 56%;
+  --photo: linear-gradient(90deg, #06161cf0 0%, #0b1d22c9 32%, #0b181e0d 65%),
+    linear-gradient(0deg, #04131298, #08151200 32%, #06161c00 78%, #071b2230), var(--striker, url('/ui/hero.webp'));
+  --at: center, center, 72% 56%;
 }
 .match:is([data-page='teams'], [data-page='tactics']) {
   --photo: #1a211e;
@@ -9,62 +10,91 @@
 
 /* Home: one big step, one small one beside it, and three pictures of other things to play. */
 #landing {
-  --go: clamp(230px, 40vw, 400px);
+  --go: clamp(310px, 41vw, 434px);
   display: grid;
   justify-items: start;
   gap: 10px;
   width: min(100%, 720px, 52vw);
 }
 #matchTitle {
-  width: clamp(170px, min(20vw, 30dvh), 300px);
+  width: clamp(170px, min(22vw, 34dvh), 318px);
   margin-bottom: clamp(10px, 4.4dvh, 44px);
 }
 #landing :is(button, a) {
   pointer-events: auto;
 }
 #playMatch {
-  justify-content: space-between;
+  justify-content: start;
+  gap: clamp(10px, 1.2vw, 18px);
   width: var(--go);
-  min-height: clamp(62px, 13dvh, 104px);
-  padding: 6px 20px 8px 18px;
-  color: var(--ink);
-  background: var(--turquoise);
+  min-height: clamp(66px, 12.25dvh, 100px);
+  padding: 8px 16px;
+  border-radius: 10px;
+  color: #071b21;
+  background: linear-gradient(116deg, #a0e6f7, #70daf3 48%, #55c8eb 81%, #5dd4ef 81%);
+  box-shadow: inset 0 1px 0 #ddf9ffad, 0 6px 21px #07191b35;
   text-align: left;
 }
+#playMatch > span { min-width: 0 }
+#playMatch #homeBadges {
+  display: flex;
+  flex: none;
+  align-items: center;
+  font-size: clamp(32px, min(4.2vw, 6dvh), 51px);
+  padding-right: .08em;
+  filter: drop-shadow(1px 2px 2px #00192444);
+}
+#playMatch #homeBadges svg { width: 1em; height: 1.1em }
+#homeBadges svg:first-child { position: relative; z-index: 1; transform: translateY(-.08em) rotate(-7deg) }
+#homeBadges svg:last-child { margin-left: -.33em; transform: translateY(.075em) rotate(7deg) }
 #playMatch :is(b, small) {
   white-space: nowrap;
 }
 #playMatch b {
   display: block;
-  font-size: clamp(25px, min(2.8vw, 5.6dvh), 42px);
+  font-size: clamp(25px, min(2.7vw, 5.35dvh), 37px);
   font-weight: 870;
-  font-stretch: 122%;
+  font-stretch: 111%;
+  letter-spacing: -.035em;
   line-height: 1.1;
 }
 #playMatch small {
   display: block;
   margin-top: 3px;
-  font-size: 15px;
-  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 590;
   font-stretch: 100%;
 }
-#playMatch svg {
-  width: clamp(26px, 4dvh, 36px);
-  height: clamp(26px, 4dvh, 36px);
-  stroke-width: 2.4;
+@media (min-width: 1040px), (max-aspect-ratio: 1/1) and (min-width: 530px) {
+  #nextFixture::after { content: ' · ' attr(data-where); font-weight: 510 }
+}
+#playMatch > svg {
+  margin-left: auto;
+  width: clamp(30px, 5dvh, 42px);
+  height: auto;
+  padding: 6px;
+  border-radius: 50%;
+  flex: none;
+  color: #9cefff;
+  background: #072934;
+  stroke-width: 2.35;
 }
 #help {
   justify-content: flex-start;
-  width: var(--go);
+  width: fit-content;
   min-height: clamp(44px, 6.6dvh, 52px);
-  padding: 0 16px 0 18px;
-  background: #14201cd9;
-  box-shadow: inset 0 0 0 1px #f4efe440;
+  padding: 0 14px;
+  border-radius: 9px;
+  background: #081a21b0;
+  box-shadow: inset 0 0 0 1px #f4efe437;
 }
+#help svg { color: var(--turquoise-lit); width: 19px }
 #help b {
   white-space: nowrap;
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 635;
 }
 #modes {
   display: grid;
@@ -73,8 +103,10 @@
   width: 100%;
   margin-top: clamp(4px, 2.4dvh, 22px);
 }
-/* A tile: the picture of the game mode, its name and one line on a plate. */
+/* Full pictures with the title on the shaded edge. */
 #modes > * {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
   justify-items: start;
@@ -84,25 +116,35 @@
   min-height: 0;
   padding: 0 0 10px;
   overflow: hidden;
-  border-radius: var(--radius);
+  border-radius: 10px;
   color: var(--limewash);
-  background: #14201c;
+  background: #06151a;
   line-height: 1.15;
   text-align: left;
   transition: background-color 0.14s, transform 0.14s var(--ease);
+}
+#modes > *::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #dcf9ff3d;
+  background: linear-gradient(180deg, transparent 22%, #0413192b 43%, #041319eb 84%, #041319 100%);
+  z-index: -1;
 }
 #modes > :active {
   transform: scale(0.975);
 }
 #modes i {
-  align-self: stretch;
-  justify-self: stretch;
+  position: absolute;
+  inset: 0 0 13%;
+  z-index: -2;
   background: 50% 50% / cover no-repeat #3a4a42;
 }
 #playLeague i {
   background-image: url('/ui/trophy.webp'), url('/ui/places/skardu-sunny-s.webp');
-  background-position: 50% 18%, 50% 45%;
-  background-size: auto 168%, cover;
+  background-position: 50% 23%, 50% 45%;
+  background-size: auto 127%, cover;
 }
 #playKicks i {
   background-image: url('/ui/places/kick-raw.webp');
@@ -112,30 +154,67 @@
   background-image: url('/ui/places/break-raw.webp');
 }
 #modes b {
-  padding: 9px 12px 0;
-  font-size: clamp(16px, 1.35vw, 19px);
-  font-weight: 780;
+  grid-row: 2;
+  padding: 5px 13px 0;
+  font-size: clamp(16px, 1.48vw, 22px);
+  font-weight: 790;
+  letter-spacing: -.017em;
   font-stretch: 108%;
   white-space: nowrap;
 }
 #modes small {
-  padding: 2px 12px 0;
+  grid-row: 3;
+  padding: 2px 13px 2px;
   font-size: 14px;
   font-weight: 500;
   font-stretch: 100%;
-  opacity: 0.8;
+  opacity: 0.88;
+}
+#coverPlayer {
+  position: fixed;
+  right: var(--edge);
+  bottom: max(calc(9dvh + 12px), 50px);
+  display: flex;
+  align-items: center;
+  gap: .58em;
+  font-size: clamp(15px, 1.45vw, 25px);
+  line-height: 1.04;
+  text-shadow: 0 1px 5px #06151acf;
+}
+#coverPlayer span {
+  font-size: 1.83em;
+  font-weight: 810;
+  font-stretch: 80%;
+  letter-spacing: -.04em;
+  color: var(--turquoise-lit);
+}
+#coverPlayer b { font-weight: 800; font-stretch: 107% }
+#coverPlayer small {
+  display: block;
+  margin-top: .32em;
+  font-size: .65em;
+  font-weight: 680;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.match[data-scene='menu'][data-page='landing'] nav button {
+  color: white;
+  background: #071c27cf;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff30;
+}
+.match[data-scene='menu'][data-page='landing'] nav #settings { border-radius: 50px }
+.match[data-scene='menu'][data-page='landing'] nav svg { width: 20px; height: 20px }
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  #modes i, #playMatch > svg { transition: transform .28s var(--ease) }
+  #modes > :is(:hover,:focus-visible) i { transform: scale(1.06); filter: brightness(1.12) }
+  #playMatch:is(:hover,:focus-visible) > svg { transform: translateX(3px) }
 }
 @media (hover: hover) {
   #playMatch:hover {
     background: var(--turquoise-lit);
   }
-  #help:hover,
-  #modes > :hover {
-    background: #2b3a34;
-  }
-  #modes > :hover i {
-    filter: brightness(1.12);
-  }
+  #help:hover, .match[data-scene='menu'][data-page='landing'] nav button:hover { background: #124655 }
 }
 
 /* Teams: yours, theirs, and go. */
@@ -179,6 +258,73 @@
 .crest {
   cursor: pointer;
   pointer-events: auto;
+}
+.emblem .crest {
+  position: relative;
+  display: block;
+  height: clamp(94px, min(18vw, 28dvh), 272px);
+  aspect-ratio: 1.09;
+  isolation: isolate;
+  container-type: inline-size;
+  border-bottom: 3px solid var(--club-primary);
+}
+.headliner {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  aspect-ratio: 440 / 552;
+  z-index: 1;
+  background-size: 200% 100%;
+  background-position: left;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 2px 5px #0f100e65);
+}
+.club:last-child .headliner {
+  left: auto;
+  right: 0;
+  background-position: right;
+}
+.crestArt {
+  position: absolute;
+  width: 48%;
+  top: 19%;
+  right: 0;
+  transform: rotate(5deg);
+  filter: drop-shadow(0 2px 5px #0a15189e);
+}
+.club:last-child .crestArt {
+  left: 0;
+  right: auto;
+  transform: rotate(-5deg);
+}
+.emblem .crestArt .badge {
+  display: block;
+  width: 100%;
+}
+.scorer {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: .56em;
+  padding: .32em 0 .37em;
+  background: #0b1716ef;
+  font-size: clamp(13px, 9cqw, 23px);
+  line-height: 1;
+}
+.scorer i {
+  font-size: .7em;
+  font-weight: 720;
+  font-style: normal;
+  color: var(--club-primary);
+  color: color-mix(in srgb, var(--club-primary) 52%, white);
+}
+.scorer b {
+  font-stretch: 115%;
+  font-weight: 820;
 }
 .emblem .badge {
   width: clamp(84px, min(12vw, 26dvh), 190px);
@@ -363,6 +509,10 @@
   font-size: 17px;
   font-weight: 650;
 }
+#tacticsMatch:not([data-where=''])::after { content: ' · ' attr(data-where) }
+@media (max-height: 480px) and (orientation: landscape), (max-width: 410px) {
+  #tacticsMatch:not([data-where=''])::after { content: none }
+}
 #tacticsHint {
   margin: 0;
   font-size: 15px;
@@ -451,8 +601,8 @@
 @media (max-aspect-ratio: 1/1) {
   .match[data-page='landing'] {
     /* The photo fills the upper part, so the ball at his feet stays clear of the menu. */
-    --photo: linear-gradient(#0b1512b3, #0b151200 24%, #0b151200 44%, #0b1512 54%), url('/ui/hero.webp') no-repeat #0b1512;
-    --at: center, 80% 0;
+    --photo: linear-gradient(#07171fbb, #07171f00 24%, #07171f00 44%, #07171f 54%), var(--striker-tall, url('/ui/hero-p.webp')) no-repeat #07171f;
+    --at: center, 74% 0;
     --zoom: cover, auto 55dvh;
     align-items: safe end;
   }
@@ -461,6 +611,15 @@
     gap: 8px;
     width: 100%;
   }
+  #coverPlayer {
+    right: auto;
+    left: var(--edge);
+    top: 39%;
+    gap: .42em;
+    bottom: auto;
+    font-size: clamp(14px, 3.6vw, 20px);
+  }
+  #help { justify-content: center; width: 100% }
   #matchTitle {
     position: fixed;
     top: calc(24px + env(safe-area-inset-top));
@@ -637,7 +796,7 @@
     padding-bottom: calc(var(--inset-bottom) + 8px);
   }
   #landing {
-    --go: clamp(230px, 40vw, 337px);
+    --go: min(100%, 362px);
     gap: 7px;
     width: min(100%, 51vw);
   }
@@ -648,6 +807,8 @@
   #playMatch {
     min-height: 60px;
   }
+  #playMatch #homeBadges { font-size: 29px }
+  #coverPlayer { display: none }
   #playMatch small {
     margin-top: 1px;
     font-size: 14px;
@@ -781,6 +942,7 @@
   #playMatch b {
     font-size: 23px;
   }
+  #playMatch #homeBadges { font-size: 26px }
   #playMatch small {
     overflow: hidden;
     font-size: 13px;
@@ -821,6 +983,26 @@
     gap: 6px;
   }
 }
+@media (min-aspect-ratio: 1/1) and (max-width: 960px) {
+  #coverPlayer { display: none }
+  #modes b { font-stretch: 86%; font-size: clamp(12px, 1.9vw, 15px) }
+}
+@media (max-width: 700px) and (min-aspect-ratio: 1/1) {
+  .match[data-page='landing'] { --at: center, center, 71% 40% }
+  .match[data-scene='menu'][data-page='landing'] nav { gap: 2px }
+  .match[data-scene='menu'][data-page='landing'] nav :is(button, #settings) {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    background: radial-gradient(circle, #071c27cf 16.8px, #ffffff30 17.3px, transparent 18px);
+    box-shadow: none;
+  }
+  #playMatch #homeBadges { font-size: 25px }
+  #modes b { padding-inline: 6px; font-stretch: 77% }
+}
+@media (max-aspect-ratio: 1/1) and (max-height: 690px) {
+  #coverPlayer { top: 35% }
+}
 @media (max-height: 340px) and (max-width: 640px) and (min-aspect-ratio: 1/1) {
   #tactics {
     grid-template-columns: 196px minmax(0, 1fr);
@@ -828,7 +1010,10 @@
   }
   #formations button {
     font-size: 15px;
+    min-height: 44px;
   }
+  #tacticalMenu { gap: 6px }
+  #tacticsHint { font-size: 13px }
   #plan .shirtWrap svg {
     width: 22px;
   }
@@ -840,4 +1025,48 @@
     padding: 1px 4px;
     font-size: 10px;
   }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .emblem .crest {
+    height: min(16vw, 25dvh);
+    aspect-ratio: 1.38;
+  }
+  .crestArt {
+    width: 38%;
+    top: 7%;
+    right: 7%;
+  }
+  .club:last-child .crestArt { left: 7%; }
+  .scorer { padding: .22em 0; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .emblem {
+    position: relative;
+    width: 100%;
+  }
+  .emblem .crest {
+    width: min(100%, 242px);
+    height: clamp(92px, min(22dvh, 40vw), 218px);
+    aspect-ratio: auto;
+  }
+  .emblem button {
+    position: absolute;
+    z-index: 2;
+    top: 39%;
+    min-height: 38px;
+    width: 32px;
+    background: #10201ed9;
+  }
+  .emblem button:first-child { left: 0; }
+  .emblem button:last-child { right: 0; }
+  .emblem .headliner { left: 9%; }
+  .club:last-child .headliner { left: auto; right: 9%; }
+  .crestArt {
+    width: 30%;
+    right: 2%;
+    top: 2%;
+    z-index: 1;
+  }
+  .club:last-child .crestArt { left: 2%; }
 }

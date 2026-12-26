@@ -1,10 +1,16 @@
 {
   "name": "goal-92",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "",
   "scripts": {
-    "test": "tsx test.ts && tsx game-test.ts && tsx match-test.ts && tsx simulation-test.ts && tsx keeper-test.ts && tsx penalty-test.ts && tsx league-test.ts && tsx challenge-test.ts && tsx gameplay-test.ts && tsx passing-test.ts && tsx indicator-test.ts && tsx player-look-test.ts && tsx motion-test.ts && tsx captured-test.ts && tsx foul-test.ts && tsx camera-replay-test.ts && tsx frame-budget-test.ts && tsx commentary-test.ts && tsx feel-test.ts && tsx control-test.ts && tsx duel-test.ts && tsx weather-test.ts && tsx net-test.ts && tsx storm-test.ts && tsx coach-test.ts && tsx deadball-test.ts && tsx contact-test.ts && tsx drawn-contact-test.ts",
+    "test": "tsx test.ts && tsx game-test.ts && tsx match-test.ts && tsx simulation-test.ts && tsx keeper-test.ts && tsx penalty-test.ts && tsx league-test.ts && tsx challenge-test.ts && tsx gameplay-test.ts && tsx passing-test.ts && tsx flight-test.ts && tsx blind-side-test.ts && tsx strike-test.ts && tsx carry-test.ts && tsx indicator-test.ts && tsx player-look-test.ts && node tools/players/seams-test.mjs && tsx motion-test.ts && tsx captured-test.ts && tsx foul-test.ts && tsx camera-replay-test.ts && tsx frame-budget-test.ts && tsx commentary-test.ts && tsx feel-test.ts && tsx control-test.ts && tsx duel-test.ts && tsx weather-test.ts && tsx net-test.ts && tsx storm-test.ts && tsx coach-test.ts && tsx deadball-test.ts && tsx contact-test.ts && tsx drawn-contact-test.ts",
+    "test:rig": "node tools/browser-tests.mjs movement",
+    "test:scoring": "tsx scoring-test.ts",
+    "test:passes": "tsx tools/pass-grid.ts && tsx tools/pressing-grid.ts",
+    "test:field": "node tools/browser-tests.mjs clubs receiver venue",
+    "test:live": "node tools/browser-tests.mjs live",
     "test:browser": "node tools/browser-tests.mjs",
+    "test:production": "node tools/production-test.mjs && node tools/offline-test.mjs",
     "test:endurance": "tsx tools/endurance.ts",
     "tauri": "tauri",
     "android:check": "node tools/android.mjs --check && node --test tools/verify-android-test.mjs",

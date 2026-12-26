@@ -1,51 +1,63 @@
-name: Android test APK
+name: 92nd Minute builds and match tests
 
+# Manual builds only. The regular app and First Touch have separate upgrade paths.
 on:
-  push:
-    branches: [android/match-night]
   workflow_dispatch:
     inputs:
       package:
-        description: APK architectures
+        description: Choose universal for First Touch or release for the regular Android and Windows packages
         type: choice
-        options: [universal, arm64]
+        options: [universal, release, simulation, quick, unseen, field, live, scenes, stands, footage, aerial, high, cushion, cadence, mix, motion, records, paired, handset, touch]
         default: universal
+      upgrade:
+        description: Test in-place upgrades from the two signed phone builds while their artifacts are available
+        type: boolean
+        default: false
+      checks:
+        description: Also run the complete gameplay regression suite
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
-jobs:
-  offline:
-    name: Production web assets and interrupted play
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run android:smoke
-        env:
-          REVIEW: '1'
-      - if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: Offline-screen-diagnostics
-          path: .capture/offline-*.png
-          include-hidden-files: true
-          retention-days: 7
+concurrency:
+  group: minute92-${{ github.ref_name }}-${{ inputs.package }}
+  cancel-in-progress: false
 
-  android:
-    name: Optimized Android test APK
+jobs:
+  distribution:
+    # The published Android game's existing key is scoped to this branch.
+    if: github.repository == 'Razee4315/92nd-minute' && github.ref == 'refs/heads/check/1.5.0' && github.actor == github.repository_owner && inputs.package == 'release'
+    uses: ./.github/workflows/packages.yml
+
+  validate:
+    name: Validate the selected package and branch
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    steps:
+      - name: Check the upgrade path
+        env:
+          CHOICE: ${{ inputs.package }}
+        run: |
+          if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+            echo 'Use the repository owner account to run this workflow.' >&2
+            exit 1
+          fi
+          if [ "$CHOICE" = release ]; then
+            test "$GITHUB_REF" = 'refs/heads/check/1.5.0' || { echo 'Select check/1.5.0 for the regular Android signing key.' >&2; exit 1; }
+          elif [ "$GITHUB_REF" != 'refs/heads/android/first-touch' ] && [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo 'Select main or android/first-touch for First Touch and match checks.' >&2
+            exit 1
+          fi
+
+  build:
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'universal'
+    name: Build and verify signed test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
     env:
-      APK: ${{ inputs.package || 'universal' }}
       GRADLE_OPTS: -Dorg.gradle.daemon=false
+      CARGO_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,60 +77,89 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Use the runner's Android SDK and NDK
+      - name: Select the GitHub runner SDK and NDK
         run: |
           ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           test -f "$ndk/source.properties"
           echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
           cat "$ndk/source.properties"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -x "$tools/apksigner"
+          echo "SDK_TOOLS=$tools" >> "$GITHUB_ENV"
       - uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: minute92-gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock', 'tools/android.mjs') }}
-          restore-keys: minute92-gradle-${{ runner.os }}-
-      - name: Preserve the test key for in-place updates
-        uses: actions/cache@v6
-        with:
-          path: ~/.android/debug.keystore
-          key: minute92-android-debug-keystore
-      - run: npm ci
-      - run: npm test
-      - run: npm run android:check
-      - name: Build and verify the test APK
+          key: first-touch-gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock', 'tools/android.mjs') }}
+          restore-keys: first-touch-gradle-${{ runner.os }}-
+      - name: Verify the packaging tools
         run: |
-          if [ "$APK" = arm64 ]; then
-            npm run android:apk
-          else
-            npm run android:universal
-          fi
-      - name: Verify the renderer recovery hook reached Wry
-        run: grep -rq --include=RustWebViewClient.kt "override fun onRenderProcessGone" src-tauri/gen/android
-      - name: Confirm minimum SDK from the compiled manifest
+          npm ci
+          npm run android:check
+          echo "M92_FIRST_TOUCH=1" >> "$GITHUB_ENV"
+      - name: Build for ARM64, ARMv7 and x86-64
         run: |
-          min_sdk=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest min-sdk artifacts/*.apk)
-          echo "Minimum Android API $min_sdk"
-          test "$min_sdk" = 26
-      - name: Record the package checksum
-        working-directory: artifacts
+          node tools/first-touch.mjs
+          npm run android:universal
+          grep -rq --include=RustWebViewClient.kt 'override fun onRenderProcessGone' src-tauri/gen/android
+          test -z "$(find dist -path '*/looks/hd/*' -print -quit)"
+      - name: Sign with the dedicated test identity
+        env:
+          KEY_DATA: ${{ secrets.M92_FIRST_TOUCH_STORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.M92_FIRST_TOUCH_STORE_PASS }}
         run: |
-          sha256sum *.apk | tee SHA256SUMS
-          echo "### 92nd Minute · $APK · optimized test build" >> "$GITHUB_STEP_SUMMARY"
-          echo "Download the artifact below and extract the APK. This build uses a test signing key." >> "$GITHUB_STEP_SUMMARY"
+          umask 077
+          test -n "$KEY_DATA" && test -n "$KEY_PASSWORD"
+          store="$RUNNER_TEMP/minute92-first-touch.p12"
+          trap 'rm -f -- "$store"' EXIT
+          printf '%s' "$KEY_DATA" | base64 --decode > "$store"
+          "$SDK_TOOLS/apksigner" sign --ks "$store" --ks-type PKCS12 --ks-key-alias minute92 \
+            --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/signed.apk" artifacts/92nd-Minute-universal-test.apk
+          mv "$RUNNER_TEMP/signed.apk" artifacts/92nd-Minute-universal-test.apk
+      - name: Verify the actual signed payload and identity
+        env:
+          EXPECTED_CERT: ${{ vars.M92_FIRST_TOUCH_CERT_SHA256 }}
+        run: |
+          apk=artifacts/92nd-Minute-universal-test.apk
+          node tools/verify-android.mjs --universal "$apk"
+          # aapt2, the manifest, permissions and alignment have all been
+          # verified above. Also pin the signing identity for upgrades.
+          "$SDK_TOOLS/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/apk-signers.txt"
+          python3 - "$RUNNER_TEMP/apk-signers.txt" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          reports = Path(sys.argv[1]).read_text()
+          expected = os.environ['EXPECTED_CERT'].strip().lower()
+          if not re.fullmatch('[0-9a-f]{64}', expected):
+              sys.exit('Expected certificate fingerprint missing or malformed')
+          # Depending on the build tools this can start with "Signer #1:"
+          # or "V3.0 Signer:". Never match the separate public-key digest.
+          values = {s.lower() for s in re.findall(r'^(?:V\d+\.\d+\s+)?Signer\b[^\r\n]*?\bcertificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$', reports, re.M)}
+          if values != {expected}:
+              sys.exit(f'Expected one pinned test certificate. Found {sorted(values)}')
+          print('Signing identity verified')
+          PY
+          cd artifacts
+          sha256sum 92nd-Minute-universal-test.apk | tee SHA256SUMS
+          echo "Verified offline test APK from $GITHUB_SHA (build $GITHUB_RUN_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: 92nd-Minute-Android-${{ env.APK }}
-          path: artifacts/
-          compression-level: 0
+          name: 92nd-Minute-FirstTouch-Android
+          path: |
+            artifacts/92nd-Minute-universal-test.apk
+            artifacts/SHA256SUMS
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
 
-  windows:
-    name: Windows installer
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    timeout-minutes: 45
+  test:
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/check/1.5.0') && github.actor == github.repository_owner && inputs.checks
+    name: Gameplay and bundled browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -127,50 +168,438 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ./src-tauri -> target
       - run: npm ci
-      - run: npm run windows
-      - name: Start the packaged game once
-        shell: pwsh
+      - run: npm run test:scoring -- --range --controls
+      - run: node --import tsx sprint-test.ts
+        if: ${{ !cancelled() }}
+      - run: node --import tsx counter-test.ts
+        if: ${{ !cancelled() }}
+      - run: npm test
+        if: ${{ !cancelled() }}
+      - run: npm run test:passes
+        if: ${{ !cancelled() }}
+      - run: npm run build
+        id: web
+        if: ${{ !cancelled() }}
+      - run: npm run test:production
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+
+  simulation:
+    name: Full match and quick-match regression tests (${{ matrix.shape }})
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && (inputs.package == 'simulation' || inputs.package == 'quick' || inputs.package == 'unseen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shape: 4-4-2
+            seeds: '94,97'
+            additional: '701,708'
+            start: 810
+          - shape: 3-5-2
+            seeds: '92,95'
+            additional: '703,706'
+            start: 820
+          - shape: 4-3-3
+            seeds: '93,96'
+            additional: '702,710'
+            start: 830
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node_modules/.bin/tsc --noEmit
+      - name: Test both halves on the reference fixtures
+        if: inputs.package == 'simulation'
+        run: node_modules/.bin/tsx tools/season-study.ts "${{ matrix.seeds }}" 90 endurance src evidence/reference
+      - name: Test other fixtures at display cadence
+        if: inputs.package == 'simulation'
+        env:
+          SHAPE: ${{ matrix.shape }}
         run: |
-          $exe = Get-ChildItem src-tauri/target/release -Filter *.exe | Select-Object -First 1
-          $game = Start-Process $exe.FullName -PassThru
-          Start-Sleep 12
-          if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
-          Stop-Process -Id $game.Id
+          node_modules/.bin/tsx tools/season-study.ts "${{ matrix.additional }}" 90 60 src evidence/display
+          for minutes in 2 4 6 10; do
+            node_modules/.bin/tsx tools/season-study.ts "${{ matrix.seeds }},${{ matrix.additional }}" "$minutes" 30 src "evidence/quick-$minutes"
+          done
+      - name: Compare short matches across formations and frame rates
+        if: inputs.package == 'quick' || inputs.package == 'unseen'
+        env:
+          SHAPE: ${{ matrix.shape }}
+          FIRST: ${{ matrix.start }}
+          NEW: ${{ inputs.package == 'unseen' }}
+        run: |
+          if [[ "$NEW" == "true" ]]; then FIRST=$((FIRST + 3169)); fi
+          seeds=$(seq -s, "$FIRST" "$((FIRST + 9))")
+          for minutes in 2 4 6 10; do
+            node --import tsx tools/season-study.ts "$seeds" "$minutes" 30 src "evidence/quick-$minutes"
+          done
+          SOIL=1 node --import tsx tools/season-study.ts "$seeds" 2 60 src evidence/soil-2
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: match-study-${{ matrix.shape }}
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 5
+
+  # The standard test suite checks the model and physics. These jobs
+  # exercise the actual game, DOM, renderer and skinned contact surfaces.
+  browser:
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && (inputs.package == 'cushion' || inputs.package == 'cadence' || inputs.package == 'aerial' || inputs.package == 'high' || inputs.package == 'mix' || inputs.package == 'footage' || inputs.package == 'live' || inputs.package == 'field' || inputs.package == 'touch' || inputs.package == 'handset' || inputs.package == 'scenes' || inputs.package == 'motion')
+    name: Chrome / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.package == 'cadence' && '["slow","cinema","variable","difficult"]' || inputs.package == 'cushion' && '["cushion"]' || inputs.package == 'high' && '["high"]' || inputs.package == 'aerial' && '["volley","header"]' || inputs.package == 'mix' && '["audio"]' || inputs.package == 'footage' && '["build-up","shooting","first-time","air","header"]' || inputs.package == 'live' && '["live"]' || inputs.package == 'field' && '["menu league", "mobile", "music", "keeper", "claim", "carry", "counter", "gathers", "match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "crowd", "live", "receiver0", "receiver1", "receiver2", "receiver3", "receiver4", "receiver5"]' || inputs.package == 'touch' && '["music", "keeper", "claim", "carry", "counter", "gathers"]' || inputs.package == 'handset' && '["music", "keeper", "claim", "carry", "counter", "gathers", "mobile", "audio review"]' || inputs.package == 'scenes' && '["match", "audio review", "broadcast pose", "kick attack", "ground", "clubs", "venue", "live", "crowd"]' || '["contacts","movement","scrimmage","crowded","refresh"]') }}
+    env:
+      SUITE: ${{ matrix.suite }}
+      REVIEW_DIR: evidence
+      MOTION_DIR: evidence/motion
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/checkout@v7
+        if: matrix.suite == 'high' || matrix.suite == 'difficult'
+        with:
+          ref: c0226c3b40280fb35364f0fa87f206ec2b569c6d
+          persist-credentials: false
+          path: .capture/previous
+          sparse-checkout: src
+      - uses: actions/checkout@v7
+        if: matrix.suite == 'cushion'
+        with:
+          ref: b7dfaaf246020a14c907d4e9fc2e8bf2795cb4de
+          path: .capture/previous
+          sparse-checkout: src
+          persist-credentials: false
+      - name: Run game tests
+        run: |
+          mkdir -p evidence .capture
+          case "$SUITE" in
+            build-up|shooting|first-time|air|volley|header)
+              case "$SUITE" in
+                build-up) export ACTIONS=pass,through,cross ;;
+                shooting) export ACTIONS=shot,driven,finesse ;;
+                first-time) export ACTIONS=firsttime,chip ;;
+                air) export ACTIONS=volley,punt ;;
+                volley|header) export ACTIONS="$SUITE" ;;
+              esac
+              # No interpolation. Render 16 frames in preparation, impact,
+              # then 31 recovery frames, at the actual 60 Hz physics times.
+              export AT="$(seq -s , -- -16 31)"
+              PROBE=1 CLEAN=1 CELL=256 VIEWS=side,front,back node tools/browser-tests.mjs footage
+              node tools/check-kick-frames.mjs
+              ;;
+            high)
+              # Compare the same shirt against the previous public rig.
+              # The trajectory is fixed. Vary foot phase, orientation,
+              # prediction and the time between the last two frames.
+              for src in liveMotion reception; do
+                cp "src/$src.ts" ".capture/$src.ts"
+                cp ".capture/previous/src/$src.ts" src/
+              done
+              HIGH_PASS_DIR=evidence/original node --import tsx tools/high-pass.mjs
+              REVIEW_DIR=evidence/original FROM_PLAY=evidence/original CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
+              cp .capture/{liveMotion,reception}.ts src/
+              HIGH_PASS_DIR=evidence/current node --import tsx tools/high-pass.mjs --strict
+              REVIEW_DIR=evidence/current FROM_PLAY=evidence/original CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
+              node tools/pose-lab.mjs evidence/original/cases-high.json --compare evidence/current/contacts.json --summary
+              ;;
+            cushion)
+              # Same throw-in. Record the ball and the receiver from the
+              # instant he traps the ball through the next five frames.
+              cp src/{match,liveMotion,reception}.ts .capture/
+              for side in original current; do
+                if [ "$side" = original ]; then
+                  cp .capture/previous/src/{match,liveMotion,reception}.ts src/
+                else
+                  cp .capture/{match,liveMotion,reception}.ts src/
+                fi
+                export REVIEW_DIR="evidence/$side"
+                SEEDS=114 HZ=30 CAPTURE_TOUCH=1 FOLLOW_AT=12.700 node tools/browser-tests.mjs scrimmage
+                FROM_PLAY="$REVIEW_DIR/follow" CASE_PHOTOS=1 CELL=360 node tools/browser-tests.mjs contacts
+              done
+              node tools/check-cushion.mjs
+              ;;
+            difficult)
+              # Render identical inputs, including on the original rig.
+              # The two early strike releases need their last short frame.
+              export FROM_PLAY=tools/fixtures/cadence CASE_PHOTOS=1 CELL=310
+              cp src/{liveMotion,reception}.ts .capture/
+              cp .capture/previous/src/{liveMotion,reception}.ts src/
+              REVIEW_DIR=evidence/original node tools/browser-tests.mjs contacts
+              cp .capture/{liveMotion,reception}.ts src/
+              REVIEW_DIR=evidence/current node tools/browser-tests.mjs contacts
+              node tools/pose-lab.mjs tools/fixtures/cadence --compare evidence/current/contacts.json
+              node tools/check-cadence.mjs evidence/current
+              ;;
+            contacts)
+              FROM_PLAY=tools/fixtures/receiving CASE_PHOTOS=1 CELL=280 node tools/browser-tests.mjs contacts
+              node tools/pose-lab.mjs tools/fixtures/receiving --compare evidence/contacts.json --summary
+              node tools/check-receptions.mjs evidence/contacts.json
+              ;;
+            movement)
+              node tools/browser-tests.mjs movement
+              ;;
+            scrimmage)
+              SEEDS=100,2.832091651203093,94,101,102,93,92,103,5.705337699112199 HZ=60 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence 9
+              ;;
+            slow|cinema|variable)
+              case "$SUITE" in
+                slow) export HZ=15 ;;
+                cinema) export HZ=24 ;;
+                variable) export HZ=60 FRAME_RATES=60,60,60,30,24,60,30,20,60,60,30,15,15,60,60 ;;
+              esac
+              SEEDS=4.19515326366049,115,116,117,118,119,120,121 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence
+              ;;
+            crowded)
+              SEEDS=104,105,106,107,108,109 HZ=60 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence 6
+              ;;
+            refresh)
+              SEEDS=101,110,111,112,113,114 HZ=30 CAPTURE_TOUCH=1 node tools/browser-tests.mjs scrimmage
+              node tools/check-cadence.mjs evidence 6
+              ;;
+            venue)
+              VIEWS=stand,far,away,gate,overview,play,corner,goal,turf,end,boards,store,shopNight node tools/browser-tests.mjs venue
+              ;;
+            live)
+              if [ "${{ inputs.package }}" = "live" ]; then
+                export MATCH_GROUND=night MATCH_WEATHER=rain
+              fi
+              MINUTES=2 TIER=0 node tools/browser-tests.mjs live
+              ;;
+            receiver[0-5])
+              CASES="${SUITE#receiver}" node tools/browser-tests.mjs receiver
+              ;;
+            *)
+              node tools/browser-tests.mjs $SUITE
+              ;;
+          esac
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: chrome-${{ matrix.suite }}
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 5
+
+  # Time comes from the match, independent of software rasterizer speed.
+  # Both sets of frames use the same club, venue, lighting and camera.
+  terraces:
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'stands'
+    runs-on: ubuntu-latest
+    name: Compare supporter motion / ${{ matrix.ground }}
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        ground: [skardu, night]
+    env:
+      VENUES: ${{ matrix.ground }}:sunny
+      STAND_CLIP: 'yes'
+      REVIEW_DIR: .capture/after
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 40a92f96f9a5c2c593bdbf0fd1f4f0be4a8a2755
+          path: .capture/first
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          npm ci
+      - name: Render the revised and original stands at 24 fps
+        run: |
+          node tools/browser-tests.mjs venue
+          cp .capture/first/src/{livingCrowd,skarduCrowd,nightStadium}.ts src/
+          REVIEW_DIR=.capture/before node tools/browser-tests.mjs venue
+      - name: Encode a synchronized visual comparison
+        run: |
+          mkdir -p evidence
+          ffmpeg -hide_banner -loglevel error -framerate 24 -i .capture/before/%03d.jpg -framerate 24 -i .capture/after/%03d.jpg \
+            -filter_complex '[0:v][1:v]vstack=inputs=2' -an -c:v libx264 -preset fast -crf 17 -pix_fmt yuv420p -movflags +faststart evidence/stands.mp4
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 evidence/stands.mp4)" = "144"
+          for v in before after; do
+            cp .capture/"$v"/venue.json "evidence/$v.json"
+            cp .capture/"$v"/029.jpg "evidence/$v.jpg"
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: 92nd-Minute-Windows
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
-          compression-level: 0
-          if-no-files-found: error
+          name: supporters-${{ matrix.ground }}
+          path: evidence/
+          retention-days: 5
+
+  paired:
+    name: Matched two-minute games / ${{ matrix.shape }} at ${{ matrix.hz }} Hz
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'paired'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shape: [4-4-2, 3-5-2, 4-3-3]
+        hz: [30, 60]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 40a92f96f9a5c2c593bdbf0fd1f4f0be4a8a2755
+          sparse-checkout: |
+            src
+            data
+          path: .capture/base
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 203217e9e8eecf913383d7ec13dbca224460314b
+          sparse-checkout: |
+            src
+            data
+          path: .capture/early
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Replay identical starts with the old APK, sprint update and candidate AI
+        env:
+          SHAPE: ${{ matrix.shape }}
+          HZ: ${{ matrix.hz }}
+        run: |
+          set -e
+          case "$SHAPE" in
+            4-4-2) FIRST=7812 ;;
+            3-5-2) FIRST=7836 ;;
+            4-3-3) FIRST=7860 ;;
+          esac
+          seeds=$(seq -s, "$FIRST" "$((FIRST+23))")
+          for version in base early candidate; do
+            source=".capture/$version/src"
+            if [[ "$version" == "candidate" ]]; then source=src; fi
+            for soil in 0 1; do
+              SOIL="$soil" node --import tsx tools/season-study.ts "$seeds" 2 "$HZ" "$source" "evidence/$version/$soil"
+            done
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paired-${{ matrix.shape }}-${{ matrix.hz }}
+          path: evidence/
+          retention-days: 7
+
+  records:
+    name: Replay the original nine matches with the revised player rig
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner && inputs.package == 'records'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 40a92f96f9a5c2c593bdbf0fd1f4f0be4a8a2755
+          sparse-checkout: src
+          path: .capture/reference
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Keep the first APK match engine and play all nine fixtures
+        run: |
+          cp .capture/reference/src/{dribble,match,matchAI}.ts src/
+          SEEDS=100,2.832091651203093,94,101,102,93,92,103,5.705337699112199 HZ=60 CAPTURE_TOUCH=1 REVIEW_DIR=evidence/paired node tools/browser-tests.mjs scrimmage
+      - name: Render the old rig on the same eleven recorded touches
+        if: ${{ !cancelled() }}
+        run: |
+          cp .capture/reference/src/{liveMotion,reception}.ts src/
+          FROM_PLAY=tools/fixtures/receiving CASE_PHOTOS=1 CELL=280 REVIEW_DIR=evidence/before node tools/browser-tests.mjs contacts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paired-evidence
+          path: evidence/
+          retention-days: 7
 
   emulator:
-    name: Launch the packaged game on Android
-    needs: android
-    if: inputs.package != 'arm64'
+    name: Play the signed APK on Android 15
+    permissions:
+      contents: read
+      actions: read
+    if: github.repository == 'Razee4315/92nd-minute' && (github.ref == 'refs/heads/android/first-touch' || github.ref == 'refs/heads/main') && github.actor == github.repository_owner
+    needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
+      M92_FIRST_TOUCH: '1'
       ANDROID_AVD_HOME: ${{ github.workspace }}/.avd
+      M92_UPGRADE: ${{ inputs.upgrade }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: 92nd-Minute-Android-universal
+          name: 92nd-Minute-FirstTouch-Android
           path: artifacts
-      - name: Verify delivered bytes
+      - name: Check the downloaded APK
         working-directory: artifacts
         run: sha256sum -c SHA256SUMS
+      - name: Get the previous signed test APK
+        if: inputs.upgrade
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51853609046
+          name: 92nd-Minute-FirstTouch-Android
+          path: preview
+      - name: Confirm the exact previous build before installation
+        if: inputs.upgrade
+        run: echo 'b82120d006b5c7737f7497da6f7ed2a943bdfa80745dc877d97082f535eaf626  preview/92nd-Minute-universal-test.apk' | sha256sum -c -
+      - name: Get the signed Second Touch build with music controls
+        if: inputs.upgrade
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51877068449
+          name: 92nd-Minute-FirstTouch-Android
+          path: intermediate
+      - name: Check the intermediate build
+        if: inputs.upgrade
+        run: echo '035e766d952ace3b7e54cbdd471d9e6710ec27f000a3d4e7925f020bd5ec6f9c  intermediate/92nd-Minute-universal-test.apk' | sha256sum -c -
       - name: Prepare a disposable emulator
         run: |
           sudo chown "$USER" /dev/kvm
@@ -198,7 +627,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Android-emulator-evidence
+          name: FirstTouch-Android-evidence
           path: evidence/
           if-no-files-found: ignore
           retention-days: 7

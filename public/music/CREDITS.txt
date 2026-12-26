@@ -1,17 +1,26 @@
-92nd Minute | Music credits
+92nd Minute | Soundtrack
 
-All music in this folder was composed for 92nd Minute and is rendered from
-code by tools/audio/score.py and tools/audio/synth.py. Every instrument is
-synthesised: plucked strings, reed, hand drums, brass, strings, choir, bass
-and drum kit. It contains no samples, recordings or third-party music.
+HoliznaCC0 released the following recordings under CC0 1.0 Universal.
+https://creativecommons.org/publicdomain/zero/1.0/
 
-menu.mp3        Menu theme
-entrance.mp3    Walkout anthem
-halftime.mp3    Half-time and results loop
-sting.mp3       Goal
-victory.mp3     Win
-defeat.mp3      Defeat
-trophy.mp3      League title
+The Good Times | Menu and optional in-match background
+https://freemusicarchive.org/music/holiznacc0/be-happy-with-who-you-are/the-good-times/
 
-The plucked lute, the double-reed and the paired kettledrums take their
-flavour from the folk music of Baltistan. The melody is original.
+On Foot | Interval, victory and defeat
+https://freemusicarchive.org/music/holiznacc0/city-slacker/on-foot/
+
+Never Giving Up | Walkout, goal and trophy
+https://freemusicarchive.org/music/holiznacc0/left-overs/never-giving-up/
+
+Public-domain copies are from the SoundSafari CC0 music collection.
+https://github.com/SoundSafari/CC0-1.0-Music/tree/655388f987eacf6d08d73080fcc3e727f267bfde/freemusicarchive.org
+
+The game uses edited excerpts with fades, wrap padding, crossfades and
+level adjustment. tools/music-master.py verifies the original file hashes.
+The Good Times is good-cc0.mp3, On Foot is onfoot-cc0.mp3 and Never Giving
+Up is never-cc0.mp3 in the mastering workspace. These are contemporary
+instrumentals. No artist affiliation or endorsement is implied.
+
+The Skardu supporters' dhol in public/audio/dhol.mp3 is an original
+Balti-inspired drum recording generated for this game with OpenAI Sound.
+All audio is local. Gameplay requires no music or speech service.

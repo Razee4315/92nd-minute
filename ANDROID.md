@@ -1,31 +1,29 @@
-# Android test builds on GitHub
+# Install 92nd Minute on Android
 
-The [Android test APK workflow](.github/workflows/android.yml) runs on GitHub's Ubuntu runners. The computer used to edit or play the web game needs no Android SDK, NDK, Java installation or signing key.
+Open the [latest release](https://github.com/Razee4315/92nd-minute/releases/latest) and choose the right APK for your phone.
 
-## Get the game
+| Current installation | File to download | App ID |
+| --- | --- | --- |
+| New player or regular game | `92nd-Minute-1.7.0-android.apk` | `app.minute92.game` |
+| 92nd Minute First Touch, including the Second Touch preview | `92nd-Minute-1.7.0-first-touch.apk` | `app.minute92.firsttouch` |
 
-1. Open the [latest release](https://github.com/Razee4315/92nd-minute/releases/latest) and download the file ending in `android.apk`. `SHA256SUMS` lists its checksum.
-2. For a build of newer work, sign in to GitHub, open a successful [**Android test APK** run](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml) and extract **92nd-Minute-Android-universal** from **Artifacts**.
-3. Transfer the APK to the test phone and open it with Android's package installer. The package ID is `app.minute92.game`. Use Android 8.0 or newer with a current Android System WebView and hardware WebGL 2 support.
-4. Start **Play match** or **Valley league**. A match should work in airplane mode, including audio and replays. Rotate between the two landscape orientations to check the camera cutout and gesture bar.
+Open the APK on the phone. When updating, keep the installed game and choose **Update**. The apps have separate saves. If Android offers a fresh installation when you expect an update, check which app is already installed. Uninstalling erases that app’s local leagues and settings. Both builds support ARM64, ARMv7 and x86-64 on Android 8 or newer with WebGL 2 and an up-to-date Android System WebView.
 
-The universal package includes 64-bit ARM, 32-bit ARM and x86-64. A smaller ARM64 build is available through the workflow's architecture option. These packages use a development key. The runner caches it to allow updates, but a cache eviction can produce a new key. Android rejects an update with a different key. Uninstalling the app erases saved seasons, records and settings.
+To check a file on Windows, run `Get-FileHash .\92nd-Minute-1.7.0-android.apk -Algorithm SHA256` with your chosen filename. Compare the result with the release’s `SHA256SUMS`.
 
-## Build path
+## Start playing
 
-Pushing to `android/match-night` starts a universal test build. Once the workflow is on the default branch, **Actions → Android test APK → Run workflow** also supports a manual build. The workflow has read-only repository permissions and uploads a run artifact. It does not publish to Google Play or deploy the website.
+Tap **Play match**, choose two clubs and tap **Kick off**. Press **Pass** to start. Use the [match and sound guide](FIRST-TOUCH.md#first-match). For slower phones, try **Settings → Picture → Graphics → Fast**. Gameplay, audio, replays and local league saves work offline.
 
-1. The runner sets up Node 24, Java 17 and Rust with Android targets, selects its preinstalled Android SDK and NDK, then runs the game tests and APK verifier tests.
-2. Tauri generates the Android project. [The preparation script](tools/android.mjs) copies the [activity](src-tauri/android/MainActivity.kt) and launcher artwork into the generated tree, sets landscape orientation, requests graphics acceleration and drops the network permission from packaged builds. Permanent changes belong in these source files, as the generated tree is disposable.
-3. [The packaging script](tools/android-apk.mjs) enables test signing only for that invocation. Vite builds the offline assets and Tauri bundles them with the native library.
-4. [The verifier](tools/verify-android.mjs) checks Android package identity, SDK levels, permissions, CPU architectures, native library alignment, ZIP alignment and APK signature. A separate check verifies the renderer recovery hook made it into the generated Wry client. GitHub uploads the APK and checksum after those checks pass.
+## GitHub builds
 
-## Device checks
+The repository owner can start the [build workflow](https://github.com/Razee4315/92nd-minute/actions/workflows/android.yml) manually. A local Android SDK, NDK and keystore are unnecessary.
 
-- Press Back during play to pause. Inside the pause menu, Back goes up one screen and then returns to the match. From the main menu, Back hands control to Android.
-- Hold Sprint or Shoot and switch apps. Audio should stop and play should stay paused after returning. Resume and confirm no action is still held.
-- In Settings, swap the movement stick, change camera and adjust stadium volume. Reopen the app and check the saved preferences.
-- Finish a league match, close the game, then reopen Valley league. Verify that points were counted once. A completed fixture survives a restart. An unfinished fixture starts over.
-- Test **Free kicks** and **Counterattack** in airplane mode. Music and sound credits open inside the app. The data credit includes the project address.
+- With **universal** on `main` or `android/first-touch`, the runner signs the First Touch app with its dedicated identity and checks its certificate. The optional upgrade test installs two pinned previous phone builds while their GitHub artifacts are available.
+- With **release** on `check/1.5.0`, the [packaging jobs](.github/workflows/packages.yml) produce the regular APK, Windows setup program and MSI. This is the historical branch that retains the regular Android development signing identity. Fast-forward it to the reviewed revision before packaging. A missing identity stops the build. The certificate must match the verified 1.6.0 download. The emulator installs 1.6.0 and upgrades it in place.
+- [The verifier](tools/verify-android.mjs) checks the compiled manifest, allowed permissions, libraries, package identity, minimum Android version, alignment and signatures. The Android 15 emulator runs the uploaded bytes through match setup, kickoff, controls, pause and background recovery. The Windows runner launches the game after packaging.
+- Installer artifacts stay in the workflow until the maintainer publishes the checked files as a GitHub release. These jobs do not publish to Google Play.
 
-The production web smoke test emulates app-origin asset requests, safe areas, blocked storage, Back, pause and a lost WebGL context in Chrome. The universal build also runs a separate Android 15 emulator job on GitHub. It installs the exact artifact, checks the menus, starts a match, passes the ball and switches away and back. Screenshots and a log are attached to the run for seven days. A physical device is still needed to evaluate Android WebView performance, gestures and audio interruptions.
+## On a real phone
+
+Check a match in airplane mode. Turn the phone between landscape orientations to check cutouts. Switch apps with the movement stick held, return and confirm the game is paused with no input stuck. Try the graphics settings and verify crowd, music and commentary volume after a restart. A physical phone is necessary to evaluate sustained frame rate, battery use, gesture latency and speaker balance.

@@ -4,6 +4,7 @@ import { football } from './equipment'
 import { clamp } from './play'
 import { air } from './skarduKit'
 import { stadiumUniforms } from './stadiumAtmosphere'
+import { groundDetail } from './groundDetail'
 import type { Shot } from './freekick'
 export { emitTurfBurst, clearTurfBursts, type TurfBurstKind } from './slideSpray'
 
@@ -13,6 +14,7 @@ const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294
 // A single instanced triangle per blade, eight bytes of placement data.
 // Wrap two patches in world space to keep the roots still as the camera moves.
 export function cutGrass() {
+  const looseSoil = groundDetail()
   const count = mobileGpu ? 32000 : 68000
   const roots = new Uint16Array(count * 4)
   for (let i = 0; i < roots.length; i++) roots[i] = rand() * 65536
@@ -122,23 +124,31 @@ export function cutGrass() {
     }),
   )
   strip.visible = false
+  strip.name = 'Grass around the ball'
   strip.frustumCulled = false
   const forward = new T.Vector3()
   return (spot?: T.Vector3) => {
     const q = detail.value
     const blades = mobileGpu ? [0, 12000, count][q] : [6000, 32000, count][q]
-    if (soil.value || !spot || blades <= 0) {
+    if (!spot || blades <= 0) {
       strip.visible = false
+      looseSoil()
       return
     }
     const maxY = q === 0 ? 3.2 : 4.4
     const fade = clamp((maxY - camera.position.y) / 1.1)
     heightFade.value = fade
-    strip.visible = fade > 0.01
-    if (!strip.visible) return
+    strip.visible = fade > 0.01 && !soil.value
+    if (fade <= .01) {
+      looseSoil()
+      return
+    }
     camera.getWorldDirection(forward)
-    if (camera.position.distanceToSquared(spot) < 12) center.copy(spot)
-    else center.copy(camera.position).addScaledVector(forward, Math.max(3, camera.position.y * 3.5))
+    const range = camera.position.distanceTo(spot)
+    center.copy(camera.position).addScaledVector(forward, Math.max(2.2, camera.position.y * 3.2))
+    // A smooth handoff avoids an entire patch switching at the 3.5 metre boundary.
+    if (range < 6.5 && spot.y < 1.5) center.lerp(spot, 1 - T.MathUtils.smoothstep(range, 2.5, 6.5))
+    looseSoil(soil.value ? center : undefined, fade)
     geo.instanceCount = blades
   }
 }

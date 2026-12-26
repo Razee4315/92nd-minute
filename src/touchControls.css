@@ -1,49 +1,259 @@
-/* Each action keeps its place under the thumb when possession changes or a
-   restart hides some of the keys. Every size follows --key. */
-#stick,
-#touch {
+/* The centres are fixed across changes of possession, restarts and
+   Counterattack. The guide shares these positions. */
+#stick, #touch { display: none }
+:is(.match,.attack,.kick) #options .touchPref {
+  display: grid;
+  grid-template-columns: auto 3.25em minmax(70px, 1fr);
+  align-items: center;
+  column-gap: 7px;
+  min-height: 44px;
+}
+.touchPref output {
+  font-weight: 580;
+  text-align: right;
+  font-size: .87em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+:is(.match,.attack,.kick) #options .touchPref input {
+  width: min(100%, 150px);
+  max-width: 100%;
+  min-width: 0;
+  height: 38px;
+  margin: 0;
+  justify-self: end;
+  accent-color: var(--green);
+}
+:is(.match,.kick) #options .touchSample {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 0 10px;
+  height: 92px;
+  border-radius: 6px;
+  color: white;
+  background: linear-gradient(90deg,#07161f79,transparent 50%), url('/ui/places/skardu-sunny-s.webp') 53% 79% / cover;
+  text-shadow: 0 1px 3px #031318;
+}
+.touchSample small { font-size: 12px; font-weight: 700; margin-right: auto }
+.touchSample span, .touchSample b {
+  --preview: clamp(44px, calc(var(--pad-scale,1) * 51px), 63px);
+  display: grid;
+  flex: none;
+  place-content: center;
+  justify-items: center;
+  background: rgb(5 25 27 / var(--pad-alpha,.35));
+  border: 2px solid #79e1f9;
+  border-radius: 50%;
+  width: calc(1.18 * var(--preview));
+  aspect-ratio: 1;
+  font-size: max(11px,calc(var(--preview) * .24));
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.touchSample span + span { border-color: #ffce59; width: calc(1.28 * var(--preview)) }
+.touchSample span svg { width: 1.84em; height: 1.84em; color: #79e1f9; stroke-width: 2.2 }
+.touchSample span + span svg { color: #ffce59 }
+[data-stick='right'] .touchSample { flex-direction: row-reverse }
+[data-stick='right'] .touchSample small { margin-right: 0; margin-left: auto }
+.kick .touchSample b {
+  width: 62%;
+  height: calc(var(--pad-scale, 1) * 52px);
+  border-color: #ffce59;
+  background: rgb(5 25 27 / calc(var(--pad-alpha,.35) + .12));
+  border-radius: 40px;
+}
+.match .touchSample b, .kick .touchSample span { display: none }
+@media not all and (any-pointer: coarse) {
+  :is(.match,.attack,.kick) #options :is(.touchPref,.touchSample) { display: none }
+}
+:root:is([data-hands='keys'], [data-hands='pad']) :is(.match,.attack) :is(#stick, #touch) {
   display: none;
 }
-/* Keys or a controller in his hands: the glass is only for looking. A touch brings them back. */
-:root:is([data-hands='keys'], [data-hands='pad']) .match :is(#stick, #touch) {
-  display: none;
+#touch #shoot, #page-touch [data-key='shoot'] {
+  --x: .01;
+  --y: .07;
+  --size: 1.28;
+  --rim: #ffce59;
+}
+#touch #pass, #page-touch [data-key='pass'] {
+  --x: 1.39;
+  --y: 0;
+  --size: 1.18;
+  --rim: #79e1f9;
+}
+#touch :is(#through, #spin), #page-touch :is([data-key='through'],[data-key='bend']) {
+  --x: 1.6;
+  --y: 1.25;
+  --size: 1.04;
+}
+#touch #lob, #page-touch [data-key='lob'] {
+  --x: .4;
+  --y: 1.46;
+  --size: 1.04;
 }
 @media (any-pointer: coarse), (max-width: 890px) {
-  #onPitch {
-    --key: clamp(48px, min(15.5dvh, 9vw), 78px);
-    --grip: max(4.5dvh, calc(var(--inset-bottom) + 8px));
+  /* A smaller badge around each glyph leaves a 44px target for the
+     thumb. Match settings and the home page use their own toolbars. */
+  :is(.match,.kick):not([data-scene='menu']) nav { gap: 0 }
+  :is(.match,.kick):not([data-scene='menu']) nav :is(button, #pause) {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    color: white;
+    background: radial-gradient(circle, #0a1d20ce 15.3px, #ffffff52 16px, transparent 16.8px);
+  }
+  :is(.match,.kick):not([data-scene='menu']) nav button::before { inset: 0 }
+  :is(.match,.kick):not([data-scene='menu']) nav button:active {
+    background: radial-gradient(circle, #0d3b2a 15.3px, #7ad3ec 16px, transparent 17px);
+  }
+  :is(.match,.kick):not([data-scene='menu']) nav button svg { width: 17px; height: 17px }
+  .match:not([data-scene='menu']) #pause span { display: none }
+  .match #scorebug {
+    height: 27px;
+    line-height: 27px;
+    color: #fff;
+    background: #081d20e8;
+    border-radius: 5px;
+    font-stretch: 100%;
+    font-weight: 745;
+    font-size: 12.5px;
+    white-space: nowrap;
+    box-shadow: 0 1px 4px #06151b35, 0 0 0 1px #ffffff30;
+  }
+  .match #scorebug > * { padding-inline: 6px }
+  .match #scorebug :is(#period,time) { background: #020f104a }
+  .match #scorebug time { min-width: 44px; color: #fff; font-weight: 565 }
+  .match #scorebug #period { padding-right: 0; font-size: 10px; color: #94daef }
+  .match #scorebug #added { color: var(--ink) }
+  .match #scorebug span { gap: 5px }
+  .match #scorebug span::before { width: 6px; height: 15px; border-radius: 1px; box-shadow: 0 0 0 .65px #fff8 }
+  .match #scorebug #scoreline {
+    background: var(--limewash);
+    color: #081d20;
+    font-size: 15px;
+    font-stretch: 106%;
+    font-weight: 830;
+  }
+  [data-hands='touch'] .match #onPitch #pitchMap { width: clamp(86px, 11.3vw, 110px); background: #091f2078 }
+  .attack #match { border-radius: 5px; box-shadow: 0 1px 4px #06151b35 }
+  .attack #match > b { min-width: 48px; padding-inline: 7px; font-size: 17px }
+  .attack #match > div { padding: 4px 9px 5px; gap: 3px }
+  .attack #match #level { font-size: 12px }
+  .attack #match #attempts i { height: 5px }
+  /* The free kick challenge takes one long press instead of a stick.
+     Keep its power band and curve selector clear of that thumb. */
+  .kick .tracker { min-height: 28px; font-size: 12px; gap: 7px; padding: 0 9px; border-radius: 5px }
+  .kick .tracker #attempts i { width: 13px; height: 7px }
+  .kick #scores { padding: 4px 9px 6px; column-gap: 9px; background: #081d20db; border-radius: 5px }
+  .kick #score { font-size: 18px }
+  .kick #scores :is(div,span) { font-size: 12px; margin-top: 0 }
+  .kick #scores svg { width: 13px; height: 13px }
+  .kick[data-hands='touch'] kbd { display: none }
+  .kick[data-hands='touch'] #shoot {
+    min-height: clamp(46px, calc(52px * var(--pad-scale,1)), 68px);
+    background: rgb(5 25 27 / calc(var(--pad-alpha,.35) + .12));
+    box-shadow: 0 1px 3px #0615104f;
+    border: 2px solid #ffce59;
+    border-radius: 36px;
+    color: white;
+    text-shadow: 0 1px 3px #061510;
+    font-size: clamp(15px, 2.2vw, 19px);
+    font-stretch: 102%;
+    padding: 0 9px;
+  }
+  .kick[data-hands='touch'] #shoot.charging { background: #fac652; color: var(--ink); text-shadow: none }
+  .kick[data-hands='touch'] #shoot.charging.sweet { background: var(--good); border-color: white }
+  .kick[data-hands='touch'] #choices button {
+    width: 44px;
+    min-height: 44px;
+    border-radius: 50%;
+    background: rgb(5 25 27 / calc(var(--pad-alpha,.35) + .12));
+    border: 1.5px solid #fff9;
+  }
+  .kick[data-hands='touch'] #choices [aria-pressed='true'] { background: var(--turquoise-lit); border-color: white }
+  .kick[data-hands='touch'] #hint { font-size: 13px }
+  .kick[data-hands='touch'] #hint svg { width: 17px; height: 17px }
+  @media (orientation: landscape) and (max-height: 540px) {
+    .kick .shootbox {
+      --shot-width: clamp(146px, calc(226px * var(--pad-scale,1)), min(40vw, 100vw - 2 * var(--pad) - 292px));
+      width: var(--shot-width);
+      left: calc(50% - var(--shot-width) * .5);
+    }
+    .kick #kickBrief { top: calc(var(--under-bar) + 50px) }
+    .kick .distance > span { padding: 5px 8px; font-size: 12px }
   }
   @media (orientation: portrait) {
+    .kick header .logo { display: none }
+    .kick header nav { margin-left: auto }
+    .kick .tracker { top: auto; left: 0; transform: none }
+    .kick #scores { top: var(--under-bar) }
+    .kick #kickBrief { top: calc(var(--under-bar) + 50px) }
+    .kick #modes {
+      position: fixed;
+      top: var(--under-bar);
+      right: var(--pad);
+      min-height: 44px;
+      font-size: 12px;
+      padding: 3px 9px;
+    }
+    .kick #modes b { font-size: 14px }
+    .kick #modes small { display: none }
+    .kick #modes svg { width: 15px }
+    .kick .shootbox { left: 0; transform: none }
+    .kick #hint {
+      position: fixed;
+      top: calc(var(--under-bar) + 50px);
+      bottom: auto;
+      padding: 5px 10px;
+    }
+    .kick footer { padding-bottom: 108px }
+  }
+  @media (max-width: 390px) {
+    .match #scorebug > * { padding-inline: 4px }
+    .match #scorebug span { gap: 3px }
+  }
+  #onPitch {
+    --key: clamp(45px, calc(min(14.1dvh,8.6vw) * var(--pad-scale,1)), 78px);
+    --grip: max(4.8dvh, calc(var(--inset-bottom) + 10px));
+    --thumb-edge: max(calc(var(--sides) + 8px), 3.3vw);
+    --glass: var(--pad-alpha,.35);
+  }
+  .match[data-weather='snow'] #onPitch { --glass: min(.94, calc(var(--pad-alpha,.35) + .13)) }
+  @media (orientation: portrait) {
     #onPitch {
-      --key: clamp(48px, 14.6vw, 76px);
-      --grip: max(5dvh, calc(var(--inset-bottom) + 14px));
+      --key: clamp(45px, calc(13.45vw * var(--pad-scale,1)), min(76px, 15.85vw));
+      --grip: max(5.5dvh, calc(var(--inset-bottom) + 14px));
+      --thumb-edge: max(calc(var(--sides) + 7px), 4.1vw);
     }
   }
   @media (orientation: landscape) {
-    /* Leave the ends of the power bar visible beside either thumb. */
     .match:not(.setPiece) #strength {
-      max-width: max(112px, calc(100vw - 2 * var(--edge) - 6 * var(--key) - 12px));
+      max-width: max(112px, calc(100vw - 2 * var(--thumb-edge) - 5.4 * var(--key) - 12px));
     }
   }
-  #touch,
-  #stick {
+  #touch, #stick {
     position: absolute;
     display: block;
     bottom: var(--grip);
     touch-action: none;
   }
   #touch {
-    right: var(--edge);
-    width: calc(3 * var(--key));
-    height: calc(3.1 * var(--key));
+    right: var(--thumb-edge);
+    width: calc(2.64 * var(--key));
+    height: calc(2.5 * var(--key));
     pointer-events: none;
   }
-  .match[data-stick='right'] #touch {
+  [data-stick='right'] #touch {
     right: auto;
-    left: var(--edge);
+    left: var(--thumb-edge);
   }
   #touch button {
-    --size: 1.06;
     position: absolute;
     right: calc(var(--x) * var(--key));
     bottom: calc(var(--y) * var(--key));
@@ -55,126 +265,86 @@
     height: calc(var(--size) * var(--key));
     min-height: 0;
     padding: 0;
-    border: 2px solid #f4efe4d9;
+    color: white;
+    background: rgb(5 25 27 / var(--glass));
+    border: 1.5px solid var(--rim, #ffffffcf);
     border-radius: 50%;
-    color: var(--limewash);
-    /* Light enough to see a player through, dark enough for the white picture on snow. */
-    background: #14201c8c;
-    font-size: max(11px, calc(var(--key) * 0.215));
-    font-weight: 750;
-    font-stretch: 94%;
+    box-shadow: 0 0 0 1px #06161a59, inset 0 0 0 1px #06161a38, inset 0 -5px 10px #06161a26;
+    text-shadow: 0 1px 2px #061510, 0 0 5px #0009;
+    font-size: max(11px, calc(var(--key) * .22));
+    font-weight: 730;
+    font-stretch: 92%;
     line-height: 1;
     white-space: nowrap;
     touch-action: none;
     transition: none;
   }
-  .match[data-stick='right'] #touch button {
+  [data-stick='right'] #touch button {
     left: calc(var(--x) * var(--key));
     right: auto;
   }
-  #touch svg {
-    width: calc(var(--key) * 0.4);
-    height: calc(var(--key) * 0.4);
+  #touch button svg {
+    width: calc(var(--key) * .386);
+    height: calc(var(--key) * .386);
     stroke-width: 2.2;
   }
-  #touch #shoot {
-    --x: 0;
-    --y: 0.02;
-    --size: 1.42;
-    border-color: var(--ink);
-    color: var(--ink);
-    background: var(--saffron);
-    font-size: calc(var(--key) * 0.29);
-    font-weight: 850;
-  }
-  #touch #shoot svg {
-    width: calc(var(--key) * 0.56);
-    height: calc(var(--key) * 0.56);
-  }
-  #touch #pass {
-    --x: 1.55;
-    --y: 0;
-    --size: 1.2;
-    border-color: var(--ink);
-    color: var(--ink);
-    background: var(--turquoise);
-    font-size: calc(var(--key) * 0.25);
+  #touch #shoot, #touch #pass {
+    border-width: 2px;
+    font-size: max(12px, calc(var(--key) * .242));
     font-weight: 800;
   }
-  #touch #pass span {
-    max-width: 3.6em;
-    white-space: normal;
-    text-align: center;
+  #touch #shoot svg, #touch #pass svg {
+    width: calc(var(--key) * .46);
+    height: calc(var(--key) * .46);
+    color: var(--rim);
   }
-  #touch #dash {
-    --x: 0.04;
-    --y: 1.58;
+  #touch #pass span { max-width: 3.7em; white-space: normal; text-align: center }
+  #touch #through { font-size: max(10.5px, calc(var(--key) * .209)); font-stretch: 75% }
+  #onPitch #touch #through.rushing:not(.held) {
+    border-color: var(--rim, var(--limewash));
+    box-shadow: 0 0 0 3px rgb(225 255 166 / .4), inset 0 0 0 1px #10241d88;
+    color: #fff;
+    background: rgb(16 74 50 / .77);
   }
-  #touch #through {
-    --x: 1.84;
-    --y: 1.33;
-    font-size: max(10.5px, calc(var(--key) * 0.198));
-    font-stretch: 78%;
-  }
-  #touch #lob {
-    --x: 1.02;
-    --y: 2.14;
-  }
-  /* A pressed key turns to limewash and sinks, visible around the thumb. */
   #onPitch #touch button:is(:active, .held) {
     color: var(--ink);
-    border-color: var(--ink);
-    background: var(--limewash);
-    box-shadow: 0 0 0 5px #f4efe48c;
-    transform: scale(0.93);
+    border-color: white;
+    background: var(--rim, var(--limewash));
+    box-shadow: 0 0 0 4px #ffffff50;
+    text-shadow: none;
+    transform: scale(.946);
   }
-
-  /* The knob travels 35% of the stick's width; steer() relies on it. */
+  #onPitch #touch button:is(:active,.held) svg { color: var(--ink) }
   #stick {
-    left: var(--edge);
-    bottom: calc(var(--grip) + 0.1 * var(--key));
-    width: calc(2.34 * var(--key));
+    left: var(--thumb-edge);
+    bottom: calc(var(--grip) + .14 * var(--key));
+    width: calc(2.16 * var(--key));
     aspect-ratio: 1;
-    /* A thin ring in two tones, so that it shows on dirt, on grass and on snow. */
-    border: 2px solid #f4efe4b3;
+    border: 1.5px solid #f4efe4b8;
     border-radius: 50%;
-    box-shadow:
-      0 0 0 1px #14201c59,
-      inset 0 0 0 1px #14201c40;
-    background: #14201c1f;
+    box-shadow: 0 0 0 1px #0b161b4d, inset 0 0 0 1px #14201c33;
+    background: rgb(7 24 26 / calc(var(--glass) * .36));
     pointer-events: auto;
   }
-  .match[data-stick='right'] #stick {
-    right: var(--edge);
-    left: auto;
-  }
+  [data-stick='right'] #stick { right: var(--thumb-edge); left: auto }
   #stick i {
     position: absolute;
-    inset: 30%;
-    border: 2px solid var(--ink);
+    inset: 31%;
+    border: 1.5px solid #ffffffed;
+    box-shadow: 0 2px 4px #0b161b42;
     border-radius: 50%;
-    background: var(--limewash);
-    opacity: 0.75;
+    background: #ffffff5e;
   }
-  #stick.steering {
-    border-color: var(--limewash);
-    background: #14201c4d;
-  }
-  #stick.steering i {
-    opacity: 1;
-    background: var(--turquoise);
-  }
-  /* Pushed past the rim: running flat out. */
-  #stick.sprinting {
-    border-color: var(--saffron);
-  }
-  #stick.sprinting i {
-    background: var(--saffron);
-  }
+  #stick .paceRing { position: absolute; inset: 0; pointer-events: none; color: white }
+  #stick .paceRing svg { position: absolute; top: 5%; left: 40%; width: 20%; height: 12%; stroke-width: 1.8; opacity: .8 }
+  #stick.steering { border-color: #fffc; background: rgb(7 24 26 / var(--glass)) }
+  #stick.steering i { background: var(--turquoise-lit) }
+  #stick.sprinting { border-color: #ffd056; box-shadow: 0 0 0 2px #35160469, inset 0 0 0 2px #ffc63e85 }
+  #stick.sprinting i { background: var(--saffron) }
+  #stick.steering .paceRing svg { top: -26%; color: white; opacity: 1; stroke-width: 2.6; filter: drop-shadow(0 1px 1px #06151ba0) }
+  #stick.sprinting .paceRing svg { color: #ffd056 }
   @media (prefers-reduced-motion: no-preference) {
-    #stick:not(.steering) i {
-      transition: transform 0.115s ease-out;
-    }
+    #stick:not(.steering) i { transition: transform .115s ease-out }
   }
   /* The button the first-match tip is about. */
   :is(#touch button, #stick).taught::before {
